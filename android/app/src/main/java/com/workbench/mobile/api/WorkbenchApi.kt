@@ -54,7 +54,7 @@ data class WorkbenchSettings(
     @SerialName("obsidian_vault_path") val obsidianVaultPath: String = "",
     @SerialName("meeting_manager_folder") val meetingManagerFolder: String = "",
     @SerialName("default_engine") val defaultEngine: String = "claude",
-    @SerialName("default_permission_mode") val defaultPermissionMode: String = "accept-edits",
+    @SerialName("default_permission_mode") val defaultPermissionMode: String = "auto",
     @SerialName("max_parallel") val maxParallel: Int = 3,
     @SerialName("mcp_make_allowlist") val mcpMakeAllowlist: List<String> = listOf("build", "test", "status"),
     @SerialName("jev_enabled") val jevEnabled: Boolean = true,
@@ -127,7 +127,7 @@ data class PinnedAction(
     @SerialName("skill_id") val skillId: String = "",
     val engine: String = "claude",
     @SerialName("project_id") val projectId: String? = null,
-    @SerialName("permission_mode") val permissionMode: String = "accept-edits",
+    @SerialName("permission_mode") val permissionMode: String = "auto",
     @SerialName("default_args") val defaultArgs: String? = null
 )
 
@@ -316,7 +316,7 @@ data class RunRecord(
     val prompt: String = "",
     val engine: String = "claude",
     val mode: String = "",
-    @SerialName("permission_mode") val permissionMode: String = "accept-edits",
+    @SerialName("permission_mode") val permissionMode: String = "auto",
     val status: String = "running",
     @SerialName("issue_number") val issueNumber: Int? = null,
     @SerialName("github_repo") val githubRepo: String? = null,
@@ -1008,7 +1008,7 @@ class WorkbenchApi(
         skillId: String? = null,
         title: String? = null,
         engine: String = "claude",
-        permissionMode: String = "accept-edits",
+        permissionMode: String = "auto",
         issueNumber: Int? = null,
         githubRepo: String? = null
     ): RunRecord {

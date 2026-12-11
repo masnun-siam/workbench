@@ -62,6 +62,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.Font
+import com.workbench.mobile.R
 import com.workbench.mobile.ui.TerminalEmulator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -1219,6 +1221,11 @@ private fun CollapsibleToolGroup(tools: List<DisplayEvent>) {
     }
 }
 
+private val NerdMonoFont = FontFamily(
+    Font(R.font.nerd_mono_regular, FontWeight.Normal),
+    Font(R.font.nerd_mono_bold, FontWeight.Bold)
+)
+
 @Composable
 private fun NativeTerminalTab(
     api: WorkbenchApi,
@@ -1411,7 +1418,8 @@ private fun NativeTerminalTab(
                 }
             }
 
-            // Full-bleed dark VT100 terminal canvas with auto-sized cols × rows
+            // Full-bleed dark VT100 terminal canvas with auto-sized cols × rows + 2D scroll
+            val hScrollState = rememberScrollState()
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
@@ -1421,8 +1429,8 @@ private fun NativeTerminalTab(
                     .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
                     .padding(10.dp)
             ) {
-                // Monospace 10.5sp ≈ 6.35dp char width, 14.5sp line height
-                val calcCols = ((maxWidth.value / 6.45f).toInt()).coerceIn(36, 140)
+                // JetBrainsMono Nerd Font 10.5sp ≈ 6.9dp char advance, 14.5sp line height
+                val calcCols = ((maxWidth.value / 7.0f).toInt()).coerceIn(32, 140)
                 val calcRows = ((maxHeight.value / 14.8f).toInt()).coerceIn(12, 80)
                 LaunchedEffect(calcCols, calcRows) {
                     termCols = calcCols
@@ -1432,6 +1440,7 @@ private fun NativeTerminalTab(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(scrollState)
+                        .horizontalScroll(hScrollState)
                 ) {
                     Text(
                         text = if (renderedScreen.isEmpty()) {
@@ -1441,7 +1450,7 @@ private fun NativeTerminalTab(
                         },
                         color = Zinc200,
                         fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = NerdMonoFont,
                         lineHeight = 14.5.sp,
                         softWrap = false
                     )
