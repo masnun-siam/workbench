@@ -1,0 +1,901 @@
+use std::convert::Infallible;
+
+use axum::{
+    extract::{Path, Query, State},
+    response::sse::{Event, KeepAlive, Sse},
+    Json,
+};
+use chrono::Utc;
+use futures::stream::Stream;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    db,
+    error::{AppError, AppResult},
+    models::{DispatchBatchRecord, ProjectRecord, RunEventRecord, RunRecord},
+    services::{
+        coordinator_control,
+        coordinator_monitor::{self, CoordinatorRunSummary},
+        coordinator_proxy,
+        github, issue_readiness, jev, projects, question_hint,
+        runner::make_run_record,
+    },
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRunReq {
+    pub project_id: Option<String>,
+    pub repo_path: Option<String>,
+    pub skill_id: Option<String>,
+    pub title: Option<String>,
+    pub prompt: String,
+    pub engine: Option<String>,
+    pub permission_mode: Option<String>,
+    pub issue_number: Option<i64>,
+    pub github_repo: Option<String>,
+    /// Ties the run to a pull request of `github_repo` (PR Review page).
+    pub pr_number: Option<i64>,
+    pub queue: Option<bool>,
+    /// Accepted for compatibility; every run now starts in a terminal ("interactive").
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReplyRunReq {
+    #[serde(default)]
+    pub message: String,
+    /// Answer the open question by picking this option (0-based).
+    pub option_index: Option<usize>,
+    /// Several picks, for a multi-select question (0-based).
+    #[serde(default)]
+    pub option_indices: Vec<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchIssueItem {
+    pub number: i64,
+    pub title: Option<String>,
+    pub github_repo: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchDispatchReq {
+    pub project_id: Option<String>,
+    pub skill_id: String,
+    pub engine: Option<String>,
+    pub permission_mode: Option<String>,
+    pub max_parallel: Option<i64>,
+    pub issues: Vec<BatchIssueItem>,
+    pub mode: Option<String>,
+    /// Skip the jev readiness gate for `implement-issue`.
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListRunsQuery {
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    /// Only runs of this GitHub repo (`owner/name`).
+    pub github_repo: Option<String>,
+    /// Only runs tied to this PR (needs `github_repo`).
+    pub pr_number: Option<i64>,
+    /// `true`: only runs tied to any PR.
+    pub has_pr: Option<bool>,
+}
+
+pub async fn list_runs(
+    State(state): State<AppState>,
+    Query(q): Query<ListRunsQuery>,
+) -> AppResult<Json<Vec<RunRecord>>> {
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let mut sql = String::from("SELECT * FROM runs WHERE mode != 'frontdoor'");
+    let status = q.status.filter(|s| !s.is_empty());
+    let repo = q.github_repo.filter(|s| !s.trim().is_empty());
+    if status.is_some() {
+        sql.push_str(" AND status = ?");
+    }
+    if repo.is_some() {
+        sql.push_str(" AND github_repo = ?");
+    }
+    if q.pr_number.is_some() {
+        sql.push_str(" AND pr_number = ?");
+    }
+    if q.has_pr == Some(true) {
+        sql.push_str(" AND pr_number IS NOT NULL");
+    }
+    sql.push_str(" ORDER BY created_at DESC LIMIT ?");
+    let mut query = sqlx::query_as::<_, RunRecord>(&sql);
+    if let Some(st) = status {
+        query = query.bind(st);
+    }
+    if let Some(r) = repo {
+        query = query.bind(r);
+    }
+    if let Some(n) = q.pr_number {
+        query = query.bind(n);
+    }
+    let rows: Vec<RunRecord> = query.bind(limit).fetch_all(&state.pool).await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_run(
+    State(state): State<AppState>,
+    Json(req): Json<CreateRunReq>,
+) -> AppResult<Json<RunRecord>> {
+    let has_skill = req
+        .skill_id
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !has_skill && req.prompt.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "Prompt cannot be empty when skill_id is absent".to_string(),
+        ));
+    }
+
+    let settings = db::get_settings(&state.pool).await?;
+
+    let repo_path = if let Some(rp) = req.repo_path.filter(|s| !s.trim().is_empty()) {
+        rp
+    } else if let Some(pid) = req.project_id.as_deref() {
+        let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+            .bind(pid)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+        proj.path
+    } else {
+        dirs::home_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("/"))
+            .to_string_lossy()
+            .to_string()
+    };
+
+    if !std::path::Path::new(&repo_path).is_dir() {
+        return Err(AppError::BadRequest(format!(
+            "Working directory does not exist: {repo_path}"
+        )));
+    }
+
+    let engine = req.engine.unwrap_or(settings.default_engine);
+    if !matches!(engine.as_str(), "claude" | "agy") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid engine '{engine}': must be 'claude' or 'agy'"
+        )));
+    }
+    let permission_mode = req
+        .permission_mode
+        .unwrap_or(settings.default_permission_mode);
+    if !matches!(permission_mode.as_str(), "accept-edits" | "auto" | "plan") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', or 'plan'"
+        )));
+    }
+
+    let full_prompt = if let Some(skill_id) = req.skill_id.as_deref().filter(|s| !s.is_empty()) {
+        let skills = state.get_skills();
+        if let Some(skill) = skills.into_iter().find(|s| s.id == skill_id || s.command == skill_id)
+        {
+            if req.prompt.trim().is_empty() {
+                skill.command
+            } else if req.prompt.trim().starts_with('/') {
+                req.prompt
+            } else {
+                format!("{} {}", skill.command, req.prompt.trim())
+            }
+        } else {
+            req.prompt
+        }
+    } else {
+        req.prompt
+    };
+
+    let title = req.title.unwrap_or_else(|| {
+        full_prompt
+            .lines()
+            .next()
+            .unwrap_or("Run")
+            .chars()
+            .take(80)
+            .collect()
+    });
+
+    let mode = parse_mode(req.mode.as_deref())?;
+    let queued = req.queue.unwrap_or(false);
+    let mut record = make_run_record(
+        req.project_id,
+        repo_path,
+        req.skill_id,
+        title,
+        full_prompt,
+        engine,
+        permission_mode,
+        req.issue_number,
+        req.github_repo,
+        None,
+        queued,
+    );
+    record.mode = mode;
+    record.pr_number = req.pr_number.filter(|n| *n > 0);
+
+    let saved = state
+        .runner
+        .create_and_maybe_start(record, !queued)
+        .await?;
+    Ok(Json(saved))
+}
+
+/// Every run is a terminal session now; "headless" is still accepted from older clients.
+fn parse_mode(mode: Option<&str>) -> AppResult<String> {
+    match mode.unwrap_or("interactive") {
+        "headless" | "interactive" => Ok("interactive".to_string()),
+        other => Err(AppError::BadRequest(format!(
+            "Invalid mode '{other}': must be 'headless' or 'interactive'"
+        ))),
+    }
+}
+
+/// Open the run in a terminal: interactive runs start (or re-attach) there, headless runs are
+/// resumed from their provider session with `claude --resume` / `agy --conversation`.
+pub async fn open_run_terminal(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<RunRecord>> {
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Run not found".to_string()));
+    }
+    let run = state.runner.open_terminal(&id).await.map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("already executing") {
+            AppError::Conflict(msg)
+        } else if msg.contains("no provider session") {
+            AppError::BadRequest(msg)
+        } else {
+            AppError::BadGateway(msg)
+        }
+    })?;
+    Ok(Json(run))
+}
+
+pub async fn get_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<RunRecord>> {
+    let row: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
+    Ok(Json(row))
+}
+
+pub async fn get_run_events(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Vec<RunEventRecord>>> {
+    let rows: Vec<RunEventRecord> =
+        sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC")
+            .bind(&id)
+            .fetch_all(&state.pool)
+            .await?;
+    Ok(Json(rows))
+}
+
+/// jev hint for the run's pending question (advisory; empty when none or jev is unavailable).
+pub async fn question_hint(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<question_hint::QuestionHint>> {
+    let run: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
+    let pq: Option<crate::models::PendingQuestion> =
+        run.pending_question_json.as_deref().and_then(|s| serde_json::from_str(s).ok());
+    let Some(pq) = pq else {
+        return Ok(Json(Default::default()));
+    };
+    Ok(Json(question_hint::hint_for_run(&state.pool, &run.id, &run.prompt, &pq).await))
+}
+
+pub async fn stream_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Run not found".to_string()));
+    }
+
+    // Subscribe BEFORE querying DB so events emitted concurrently are never missed.
+    let mut rx = state.runner.subscribe(&id);
+
+    let run: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
+
+    let existing: Vec<RunEventRecord> =
+        sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC")
+            .bind(&id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    let initial_status = run.status.clone();
+
+    let stream = async_stream::stream! {
+        let mut last_seq = 0i64;
+        for ev in existing {
+            last_seq = last_seq.max(ev.seq);
+            let payload = serde_json::json!({
+                "run_id": id,
+                "kind": "event",
+                "event": ev,
+            });
+            yield Ok(Event::default().data(payload.to_string()));
+        }
+
+        let status_payload = serde_json::json!({
+            "run_id": id,
+            "kind": "status",
+            "status": initial_status,
+        });
+        yield Ok(Event::default().data(status_payload.to_string()));
+
+        loop {
+            match rx.recv().await {
+                Ok(item) => {
+                    if let Some(ref ev) = item.event {
+                        if ev.seq <= last_seq {
+                            continue;
+                        }
+                        last_seq = ev.seq;
+                    }
+                    if let Ok(json_str) = serde_json::to_string(&item) {
+                        yield Ok(Event::default().data(json_str));
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    };
+
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+pub async fn reply_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ReplyRunReq>,
+) -> AppResult<Json<RunRecord>> {
+    let mut picks = req.option_indices;
+    if let Some(i) = req.option_index {
+        if !picks.contains(&i) {
+            picks.insert(0, i);
+        }
+    }
+    if req.message.trim().is_empty() && picks.is_empty() {
+        return Err(AppError::BadRequest("Reply message cannot be empty".to_string()));
+    }
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Run not found".to_string()));
+    }
+    let updated = state
+        .runner
+        .reply_run(&id, req.message, picks)
+        .await
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("hc send failed") || msg.contains("hc keys failed") {
+                AppError::BadGateway(msg)
+            } else {
+                AppError::BadRequest(msg)
+            }
+        })?;
+    Ok(Json(updated))
+}
+
+pub async fn cancel_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Run not found".to_string()));
+    }
+    state.runner.cancel_run(&id).await?;
+    Ok(Json(serde_json::json!({ "cancelled": true })))
+}
+
+/// jev judges every idle/done interactive session; nothing is ended here.
+pub async fn end_done_preview(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    if !jev::enabled(&state.pool).await {
+        return Err(AppError::BadRequest("jev is disabled or not installed".to_string()));
+    }
+    let items = crate::services::auto_end::preview(&state.pool).await?;
+    Ok(Json(serde_json::json!({ "runs": items })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EndDoneReq {
+    pub runs: Vec<crate::services::auto_end::EndRequestItem>,
+}
+
+/// Ends the confirmed sessions (each re-verified as still idle/done).
+pub async fn end_done(
+    State(state): State<AppState>,
+    Json(req): Json<EndDoneReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let results = crate::services::auto_end::end_selected(&state.pool, &state.runner, req.runs).await;
+    let ended = results.iter().filter(|r| r.ended).count();
+    Ok(Json(serde_json::json!({ "ended": ended, "results": results })))
+}
+
+pub async fn dispatch_batch(
+    State(state): State<AppState>,
+    Json(req): Json<BatchDispatchReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let batch_mode = parse_mode(req.mode.as_deref())?;
+    if req.issues.is_empty() {
+        return Err(AppError::BadRequest("Select at least one issue".to_string()));
+    }
+    if req.skill_id.trim().is_empty() {
+        return Err(AppError::BadRequest("skill_id cannot be empty".to_string()));
+    }
+    let settings = db::get_settings(&state.pool).await?;
+    let engine = req.engine.unwrap_or(settings.default_engine);
+    if !matches!(engine.as_str(), "claude" | "agy") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid engine '{engine}': must be 'claude' or 'agy'"
+        )));
+    }
+    let permission_mode = req
+        .permission_mode
+        .unwrap_or(settings.default_permission_mode);
+    if !matches!(permission_mode.as_str(), "accept-edits" | "auto" | "plan") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', or 'plan'"
+        )));
+    }
+    let max_parallel = req.max_parallel.unwrap_or(settings.max_parallel).clamp(1, 8);
+
+    let proj: Option<ProjectRecord> = if let Some(pid) = req.project_id.as_deref() {
+        sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+            .bind(pid)
+            .fetch_optional(&state.pool)
+            .await?
+    } else {
+        None
+    };
+
+    let all_projects: Vec<ProjectRecord> = sqlx::query_as("SELECT * FROM projects")
+        .fetch_all(&state.pool)
+        .await?;
+
+    // jev readiness gate: refuse title-only issues for implement-issue unless `force`.
+    if !req.force && req.skill_id.contains("implement-issue") && jev::enabled(&state.pool).await {
+        let checks = req.issues.iter().map(|item| {
+            let pool = state.pool.clone();
+            async move {
+                let issue = github::get_issue(&item.github_repo, item.number).await.ok()?;
+                let r = issue_readiness::assess_issue(&pool, &issue).await?;
+                issue_readiness::blocks_implement(&r).then(|| (item.github_repo.clone(), item.number))
+            }
+        });
+        let unready: Vec<(String, i64)> = futures::future::join_all(checks).await.into_iter().flatten().collect();
+        if !unready.is_empty() {
+            return Err(AppError::Conflict(issue_readiness::refusal_message(&unready)));
+        }
+    }
+
+    let batch_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO dispatch_batches (id, project_id, skill_id, engine, permission_mode, max_parallel, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
+    )
+    .bind(&batch_id)
+    .bind(&req.project_id)
+    .bind(&req.skill_id)
+    .bind(&engine)
+    .bind(&permission_mode)
+    .bind(max_parallel)
+    .bind(&now)
+    .execute(&state.pool)
+    .await?;
+
+    let skills = state.get_skills();
+    let command = skills
+        .into_iter()
+        .find(|s| s.id == req.skill_id || s.command == req.skill_id)
+        .map(|s| s.command)
+        .unwrap_or_else(|| format!("/{}", req.skill_id));
+
+    let mut created_runs = Vec::new();
+    for issue in req.issues {
+        let repo_path = resolve_repo_path_for_issue(
+            &issue.github_repo,
+            proj.as_ref(),
+            &all_projects,
+        );
+
+        let prompt = format!("{command} {}", issue.number);
+        let title = format!(
+            "#{} — {}",
+            issue.number,
+            issue.title.as_deref().unwrap_or("Issue")
+        );
+
+        let rec = make_run_record(
+            req.project_id.clone(),
+            repo_path,
+            Some(req.skill_id.clone()),
+            title,
+            prompt,
+            engine.clone(),
+            permission_mode.clone(),
+            Some(issue.number),
+            Some(issue.github_repo),
+            Some(batch_id.clone()),
+            true,
+        );
+        let mut rec = rec;
+        rec.mode = batch_mode.clone();
+        let saved = state.runner.create_and_maybe_start(rec, false).await?;
+        created_runs.push(saved);
+    }
+
+    state.runner.queue_notify.notify_one();
+
+    Ok(Json(serde_json::json!({
+        "batch_id": batch_id,
+        "runs": created_runs,
+    })))
+}
+
+fn resolve_repo_path_for_issue(
+    github_repo: &str,
+    selected_project: Option<&ProjectRecord>,
+    all_projects: &[ProjectRecord],
+) -> String {
+    if let Some(matched) = all_projects
+        .iter()
+        .find(|p| p.github_repo.as_deref() == Some(github_repo))
+    {
+        return matched.path.clone();
+    }
+
+    if let Some(proj) = selected_project {
+        if let Some(rj) = proj.repos_json.as_deref() {
+            for (slug, rel_or_abs) in projects::extract_product_repos(rj) {
+                if slug == github_repo {
+                    if let Some(p) = rel_or_abs {
+                        let candidate = std::path::Path::new(&proj.path).join(&p);
+                        if candidate.is_dir() {
+                            return candidate.to_string_lossy().to_string();
+                        }
+                    }
+                }
+            }
+        }
+        return proj.path.clone();
+    }
+
+    dirs::home_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("/"))
+        .to_string_lossy()
+        .to_string()
+}
+
+pub async fn list_batches(
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<DispatchBatchRecord>>> {
+    let rows: Vec<DispatchBatchRecord> =
+        sqlx::query_as("SELECT * FROM dispatch_batches ORDER BY created_at DESC LIMIT 50")
+            .fetch_all(&state.pool)
+            .await?;
+    Ok(Json(rows))
+}
+
+pub async fn list_coordinator_runs(
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<CoordinatorRunSummary>>> {
+    let mut runs = tokio::task::spawn_blocking(coordinator_monitor::list_coordinator_runs)
+        .await
+        .map_err(|e| anyhow::anyhow!("spawn_blocking error: {e}"))?;
+    coordinator_monitor::annotate_sessions(&state.pty, &mut runs).await;
+    coordinator_monitor::annotate_needs_you(&state.pool, &mut runs).await;
+    Ok(Json(runs))
+}
+
+// ---------- coordinator-plus control ----------
+
+/// Resolve `<repo_dir>/<id>` to a run directory under the runs root (no path from the client is trusted).
+fn coordinator_run_dir(repo_dir: &str, id: &str) -> AppResult<std::path::PathBuf> {
+    let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !ok(repo_dir) || !ok(id) {
+        return Err(AppError::BadRequest("invalid run id".into()));
+    }
+    let dir = dirs::home_dir()
+        .ok_or_else(|| anyhow::anyhow!("no home directory"))?
+        .join(".claude/project-coordinator/runs")
+        .join(repo_dir)
+        .join(id);
+    if !dir.join("config.json").is_file() {
+        return Err(AppError::NotFound(format!("coordinator run {repo_dir}/{id}")));
+    }
+    Ok(dir)
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ResumeCoordinatorReq {
+    /// herdr | rex | iterm | tmux | wezterm | auto. Omitted: the backend saved for the run, else the default.
+    pub terminal: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseMode {
+    /// Stop the loop only: open sessions keep working; nothing new launches, is woken or merged.
+    #[default]
+    Next,
+    /// Stop the loop and interrupt (Esc) every open session; panes stay open.
+    All,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct PauseCoordinatorReq {
+    #[serde(default)]
+    pub mode: PauseMode,
+}
+
+pub async fn pause_coordinator_run(
+    Path((repo_dir, id)): Path<(String, String)>,
+    body: Option<Json<PauseCoordinatorReq>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let dir = coordinator_run_dir(&repo_dir, &id)?;
+    let mode = body.map(|b| b.0.mode).unwrap_or_default();
+    let msg = match mode {
+        PauseMode::Next => coordinator_control::stop_loop(&dir).await,
+        PauseMode::All => coordinator_control::pause_all(&dir).await,
+    }
+    .map_err(|e| AppError::Conflict(e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true, "message": msg })))
+}
+
+pub async fn resume_coordinator_run(
+    Path((repo_dir, id)): Path<(String, String)>,
+    body: Option<Json<ResumeCoordinatorReq>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let dir = coordinator_run_dir(&repo_dir, &id)?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    // Before the loop starts (and before its saved backend changes): sessions stopped mid-task get "continue".
+    // A failure here is reported, never blocks the resume.
+    let nudge = match coordinator_control::nudge(&dir).await {
+        Ok(m) => m,
+        Err(e) => format!("could not tell sessions to continue: {e}"),
+    };
+    let terminal = match req.terminal.as_deref() {
+        Some(t) => coordinator_control::normalize_terminal(Some(t))
+            .map_err(|e| AppError::BadRequest(e.to_string()))?,
+        None => coordinator_control::read_meta(&dir)
+            .terminal
+            .or_else(coordinator_control::default_terminal),
+    };
+    let pid = coordinator_control::start_loop(&dir, terminal.clone())
+        .await
+        .map_err(|e| AppError::Conflict(e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true, "pid": pid, "terminal": terminal, "message": nudge })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCoordinatorReq {
+    pub project_id: String,
+    #[serde(flatten)]
+    pub options: coordinator_control::InitOptions,
+    /// Start the loop right after init (ignored for a dry run).
+    #[serde(default)]
+    pub start: bool,
+    pub terminal: Option<String>,
+    /// Also attach a proxy owner once the coordinator session is up (Herdr only).
+    #[serde(default)]
+    pub attach_proxy: bool,
+}
+
+pub async fn create_coordinator_run(
+    State(state): State<AppState>,
+    Json(req): Json<CreateCoordinatorReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    create_coordinator_run_with(state, req, coordinator_proxy::GRANT_TAG_CLICK).await
+}
+
+/// `grant_tag` words the proxy grant: the UI click, or an approved MCP call.
+pub async fn create_coordinator_run_with(
+    state: AppState,
+    req: CreateCoordinatorReq,
+    grant_tag: &'static str,
+) -> AppResult<Json<serde_json::Value>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&req.project_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("project {}", req.project_id)))?;
+    let launch = std::path::PathBuf::from(&proj.path);
+    if !launch.is_dir() {
+        return Err(AppError::BadRequest(format!("project folder not found: {}", proj.path)));
+    }
+    let terminal = match req.terminal.as_deref() {
+        Some(t) => coordinator_control::normalize_terminal(Some(t))
+            .map_err(|e| AppError::BadRequest(e.to_string()))?,
+        None => coordinator_control::default_terminal(),
+    };
+    coordinator_control::init_args(&req.options).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let outcome = coordinator_control::init_run(&launch, &req.options)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+
+    let mut started_pid = None;
+    let mut start_error = None;
+    let mut session_run_id: Option<String> = None;
+    let mut session_error: Option<String> = None;
+    let mut proxy_id: Option<String> = None;
+    let mut proxy_error: Option<String> = None;
+    if req.start && outcome.status == "created" {
+        if let Some(run) = outcome.run_path.as_deref() {
+            let run_dir = std::path::PathBuf::from(run);
+            match coordinator_control::start_loop(&run_dir, terminal.clone()).await {
+                Ok(pid) => started_pid = Some(pid),
+                Err(e) => start_error = Some(e.to_string()),
+            }
+            if started_pid.is_some() {
+                let want_proxy = req.attach_proxy && terminal.as_deref() == Some("herdr");
+                if req.attach_proxy && !want_proxy {
+                    proxy_error = Some("The proxy owner needs the Herdr terminal backend".to_string());
+                }
+                let preset = want_proxy.then(coordinator_proxy::Preset::new);
+                match start_coordinator_session(&state, &run_dir, &proj.path, preset.as_ref(), grant_tag).await {
+                    Ok(id) => session_run_id = Some(id),
+                    Err(e) => session_error = Some(e.to_string()),
+                }
+                if let (Some(preset), Some(_)) = (preset, session_run_id.as_ref()) {
+                    let repo_dir = run_dir.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
+                    let coord = run_dir.file_name().map(|n| n.to_string_lossy().to_string());
+                    if let (Some(repo_dir), Some(coord)) = (repo_dir, coord) {
+                        match coordinator_proxy::attach(&state, &repo_dir, &coord, &run_dir, coordinator_proxy::GrantMode::InPrompt(preset)).await {
+                            Ok(a) => proxy_id = Some(a.id),
+                            Err(e) => proxy_error = Some(e.to_string()),
+                        }
+                    }
+                } else if want_proxy {
+                    proxy_error = Some("The proxy owner needs a coordinator session, which did not start".to_string());
+                }
+            }
+        }
+    }
+    Ok(Json(serde_json::json!({
+        "status": outcome.status,
+        "output": outcome.output,
+        "run_path": outcome.run_path,
+        "last_destination": outcome.last_destination,
+        "started_pid": started_pid,
+        "start_error": start_error,
+        "terminal": terminal,
+        "coordinator_session_run_id": session_run_id,
+        "coordinator_session_error": session_error,
+        "proxy_id": proxy_id,
+        "proxy_error": proxy_error,
+    })))
+}
+
+/// Opens the `/coordinator-plus watch <run dir>` session for a run Workbench owns the loop of, and records
+/// it in `workbench.json`. With a `preset`, the proxy grant goes into the first prompt.
+async fn start_coordinator_session(
+    state: &AppState,
+    run_dir: &std::path::Path,
+    repo_path: &str,
+    preset: Option<&coordinator_proxy::Preset>,
+    grant_tag: &str,
+) -> anyhow::Result<String> {
+    let settings = db::get_settings(&state.pool).await?;
+    let mut prompt = format!("/coordinator-plus watch {}", run_dir.display());
+    if let Some(p) = preset {
+        let repo_dir = run_dir.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let coord = run_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let log = coordinator_proxy::log_path(&coordinator_proxy::data_dir(state), &repo_dir, &coord, &p.proxy_id)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        prompt.push_str("\n\n");
+        prompt.push_str(&coordinator_proxy::grant_in_prompt(grant_tag, p, &log));
+    }
+    let title = format!(
+        "Coordinator {}",
+        run_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    );
+    let rec = crate::services::runner::RunManager::helper_run_record(
+        "coordinator",
+        repo_path.to_string(),
+        title,
+        prompt,
+        settings.default_permission_mode,
+    );
+    let run = state.runner.create_and_maybe_start(rec, true).await?;
+    coordinator_control::update_meta(run_dir, |m| {
+        m.coordinator_run_id = Some(run.id.clone());
+        m.coordinator_pty_id = run.pty_session_id.clone();
+    })?;
+    Ok(run.id)
+}
+
+// ---------- proxy owner ----------
+
+pub async fn get_coordinator_proxy(
+    State(state): State<AppState>,
+    Path((repo_dir, id)): Path<(String, String)>,
+) -> AppResult<Json<coordinator_proxy::ProxyView>> {
+    let dir = coordinator_proxy::resolve_run_dir(&coordinator_proxy::runs_root(), &repo_dir, &id)?;
+    Ok(Json(coordinator_proxy::view(&state, &repo_dir, &id, &dir).await?))
+}
+
+pub async fn attach_coordinator_proxy(
+    State(state): State<AppState>,
+    Path((repo_dir, id)): Path<(String, String)>,
+) -> AppResult<Json<coordinator_proxy::ProxyAttachment>> {
+    attach_proxy_with(&state, &repo_dir, &id, coordinator_proxy::GRANT_TAG_CLICK).await
+}
+
+pub async fn attach_proxy_with(
+    state: &AppState,
+    repo_dir: &str,
+    id: &str,
+    tag: &'static str,
+) -> AppResult<Json<coordinator_proxy::ProxyAttachment>> {
+    let dir = coordinator_proxy::resolve_run_dir(&coordinator_proxy::runs_root(), repo_dir, id)?;
+    Ok(Json(coordinator_proxy::attach(state, repo_dir, id, &dir, coordinator_proxy::GrantMode::Send(tag)).await?))
+}
+
+pub async fn detach_coordinator_proxy(
+    State(state): State<AppState>,
+    Path((repo_dir, id)): Path<(String, String)>,
+) -> AppResult<Json<serde_json::Value>> {
+    coordinator_proxy::resolve_run_dir(&coordinator_proxy::runs_root(), &repo_dir, &id)?;
+    let (_, message) = coordinator_proxy::detach_active(&state, &repo_dir, &id, "user").await?;
+    Ok(Json(serde_json::json!({ "ok": true, "message": message })))
+}
+
+pub async fn delete_coordinator_proxy(
+    State(state): State<AppState>,
+    Path(proxy_id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    coordinator_proxy::delete(&state, &proxy_id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn coordinator_defaults() -> AppResult<Json<serde_json::Value>> {
+    let installed = coordinator_control::script_path().is_file();
+    Ok(Json(serde_json::json!({
+        "installed": installed,
+        "default_terminal": tokio::task::spawn_blocking(coordinator_control::default_terminal)
+            .await
+            .unwrap_or(None),
+    })))
+}

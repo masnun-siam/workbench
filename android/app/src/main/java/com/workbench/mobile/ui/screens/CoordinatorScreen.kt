@@ -1,0 +1,2462 @@
+package com.workbench.mobile.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.workbench.mobile.api.CoordinatorEvent
+import com.workbench.mobile.api.CoordinatorIssue
+import com.workbench.mobile.api.CoordinatorProxyView
+import com.workbench.mobile.api.CoordinatorRunSummary
+import com.workbench.mobile.api.CreateCoordinatorRequest
+import com.workbench.mobile.api.CreateCoordinatorResponse
+import com.workbench.mobile.api.ProjectRecord
+import com.workbench.mobile.api.ProxyAttachment
+import com.workbench.mobile.api.ProxyDecision
+import com.workbench.mobile.api.WorkbenchApi
+import com.workbench.mobile.ui.Amber400
+import com.workbench.mobile.ui.Emerald400
+import com.workbench.mobile.ui.EmptyBox
+import com.workbench.mobile.ui.ErrorBanner
+import com.workbench.mobile.ui.FilterChipPill
+import com.workbench.mobile.ui.Indigo400
+import com.workbench.mobile.ui.Indigo500
+import com.workbench.mobile.ui.Indigo600
+import com.workbench.mobile.ui.LoadingBox
+import com.workbench.mobile.ui.MarkdownText
+import com.workbench.mobile.ui.Rose400
+import com.workbench.mobile.ui.Sky400
+import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.Zinc100
+import com.workbench.mobile.ui.Zinc200
+import com.workbench.mobile.ui.Zinc400
+import com.workbench.mobile.ui.Zinc500
+import com.workbench.mobile.ui.Zinc700
+import com.workbench.mobile.ui.Zinc800
+import com.workbench.mobile.ui.Zinc900
+import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.wbTextFieldColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val Fuchsia400 = Color(0xFFE879F9)
+private val Cyan400 = Color(0xFF22D3EE)
+
+private val COORD_TERMINALS = listOf(
+    "herdr" to "Herdr",
+    "rex" to "Rex",
+    "iterm" to "iTerm",
+    "tmux" to "tmux",
+    "wezterm" to "WezTerm",
+    "auto" to "Auto"
+)
+
+private val TERMINAL_SECTIONS = setOf("done", "stopped")
+
+private data class CoordSectionMeta(val key: String, val label: String, val color: Color)
+
+private val COORD_SECTIONS = listOf(
+    CoordSectionMeta("needs_you", "Needs you", Amber400),
+    CoordSectionMeta("working", "Working (slot)", Emerald400),
+    CoordSectionMeta("grinding", "Grinding (slot)", Fuchsia400),
+    CoordSectionMeta("held", "Grind failed / stopped (slot held)", Amber400),
+    CoordSectionMeta("merge", "Waiting for merge (pane open, no slot)", Cyan400),
+    CoordSectionMeta("no_pane", "No pane (waiting for merge)", Zinc200),
+    CoordSectionMeta("done", "Done", Emerald400),
+    CoordSectionMeta("stopped", "Stopped", Rose400)
+)
+
+private fun fmtDur(secs: Long?): String {
+    if (secs == null || secs < 0) return "-"
+    if (secs < 60) return "${secs}s"
+    val m = secs / 60
+    if (m < 60) return "${m}m"
+    val h = m / 60
+    if (h < 24) return "${h}h ${m % 60}m"
+    return "${h / 24}d ${h % 24}h"
+}
+
+private fun fmtRuntime(secs: Long): String {
+    if (secs < 3600) {
+        val m = secs / 60
+        val s = secs % 60
+        return if (m > 0) "${m}m ${s.toString().padStart(2, '0')}s" else "${s}s"
+    }
+    return fmtDur(secs)
+}
+
+private val CLOCK_FMT = DateTimeFormatter.ofPattern("MMM d, HH:mm:ss", Locale.getDefault())
+private val TIME_ONLY_FMT = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault())
+
+private fun fmtEpochTimeOnly(epochSecs: Long): String = runCatching {
+    Instant.ofEpochSecond(epochSecs).atZone(ZoneId.systemDefault()).format(TIME_ONLY_FMT)
+}.getOrDefault(epochSecs.toString())
+
+private fun fmtIsoWhen(iso: String?): String {
+    if (iso.isNullOrBlank()) return "-"
+    return runCatching {
+        val normalized = if (iso.contains('T')) iso else iso.replace(' ', 'T') + "Z"
+        Instant.parse(normalized).atZone(ZoneId.systemDefault()).format(CLOCK_FMT)
+    }.getOrDefault(iso)
+}
+
+private fun fmtIsoAgo(iso: String?): String {
+    if (iso.isNullOrBlank()) return ""
+    return runCatching {
+        val normalized = if (iso.contains('T')) iso else iso.replace(' ', 'T') + "Z"
+        val s = (Instant.now().epochSecond - Instant.parse(normalized).epochSecond).coerceAtLeast(0)
+        "${fmtDur(s)} ago"
+    }.getOrDefault("")
+}
+
+private fun shortId(id: String): String = if (id.length > 8) id.take(8) else id
+
+private fun issueNumberOf(ref: String?): String? {
+    if (ref.isNullOrBlank()) return null
+    val m = Regex("(\\d+)\\s*$").find(ref.trim())
+    return m?.groupValues?.getOrNull(1)
+}
+
+private fun heldIssueNumbers(view: CoordinatorProxyView?): Set<String> {
+    val held = mutableSetOf<String>()
+    val seen = mutableSetOf<String>()
+    for (d in view?.decisions.orEmpty()) {
+        val n = issueNumberOf(d.issue) ?: continue
+        if (!seen.add(n)) continue
+        if (d.decision == "hold") held.add(n)
+    }
+    return held
+}
+
+private fun verdictLabel(v: String): String = when {
+    v.startsWith("blocked:") -> "blocked by ${v.removePrefix("blocked:")}"
+    v.startsWith("not-ready:") -> v.removePrefix("not-ready:")
+    else -> v.replace(":", " ")
+}
+
+private fun checksTone(c: String?): Color = when (c) {
+    "SUCCESS" -> Emerald400
+    "FAILURE", "ERROR" -> Rose400
+    "PENDING", "EXPECTED" -> Amber400
+    else -> Zinc400
+}
+
+private fun eventColor(kind: String): Color = when (kind) {
+    "ERROR", "MERGE_FAILED", "GRIND_FAILED", "STOPPED", "LOST" -> Rose400
+    "QUESTION" -> Amber400
+    "MERGED", "DONE", "FINISHED", "GRIND_DONE" -> Emerald400
+    "PR_READY", "PR_FOUND" -> Cyan400
+    "LAUNCHED", "PICKED" -> Indigo400
+    "POLL_OK", "PULL_OK" -> Zinc500
+    else -> Zinc200
+}
+
+private fun detectEpicPrefix(issues: List<CoordinatorIssue>): String {
+    val titles = issues.mapNotNull { it.title?.takeIf { t -> t.isNotBlank() } }
+    if (titles.size < 2) return ""
+    val first = titles.first().substringBefore(":", "")
+    if (first.isBlank()) return ""
+    return if (titles.all { it.startsWith("$first:") }) first else ""
+}
+
+@Composable
+private fun CoordPill(
+    text: String,
+    color: Color = Zinc400,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.14f))
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ============================================================================
+// Coordinator List Tab
+// ============================================================================
+
+@Composable
+fun CoordinatorsListTab(
+    api: WorkbenchApi,
+    onSelectCoord: (CoordinatorRunSummary) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var runs by remember { mutableStateOf<List<CoordinatorRunSummary>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableStateOf("all") } // all | live | paused | drained
+    var search by remember { mutableStateOf("") }
+    var showNewDialog by remember { mutableStateOf(false) }
+
+    suspend fun fetchRuns() {
+        runCatching { api.listCoordinatorRuns() }
+            .onSuccess { runs = it; error = null }
+            .onFailure { error = it.message }
+        loading = false
+    }
+
+    LaunchedEffect(api.baseUrl) {
+        while (true) {
+            fetchRuns()
+            delay(5000)
+        }
+    }
+
+    val sortedRuns = remember(runs) {
+        runs.sortedWith(
+            compareByDescending<CoordinatorRunSummary> { it.isLive }
+                .thenByDescending { it.id }
+        )
+    }
+
+    val liveCount = remember(sortedRuns) { sortedRuns.count { it.isLive } }
+    val pausedCount = remember(sortedRuns) { sortedRuns.count { !it.isLive && it.loopState == "paused" } }
+    val drainedCount = remember(sortedRuns) { sortedRuns.count { !it.isLive && it.loopState != "paused" } }
+
+    val filtered = remember(sortedRuns, filter, search) {
+        val q = search.trim()
+        sortedRuns.filter { r ->
+            val matchesFilter = when (filter) {
+                "live" -> r.isLive
+                "paused" -> !r.isLive && r.loopState == "paused"
+                "drained" -> !r.isLive && r.loopState != "paused"
+                else -> true
+            }
+            val matchesSearch = q.isEmpty() ||
+                r.repo.orEmpty().contains(q, ignoreCase = true) ||
+                r.repoDir.contains(q, ignoreCase = true) ||
+                r.id.contains(q, ignoreCase = true) ||
+                r.config.source.orEmpty().contains(q, ignoreCase = true)
+            matchesFilter && matchesSearch
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Search + New + Refresh
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Filter by repo, run ID, source…", fontSize = 12.sp, color = Zinc500) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
+                trailingIcon = if (search.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Zinc400, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                colors = wbTextFieldColors(),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = { showNewDialog = true },
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(40.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(3.dp))
+                Text("New", fontSize = 12.sp)
+            }
+            IconButton(
+                onClick = { scope.launch { loading = true; fetchRuns() } },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // Filter Chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChipPill("All (${sortedRuns.size})", filter == "all") { filter = "all" }
+            if (liveCount > 0) FilterChipPill("Live ($liveCount)", filter == "live") { filter = "live" }
+            if (pausedCount > 0) FilterChipPill("Paused ($pausedCount)", filter == "paused") { filter = "paused" }
+            if (drainedCount > 0) FilterChipPill("Drained ($drainedCount)", filter == "drained") { filter = "drained" }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
+        ) {
+            if (error != null) item { ErrorBanner(error!!) }
+            if (loading && runs.isEmpty()) {
+                item { LoadingBox("Loading coordinators…") }
+            } else if (filtered.isEmpty()) {
+                item {
+                    EmptyBox(
+                        if (runs.isEmpty()) "No coordinator-plus runs found on disk."
+                        else "No coordinator runs match this filter."
+                    )
+                }
+            } else {
+                items(filtered, key = { "coord-${it.repoDir}-${it.id}" }) { coord ->
+                    CoordinatorListCard(
+                        coord = coord,
+                        onClick = { onSelectCoord(coord) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showNewDialog) {
+        NewCoordinatorDialog(
+            api = api,
+            onDismiss = { showNewDialog = false },
+            onCreated = {
+                onToast("Coordinator run created")
+                scope.launch { fetchRuns() }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoordinatorListCard(
+    coord: CoordinatorRunSummary,
+    onClick: () -> Unit
+) {
+    val needs = remember(coord.issues) { coord.issues.count { it.needsYou } }
+    val working = remember(coord.issues) { coord.issues.count { it.holdsSlot } }
+    val doneCount = remember(coord.issues) { coord.issues.count { it.section == "done" } }
+    val issueDirs = remember(coord.issues) { coord.issues.map { "${it.tag}#${it.number}" }.toSet() }
+    val queuedCount = remember(coord.queue, issueDirs) {
+        coord.queue.count { it.verdict == "ok" && "${it.tag}#${it.number}" !in issueDirs }
+    }
+    val blockedCount = remember(coord.queue, issueDirs) {
+        coord.queue.count { it.verdict != "ok" && "${it.tag}#${it.number}" !in issueDirs }
+    }
+
+    val accent = when {
+        needs > 0 -> Amber400
+        coord.isLive -> Emerald400
+        coord.loopState == "paused" -> Amber400
+        else -> Zinc700
+    }
+    val stateLabel = when {
+        coord.isLive -> "● live"
+        coord.loopState == "paused" -> "❚❚ paused"
+        else -> "✓ drained"
+    }
+    val stateColor = when {
+        coord.isLive -> Emerald400
+        coord.loopState == "paused" -> Amber400
+        else -> Zinc400
+    }
+    val maxSlots = coord.maxSlots ?: 0
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (needs > 0) Amber400.copy(alpha = 0.05f) else Zinc900)
+            .border(
+                1.dp,
+                if (needs > 0) Amber400.copy(alpha = 0.4f) else Zinc800,
+                RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(accent)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = coord.repo.orEmpty().ifBlank { coord.repoDir },
+                        color = Zinc100,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (coord.children.isNotEmpty()) {
+                        Text(
+                            text = "product · ${coord.children.joinToString(", ") { it.name }}",
+                            color = Zinc400,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                CoordPill(stateLabel, stateColor)
+            }
+
+            // Slots & Run ID row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = coord.id,
+                    color = Zinc500,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val dotCount = maxOf(maxSlots, working).coerceAtMost(8)
+                    repeat(dotCount) { idx ->
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (idx < working) Emerald400 else Zinc700)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(
+                        text = "$working/${if (maxSlots > 0) maxSlots else "?"} slots",
+                        color = Zinc400,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            // Metrics & Config Pills
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (needs > 0) {
+                    CoordPill("$needs need you", Amber400)
+                }
+                if (queuedCount > 0) {
+                    CoordPill("$queuedCount queued", Indigo400)
+                }
+                if (blockedCount > 0) {
+                    CoordPill("$blockedCount blocked", Zinc400)
+                }
+                if (doneCount > 0) {
+                    CoordPill("$doneCount done", Emerald400)
+                }
+                if (coord.config.grind) {
+                    CoordPill("grind ${coord.config.grindMode ?: "simple"}", Fuchsia400)
+                }
+                if (coord.config.autoMerge) {
+                    CoordPill("auto-merge", Emerald400)
+                }
+                if (!coord.pullHeld.isNullOrBlank()) {
+                    CoordPill("pull held", Rose400)
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Coordinator Detail Page
+// ============================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CoordinatorDetailView(
+    api: WorkbenchApi,
+    initialRun: CoordinatorRunSummary,
+    onBack: () -> Unit,
+    onOpenPty: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    val repoDir = initialRun.repoDir
+    val runId = initialRun.id
+    val scope = rememberCoroutineScope()
+    var run by remember(repoDir, runId) { mutableStateOf<CoordinatorRunSummary?>(initialRun) }
+    var proxyView by remember(repoDir, runId) { mutableStateOf<CoordinatorProxyView?>(null) }
+    var loading by remember(repoDir, runId) { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var sessionError by remember { mutableStateOf<String?>(null) }
+
+    // Timeline & collapsible sections state
+    var issueFilter by remember { mutableStateOf("") }
+    var showPolls by remember { mutableStateOf(false) }
+    var showAllBlocked by remember { mutableStateOf(false) }
+    var showAllEvents by remember { mutableStateOf(false) }
+
+    // Controls state
+    var ctrlBusy by remember { mutableStateOf(false) }
+    var ctrlError by remember { mutableStateOf<String?>(null) }
+    var ctrlInfo by remember { mutableStateOf<String?>(null) }
+    var showPausePicker by remember { mutableStateOf(false) }
+    var resumeTerminal by remember { mutableStateOf("herdr") }
+    var terminalInitialized by remember { mutableStateOf(false) }
+
+    // Live server clock
+    var clockOffset by remember { mutableLongStateOf(0L) }
+    var nowSecs by remember { mutableLongStateOf(Instant.now().epochSecond) }
+
+    suspend fun fetchAll() {
+        runCatching { api.listCoordinatorRuns() }
+            .onSuccess { list ->
+                val found = list.firstOrNull { it.repoDir == repoDir && it.id == runId }
+                if (found != null) {
+                    run = found
+                    if (!terminalInitialized) {
+                        resumeTerminal = found.terminal?.takeIf { it.isNotBlank() } ?: "herdr"
+                        terminalInitialized = true
+                    }
+                    if (found.now > 0) {
+                        clockOffset = found.now - Instant.now().epochSecond
+                        nowSecs = found.now
+                    }
+                    error = null
+                } else if (run == null) {
+                    error = "Coordinator run not found."
+                }
+            }
+            .onFailure { error = it.message }
+
+        runCatching { api.coordinatorProxy(repoDir, runId) }
+            .onSuccess { proxyView = it }
+
+        loading = false
+    }
+
+    LaunchedEffect(api.baseUrl, repoDir, runId) {
+        while (true) {
+            fetchAll()
+            delay(5000)
+        }
+    }
+
+    LaunchedEffect(run?.isLive, clockOffset) {
+        if (run?.isLive == true) {
+            while (true) {
+                nowSecs = Instant.now().epochSecond + clockOffset
+                delay(1000)
+            }
+        }
+    }
+
+    fun openSession(sessionId: String) {
+        sessionError = null
+        scope.launch {
+            runCatching { api.listPtySessions() }
+                .onSuccess { sessions ->
+                    if (sessions.any { it.id == sessionId }) {
+                        onOpenPty(sessionId)
+                    } else {
+                        sessionError =
+                            "Session $sessionId is not a live Herdr terminal (the run may use another terminal backend, or the pane closed)."
+                    }
+                }
+                .onFailure {
+                    sessionError = it.message ?: "Could not check live terminals"
+                }
+        }
+    }
+
+    fun pauseRun(mode: String) {
+        showPausePicker = false
+        scope.launch {
+            ctrlBusy = true
+            ctrlError = null
+            ctrlInfo = null
+            runCatching { api.pauseCoordinatorRun(repoDir, runId, mode) }
+                .onSuccess { res ->
+                    ctrlInfo = res.message?.trim()?.takeIf { it.isNotBlank() }
+                    onToast(if (mode == "all") "Paused all sessions" else "Paused loop")
+                    fetchAll()
+                }
+                .onFailure { ctrlError = it.message ?: "Pause failed" }
+            ctrlBusy = false
+        }
+    }
+
+    fun resumeRun() {
+        scope.launch {
+            ctrlBusy = true
+            ctrlError = null
+            ctrlInfo = null
+            runCatching { api.resumeCoordinatorRun(repoDir, runId, resumeTerminal) }
+                .onSuccess { res ->
+                    ctrlInfo = res.message?.trim()?.takeIf { it.isNotBlank() }
+                    onToast("Resumed coordinator")
+                    fetchAll()
+                }
+                .onFailure { ctrlError = it.message ?: "Resume failed" }
+            ctrlBusy = false
+        }
+    }
+
+    val currentRun = run
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Top App Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Zinc950)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc200)
+            }
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Text(
+                    text = currentRun?.repo.orEmpty().ifBlank { repoDir },
+                    color = Zinc100,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Run $runId",
+                    color = Zinc500,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            IconButton(
+                onClick = { scope.launch { fetchAll() } },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+            }
+        }
+        HorizontalDivider(color = Zinc800)
+
+        if (loading && currentRun == null) {
+            LoadingBox("Loading coordinator run…")
+            return
+        }
+        if (currentRun == null) {
+            Box(modifier = Modifier.padding(16.dp)) {
+                ErrorBanner(error ?: "Coordinator run not found.")
+            }
+            return
+        }
+
+        val heldNumbers = remember(proxyView) { heldIssueNumbers(proxyView) }
+        val isHeld: (CoordinatorIssue) -> Boolean = { i -> i.number in heldNumbers }
+        val effectiveNow = if (currentRun.isLive) nowSecs else (currentRun.now.takeIf { it > 0 } ?: nowSecs)
+
+        val issueDirs = remember(currentRun.issues) {
+            currentRun.issues.map { "${it.tag}#${it.number}" }.toSet()
+        }
+        val queued = remember(currentRun.queue, issueDirs) {
+            currentRun.queue.filter { it.verdict == "ok" && "${it.tag}#${it.number}" !in issueDirs }
+        }
+        val blocked = remember(currentRun.queue, issueDirs) {
+            currentRun.queue.filter { it.verdict != "ok" && "${it.tag}#${it.number}" !in issueDirs }
+        }
+        val usedSlots = remember(currentRun.issues) { currentRun.issues.count { it.holdsSlot } }
+        val needsCount = remember(currentRun.issues, heldNumbers) {
+            currentRun.issues.count { it.needsYou || it.number in heldNumbers }
+        }
+        val doneCount = remember(currentRun.issues) { currentRun.issues.count { it.section == "done" } }
+        val maxSlots = currentRun.maxSlots ?: 0
+        val epicPrefix = remember(currentRun.issues) { detectEpicPrefix(currentRun.issues) }
+
+        val eventIssueKeys = remember(currentRun.events) {
+            currentRun.events.mapNotNull { e -> e.issue?.takeIf { it.isNotBlank() }?.let { "${e.tag}#$it" } }.distinct()
+        }
+        val filteredEvents = remember(currentRun.events, showPolls, issueFilter) {
+            currentRun.events
+                .asSequence()
+                .filter { showPolls || (it.kind != "POLL_OK" && it.kind != "PULL_OK") }
+                .filter { issueFilter.isBlank() || "${it.tag}#${it.issue}" == issueFilter }
+                .toList()
+                .takeLast(80)
+                .reversed()
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (error != null) {
+                item(key = "err") { ErrorBanner(error!!) }
+            }
+            if (sessionError != null) {
+                item(key = "sess-err") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Rose400.copy(alpha = 0.12f))
+                            .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(sessionError!!, color = Rose400, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { sessionError = null }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Rose400, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+
+            // 1. Header Card
+            item(key = "header") {
+                WbCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Title + Live badge
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = currentRun.repo.orEmpty().ifBlank { currentRun.repoDir },
+                                    color = Zinc100,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (currentRun.children.isNotEmpty()) {
+                                    Text(
+                                        text = "product run · ${currentRun.children.joinToString(", ") { it.name }}",
+                                        color = Zinc400,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Text(
+                                    text = buildString {
+                                        append("Run ${currentRun.id} · started ${currentRun.started ?: "-"}")
+                                        if (!currentRun.launchPath.isNullOrBlank()) append(" · ${currentRun.launchPath}")
+                                    },
+                                    color = Zinc500,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                if (epicPrefix.isNotBlank()) {
+                                    Text("Epic: $epicPrefix", color = Zinc200, fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            CoordPill(
+                                text = when {
+                                    currentRun.isLive -> "● live (PID ${currentRun.loopPid ?: "?"})"
+                                    currentRun.loopState == "drained" -> "✓ drained"
+                                    else -> "❚❚ paused"
+                                },
+                                color = when {
+                                    currentRun.isLive -> Emerald400
+                                    currentRun.loopState == "drained" -> Zinc400
+                                    else -> Amber400
+                                }
+                            )
+                        }
+
+                        // Pause / Resume Controls
+                        if (currentRun.isLive) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showPausePicker = true },
+                                    enabled = !ctrlBusy,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber400),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    if (ctrlBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Amber400)
+                                    } else {
+                                        Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Pause", fontSize = 12.sp)
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Terminal:", color = Zinc500, fontSize = 11.sp)
+                                    COORD_TERMINALS.forEach { (value, label) ->
+                                        FilterChipPill(label, resumeTerminal == value) { resumeTerminal = value }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    Button(
+                                        onClick = { resumeRun() },
+                                        enabled = !ctrlBusy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        if (ctrlBusy) {
+                                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Zinc950)
+                                        } else {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Resume", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!ctrlError.isNullOrBlank()) {
+                            Text(ctrlError!!, color = Rose400, fontSize = 11.sp)
+                        } else if (!ctrlInfo.isNullOrBlank()) {
+                            Text(ctrlInfo!!, color = Zinc400, fontSize = 11.sp)
+                        }
+
+                        // Coordinator Session strip
+                        currentRun.coordinatorSession?.let { cs ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CoordPill(
+                                    text = "Coordinator session · ${if (cs.alive) "live" else "gone"}",
+                                    color = if (cs.alive) Emerald400 else Zinc400
+                                )
+                                if (cs.alive && !cs.ptyId.isNullOrBlank()) {
+                                    OutlinedButton(
+                                        onClick = { openSession(cs.ptyId) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Open terminal", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Slots + Poll Stats
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Slots", color = Zinc400, fontSize = 11.sp)
+                                val dotCount = maxOf(maxSlots, usedSlots).coerceAtMost(8)
+                                repeat(dotCount) { idx ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (idx < usedSlots) Emerald400 else Zinc700)
+                                    )
+                                }
+                                Text(
+                                    text = "$usedSlots/${if (maxSlots > 0) maxSlots else "?"}",
+                                    color = Zinc200,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+
+                            val poll = currentRun.poll
+                            if (poll.last != null) {
+                                val pollAge = (effectiveNow - poll.last).coerceAtLeast(0)
+                                val nextIn = poll.every?.let { (it - (effectiveNow - poll.last)).coerceAtLeast(0) }
+                                val ok = poll.result == "ok"
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("poll #${poll.calls ?: 0}", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                    Text(
+                                        if (ok) "ok" else "FAILED",
+                                        color = if (ok) Emerald400 else Rose400,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        buildString {
+                                            append("· ${fmtDur(pollAge)} ago")
+                                            if (currentRun.isLive && nextIn != null) append(" · next in ${fmtDur(nextIn)}")
+                                        },
+                                        color = Zinc400,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            } else {
+                                Text("waiting for the first poll", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+
+                        // Config Pills
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            CoordPill(
+                                text = if (currentRun.config.autoMerge)
+                                    "merge on (gate ${currentRun.config.mergeGate ?: "both"})"
+                                else "merge off",
+                                color = if (currentRun.config.autoMerge) Emerald400 else Zinc400
+                            )
+                            CoordPill(
+                                text = if (currentRun.config.grind)
+                                    "grind on (${currentRun.config.grindMode ?: "simple"})"
+                                else "grind off",
+                                color = if (currentRun.config.grind) Fuchsia400 else Zinc400
+                            )
+                            if (currentRun.config.pushQueue) {
+                                CoordPill(
+                                    text = "push queue${if (currentRun.config.roundRobin) " · round-robin" else ""}",
+                                    color = Zinc400
+                                )
+                            }
+                            if (!currentRun.config.implementSkill.isNullOrBlank()) {
+                                CoordPill("/${currentRun.config.implementSkill}", Indigo400)
+                            }
+                        }
+
+                        // Summary counters & source
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "$needsCount need you",
+                                color = if (needsCount > 0) Amber400 else Zinc400,
+                                fontSize = 11.sp,
+                                fontWeight = if (needsCount > 0) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            Text("·", color = Zinc700, fontSize = 11.sp)
+                            Text("${queued.size} queued", color = Zinc400, fontSize = 11.sp)
+                            Text("·", color = Zinc700, fontSize = 11.sp)
+                            Text("${blocked.size} blocked", color = Zinc400, fontSize = 11.sp)
+                            Text("·", color = Zinc700, fontSize = 11.sp)
+                            Text("$doneCount done", color = Zinc400, fontSize = 11.sp)
+                            if (!currentRun.config.source.isNullOrBlank()) {
+                                Text("·", color = Zinc700, fontSize = 11.sp)
+                                Text(
+                                    text = "source ${currentRun.config.source}",
+                                    color = Zinc500,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+
+                        if (!currentRun.pullHeld.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Rose400.copy(alpha = 0.12f))
+                                    .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = Rose400, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "LAUNCHES HELD: git pull failed · ${currentRun.pullHeld}",
+                                    color = Rose400,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Proxy Owner Panel
+            item(key = "proxy") {
+                CoordinatorProxyPanel(
+                    api = api,
+                    repoDir = repoDir,
+                    runId = runId,
+                    view = proxyView,
+                    onOpenPty = { openSession(it) },
+                    onChanged = { scope.launch { fetchAll() } },
+                    onToast = onToast
+                )
+            }
+
+            // 3. Issue Sections in exact web order
+            COORD_SECTIONS.forEach { sec ->
+                val list = currentRun.issues
+                    .filter { i ->
+                        if (sec.key == "needs_you") i.section == "needs_you" || isHeld(i)
+                        else i.section == sec.key && !isHeld(i)
+                    }
+                    .let { items ->
+                        if (sec.key == "done") items.sortedByDescending { it.ended ?: 0L } else items
+                    }
+
+                if (list.isNotEmpty()) {
+                    item(key = "sec-hdr-${sec.key}") {
+                        Text(
+                            text = "${sec.label.uppercase()} (${list.size})",
+                            color = sec.color,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp
+                        )
+                    }
+                    items(list, key = { "iss-${sec.key}-${it.tag}#${it.number}" }) { issue ->
+                        CoordinatorIssueCard(
+                            issue = issue,
+                            run = currentRun,
+                            nowSecs = effectiveNow,
+                            held = isHeld(issue),
+                            onOpenSession = { sid -> openSession(sid) }
+                        )
+                    }
+                }
+            }
+
+            // 4. Queued Section
+            if (queued.isNotEmpty() || currentRun.relaunch.isNotEmpty()) {
+                item(key = "queued-hdr") {
+                    Text(
+                        text = "QUEUED (${queued.size + currentRun.relaunch.size})",
+                        color = Indigo400,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+                item(key = "queued-card") {
+                    WbCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            currentRun.relaunch.forEachIndexed { idx, n ->
+                                if (idx > 0) HorizontalDivider(color = Zinc800)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text("#$n", color = Cyan400, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                    Text("(relaunch)", color = Zinc500, fontSize = 12.sp)
+                                }
+                            }
+                            queued.forEachIndexed { idx, q ->
+                                if (idx > 0 || currentRun.relaunch.isNotEmpty()) HorizontalDivider(color = Zinc800)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "${q.tag}#${q.number}",
+                                        color = Zinc200,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        q.title,
+                                        color = Zinc400,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Blocked / Not Ready Section
+            if (blocked.isNotEmpty()) {
+                val visibleBlocked = if (showAllBlocked) blocked else blocked.take(6)
+                item(key = "blocked-hdr") {
+                    Text(
+                        text = "BLOCKED / NOT READY (${blocked.size})",
+                        color = Zinc400,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+                item(key = "blocked-card") {
+                    WbCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            visibleBlocked.forEachIndexed { idx, q ->
+                                if (idx > 0) HorizontalDivider(color = Zinc800)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "${q.tag}#${q.number}",
+                                        color = Zinc200,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        q.title,
+                                        color = Zinc400,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CoordPill(
+                                        text = verdictLabel(q.verdict),
+                                        color = if (q.verdict.startsWith("blocked")) Amber400 else Zinc400
+                                    )
+                                }
+                            }
+                            if (blocked.size > 6) {
+                                HorizontalDivider(color = Zinc800)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showAllBlocked = !showAllBlocked }
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (showAllBlocked) "Show fewer" else "Show all ${blocked.size} blocked",
+                                        color = Indigo400,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Push Queue Section
+            currentRun.push?.let { push ->
+                item(key = "push-hdr") {
+                    Text(
+                        text = "PUSH QUEUE (${if (currentRun.config.roundRobin) "ROUND-ROBIN" else "ARRIVAL ORDER"})",
+                        color = Zinc400,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+                item(key = "push-card") {
+                    WbCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val pushingText = if (!push.ownerIssue.isNullOrBlank()) {
+                                buildString {
+                                    append("#${push.ownerIssue}")
+                                    if (!push.ownerOtherRun.isNullOrBlank()) append(" (another run)")
+                                    if (push.ownerSince != null) append(" for ${fmtDur(effectiveNow - push.ownerSince)}")
+                                }
+                            } else "nobody"
+                            Text("pushing $pushingText", color = Zinc200, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+
+                            val waitingText = if (push.waiting.isNotEmpty()) {
+                                push.waiting.joinToString(" · ") { arr ->
+                                    val n = arr.getOrNull(0)?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    val t = arr.getOrNull(1)?.jsonPrimitive?.longOrNull
+                                    if (t != null) "#$n ${fmtDur(effectiveNow - t)}" else "#$n"
+                                }
+                            } else "none"
+                            Text("waiting $waitingText", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+
+                            if (push.recent.isNotEmpty()) {
+                                val recentText = push.recent.joinToString(" · ") { arr ->
+                                    val t = arr.getOrNull(0)?.jsonPrimitive?.longOrNull
+                                    val n = arr.getOrNull(1)?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    val r = arr.getOrNull(2)?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    "${if (t != null) fmtEpochTimeOnly(t) else ""} #$n $r".trim()
+                                }
+                                Text("last $recentText", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Timeline Section (flat in LazyColumn — no nested verticalScroll fight)
+            item(key = "timeline-hdr") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "TIMELINE (${filteredEvents.size})",
+                            color = Zinc400,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp
+                        )
+                        FilterChipPill("Show polls", showPolls) { showPolls = !showPolls }
+                    }
+                    if (eventIssueKeys.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChipPill("All issues", issueFilter.isBlank()) { issueFilter = "" }
+                            eventIssueKeys.forEach { k ->
+                                FilterChipPill(k, issueFilter == k) { issueFilter = k }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "timeline-box") {
+                val visibleEvents = if (showAllEvents) filteredEvents else filteredEvents.take(20)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Zinc950)
+                        .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (visibleEvents.isEmpty()) {
+                        Text("No events.", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    } else {
+                        visibleEvents.forEach { ev ->
+                            CoordinatorEventRow(ev)
+                        }
+                        if (filteredEvents.size > 20) {
+                            HorizontalDivider(color = Zinc800)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showAllEvents = !showAllEvents }
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = if (showAllEvents) "Show fewer events" else "Show all ${filteredEvents.size} events",
+                                    color = Indigo400,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPausePicker) {
+        PauseModeDialog(
+            onPick = { mode -> pauseRun(mode) },
+            onDismiss = { showPausePicker = false }
+        )
+    }
+}
+
+@Composable
+private fun CoordinatorEventRow(ev: CoordinatorEvent) {
+    val timeStr = if (ev.time.length > 11) ev.time.substring(11) else ev.time
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(timeStr, color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            Text(
+                ev.kind,
+                color = eventColor(ev.kind),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (!ev.issue.isNullOrBlank()) {
+                Text("${ev.tag}#${ev.issue}", color = Zinc400, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+        if (ev.message.isNotBlank()) {
+            Text(
+                text = ev.message,
+                color = Zinc400,
+                fontSize = 10.5.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 14.sp
+            )
+        }
+    }
+}
+
+// ============================================================================
+// Issue Card
+// ============================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoordinatorIssueCard(
+    issue: CoordinatorIssue,
+    run: CoordinatorRunSummary,
+    nowSecs: Long,
+    held: Boolean,
+    onOpenSession: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val repo = issue.repo ?: run.repo
+    val ref = "${issue.tag}#${issue.number}"
+    val pr = issue.prInfo
+    val g = issue.grind
+    val liveSession = issue.section !in setOf("done", "stopped", "no_pane")
+    val msg = if (issue.section == "grinding" || issue.status == "grind_hold") g?.lastMessage else issue.lastMessage
+    val isDone = issue.section == "done"
+    var msgOpen by remember(issue.tag, issue.number) { mutableStateOf(false) }
+
+    val runtime: Pair<Long, Boolean>? = remember(issue.started, issue.ended, issue.section, nowSecs) {
+        val started = issue.started ?: return@remember null
+        val terminal = issue.section in TERMINAL_SECTIONS
+        if (terminal && issue.ended == null) return@remember null
+        val end = issue.ended ?: nowSecs
+        Pair((end - started).coerceAtLeast(0), !terminal && issue.ended == null)
+    }
+
+    val highlight = issue.needsYou || held
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (highlight) Amber400.copy(alpha = 0.06f) else Zinc900)
+            .border(
+                1.dp,
+                if (highlight) Amber400.copy(alpha = 0.4f) else Zinc800,
+                RoundedCornerShape(12.dp)
+            )
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        // Header row: icon + ref/title + Open session button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IssueSectionIcon(issue)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = ref,
+                        color = if (!repo.isNullOrBlank()) Indigo400 else Zinc200,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        textDecoration = if (!repo.isNullOrBlank()) TextDecoration.Underline else TextDecoration.None,
+                        modifier = if (!repo.isNullOrBlank()) {
+                            Modifier.clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo/issues/${issue.number}"))
+                                    )
+                                }
+                            }
+                        } else Modifier
+                    )
+                    if (!issue.title.isNullOrBlank()) {
+                        Text(
+                            text = issue.title,
+                            color = Zinc100,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Stage bar + runtime + status pills
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    StageBar(issue.stage)
+                    runtime?.let { (secs, running) ->
+                        CoordPill(
+                            text = "⏱ ${fmtRuntime(secs)}",
+                            color = if (running) Indigo400 else Zinc400
+                        )
+                    }
+                    if (held) CoordPill("held by proxy", Amber400)
+                    CoordPill(issue.status ?: "?", Zinc400)
+                    if (!issue.state.isNullOrBlank() && issue.state != "ended") {
+                        val stColor = when (issue.state) {
+                            "waiting" -> Amber400
+                            "busy" -> Emerald400
+                            else -> Zinc400
+                        }
+                        val stLabel = if (issue.state == "idle" && issue.stateAgeSecs != null)
+                            "idle ${fmtDur(issue.stateAgeSecs)}"
+                        else issue.state
+                        CoordPill(stLabel, stColor)
+                    }
+                    if (issue.holdLeftSecs != null) {
+                        CoordPill("${fmtDur(issue.holdLeftSecs)} left", Amber400)
+                    }
+                    if (issue.turns != null) {
+                        CoordPill("${issue.turns} turns", Zinc400)
+                    }
+                }
+            }
+
+            if (liveSession && !issue.sessionId.isNullOrBlank()) {
+                OutlinedButton(
+                    onClick = { onOpenSession(issue.sessionId) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(12.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Open", fontSize = 11.sp)
+                }
+            }
+        }
+
+        if (!issue.needsYouReason.isNullOrBlank()) {
+            Text(
+                text = buildString {
+                    append(issue.needsYouReason)
+                    if (issue.jevWaiting != null) append(" (jev ${"%.2f".format(issue.jevWaiting)})")
+                },
+                color = Amber400,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(start = 24.dp)
+            )
+        }
+
+        // PR & Grind row
+        if (issue.pr != null || g != null) {
+            FlowRow(
+                modifier = Modifier.padding(start = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (issue.pr != null) {
+                    Text(
+                        text = "PR #${issue.pr}",
+                        color = Cyan400,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (!repo.isNullOrBlank()) TextDecoration.Underline else TextDecoration.None,
+                        modifier = if (!repo.isNullOrBlank()) {
+                            Modifier.clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo/pull/${issue.pr}"))
+                                    )
+                                }
+                            }
+                        } else Modifier
+                    )
+                }
+                if (pr?.merged == true) CoordPill("merged", Emerald400)
+                else if (!pr?.state.isNullOrBlank()) CoordPill(pr!!.state!!.lowercase(), Zinc400)
+
+                if (!pr?.checks.isNullOrBlank()) {
+                    CoordPill("CI ${pr!!.checks!!.lowercase()}", checksTone(pr.checks))
+                }
+                if (!pr?.review.isNullOrBlank() && pr!!.review != "NONE") {
+                    val revColor = when (pr.review) {
+                        "APPROVED" -> Emerald400
+                        "CHANGES_REQUESTED" -> Rose400
+                        else -> Zinc400
+                    }
+                    CoordPill(pr.review!!.lowercase().replace("_", " "), revColor)
+                }
+                if (!pr?.mergeable.isNullOrBlank() && pr!!.mergeable != "MERGEABLE") {
+                    CoordPill(
+                        pr.mergeable!!.lowercase(),
+                        if (pr.mergeable == "CONFLICTING") Rose400 else Zinc400
+                    )
+                }
+                if ((pr?.reviews ?: 0) > 0) CoordPill("${pr!!.reviews} reviews", Zinc400)
+                if (!issue.gate.isNullOrBlank() && issue.gateMet != null) {
+                    CoordPill(
+                        "gate ${issue.gate}: ${if (issue.gateMet) "met" else "not met"}",
+                        if (issue.gateMet) Emerald400 else Zinc400
+                    )
+                }
+                if (!issue.grindOk.isNullOrBlank()) CoordPill("grind ok", Emerald400)
+                if (issue.mergeAnyway) CoordPill("gate skipped", Amber400)
+                if (issue.noAutomerge) CoordPill("no auto-merge", Zinc400)
+                if (!issue.mergeFailed.isNullOrBlank()) CoordPill("merge refused", Rose400)
+                if (!issue.mergedByCoordinator.isNullOrBlank()) CoordPill("merged by coordinator", Emerald400)
+                if (g != null) {
+                    val gLabel = buildString {
+                        append("grind ${g.state ?: "?"}")
+                        if (g.attempts != null && g.attempts > 0) append(" · try ${g.attempts}")
+                        if (g.started != null) append(" · ${fmtDur(nowSecs - g.started)}")
+                        if (issue.grindLeft != null) append(" · ${issue.grindLeft} left")
+                    }
+                    CoordPill(gLabel, Fuchsia400)
+                }
+            }
+        }
+
+        // Last message / Summary
+        if (!msg.isNullOrBlank()) {
+            if (isDone && !msgOpen) {
+                Row(
+                    modifier = Modifier
+                        .padding(start = 24.dp)
+                        .clickable { msgOpen = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Zinc500, modifier = Modifier.size(14.dp))
+                    Text("Summary", color = Zinc500, fontSize = 11.sp)
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .padding(start = 24.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Zinc950.copy(alpha = 0.8f))
+                        .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (msgOpen) {
+                        Box(modifier = Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                            MarkdownText(markdown = msg, color = Zinc200)
+                        }
+                    } else {
+                        Text(
+                            text = msg.take(400),
+                            color = Zinc400,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { msgOpen = true }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { msgOpen = !msgOpen },
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (msgOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = Zinc500,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (msgOpen) (if (isDone) "hide summary" else "show less") else "show more",
+                            color = Zinc500,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IssueSectionIcon(issue: CoordinatorIssue) {
+    val (icon, tint) = when {
+        issue.needsYou -> Icons.Default.Warning to Amber400
+        !issue.mergeFailed.isNullOrBlank() -> Icons.Default.Error to Rose400
+        issue.section == "working" -> if (issue.state == "busy") Icons.Default.PlayArrow to Emerald400 else Icons.Default.Pause to Zinc400
+        issue.section == "grinding" -> Icons.Default.Build to Fuchsia400
+        issue.section == "merge" -> Icons.Default.HourglassEmpty to Cyan400
+        issue.section == "no_pane" -> Icons.Default.Visibility to Zinc400
+        issue.section == "done" -> Icons.Default.CheckCircle to Emerald400
+        issue.section == "stopped" -> Icons.Default.Stop to Rose400
+        else -> Icons.Default.Schedule to Zinc400
+    }
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+}
+
+@Composable
+private fun StageBar(stage: Int) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 4.dp)
+    ) {
+        for (idx in 0 until 5) {
+            val color = when {
+                idx < stage && stage == 5 -> Emerald400
+                idx < stage -> Indigo400
+                else -> Zinc800
+            }
+            Box(
+                modifier = Modifier
+                    .width(14.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+// ============================================================================
+// Proxy Owner Panel
+// ============================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoordinatorProxyPanel(
+    api: WorkbenchApi,
+    repoDir: String,
+    runId: String,
+    view: CoordinatorProxyView?,
+    onOpenPty: (String) -> Unit,
+    onChanged: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var busyAction by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<ProxyAttachment?>(null) }
+    var showAllDecisions by remember { mutableStateOf(false) }
+
+    val active = view?.active
+    val past = remember(view?.attachments) {
+        view?.attachments.orEmpty().filter { it.status != "attached" }
+    }
+    val attachmentLabels = remember(view?.attachments) {
+        view?.attachments.orEmpty().associate { a -> a.id to "${shortId(a.id)} · ${fmtIsoWhen(a.attachedAt)}" }
+    }
+
+    WbCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Security, contentDescription = null, tint = Amber400, modifier = Modifier.size(16.dp))
+                Text("Proxy owner", color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (active != null) {
+                    CoordPill("attached", Emerald400)
+                } else {
+                    val sub = past.firstOrNull()?.let { "${it.status} ${fmtIsoAgo(it.detachedAt)}".trim() } ?: "not attached"
+                    Text(sub, color = Zinc500, fontSize = 11.sp)
+                }
+            }
+
+            if (active != null) {
+                Text(
+                    text = "terminal ${active.ptyId ?: "-"} · since ${fmtIsoWhen(active.attachedAt)} (${fmtIsoAgo(active.attachedAt)})",
+                    color = Zinc400,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            // Action Buttons
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!active?.ptyId.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = { onOpenPty(active!!.ptyId!!) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Open proxy terminal", fontSize = 11.sp)
+                    }
+                }
+                if (active != null) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                busyAction = "detach"
+                                actionError = null
+                                runCatching { api.detachCoordinatorProxy(repoDir, runId) }
+                                    .onSuccess { onToast("Proxy disconnected"); onChanged() }
+                                    .onFailure { actionError = "Disconnect failed: ${it.message}" }
+                                busyAction = null
+                            }
+                        },
+                        enabled = busyAction == null,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Rose400),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Disconnect", fontSize = 11.sp)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                busyAction = "attach"
+                                actionError = null
+                                runCatching { api.attachCoordinatorProxy(repoDir, runId) }
+                                    .onSuccess { onToast("Proxy attached"); onChanged() }
+                                    .onFailure { actionError = "Attach failed: ${it.message}" }
+                                busyAction = null
+                            }
+                        },
+                        enabled = view?.eligible == true && busyAction == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Attach", fontSize = 11.sp)
+                    }
+                }
+            }
+
+            if (!actionError.isNullOrBlank()) {
+                Text(actionError!!, color = Rose400, fontSize = 11.sp)
+            }
+            if (view != null && !view.eligible && active == null && !view.ineligibleReason.isNullOrBlank()) {
+                Text(view.ineligibleReason, color = Zinc500, fontSize = 11.sp)
+            }
+            if (view != null && view.skippedLines > 0) {
+                Text("${view.skippedLines} unreadable log line(s) skipped.", color = Amber400, fontSize = 11.sp)
+            }
+
+            // Decisions (collapsed to latest + any held by default so Issues stay immediately visible)
+            if (view != null && view.decisions.isNotEmpty()) {
+                val visibleDecisions = if (showAllDecisions) {
+                    view.decisions
+                } else {
+                    val heldOnes = view.decisions.filter { it.decision == "hold" }
+                    (heldOnes + view.decisions.take(1)).distinctBy { "${it.proxyId}/${it.id}" }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAllDecisions = !showAllDecisions },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "DECISIONS (${view.decisions.size})",
+                            color = Zinc500,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp
+                        )
+                        if (view.decisions.size > visibleDecisions.size || showAllDecisions) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (showAllDecisions) "Collapse" else "Show all ${view.decisions.size}",
+                                    color = Indigo400,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Icon(
+                                    if (showAllDecisions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = Indigo400,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    visibleDecisions.forEach { d ->
+                        ProxyDecisionCard(d, attachmentLabels[d.proxyId] ?: shortId(d.proxyId))
+                    }
+                }
+            } else if (view != null) {
+                Text("No proxy decisions yet.", color = Zinc500, fontSize = 11.sp)
+            }
+
+            // Previous Attachments
+            if (past.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "PREVIOUS ATTACHMENTS",
+                        color = Zinc500,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp
+                    )
+                    past.forEach { a ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Zinc950.copy(alpha = 0.7f))
+                                .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CoordPill(
+                                a.status,
+                                when (a.status) {
+                                    "attached" -> Emerald400
+                                    "lost" -> Rose400
+                                    else -> Zinc400
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(shortId(a.id), color = Zinc200, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Text(
+                                    buildString {
+                                        append(fmtIsoWhen(a.attachedAt))
+                                        if (!a.detachedAt.isNullOrBlank()) append(" → ${fmtIsoWhen(a.detachedAt)}")
+                                        if (!a.detachReason.isNullOrBlank()) append(" · ${a.detachReason}")
+                                    },
+                                    color = Zinc500,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            IconButton(
+                                onClick = { confirmDelete = a },
+                                enabled = busyAction == null,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Zinc500, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    confirmDelete?.let { att ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            containerColor = Zinc900,
+            title = { Text("Delete proxy attachment?", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Delete proxy attachment ${shortId(att.id)} and its decision log?", color = Zinc400, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = att.id
+                    confirmDelete = null
+                    scope.launch {
+                        busyAction = "delete"
+                        actionError = null
+                        runCatching { api.deleteCoordinatorProxy(id) }
+                            .onSuccess { onToast("Attachment deleted"); onChanged() }
+                            .onFailure { actionError = "Delete failed: ${it.message}" }
+                        busyAction = null
+                    }
+                }) {
+                    Text("Delete", color = Rose400)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = null }) { Text("Cancel", color = Zinc400) }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProxyDecisionCard(d: ProxyDecision, attachmentLabel: String) {
+    val hold = d.decision == "hold"
+    val againstRec = !d.askerRec.isNullOrBlank() && !hold && d.decision != d.askerRec
+    val opusOverride = !d.opus.isNullOrBlank() && d.opus != d.jevChoice
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (hold) Amber400.copy(alpha = 0.08f) else Zinc950.copy(alpha = 0.7f))
+            .border(1.dp, if (hold) Amber400.copy(alpha = 0.35f) else Zinc800, RoundedCornerShape(9.dp))
+            .padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(d.issue ?: "-", color = Indigo400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                if (!d.pr.isNullOrBlank()) {
+                    Text("PR ${d.pr}", color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+            Text(
+                fmtIsoAgo(d.receivedAt).ifBlank { fmtIsoWhen(d.receivedAt) },
+                color = Zinc500,
+                fontSize = 10.sp
+            )
+        }
+        Text(d.question, color = Zinc200, fontSize = 12.sp)
+        if (!d.askerRec.isNullOrBlank()) {
+            Text("asker rec: ${d.askerRec}", color = Zinc500, fontSize = 10.sp)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = if (hold) "hold for owner" else d.decision,
+                color = if (hold) Amber400 else Emerald400,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (againstRec) CoordPill("against rec", Rose400)
+            if (opusOverride) CoordPill("Opus override", Fuchsia400)
+            if (!d.jevChoice.isNullOrBlank()) {
+                val pText = d.jevP?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
+                CoordPill("jev: ${d.jevChoice}$pText", Zinc400)
+            }
+        }
+        if (!d.opus.isNullOrBlank()) {
+            Text(
+                text = "opus: ${d.opus}",
+                color = Fuchsia400,
+                fontSize = 10.5.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        if (d.why.isNotBlank()) {
+            Text(d.why, color = Zinc400, fontSize = 11.sp)
+        }
+        Text(attachmentLabel, color = Zinc500, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+// ============================================================================
+// Pause Mode Dialog
+// ============================================================================
+
+@Composable
+private fun PauseModeDialog(
+    onPick: (mode: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Zinc900,
+        title = { Text("Pause this run", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Rose400.copy(alpha = 0.1f))
+                        .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .clickable { onPick("all") }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Pause all now", color = Rose400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Stops the loop and presses Esc in every open session (implement and pr-grind). Each stops its current turn; panes stay open. Resume tells them to continue.",
+                        color = Zinc400,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Amber400.copy(alpha = 0.1f))
+                        .border(1.dp, Amber400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .clickable { onPick("next") }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("Pause from the next ones", color = Amber400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Stops the loop only. Open sessions keep working, but nothing new launches, no session is woken and nothing is merged until you resume.",
+                        color = Zinc400,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Zinc400) }
+        }
+    )
+}
+
+// ============================================================================
+// New Coordinator Run Dialog
+// ============================================================================
+
+@Composable
+private fun NewCoordinatorDialog(
+    api: WorkbenchApi,
+    onDismiss: () -> Unit,
+    onCreated: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var projects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
+    var projectId by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf("") }
+    var destination by remember { mutableStateOf("") }
+    var maxSlots by remember { mutableStateOf(3) }
+    var grind by remember { mutableStateOf("off") } // off | simple | full
+    var autoMergeGate by remember { mutableStateOf("off") } // off | both | approval | either | grind | none
+    var upToDate by remember { mutableStateOf(false) }
+    var pushMode by remember { mutableStateOf("off") } // off | on | rr
+    var terminal by remember { mutableStateOf("herdr") }
+    var defaultTerminal by remember { mutableStateOf<String?>(null) }
+    var attachProxy by remember { mutableStateOf(false) }
+
+    var busy by remember { mutableStateOf("") } // "" | plan | create
+    var error by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<CreateCoordinatorResponse?>(null) }
+    var planned by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        runCatching { api.listProjects() }.onSuccess { list ->
+            projects = list
+            if (projectId.isBlank() && list.isNotEmpty()) projectId = list.first().id
+        }
+        runCatching { api.coordinatorDefaults() }.onSuccess { d ->
+            if (!d.installed) error = "coordinator-plus is not installed (~/.claude/skills/coordinator-plus)."
+            defaultTerminal = d.defaultTerminal
+            terminal = d.defaultTerminal?.takeIf { it.isNotBlank() } ?: "auto"
+        }
+    }
+
+    LaunchedEffect(projectId, source, destination, maxSlots, grind, autoMergeGate, upToDate, pushMode) {
+        planned = false
+    }
+
+    val autoMerge = autoMergeGate != "off"
+    val proxyEligible = terminal == "herdr" || (terminal == "auto" && defaultTerminal == "herdr")
+    val proxyOn = attachProxy && proxyEligible
+    val gateNeedsGrind = autoMerge && autoMergeGate !in setOf("approval", "none") && grind == "off"
+
+    fun submit(dry: Boolean) {
+        scope.launch {
+            busy = if (dry) "plan" else "create"
+            error = ""
+            val req = CreateCoordinatorRequest(
+                projectId = projectId,
+                source = source.trim(),
+                destination = destination.trim().takeIf { it.isNotBlank() },
+                max = maxSlots,
+                grind = grind != "off",
+                grindMode = if (grind == "off") null else grind,
+                autoMerge = autoMerge,
+                mergeGate = if (autoMerge) autoMergeGate else null,
+                requireUpToDate = autoMerge && upToDate,
+                pushQueue = pushMode != "off",
+                roundRobin = pushMode == "rr",
+                dryRun = dry,
+                start = !dry,
+                terminal = terminal,
+                attachProxy = proxyOn
+            )
+            runCatching { api.createCoordinatorRun(req) }
+                .onSuccess { r ->
+                    result = r
+                    when (r.status) {
+                        "no_destination" -> {
+                            if (!r.lastDestination.isNullOrBlank() && destination.isBlank()) {
+                                destination = r.lastDestination
+                            }
+                            error = "A destination is required. The last one used in this repo was filled in; check it and try again."
+                        }
+                        "dry_run" -> planned = true
+                        "created" -> {
+                            onCreated()
+                            if (r.startError.isNullOrBlank() && r.coordinatorSessionError.isNullOrBlank() && r.proxyError.isNullOrBlank()) {
+                                onDismiss()
+                            }
+                        }
+                    }
+                }
+                .onFailure { error = it.message ?: "Request failed" }
+            busy = ""
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 680.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Zinc950)
+                .border(1.dp, Zinc800, RoundedCornerShape(16.dp))
+        ) {
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("New coordinator-plus run", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
+                }
+            }
+            HorizontalDivider(color = Zinc800)
+
+            // Form Body
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Project picker
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Project (sessions launch here)", color = Zinc400, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        projects.forEach { p ->
+                            FilterChipPill(
+                                label = if (p.kind == "product_docs") "${p.name} (product)" else p.name,
+                                selected = projectId == p.id
+                            ) { projectId = p.id }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = source,
+                    onValueChange = { source = it },
+                    label = { Text("Source", fontSize = 12.sp) },
+                    placeholder = { Text("Issues search, board view, milestone, label, epic link or #", fontSize = 11.sp, color = Zinc500) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = destination,
+                    onValueChange = { destination = it },
+                    label = { Text("Destination (optional)", fontSize = 12.sp) },
+                    placeholder = { Text("Board view (blank: last one for this repo)", fontSize = 11.sp, color = Zinc500) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Max parallel sessions
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Parallel sessions", color = Zinc400, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..5).forEach { n ->
+                            FilterChipPill("$n", maxSlots == n) { maxSlots = n }
+                        }
+                    }
+                }
+
+                // pr-grind
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("pr-grind", color = Zinc400, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("off" to "Off", "simple" to "Simple", "full" to "Full").forEach { (v, lbl) ->
+                            FilterChipPill(lbl, grind == v) { grind = v }
+                        }
+                    }
+                }
+
+                // Auto-merge
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Auto-merge", color = Zinc400, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "off" to "Off",
+                            "both" to "Gate both",
+                            "approval" to "Gate approval",
+                            "either" to "Gate either",
+                            "grind" to "Gate grind",
+                            "none" to "No gate"
+                        ).forEach { (v, lbl) ->
+                            FilterChipPill(lbl, autoMergeGate == v) { autoMergeGate = v }
+                        }
+                    }
+                    if (autoMerge) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { upToDate = !upToDate }
+                        ) {
+                            Checkbox(
+                                checked = upToDate,
+                                onCheckedChange = { upToDate = it },
+                                colors = CheckboxDefaults.colors(checkedColor = Indigo500, uncheckedColor = Zinc500)
+                            )
+                            Text("Require up to date with base before merging", color = Zinc200, fontSize = 12.sp)
+                        }
+                    }
+                    if (gateNeedsGrind) {
+                        Text("Merge gate \"$autoMergeGate\" needs pr-grind; init turns grind on (simple).", color = Amber400, fontSize = 11.sp)
+                    }
+                }
+
+                // Push queue
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Push queue", color = Zinc400, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("off" to "Off", "on" to "On", "rr" to "Round-robin").forEach { (v, lbl) ->
+                            FilterChipPill(lbl, pushMode == v) { pushMode = v }
+                        }
+                    }
+                }
+
+                // Terminal
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Terminal for sessions", color = Zinc400, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        COORD_TERMINALS.forEach { (v, lbl) ->
+                            FilterChipPill(lbl, terminal == v) { terminal = v }
+                        }
+                    }
+                }
+
+                // Attach proxy owner
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(enabled = proxyEligible) { attachProxy = !attachProxy }
+                ) {
+                    Checkbox(
+                        checked = proxyOn,
+                        enabled = proxyEligible,
+                        onCheckedChange = { attachProxy = it },
+                        colors = CheckboxDefaults.colors(checkedColor = Indigo500, uncheckedColor = Zinc500)
+                    )
+                    Text(
+                        text = if (proxyEligible) "Attach proxy owner (Claude answers owner questions)"
+                        else "Attach proxy owner (needs Herdr terminal)",
+                        color = if (proxyEligible) Zinc200 else Zinc500,
+                        fontSize = 12.sp
+                    )
+                }
+
+                if (error.isNotBlank()) ErrorBanner(error)
+
+                result?.startError?.takeIf { it.isNotBlank() }?.let {
+                    Text("Run created but loop did not start: $it\nUse Resume on the run to retry.", color = Amber400, fontSize = 11.sp)
+                }
+                result?.coordinatorSessionError?.takeIf { it.isNotBlank() }?.let {
+                    Text("Coordinator session did not start: $it", color = Amber400, fontSize = 11.sp)
+                }
+                result?.proxyError?.takeIf { it.isNotBlank() }?.let {
+                    Text("Proxy owner did not attach: $it", color = Amber400, fontSize = 11.sp)
+                }
+
+                result?.output?.takeIf { it.isNotBlank() }?.let { out ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Zinc900)
+                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(out, color = Zinc200, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Zinc800)
+
+            // Footer buttons
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { submit(true) },
+                    enabled = busy.isBlank() && source.isNotBlank() && projectId.isNotBlank()
+                ) {
+                    if (busy == "plan") {
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Zinc200)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text("Preview plan", fontSize = 12.sp)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = { submit(false) },
+                    enabled = busy.isBlank() && planned,
+                    colors = ButtonDefaults.buttonColors(containerColor = Indigo600)
+                ) {
+                    if (busy == "create") {
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text("Create & start", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}

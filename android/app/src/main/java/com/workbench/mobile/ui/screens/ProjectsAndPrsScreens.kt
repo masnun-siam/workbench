@@ -1,0 +1,893 @@
+package com.workbench.mobile.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.workbench.mobile.api.FlowContext
+import com.workbench.mobile.api.GitHubIssue
+import com.workbench.mobile.api.GitHubIssueDetail
+import com.workbench.mobile.api.GitHubPr
+import com.workbench.mobile.api.GitStatusInfo
+import com.workbench.mobile.api.PrDetailResponse
+import com.workbench.mobile.api.ProjectRecord
+import com.workbench.mobile.api.WorkbenchApi
+import com.workbench.mobile.ui.Amber400
+import com.workbench.mobile.ui.Emerald400
+import com.workbench.mobile.ui.EmptyBox
+import com.workbench.mobile.ui.ErrorBanner
+import com.workbench.mobile.ui.FilterChipPill
+import com.workbench.mobile.ui.Indigo400
+import com.workbench.mobile.ui.Indigo500
+import com.workbench.mobile.ui.LoadingBox
+import com.workbench.mobile.ui.MarkdownText
+import com.workbench.mobile.ui.MonoBlock
+import com.workbench.mobile.ui.Rose400
+import com.workbench.mobile.ui.SectionLabel
+import com.workbench.mobile.ui.StatusPill
+import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.Zinc100
+import com.workbench.mobile.ui.Zinc200
+import com.workbench.mobile.ui.Zinc400
+import com.workbench.mobile.ui.Zinc500
+import com.workbench.mobile.ui.Zinc700
+import com.workbench.mobile.ui.Zinc800
+import com.workbench.mobile.ui.Zinc900
+import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.wbTextFieldColors
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.Duration
+
+@Composable
+fun ProjectsScreen(
+    api: WorkbenchApi,
+    selectedProjectId: String?,
+    onSelectProject: (String?) -> Unit,
+    onOpenRun: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var projects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
+    var gitStatus by remember { mutableStateOf<GitStatusInfo?>(null) }
+    var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
+    var selectedIssue by remember { mutableStateOf<GitHubIssue?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun loadProjects() {
+        scope.launch {
+            runCatching { api.listProjects() }
+                .onSuccess { list ->
+                    projects = list
+                    if (selectedProjectId == null && list.isNotEmpty()) {
+                        onSelectProject(list.first().id)
+                    }
+                }
+                .onFailure { error = it.message }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(api.baseUrl) { loadProjects() }
+
+    var refreshTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(api.baseUrl, selectedProjectId, refreshTick) {
+        val pid = selectedProjectId ?: run {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        gitStatus = null
+        issues = emptyList()
+        runCatching {
+            gitStatus = runCatching { api.projectGitStatus(pid) }.getOrNull()
+            issues = api.projectIssues(pid)
+            error = null
+        }.onFailure { error = it.message }
+        loading = false
+    }
+
+    val currentIssue = selectedIssue
+    if (currentIssue != null && selectedProjectId != null) {
+        IssueDetailScreen(
+            api = api,
+            projectId = selectedProjectId,
+            issue = currentIssue,
+            onBack = { selectedIssue = null },
+            onOpenRun = onOpenRun,
+            onToast = onToast
+        )
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    projects.forEach { p ->
+                        FilterChipPill(p.name, p.id == selectedProjectId) { onSelectProject(p.id) }
+                    }
+                }
+                IconButton(onClick = {
+                    scope.launch {
+                        runCatching { api.scanProjects() }
+                            .onSuccess { projects = it; onToast("Scanned ${it.size} projects") }
+                    }
+                }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Scan", tint = Zinc400, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        gitStatus?.let { gs ->
+            item {
+                WbCard {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Branch: ${gs.branch}",
+                            color = Zinc100,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(
+                            text = if (gs.dirtyCount == 0) "clean" else "${gs.dirtyCount} dirty",
+                            color = if (gs.dirtyCount == 0) Emerald400 else Amber400
+                        )
+                    }
+                }
+            }
+        }
+
+        if (error != null) item { ErrorBanner(error!!) }
+        if (loading) item { LoadingBox("Loading issues…") }
+        else if (issues.isEmpty()) item { EmptyBox("No open issues") }
+        else {
+            item { SectionLabel("Open Issues (${issues.size})") }
+            items(issues, key = { "${it.githubRepo}-${it.number}" }) { issue ->
+                WbCard(onClick = { selectedIssue = issue }) {
+                    Text("#${issue.number} · ${issue.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = buildList {
+                            add(issue.githubRepo)
+                            issue.labels.mapNotNull { it.name }.take(3).forEach { add("#$it") }
+                        }.joinToString(" · "),
+                        color = Zinc400,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+private fun formatRelativeTime(iso: String?): String {
+    if (iso.isNullOrBlank()) return ""
+    return runCatching {
+        val instant = Instant.parse(iso)
+        val mins = Duration.between(instant, Instant.now()).toMinutes().coerceAtLeast(0)
+        when {
+            mins < 1 -> "just now"
+            mins < 60 -> "${mins}m ago"
+            mins < 24 * 60 -> "${mins / 60}h ago"
+            mins < 30 * 24 * 60 -> "${mins / (24 * 60)}d ago"
+            else -> iso.take(10)
+        }
+    }.getOrElse { iso.take(10) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IssueDetailScreen(
+    api: WorkbenchApi,
+    projectId: String,
+    issue: GitHubIssue,
+    onBack: () -> Unit,
+    onOpenRun: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    BackHandler { onBack() }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var detail by remember { mutableStateOf<GitHubIssueDetail?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var launching by remember { mutableStateOf(false) }
+
+    fun load() {
+        scope.launch {
+            loading = true
+            runCatching { api.issueDetail(projectId, issue.number, issue.githubRepo) }
+                .onSuccess { detail = it; error = null }
+                .onFailure { error = it.message ?: "Failed to load issue details" }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(api.baseUrl, projectId, issue.githubRepo, issue.number) { load() }
+
+    val title = detail?.title?.takeIf { it.isNotBlank() } ?: issue.title
+    val state = (detail?.state ?: issue.state).uppercase()
+    val body = detail?.body?.takeIf { it.isNotBlank() } ?: issue.body?.takeIf { it.isNotBlank() }
+    val labels = (detail?.labels ?: issue.labels).mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } }
+    val assignees = (detail?.assignees ?: issue.assignees).mapNotNull { it.login?.takeIf { l -> l.isNotBlank() } }
+    val comments = detail?.comments.orEmpty()
+    val issueUrl = detail?.url?.takeIf { it.isNotBlank() } ?: issue.url
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Compact top action bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
+            }
+            Text(
+                text = "${issue.githubRepo.substringAfterLast('/')}#${issue.number}",
+                color = Zinc400,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+            )
+            IconButton(onClick = { load() }, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400, modifier = Modifier.size(18.dp))
+            }
+            if (issueUrl.isNotBlank()) {
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub", tint = Zinc400, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Button(
+                enabled = !launching && !issue.coordinatorClaimed,
+                onClick = {
+                    if (launching) return@Button
+                    launching = true
+                    scope.launch {
+                        runCatching {
+                            api.createRun(
+                                prompt = "/blubird:implement-issue ${issue.number}",
+                                projectId = projectId,
+                                skillId = "implement-issue",
+                                title = "#${issue.number} $title",
+                                issueNumber = issue.number,
+                                githubRepo = issue.githubRepo
+                            )
+                        }.onSuccess { run ->
+                            launching = false
+                            onToast("Started #${issue.number}")
+                            onOpenRun(run.id)
+                        }.onFailure {
+                            launching = false
+                            onToast(it.message ?: "Failed")
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(if (launching) "Starting…" else "Run", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Title + state + metadata header
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = title,
+                        color = Zinc100,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 22.sp
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusPill(
+                            text = if (state == "OPEN") "Open" else "Closed",
+                            color = if (state == "OPEN") Emerald400 else Indigo400
+                        )
+                        detail?.author?.login?.let { login ->
+                            val created = formatRelativeTime(detail?.createdAt)
+                            Text(
+                                text = "opened by $login" + if (created.isNotBlank()) " · $created" else "",
+                                color = Zinc400,
+                                fontSize = 11.sp,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        val updated = formatRelativeTime(detail?.updatedAt?.ifBlank { issue.updatedAt } ?: issue.updatedAt)
+                        if (updated.isNotBlank()) {
+                            Text(
+                                text = "updated $updated",
+                                color = Zinc500,
+                                fontSize = 11.sp,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                    }
+                    if (labels.isNotEmpty() || assignees.isNotEmpty() || !detail?.milestone?.title.isNullOrBlank()) {
+                        WbCard {
+                            if (labels.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    labels.forEach { lbl ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Zinc800)
+                                                .border(1.dp, Zinc700, CircleShape)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(lbl, color = Zinc200, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            if (assignees.isNotEmpty()) {
+                                if (labels.isNotEmpty()) Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Assignees: ${assignees.joinToString(", ") { "@$it" }}",
+                                    color = Zinc400,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            detail?.milestone?.title?.takeIf { it.isNotBlank() }?.let { ms ->
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("Milestone: $ms", color = Zinc400, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Issue description
+            item {
+                WbCard {
+                    if (body != null) {
+                        MarkdownText(markdown = body, fontSize = 13.sp, lineHeight = 19.sp)
+                    } else if (loading && detail == null) {
+                        Text("Loading description…", color = Zinc500, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+                    } else {
+                        Text("No description provided.", color = Zinc500, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+                    }
+                }
+            }
+
+            // Comments section
+            item {
+                SectionLabel(
+                    title = if (detail != null) "Comments (${comments.size})" else "Comments"
+                )
+            }
+
+            if (error != null) {
+                item { ErrorBanner(error!!) }
+            }
+
+            if (loading && detail == null) {
+                item { LoadingBox("Loading comments…") }
+            } else if (comments.isEmpty() && error == null) {
+                item {
+                    Text(
+                        text = "No comments.",
+                        color = Zinc500,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+            } else {
+                items(comments) { c ->
+                    WbCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = c.author?.login ?: "ghost",
+                                    color = Indigo400,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                c.authorAssociation?.takeIf { it.isNotBlank() && it != "NONE" }?.let { assoc ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .border(1.dp, Zinc700, RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(assoc.lowercase(), color = Zinc500, fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                            val ago = formatRelativeTime(c.createdAt)
+                            if (ago.isNotBlank()) {
+                                Text(ago, color = Zinc500, fontSize = 11.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = Zinc800)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        MarkdownText(markdown = c.body, fontSize = 12.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+fun PrReviewScreen(
+    api: WorkbenchApi,
+    selectedProjectId: String?,
+    onSelectProject: (String?) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var projects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
+    var prs by remember { mutableStateOf<List<GitHubPr>>(emptyList()) }
+    var selectedPr by remember { mutableStateOf<GitHubPr?>(null) }
+    var prDetail by remember { mutableStateOf<PrDetailResponse?>(null) }
+    var prDetailLoading by remember { mutableStateOf(false) }
+    var prDetailError by remember { mutableStateOf<String?>(null) }
+    var confirmMerge by remember { mutableStateOf(false) }
+    var commentText by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(api.baseUrl) {
+        runCatching { api.listProjects() }
+            .onSuccess { list ->
+                projects = list
+                if (selectedProjectId == null && list.isNotEmpty()) onSelectProject(list.first().id)
+                else if (list.isEmpty()) loading = false
+            }
+            .onFailure {
+                error = it.message
+                loading = false
+            }
+    }
+
+    var refreshTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(api.baseUrl, selectedProjectId, refreshTick) {
+        val pid = selectedProjectId ?: run {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        runCatching { api.projectPrs(pid) }
+            .onSuccess { prs = it; error = null }
+            .onFailure { error = it.message }
+        loading = false
+    }
+
+    val curPr = selectedPr
+    if (curPr != null && selectedProjectId != null) {
+        BackHandler { selectedPr = null; prDetail = null }
+        LaunchedEffect(api.baseUrl, selectedProjectId, curPr.githubRepo, curPr.number) {
+            prDetailLoading = true
+            prDetailError = null
+            runCatching { api.projectPrDetail(selectedProjectId, curPr.number, curPr.githubRepo) }
+                .onSuccess { prDetail = it }
+                .onFailure { prDetailError = it.message ?: "Failed to load PR detail" }
+            prDetailLoading = false
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { selectedPr = null; prDetail = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("#${curPr.number} ${curPr.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${curPr.headRefName} → ${curPr.baseRefName}", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    runCatching { api.submitPrReview(selectedProjectId, curPr.number, curPr.githubRepo, "APPROVE", "") }
+                                        .onSuccess { onToast("PR approved") }
+                                        .onFailure { onToast(it.message ?: "Approve failed") }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950)
+                        ) { Text("Approve", fontSize = 12.sp) }
+
+                        Button(
+                            onClick = { confirmMerge = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                        ) { Text("Squash Merge", fontSize = 12.sp) }
+
+                        if (curPr.isDraft) {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    runCatching { api.setPrReady(selectedProjectId, curPr.number, curPr.githubRepo, true) }
+                                        .onSuccess { onToast("Marked ready") }
+                                        .onFailure { onToast(it.message ?: "Failed") }
+                                }
+                            }) { Text("Mark Ready", fontSize = 12.sp) }
+                        }
+
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                runCatching { api.updatePrBranch(selectedProjectId, curPr.number, curPr.githubRepo) }
+                                    .onSuccess { onToast("Branch updated") }
+                                    .onFailure { onToast(it.message ?: "Update failed") }
+                            }
+                        }) { Text("Update Branch", fontSize = 12.sp) }
+
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                runCatching { api.rerunFailedChecks(selectedProjectId, curPr.number, curPr.githubRepo) }
+                                    .onSuccess { onToast("Rerunning failed checks") }
+                                    .onFailure { onToast(it.message ?: "Rerun failed") }
+                            }
+                        }) { Text("Rerun CI", fontSize = 12.sp) }
+                    }
+                }
+
+                val detail = prDetail
+                if (detail == null) {
+                    if (prDetailLoading) {
+                        item { LoadingBox("Loading PR details & diff…") }
+                    } else if (prDetailError != null) {
+                        item { ErrorBanner(prDetailError!!) }
+                    }
+                } else {
+                    if (!detail.detail.body.isNullOrBlank()) {
+                        item {
+                            WbCard {
+                                MarkdownText(markdown = detail.detail.body, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+
+                    val checks = detail.detail.statusCheckRollup.orEmpty()
+                    if (checks.isNotEmpty()) {
+                        item { SectionLabel("CI Checks (${checks.size})") }
+                        items(checks.take(12)) { ch ->
+                            WbCard {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text(ch.name ?: ch.context ?: "check", color = Zinc100, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    StatusPill(ch.conclusion ?: ch.state ?: ch.status ?: "pending")
+                                }
+                            }
+                        }
+                    }
+
+                    if (detail.diffFiles.isNotEmpty()) {
+                        item { SectionLabel("Changed Files (${detail.diffFiles.size})") }
+                        items(detail.diffFiles.take(20)) { f ->
+                            WbCard {
+                                Text(f.newPath.ifBlank { f.oldPath }, color = Zinc100, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                                Text("+${f.additions} / -${f.deletions}", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                val preview = f.hunks.firstOrNull()?.lines?.take(12)?.joinToString("\n") { l ->
+                                    val prefix = when (l.kind) { "add" -> "+"; "del" -> "-"; else -> " " }
+                                    "$prefix${l.content}"
+                                }
+                                if (!preview.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    MonoBlock(preview)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    SectionLabel("Post Comment")
+                    WbCard {
+                        OutlinedTextField(
+                            value = commentText,
+                            onValueChange = { commentText = it },
+                            placeholder = { Text("Write a PR comment…", fontSize = 12.sp) },
+                            minLines = 2,
+                            colors = wbTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    runCatching { api.postPrComment(selectedProjectId, curPr.number, curPr.githubRepo, commentText.trim()) }
+                                        .onSuccess { commentText = ""; onToast("Comment posted") }
+                                        .onFailure { onToast(it.message ?: "Failed") }
+                                }
+                            },
+                            enabled = commentText.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                        ) { Text("Comment", fontSize = 12.sp) }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(16.dp)) }
+            }
+        }
+
+        if (confirmMerge) {
+            AlertDialog(
+                onDismissRequest = { confirmMerge = false },
+                containerColor = Zinc900,
+                title = { Text("Squash merge #${curPr.number}?", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = { Text("Merge ${curPr.headRefName} into ${curPr.baseRefName} and delete branch?", color = Zinc400, fontSize = 13.sp) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            confirmMerge = false
+                            scope.launch {
+                                runCatching { api.mergePr(selectedProjectId, curPr.number, curPr.githubRepo) }
+                                    .onSuccess { onToast("PR merged"); selectedPr = null; prDetail = null }
+                                    .onFailure { onToast(it.message ?: "Merge failed") }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                    ) { Text("Merge") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmMerge = false }) { Text("Cancel", color = Zinc400) }
+                }
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    projects.forEach { p ->
+                        FilterChipPill(p.name, p.id == selectedProjectId) { onSelectProject(p.id) }
+                    }
+                }
+                IconButton(onClick = { refreshTick++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        if (error != null) item { ErrorBanner(error!!) }
+        if (loading) item { LoadingBox("Loading pull requests…") }
+        else if (prs.isEmpty()) item { EmptyBox("No open pull requests") }
+        else {
+            items(prs, key = { "${it.githubRepo}-${it.number}" }) { pr ->
+                WbCard(onClick = { selectedPr = pr }) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("#${pr.number} ${pr.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(if (pr.isDraft) "draft" else pr.reviewDecision ?: pr.state)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("${pr.headRefName} → ${pr.baseRefName} · @${pr.author?.login ?: "?"}", color = Zinc400, fontSize = 11.sp)
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+fun FlowsScreen(
+    api: WorkbenchApi,
+    selectedProjectId: String?,
+    onSelectProject: (String?) -> Unit
+) {
+    var projects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
+    var ctx by remember { mutableStateOf<FlowContext?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(api.baseUrl) {
+        runCatching { api.listProjects() }
+            .onSuccess { list ->
+                projects = list
+                if (selectedProjectId == null && list.isNotEmpty()) onSelectProject(list.first().id)
+                else if (list.isEmpty()) loading = false
+            }
+            .onFailure {
+                error = it.message
+                loading = false
+            }
+    }
+
+    var refreshTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(api.baseUrl, selectedProjectId, refreshTick) {
+        val pid = selectedProjectId ?: run {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        runCatching { api.projectFlowContext(pid) }
+            .onSuccess { ctx = it; error = null }
+            .onFailure { ctx = null; error = it.message }
+        loading = false
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    projects.forEach { p ->
+                        FilterChipPill(p.name, p.id == selectedProjectId) { onSelectProject(p.id) }
+                    }
+                }
+                IconButton(onClick = { refreshTick++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        if (loading) item { LoadingBox("Loading flow context…") }
+        else if (ctx == null) item { EmptyBox("No flow context available") }
+        else {
+            val c = ctx!!
+            if (c.map.isNotEmpty()) {
+                item { SectionLabel("Repositories (${c.map.size})") }
+                items(c.map) { repo ->
+                    WbCard {
+                        Text(repo.name, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${repo.role ?: "repo"} · ${repo.relPath}", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+            if (c.prds.isNotEmpty()) {
+                item { SectionLabel("PRDs (${c.prds.size})") }
+                items(c.prds) { prd ->
+                    WbCard {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(prd.title ?: prd.path.substringAfterLast('/'), color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            prd.status?.let { StatusPill(it) }
+                        }
+                        Text(prd.path, color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+            if (c.map.isEmpty() && c.prds.isEmpty()) {
+                item { EmptyBox("No repos or PRDs found for this project") }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}

@@ -1,0 +1,641 @@
+//! Front-door agent: a headless `claude -p` process per user message, wired to Workbench's own
+//! MCP server. A chat is a `runs` row with `mode = 'frontdoor'`; its events go through the run
+//! event store + broadcast so `/api/runs/{id}/events` and `/stream` work unchanged.
+
+use std::{path::PathBuf, process::Stdio, sync::Arc};
+
+use chrono::Utc;
+use dashmap::{mapref::entry::Entry, DashMap};
+use serde_json::{json, Value};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::Command,
+    sync::Notify,
+};
+
+use crate::{
+    error::{AppError, AppResult},
+    models::RunRecord,
+    services::{adapters::claude, jev, runner::make_run_record},
+    state::AppState,
+};
+
+pub const SYSTEM_PROMPT: &str = "You are Workbench's front door, a concise assistant for a developer's local command center. \
+Only use the workbench MCP tools; you have no shell or file access. Answer in short markdown. \
+Link items to Workbench pages with deep links of the form /?tab=<page>&run=<id>&project=<id>&pr=<n> \
+(tab ids: home, flows, projects, runs, skills, slack, pr-review, quick-notes, notes, tasks, vibexp, make, settings; tool results include a ready-made `link` field where an item has a page). \
+Some tools are outward (they act on GitHub, Slack, settings, coordinators or make targets). Calling one returns needs_confirmation with a summary: \
+stop, state that summary to the user and tell them to press Approve in the chat. Never retry the call with a token yourself and never try to approve it. \
+For code-level work (editing code, running tests in a repo) use run_start instead of doing it yourself. \
+The first line of a user message may be a [context] block describing the page the user is looking at; use it to resolve words like \"this PR\".";
+
+/// Appended to the system prompt when the jev MCP server is wired in.
+pub const JEV_PROMPT_LINE: &str = " You can also use the jev MCP tools for quick yes/no, choice and score judgements.";
+
+pub struct FrontdoorManager {
+    /// chat id -> cancel signal of its running turn.
+    running: DashMap<String, Arc<Notify>>,
+}
+
+impl FrontdoorManager {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { running: DashMap::new() })
+    }
+}
+
+pub fn frontdoor_dir(state: &AppState) -> PathBuf {
+    state
+        .config
+        .db_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("frontdoor")
+}
+
+/// Requested model: `auto` (default, resolved per turn with jev), `haiku`, `sonnet` or `opus`.
+fn norm_model(model: Option<&str>) -> AppResult<&'static str> {
+    match model.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("auto") {
+        "auto" => Ok("auto"),
+        "haiku" => Ok("haiku"),
+        "sonnet" => Ok("sonnet"),
+        "opus" => Ok("opus"),
+        other => Err(AppError::BadRequest(format!("Invalid model '{other}': must be 'auto', 'haiku', 'sonnet' or 'opus'"))),
+    }
+}
+
+const AUTO_MIN_CONFIDENCE: f64 = 0.6;
+
+fn model_question() -> Value {
+    jev::choice(
+        "Which model should handle this message to a developer's command-center assistant? Use the page context to interpret it.",
+        &[
+            ("opus", Some("multi-step planning, architecture, debugging across several systems, or sensitive outward actions (merging, settings, Slack, starting runs)")),
+            ("sonnet", Some("a single action, summarising or comparing a few things, drafting a message or note, or a lookup that needs some reasoning")),
+            ("haiku", Some("greetings, a trivial single lookup or status check, or listing things with no reasoning or action")),
+            ("unclear", Some("cannot tell")),
+        ],
+    )
+}
+
+/// Maps a jev model choice to (model, reason). Anything but a confident `opus` or `haiku` is sonnet.
+fn pick_model(answer: Option<(String, f64)>) -> (&'static str, String) {
+    match answer {
+        Some((c, conf)) if c == "opus" && conf >= AUTO_MIN_CONFIDENCE => ("opus", format!("auto \u{2192} opus (jev {conf:.2})")),
+        Some((c, conf)) if c == "haiku" && conf >= AUTO_MIN_CONFIDENCE => ("haiku", format!("auto \u{2192} haiku (jev {conf:.2})")),
+        Some((c, conf)) if c == "sonnet" && conf >= AUTO_MIN_CONFIDENCE => ("sonnet", format!("auto \u{2192} sonnet (jev {conf:.2})")),
+        Some((_, conf)) => ("sonnet", format!("auto \u{2192} sonnet (jev unsure {conf:.2})")),
+        None => ("sonnet", "auto \u{2192} sonnet (default)".to_string()),
+    }
+}
+
+/// Workbench MCP tools offered every turn, whatever jev picks.
+pub const CORE_TOOLS: &[&str] = &["projects_list", "workbench_info", "run_start"];
+
+/// Tool groups jev chooses from per turn: (id, what it covers, tools). Every catalog tool not in
+/// [`CORE_TOOLS`] sits in exactly one group (checked by a test).
+pub const TOOL_GROUPS: &[(&str, &str, &[&str])] = &[
+    ("projects", "registered projects, their git status, branches, dirty files, scanning or adding projects", &["project_get", "projects_scan"]),
+    ("github", "GitHub issues and pull requests: listing, reading, CI checks, reviews, comments, merging, re-running CI, updating branches", &["issues_list", "issue_get", "prs_list", "pr_get", "pr_rerun_failed", "pr_act"]),
+    ("runs", "agent runs / terminal sessions: listing, inspecting, replying to or cancelling a run", &["runs_list", "run_get", "run_control"]),
+    ("coordination", "coordinators and bulk dispatch: running many issues at once, pausing/resuming coordinators, dispatching tasks or note revisions", &["coordinator_status", "coordinator_control", "dispatch"]),
+    ("notes", "quick notes scratchpad, Obsidian files, meeting notes and their review comments", &["notes_find", "notes_comments", "notes_write", "meetings_list", "quick_notes_find", "quick_notes_write"]),
+    ("slack", "Slack: finding channels or people, sent-message history, message templates, sending a message", &["slack_read", "slack_templates_list", "slack_templates_write", "slack_send"]),
+    ("tasks", "tsk tasks: listing, creating, editing, status, steps and checks", &["tasks_list", "tasks_update"]),
+    ("vibexp", "VibeXP team knowledge base: memories, blueprints, artifacts, feed", &["vibexp_find"]),
+    ("make", "make targets and make jobs: build, test, restart, job output", &["make_list", "make_run"]),
+    ("skills", "Claude skills catalog and pinned actions", &["skills_list", "skills_refresh", "pinned_actions_update"]),
+    ("settings", "Workbench settings and configuration changes", &["settings_update"]),
+];
+
+/// A group is offered when its share of jev's `area` choice is at least this, so a message that
+/// spans two areas (e.g. meeting notes → Slack) gets both.
+const TOOL_MIN_PROB: f64 = 0.10;
+
+fn area_question() -> Value {
+    let mut opts: Vec<(&str, Option<&str>)> = TOOL_GROUPS.iter().map(|(id, desc, _)| (*id, Some(*desc))).collect();
+    opts.push(("general", Some("greetings, questions about the assistant itself, or nothing that needs a specific area")));
+    opts.push(("other", Some("needs something not listed here, or it is unclear")));
+    jev::choice(
+        "Which area's tools does this message to a developer's command-center assistant need? \
+         Use the page context and the previous message to resolve words like \"this\" or \"it\".",
+        &opts,
+    )
+}
+
+/// Workbench tool names to offer, or `None` for all of them (jev failed, unsure or `other`).
+fn pick_tools(answers: Option<&jev::Answers>) -> (Option<Vec<&'static str>>, String) {
+    let Some(probs) = answers.and_then(|a| a.probabilities("area")) else {
+        return (None, "tools: all (default)".into());
+    };
+    let p = |id: &str| probs.get(id).and_then(Value::as_f64).unwrap_or(0.0);
+    if p("other") >= TOOL_MIN_PROB {
+        return (None, format!("tools: all (jev other {:.2})", p("other")));
+    }
+    let groups: Vec<&str> = TOOL_GROUPS.iter().map(|(id, _, _)| *id).filter(|id| p(id) >= TOOL_MIN_PROB).collect();
+    if groups.is_empty() && p("general") < TOOL_MIN_PROB {
+        return (None, "tools: all (jev unsure)".into());
+    }
+    let mut tools: Vec<&'static str> = CORE_TOOLS.to_vec();
+    for (id, _, ts) in TOOL_GROUPS {
+        if groups.contains(id) {
+            tools.extend_from_slice(ts);
+        }
+    }
+    let why = if groups.is_empty() { "core".to_string() } else { groups.join(", ") };
+    (Some(tools), format!("tools: {why}"))
+}
+
+struct Route {
+    model: &'static str,
+    model_reason: Option<String>,
+    tools: Option<Vec<&'static str>>,
+    tools_reason: String,
+}
+
+/// The text of the chat's last user message, so follow-ups like "merge it" keep their topic.
+async fn previous_message(state: &AppState, chat_id: &str) -> Option<String> {
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT payload_json FROM run_events WHERE run_id = ? AND event_type = 'user_message' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()?;
+    let v: Value = serde_json::from_str(&row?.0).ok()?;
+    let t: String = v.get("text")?.as_str()?.trim().chars().take(1000).collect();
+    (!t.is_empty()).then_some(t)
+}
+
+/// One jev request per turn: which tool groups it needs, and the model when `auto`.
+/// Fails soft: sonnet and every tool.
+async fn route_turn(state: &AppState, chat_id: &str, message: &str, context: Option<&Value>, requested: &'static str) -> Route {
+    let st = json!({
+        "message": message.trim(),
+        "page_context": context_block(context),
+        "previous_message": previous_message(state, chat_id).await,
+    });
+    let mut questions = serde_json::Map::new();
+    questions.insert("area".into(), area_question());
+    if requested == "auto" {
+        questions.insert("model".into(), model_question());
+    }
+    let answers = jev::eval(&state.pool, "frontdoor.route", st, Value::Object(questions), 3600).await.ok();
+    let (tools, tools_reason) = pick_tools(answers.as_ref());
+    let (model, model_reason) = if requested == "auto" {
+        let (m, why) = pick_model(answers.as_ref().and_then(|a| a.choice("model")));
+        (m, Some(why))
+    } else {
+        (requested, None)
+    };
+    Route { model, model_reason, tools, tools_reason }
+}
+
+/// `[context] page=prs project=bop-bd pr=123`
+pub fn context_block(context: Option<&Value>) -> Option<String> {
+    let obj = context?.as_object()?;
+    let parts: Vec<String> = obj
+        .iter()
+        .filter_map(|(k, v)| {
+            let val = match v {
+                Value::String(s) if !s.is_empty() => s.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                _ => return None,
+            };
+            let val: String = val.chars().take(200).collect();
+            Some(format!("{k}={}", val.replace(char::is_whitespace, "_")))
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("[context] {}", parts.join(" ")))
+    }
+}
+
+async fn load_chat(state: &AppState, id: &str) -> AppResult<RunRecord> {
+    sqlx::query_as::<_, RunRecord>("SELECT * FROM runs WHERE id = ? AND mode = 'frontdoor'")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Chat not found".into()))
+}
+
+pub async fn list_chats(state: &AppState, limit: i64) -> AppResult<Vec<RunRecord>> {
+    Ok(sqlx::query_as("SELECT * FROM runs WHERE mode = 'frontdoor' ORDER BY created_at DESC LIMIT ?")
+        .bind(limit.clamp(1, 200))
+        .fetch_all(&state.pool)
+        .await?)
+}
+
+pub async fn create_chat(state: &AppState, message: &str, model: Option<&str>, context: Option<Value>) -> AppResult<RunRecord> {
+    if message.trim().is_empty() {
+        return Err(AppError::BadRequest("Message cannot be empty".into()));
+    }
+    norm_model(model)?;
+    let dir = frontdoor_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Internal(e.into()))?;
+    let title: String = message.trim().lines().next().unwrap_or("Chat").chars().take(80).collect();
+    let mut rec = make_run_record(
+        None,
+        dir.to_string_lossy().to_string(),
+        None,
+        title,
+        message.trim().to_string(),
+        "claude".into(),
+        "accept-edits".into(),
+        None,
+        None,
+        None,
+        false,
+    );
+    rec.mode = "frontdoor".into();
+    let saved = state.runner.create_and_maybe_start(rec, false).await?;
+    start_turn(state, &saved.id, message, model, context).await?;
+    Ok(sqlx::query_as("SELECT * FROM runs WHERE id = ?").bind(&saved.id).fetch_one(&state.pool).await?)
+}
+
+/// Starts the next turn of a chat (409 if one is running).
+pub async fn start_turn(state: &AppState, chat_id: &str, message: &str, model: Option<&str>, context: Option<Value>) -> AppResult<()> {
+    if message.trim().is_empty() {
+        return Err(AppError::BadRequest("Message cannot be empty".into()));
+    }
+    let requested = norm_model(model)?;
+    let chat = load_chat(state, chat_id).await?;
+    let cancel = Arc::new(Notify::new());
+    match state.frontdoor.running.entry(chat_id.to_string()) {
+        Entry::Occupied(_) => return Err(AppError::Conflict("A turn is already running in this chat".into())),
+        Entry::Vacant(v) => {
+            v.insert(cancel.clone());
+        }
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let ctx_block = context_block(context.as_ref());
+    let Route { model, model_reason, tools, tools_reason } = route_turn(state, chat_id, message, context.as_ref(), requested).await;
+    let seq = state.runner.next_seq(chat_id).await;
+    let _ = state
+        .runner
+        .record_event(
+            chat_id,
+            seq,
+            "user_message",
+            json!({ "text": message, "context": context, "model": model, "model_requested": requested, "model_reason": model_reason,
+                    "tools": tools, "tools_reason": tools_reason }),
+            None,
+        )
+        .await;
+    sqlx::query(
+        "UPDATE runs SET status = 'running', started_at = COALESCE(started_at, ?), finished_at = NULL, exit_code = NULL WHERE id = ?",
+    )
+    .bind(&now)
+    .bind(chat_id)
+    .execute(&state.pool)
+    .await?;
+    state.runner.emit_status(chat_id, "running");
+
+    let prompt = match ctx_block {
+        Some(c) => format!("{c}\n\n{}", message.trim()),
+        None => message.trim().to_string(),
+    };
+    let st = state.clone();
+    let id = chat_id.to_string();
+    let session = chat.provider_session_id.clone().filter(|s| !s.is_empty());
+    tokio::spawn(async move {
+        let outcome = run_turn(&st, &id, &prompt, model, session, tools, cancel).await;
+        finish_turn(&st, &id, outcome).await;
+        st.frontdoor.running.remove(&id);
+    });
+    Ok(())
+}
+
+enum TurnEnd {
+    Done { ok: bool, error: Option<String>, saw_result: bool, code: Option<i32> },
+    Cancelled,
+}
+
+fn mcp_config(state: &AppState, chat_id: &str, jev_on: bool) -> String {
+    let host = match state.config.host.as_str() {
+        "0.0.0.0" | "::" | "[::]" | "" => "127.0.0.1",
+        h => h,
+    };
+    let mut headers = json!({ "X-Workbench-Client": format!("frontdoor:{chat_id}") });
+    if let Some(t) = &state.config.bearer_token {
+        headers["Authorization"] = json!(format!("Bearer {t}"));
+    }
+    let mut cfg = json!({ "mcpServers": { "workbench": {
+        "type": "http",
+        "url": format!("http://{host}:{}/mcp", state.config.port),
+        "headers": headers,
+    }}});
+    if jev_on {
+        cfg["mcpServers"]["jev"] = json!({ "type": "stdio", "command": "jev", "args": ["mcp", "serve"] });
+    }
+    cfg.to_string()
+}
+
+/// `tools`: the Workbench tools to offer (`None` = all). The rest are disallowed, which also keeps
+/// their schemas out of the model's context.
+pub fn build_args(
+    state: &AppState,
+    chat_id: &str,
+    prompt: &str,
+    model: &str,
+    session: Option<&str>,
+    jev_on: bool,
+    tools: Option<&[&str]>,
+) -> Vec<String> {
+    let mut allowed: Vec<String> = match tools {
+        Some(ts) => ts.iter().map(|t| format!("mcp__workbench__{t}")).collect(),
+        None => vec!["mcp__workbench".into()],
+    };
+    if jev_on {
+        allowed.push("mcp__jev".into());
+    }
+    let mut disallowed: Vec<String> =
+        ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "Task"].iter().map(|s| s.to_string()).collect();
+    if let Some(ts) = tools {
+        disallowed.extend(
+            crate::mcp::catalog::catalog()
+                .iter()
+                .filter(|d| !ts.contains(&d.name))
+                .map(|d| format!("mcp__workbench__{}", d.name)),
+        );
+    }
+    let mut a: Vec<String> = vec![
+        "-p".into(),
+        prompt.into(),
+        "--output-format".into(),
+        "stream-json".into(),
+        "--verbose".into(),
+        "--model".into(),
+        model.into(),
+        "--mcp-config".into(),
+        mcp_config(state, chat_id, jev_on),
+        "--strict-mcp-config".into(),
+        "--allowedTools".into(),
+        allowed.join(","),
+        "--disallowedTools".into(),
+        disallowed.join(","),
+        "--append-system-prompt".into(),
+        if jev_on { format!("{SYSTEM_PROMPT}{JEV_PROMPT_LINE}") } else { SYSTEM_PROMPT.into() },
+    ];
+    if let Some(s) = session {
+        a.push("--resume".into());
+        a.push(s.into());
+    }
+    a
+}
+
+async fn run_turn(
+    state: &AppState,
+    chat_id: &str,
+    prompt: &str,
+    model: &str,
+    session: Option<String>,
+    tools: Option<Vec<&'static str>>,
+    cancel: Arc<Notify>,
+) -> TurnEnd {
+    let dir = frontdoor_dir(state);
+    let _ = std::fs::create_dir_all(&dir);
+    let jev_on = jev::enabled(&state.pool).await;
+    let args = build_args(state, chat_id, prompt, model, session.as_deref(), jev_on, tools.as_deref());
+    let mut child = match Command::new("claude")
+        .args(&args)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return TurnEnd::Done { ok: false, error: Some(format!("could not start claude: {e}")), saw_result: false, code: None },
+    };
+    let stdout = child.stdout.take().expect("piped");
+    let mut stderr = child.stderr.take().expect("piped");
+    let err_task = tokio::spawn(async move {
+        let mut buf = String::new();
+        let _ = (&mut stderr).take(8192).read_to_string(&mut buf).await;
+        buf
+    });
+
+    let reader_state = state.clone();
+    let reader_id = chat_id.to_string();
+    let reader = tokio::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        let mut saw_result = false;
+        let mut result_ok = true;
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let ev = claude::parse_line(&line);
+            if ev.event_type == "init" {
+                if let Some(sid) = ev.session_id.as_deref() {
+                    let _ = sqlx::query("UPDATE runs SET provider_session_id = ? WHERE id = ?")
+                        .bind(sid)
+                        .bind(&reader_id)
+                        .execute(&reader_state.pool)
+                        .await;
+                }
+            }
+            if ev.event_type == "result" {
+                saw_result = true;
+                result_ok = !ev.payload.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            }
+            if ev.event_type == "system" {
+                continue;
+            }
+            let seq = reader_state.runner.next_seq(&reader_id).await;
+            let _ = reader_state.runner.record_event(&reader_id, seq, &ev.event_type, ev.payload, Some(line)).await;
+        }
+        (saw_result, result_ok)
+    });
+
+    let cancelled = tokio::select! {
+        _ = cancel.notified() => { let _ = child.kill().await; true }
+        _ = child.wait() => false,
+    };
+    let status = child.wait().await.ok();
+    let (saw_result, result_ok) = reader.await.unwrap_or((false, false));
+    if cancelled {
+        return TurnEnd::Cancelled;
+    }
+    let stderr_text = err_task.await.unwrap_or_default();
+    let code = status.and_then(|s| s.code());
+    let exit_ok = status.map(|s| s.success()).unwrap_or(false);
+    let ok = exit_ok && result_ok;
+    let error = if ok {
+        None
+    } else if !saw_result {
+        let t = stderr_text.trim();
+        Some(if t.is_empty() { format!("claude exited with code {code:?}") } else { t.chars().take(1000).collect() })
+    } else {
+        Some("The agent reported an error".to_string())
+    };
+    TurnEnd::Done { ok, error, saw_result, code }
+}
+
+async fn finish_turn(state: &AppState, chat_id: &str, end: TurnEnd) {
+    let now = Utc::now().to_rfc3339();
+    let (status, code) = match end {
+        TurnEnd::Cancelled => ("cancelled", None),
+        TurnEnd::Done { ok, error, saw_result, code } => {
+            if !ok && !saw_result {
+                let seq = state.runner.next_seq(chat_id).await;
+                let _ = state
+                    .runner
+                    .record_event(chat_id, seq, "result", json!({ "is_error": true, "result": error }), None)
+                    .await;
+            }
+            (if ok { "completed" } else { "failed" }, code)
+        }
+    };
+    let _ = sqlx::query("UPDATE runs SET status = ?, exit_code = ?, finished_at = ? WHERE id = ?")
+        .bind(status)
+        .bind(code.map(i64::from))
+        .bind(&now)
+        .bind(chat_id)
+        .execute(&state.pool)
+        .await;
+    state.runner.emit_status(chat_id, status);
+}
+
+pub async fn cancel_chat(state: &AppState, chat_id: &str) -> AppResult<()> {
+    load_chat(state, chat_id).await?;
+    if let Some(n) = state.frontdoor.running.get(chat_id) {
+        n.notify_one();
+    }
+    Ok(())
+}
+
+pub async fn delete_chat(state: &AppState, chat_id: &str) -> AppResult<()> {
+    load_chat(state, chat_id).await?;
+    if let Some(n) = state.frontdoor.running.get(chat_id) {
+        n.notify_one();
+    }
+    sqlx::query("DELETE FROM run_events WHERE run_id = ?").bind(chat_id).execute(&state.pool).await?;
+    sqlx::query("DELETE FROM mcp_confirmations WHERE chat_id = ? AND status = 'pending'").bind(chat_id).execute(&state.pool).await?;
+    sqlx::query("DELETE FROM runs WHERE id = ? AND mode = 'frontdoor'").bind(chat_id).execute(&state.pool).await?;
+    Ok(())
+}
+
+/// Sends an automatic follow-up turn (after an approval/denial); silently skipped when busy.
+pub async fn follow_up(state: &AppState, chat_id: &str, text: &str) {
+    match start_turn(state, chat_id, text, Some("sonnet"), None).await {
+        Ok(()) => {}
+        Err(e) => tracing::debug!(chat = chat_id, error = %e, "front-door follow-up skipped"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::AppConfig, db};
+
+    async fn app() -> (tempfile::TempDir, AppState) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("t.db");
+        let pool = db::init_pool(&db_path).await.unwrap();
+        let cfg = AppConfig { host: "127.0.0.1".into(), port: 14999, db_path, config_path: None, static_dir: None, bearer_token: None };
+        (tmp, AppState::new(cfg, pool))
+    }
+
+    fn after<'a>(a: &'a [String], flag: &str) -> &'a str {
+        let i = a.iter().position(|x| x == flag).unwrap();
+        &a[i + 1]
+    }
+
+    #[tokio::test]
+    async fn build_args_without_jev() {
+        let (_t, st) = app().await;
+        let a = build_args(&st, "c1", "hi", "sonnet", None, false, None);
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+        assert_eq!(after(&a, "--allowedTools"), "mcp__workbench");
+        let cfg: Value = serde_json::from_str(after(&a, "--mcp-config")).unwrap();
+        assert!(cfg["mcpServers"].get("jev").is_none());
+        assert_eq!(after(&a, "--append-system-prompt"), SYSTEM_PROMPT);
+    }
+
+    #[tokio::test]
+    async fn build_args_with_jev() {
+        let (_t, st) = app().await;
+        let a = build_args(&st, "c1", "hi", "opus", Some("sess"), true, None);
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+        assert_eq!(after(&a, "--allowedTools"), "mcp__workbench,mcp__jev");
+        let cfg: Value = serde_json::from_str(after(&a, "--mcp-config")).unwrap();
+        assert_eq!(cfg["mcpServers"]["jev"]["command"], "jev");
+        assert_eq!(cfg["mcpServers"]["jev"]["args"], json!(["mcp", "serve"]));
+        assert!(after(&a, "--append-system-prompt").ends_with(JEV_PROMPT_LINE));
+        assert_eq!(after(&a, "--resume"), "sess");
+    }
+
+    #[tokio::test]
+    async fn build_args_with_tool_selection() {
+        let (_t, st) = app().await;
+        let a = build_args(&st, "c1", "hi", "sonnet", None, true, Some(&["projects_list", "pr_get"]));
+        assert_eq!(after(&a, "--allowedTools"), "mcp__workbench__projects_list,mcp__workbench__pr_get,mcp__jev");
+        let dis = after(&a, "--disallowedTools");
+        assert!(dis.starts_with("Bash,"));
+        assert!(dis.contains("mcp__workbench__slack_send"));
+        assert!(!dis.contains("mcp__workbench__pr_get"));
+        assert!(!dis.contains("mcp__workbench__projects_list"));
+    }
+
+    #[test]
+    fn tool_groups_cover_catalog_once() {
+        let mut seen: Vec<&str> = CORE_TOOLS.to_vec();
+        for (_, _, ts) in TOOL_GROUPS {
+            for t in *ts {
+                assert!(!seen.contains(t), "{t} listed twice");
+                seen.push(t);
+            }
+        }
+        for d in crate::mcp::catalog::catalog() {
+            assert!(seen.contains(&d.name), "{} is in no tool group", d.name);
+        }
+        assert_eq!(seen.len(), crate::mcp::catalog::catalog().len());
+    }
+
+    #[test]
+    fn pick_tools_thresholds() {
+        let ans = |probs: Value| jev::Answers(json!({ "area": { "type": "choice", "choice": "x", "probabilities": probs } }));
+        let (tools, why) = pick_tools(Some(&ans(json!({"slack": 0.56, "notes": 0.40, "tasks": 0.04}))));
+        let tools = tools.unwrap();
+        assert!(tools.contains(&"slack_send") && tools.contains(&"notes_find") && tools.contains(&"run_start"));
+        assert!(!tools.contains(&"tasks_list") && !tools.contains(&"pr_act"));
+        assert_eq!(why, "tools: notes, slack");
+
+        let (tools, why) = pick_tools(Some(&ans(json!({"general": 0.99}))));
+        assert_eq!(tools.unwrap(), CORE_TOOLS);
+        assert_eq!(why, "tools: core");
+
+        assert!(pick_tools(Some(&ans(json!({"github": 0.7, "other": 0.3})))).0.is_none());
+        assert!(pick_tools(Some(&ans(json!({"github": 0.05, "make": 0.05})))).0.is_none());
+        assert!(pick_tools(Some(&jev::Answers(json!({})))).0.is_none());
+        assert!(pick_tools(None).0.is_none());
+    }
+
+    #[test]
+    fn norm_model_defaults_to_auto() {
+        assert_eq!(norm_model(None).unwrap(), "auto");
+        assert_eq!(norm_model(Some("  ")).unwrap(), "auto");
+        assert_eq!(norm_model(Some("opus")).unwrap(), "opus");
+        assert_eq!(norm_model(Some("haiku")).unwrap(), "haiku");
+        assert!(norm_model(Some("gpt")).is_err());
+    }
+
+    #[test]
+    fn pick_model_thresholds() {
+        assert_eq!(pick_model(Some(("opus".into(), 0.81))).0, "opus");
+        assert!(pick_model(Some(("opus".into(), 0.81))).1.contains("opus (jev 0.81)"));
+        assert_eq!(pick_model(Some(("opus".into(), 0.4))).0, "sonnet");
+        assert_eq!(pick_model(Some(("unclear".into(), 0.9))).0, "sonnet");
+        assert_eq!(pick_model(Some(("sonnet".into(), 0.9))).0, "sonnet");
+        assert_eq!(pick_model(None).0, "sonnet");
+        assert_eq!(pick_model(Some(("haiku".into(), 0.9))).0, "haiku");
+        assert_eq!(pick_model(Some(("haiku".into(), 0.4))).0, "sonnet");
+    }
+}

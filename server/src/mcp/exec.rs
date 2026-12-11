@@ -1,0 +1,752 @@
+//! Tool execution: maps a tool call onto the existing route handlers / services. The handlers
+//! are plain async fns over `AppState`, so tools call them directly (never over HTTP).
+
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::{
+    db,
+    error::AppResult,
+    models::{SlackTemplateRecord, WorkbenchSettings},
+    routes::{make, notes, ops, projects, prs, quick_notes, runs, skills, slack, system},
+    services::coordinator_proxy,
+    state::AppState,
+};
+
+type R = Result<Value, String>;
+
+const MAX_STRING: usize = 4000;
+const MAX_ITEMS: usize = 40;
+
+fn de<T: DeserializeOwned>(v: &Value) -> Result<T, String> {
+    serde_json::from_value(v.clone()).map_err(|e| format!("invalid arguments: {e}"))
+}
+
+fn js<T: Serialize>(r: AppResult<Json<T>>) -> R {
+    match r {
+        Ok(Json(v)) => serde_json::to_value(v).map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn str_arg(args: &Value, key: &str) -> Option<String> {
+    args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn req_str(args: &Value, key: &str) -> Result<String, String> {
+    str_arg(args, key).ok_or_else(|| format!("'{key}' is required"))
+}
+
+fn req_int(args: &Value, key: &str) -> Result<i64, String> {
+    args.get(key).and_then(Value::as_i64).ok_or_else(|| format!("'{key}' is required (integer)"))
+}
+
+/// Re-keys `args` so a tool-level field lands under the name a REST body expects.
+fn with(args: &Value, from: &str, to: &str) -> Value {
+    let mut m = args.as_object().cloned().unwrap_or_default();
+    if let Some(v) = m.remove(from) {
+        m.insert(to.to_string(), v);
+    }
+    Value::Object(m)
+}
+
+pub fn urlenc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn link_project(id: &str) -> String {
+    format!("/?tab=projects&project={}", urlenc(id))
+}
+pub fn link_pr(project_id: &str, number: i64) -> String {
+    format!("/?tab=pr-review&project={}&pr={number}", urlenc(project_id))
+}
+pub fn link_run(id: &str) -> String {
+    format!("/?tab=runs&run={}", urlenc(id))
+}
+pub fn link_note(path: &str) -> String {
+    format!("/?tab=notes&path={}", urlenc(path))
+}
+pub fn link_task(id: &str) -> String {
+    format!("/?tab=tasks&task={}", urlenc(id))
+}
+pub fn link_quick_note(id: &str) -> String {
+    format!("/?tab=quick-notes&note={}", urlenc(id))
+}
+
+/// Trims long strings and long arrays so tool output stays small.
+pub fn compact(v: Value) -> Value {
+    match v {
+        Value::String(s) if s.chars().count() > MAX_STRING => {
+            let total = s.chars().count();
+            let head: String = s.chars().take(MAX_STRING).collect();
+            Value::String(format!("{head}... [truncated, {total} chars total]"))
+        }
+        Value::Array(a) => {
+            let total = a.len();
+            let mut out: Vec<Value> = a.into_iter().take(MAX_ITEMS).map(compact).collect();
+            if total > MAX_ITEMS {
+                out.push(json!(format!("... {} more items omitted", total - MAX_ITEMS)));
+            }
+            Value::Array(out)
+        }
+        Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (k, compact(v))).collect()),
+        other => other,
+    }
+}
+
+fn add_links(v: &mut Value, f: impl Fn(&Map<String, Value>) -> Option<String>) {
+    if let Value::Array(items) = v {
+        for it in items {
+            if let Value::Object(m) = it {
+                if let Some(l) = f(m) {
+                    m.insert("link".into(), json!(l));
+                }
+            }
+        }
+    }
+}
+
+pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
+    let out = match name {
+        // ---- read ----
+        "projects_list" => {
+            let mut v = js(projects::list_projects(State(state.clone())).await)?;
+            add_links(&mut v, |m| m.get("id").and_then(Value::as_str).map(link_project));
+            v
+        }
+        "project_get" => project_get(state, args).await?,
+        "issues_list" => js(projects::project_issues(State(state.clone()), Path(req_str(args, "project_id")?), Query(de(args)?)).await)?,
+        "issue_get" => {
+            let pid = req_str(args, "project_id")?;
+            let n = req_int(args, "number")?;
+            js(prs::get_issue_detail(State(state.clone()), Path((pid, n)), Query(de(args)?)).await)?
+        }
+        "prs_list" => {
+            let pid = req_str(args, "project_id")?;
+            let mut v = js(projects::project_prs(State(state.clone()), Path(pid.clone()), Query(de(args)?)).await)?;
+            add_links(&mut v, |m| m.get("number").and_then(Value::as_i64).map(|n| link_pr(&pid, n)));
+            v
+        }
+        "pr_get" => {
+            let pid = req_str(args, "project_id")?;
+            let n = req_int(args, "number")?;
+            let mut v = js(prs::get_pr_detail(State(state.clone()), Path((pid.clone(), n)), Query(de(args)?)).await)?;
+            if let Value::Object(m) = &mut v {
+                m.insert("link".into(), json!(link_pr(&pid, n)));
+            }
+            v
+        }
+        "runs_list" => runs_list(state, args).await?,
+        "run_get" => run_get(state, args).await?,
+        "make_list" => make_list(state, args).await?,
+        "notes_find" => notes_find(state, args).await?,
+        "notes_comments" => js(notes::list_comments(State(state.clone()), Query(de(args)?)).await)?,
+        "slack_read" => match req_str(args, "mode")?.as_str() {
+            "search" => js(slack::search_slack(State(state.clone()), Query(de(args)?)).await)?,
+            "history" => js(slack::list_history(State(state.clone())).await)?,
+            m => return Err(format!("unknown mode '{m}'")),
+        },
+        "slack_templates_list" => match str_arg(args, "id") {
+            Some(id) => serde_json::to_value(get_template(state, &id).await?).map_err(|e| e.to_string())?,
+            None => js(slack::list_templates(State(state.clone())).await)?,
+        },
+        "vibexp_find" => vibexp_find(state, args).await?,
+        "tasks_list" => tasks_list(args).await?,
+        "coordinator_status" => json!({
+            "runs": coordinator_runs_with_proxy(state).await?,
+            "defaults": js(runs::coordinator_defaults().await)?,
+            "batches": js(runs::list_batches(State(state.clone())).await)?,
+        }),
+        "skills_list" => match str_arg(args, "mode").as_deref().unwrap_or("list") {
+            "list" => js(skills::list_skills(State(state.clone())).await)?,
+            "get" => js(skills::get_skill(State(state.clone()), Path(req_str(args, "id")?)).await)?,
+            "meta" => js(skills::skills_meta().await)?,
+            m => return Err(format!("unknown mode '{m}'")),
+        },
+        "meetings_list" => js(notes::list_meetings(State(state.clone()), Query(de(args)?)).await)?,
+        "quick_notes_find" => quick_notes_find(state, args).await?,
+        "workbench_info" => json!({
+            "health": js(system::get_health(State(state.clone())).await)?,
+            "settings": js(system::get_settings(State(state.clone())).await)?,
+            "github_viewer": js(prs::github_viewer().await).unwrap_or_else(|e| json!({ "error": e })),
+            "pinned_actions": js(projects::list_pinned_actions(State(state.clone())).await)?,
+        }),
+        // ---- local ----
+        "notes_write" => notes_write(state, args).await?,
+        "quick_notes_write" => quick_notes_write(state, args).await?,
+        "tasks_update" => tasks_update(args).await?,
+        "run_start" => run_start(state, args).await?,
+        "run_control" => {
+            let id = req_str(args, "run_id")?;
+            match req_str(args, "action")?.as_str() {
+                "reply" => js(runs::reply_run(State(state.clone()), Path(id), Json(de(args)?)).await)?,
+                "cancel" => js(runs::cancel_run(State(state.clone()), Path(id)).await)?,
+                a => return Err(format!("unknown action '{a}'")),
+            }
+        }
+        "projects_scan" => match req_str(args, "action")?.as_str() {
+            "scan" => {
+                let body: projects::ScanReq = de(args)?;
+                js(projects::scan_projects(State(state.clone()), Some(Json(body))).await)?
+            }
+            "add" => js(projects::create_project(State(state.clone()), Json(de(args)?)).await)?,
+            a => return Err(format!("unknown action '{a}'")),
+        },
+        "pr_rerun_failed" => {
+            let (pid, n) = (req_str(args, "project_id")?, req_int(args, "number")?);
+            js(prs::rerun_failed_checks(State(state.clone()), Path((pid, n)), Json(de(args)?)).await)?
+        }
+        "skills_refresh" => js(skills::refresh_skills(State(state.clone())).await)?,
+        "slack_templates_write" => slack_templates_write(state, args).await?,
+        "pinned_actions_update" => match req_str(args, "action")?.as_str() {
+            "create" => {
+                let mut a = args.clone();
+                if a.get("permission_mode").is_none() {
+                    a["permission_mode"] = json!("accept-edits");
+                }
+                js(projects::create_pinned_action(State(state.clone()), Json(de(&a)?)).await)?
+            }
+            "delete" => js(projects::delete_pinned_action(State(state.clone()), Path(req_str(args, "id")?)).await)?,
+            a => return Err(format!("unknown action '{a}'")),
+        },
+        // ---- outward ----
+        "pr_act" => pr_act(state, args).await?,
+        "slack_send" => {
+            let mut a = args.clone();
+            a["request_id"] = Value::Null;
+            js(slack::send_slack(State(state.clone()), Json(de(&a)?)).await)?
+        }
+        "dispatch" => dispatch_tool(state, args).await?,
+        "coordinator_control" => coordinator_control(state, args).await?,
+        "make_run" => js(make::run_target(State(state.clone()), Json(de(args)?)).await)?,
+        "settings_update" => settings_update(state, args).await?,
+        other => return Err(format!("unknown tool '{other}'")),
+    };
+    Ok(compact(out))
+}
+
+async fn get_template(state: &AppState, id: &str) -> Result<SlackTemplateRecord, String> {
+    sqlx::query_as("SELECT * FROM slack_templates WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Slack template '{id}' not found"))
+}
+
+async fn slack_templates_write(state: &AppState, args: &Value) -> R {
+    let action = req_str(args, "action")?;
+    if action == "create" {
+        let mut a = args.clone();
+        for k in ["category", "recipient_id", "recipient_label"] {
+            if a.get(k).is_none() {
+                a[k] = json!("");
+            }
+        }
+        return js(slack::create_template(State(state.clone()), Json(de(&a)?)).await);
+    }
+    let id = req_str(args, "id")?;
+    match action.as_str() {
+        "update" => {
+            // Partial update: fields not given keep their current value.
+            let mut merged = serde_json::to_value(get_template(state, &id).await?).map_err(|e| e.to_string())?;
+            for k in ["name", "category", "recipient_id", "recipient_label", "body_template", "ai_skill_id"] {
+                if let Some(v) = args.get(k) {
+                    merged[k] = v.clone();
+                }
+            }
+            js(slack::update_template(State(state.clone()), Path(id), Json(de(&merged)?)).await)
+        }
+        "delete" => {
+            get_template(state, &id).await?;
+            js(slack::delete_template(State(state.clone()), Path(id)).await)
+        }
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+/// Fills `{{key}}` placeholders from `vars`; `{{date}}` defaults to `today`. Errors on any left unfilled.
+pub fn fill_template(body: &str, vars: &Map<String, Value>, today: &str) -> Result<String, String> {
+    let mut out = body.to_string();
+    for (k, v) in vars {
+        let val = match v {
+            Value::String(s) => s.clone(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        out = out.replace(&format!("{{{{{k}}}}}"), &val);
+    }
+    out = out.replace("{{date}}", today);
+    let mut missing = Vec::new();
+    let mut rest = out.as_str();
+    while let Some(i) = rest.find("{{") {
+        let Some(j) = rest[i + 2..].find("}}") else { break };
+        missing.push(rest[i + 2..i + 2 + j].trim().to_string());
+        rest = &rest[i + 2 + j + 2..];
+    }
+    if missing.is_empty() {
+        Ok(out)
+    } else {
+        Err(format!("template placeholders without a value in 'vars': {}", missing.join(", ")))
+    }
+}
+
+/// Normalizes a call's arguments before tiering and confirmation. For `slack_send` with a
+/// `template_id` it fills the template into a concrete body and recipient, so the user confirms
+/// the exact message, and a template edited after confirmation no longer matches the token.
+pub async fn prepare(state: &AppState, name: &str, args: Value) -> Result<Value, String> {
+    if name != "slack_send" {
+        return Ok(args);
+    }
+    let mut a = args;
+    if let Some(tid) = str_arg(&a, "template_id") {
+        if str_arg(&a, "body").is_some() {
+            return Err("pass either 'body' or 'template_id', not both".into());
+        }
+        let tpl = get_template(state, &tid).await?;
+        let vars = a.get("vars").and_then(Value::as_object).cloned().unwrap_or_default();
+        let today = chrono::Local::now().format("%-d %B %Y").to_string();
+        a["body"] = json!(fill_template(&tpl.body_template, &vars, &today)?);
+        if str_arg(&a, "recipient_id").is_none() {
+            a["recipient_id"] = json!(tpl.recipient_id);
+            if str_arg(&a, "recipient_label").is_none() && !tpl.recipient_label.trim().is_empty() {
+                a["recipient_label"] = json!(tpl.recipient_label);
+            }
+        }
+        a["template_id"] = json!(tid);
+    }
+    if let Value::Object(m) = &mut a {
+        m.remove("vars");
+    }
+    if str_arg(&a, "recipient_id").is_none() {
+        return Err("'recipient_id' is required (the template has no default recipient)".into());
+    }
+    if str_arg(&a, "body").is_none() {
+        return Err("'body' or 'template_id' is required".into());
+    }
+    Ok(a)
+}
+
+async fn project_get(state: &AppState, args: &Value) -> R {
+    let pid = req_str(args, "project_id")?;
+    let proj: crate::models::ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&pid)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Project not found".to_string())?;
+    let git = js(projects::project_git_status(State(state.clone()), Path(pid.clone())).await)
+        .unwrap_or_else(|e| json!({ "error": e }));
+    let flow = js(projects::project_flow_context(State(state.clone()), Path(pid.clone())).await)
+        .unwrap_or_else(|e| json!({ "error": e }));
+    Ok(json!({
+        "project": {
+            "id": proj.id, "name": proj.name, "path": proj.path, "kind": proj.kind,
+            "github_repo": proj.github_repo, "link": link_project(&pid),
+        },
+        "git_status": git,
+        "flow_context": flow,
+    }))
+}
+
+async fn runs_list(state: &AppState, args: &Value) -> R {
+    let mut a = args.clone();
+    let limit = a.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1, 50);
+    a["limit"] = json!(limit);
+    let mut v = js(runs::list_runs(State(state.clone()), Query(de(&a)?)).await)?;
+    add_links(&mut v, |m| m.get("id").and_then(Value::as_str).map(link_run));
+    Ok(v)
+}
+
+async fn run_get(state: &AppState, args: &Value) -> R {
+    let id = req_str(args, "run_id")?;
+    let mut rec = js(runs::get_run(State(state.clone()), Path(id.clone())).await)?;
+    let limit = args.get("events_limit").and_then(Value::as_i64).unwrap_or(15).clamp(1, 50);
+    let mut events: Vec<crate::models::RunEventRecord> =
+        sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT ?")
+            .bind(&id)
+            .bind(limit)
+            .fetch_all(&state.pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    events.reverse();
+    let events: Vec<Value> = events
+        .into_iter()
+        .map(|e| {
+            json!({
+                "seq": e.seq, "type": e.event_type, "at": e.created_at,
+                "payload": serde_json::from_str::<Value>(&e.payload_json).unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    if let Value::Object(m) = &mut rec {
+        m.insert("link".into(), json!(link_run(&id)));
+    }
+    Ok(json!({ "run": rec, "recent_events": events }))
+}
+
+async fn make_list(state: &AppState, args: &Value) -> R {
+    match req_str(args, "what")?.as_str() {
+        "sources" => js(make::list_sources(State(state.clone())).await),
+        "targets" => js(make::list_targets(State(state.clone()), Path(req_str(args, "source")?)).await),
+        "jobs" => js(make::list_jobs(State(state.clone()), Query(de(args)?)).await),
+        "job" => js(make::get_job(State(state.clone()), Path(req_str(args, "job_id")?)).await),
+        w => Err(format!("unknown value '{w}' for 'what'")),
+    }
+}
+
+async fn notes_find(state: &AppState, args: &Value) -> R {
+    match req_str(args, "mode")?.as_str() {
+        "tree" | "search" => {
+            let mut v = js(notes::list_notes_tree(State(state.clone()), Query(de(args)?)).await)?;
+            add_links(&mut v, |m| m.get("path").and_then(Value::as_str).map(link_note));
+            Ok(v)
+        }
+        "read" => {
+            let mut v = js(notes::read_note_file(State(state.clone()), Query(de(args)?)).await)?;
+            if let Some(p) = v.get("path").and_then(Value::as_str).map(link_note) {
+                v["link"] = json!(p);
+            }
+            Ok(v)
+        }
+        m => Err(format!("unknown mode '{m}'")),
+    }
+}
+
+async fn vibexp_find(state: &AppState, args: &Value) -> R {
+    let q = || -> Result<Query<ops::VxScopeQuery>, String> { Ok(Query(de(args)?)) };
+    match req_str(args, "mode")?.as_str() {
+        "status" => js(ops::get_vibexp_status(State(state.clone())).await),
+        "teams" => js(ops::vibexp_teams().await),
+        "projects" => js(ops::vibexp_projects(q()?).await),
+        "scope" => js(ops::vibexp_scope(State(state.clone()), q()?).await),
+        "search" => js(ops::vibexp_search(q()?).await),
+        "get" => js(ops::vibexp_get(Path((req_str(args, "kind")?, req_str(args, "id")?)), q()?).await),
+        "list" => js(ops::vibexp_list(Path(req_str(args, "kind")?), q()?).await),
+        "feed" => js(ops::vibexp_feed_items(Path(req_str(args, "feed")?), q()?).await),
+        "dupe_check" => js(ops::vibexp_dupe_check(State(state.clone()), Json(de(args)?)).await),
+        m => Err(format!("unknown mode '{m}'")),
+    }
+}
+
+async fn tasks_list(args: &Value) -> R {
+    match req_str(args, "mode")?.as_str() {
+        "list" => {
+            let mut v = js(ops::list_tsk_tasks(Query(de(args)?)).await)?;
+            add_links(&mut v, |m| m.get("id").and_then(Value::as_str).map(link_task));
+            Ok(v)
+        }
+        "get" => js(ops::get_tsk_task(Path(req_str(args, "id")?)).await),
+        "checks" => {
+            let task = js(ops::get_tsk_task(Path(req_str(args, "id")?)).await)?;
+            Ok(task.get("checks").cloned().unwrap_or(task))
+        }
+        m => Err(format!("unknown mode '{m}'")),
+    }
+}
+
+async fn notes_write(state: &AppState, args: &Value) -> R {
+    let st = || State(state.clone());
+    match req_str(args, "action")?.as_str() {
+        "write" => js(notes::write_note_file(st(), Json(de(args)?)).await),
+        "move" => js(notes::move_note_file(st(), Json(de(args)?)).await),
+        "comment_add" => js(notes::create_comment(st(), Json(de(&with(args, "path", "file_path"))?)).await),
+        "comment_edit" => js(notes::update_comment(st(), Path(req_str(args, "comment_id")?), Json(de(args)?)).await),
+        "comment_delete" => js(notes::delete_comment(st(), Path(req_str(args, "comment_id")?)).await),
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+async fn tasks_update(args: &Value) -> R {
+    let action = req_str(args, "action")?;
+    if action == "create" {
+        return js(ops::create_tsk_task(Json(de(args)?)).await);
+    }
+    let id = req_str(args, "id")?;
+    match action.as_str() {
+        "edit" => js(ops::edit_tsk_task(Path(id), Json(de(args)?)).await),
+        "status" => js(ops::update_tsk_status(Path(id), Json(de(args)?)).await),
+        "reply" => js(ops::reply_tsk_task(Path(id), Json(de(args)?)).await),
+        "steps" => js(ops::update_tsk_step(Path(id), Json(de(&with(args, "step_action", "action"))?)).await),
+        "check" => js(ops::set_tsk_check(Path(id), Json(de(args)?)).await),
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+/// Permission modes a `run_start` call may use without confirmation.
+pub fn run_permission_is_safe(mode: Option<&str>) -> bool {
+    matches!(mode.map(str::trim), None | Some("") | Some("accept-edits") | Some("acceptEdits") | Some("plan"))
+}
+
+async fn run_start(state: &AppState, args: &Value) -> R {
+    let mut a = args.clone();
+    let mode = match str_arg(args, "permission_mode").as_deref() {
+        None | Some("accept-edits") | Some("acceptEdits") => "accept-edits",
+        Some("plan") => "plan",
+        Some("auto") | Some("bypass") | Some("bypassPermissions") => "auto",
+        Some(other) => return Err(format!("invalid permission_mode '{other}'")),
+    };
+    a["permission_mode"] = json!(mode);
+    let v = js(runs::create_run(State(state.clone()), Json(de(&a)?)).await)?;
+    let mut v = v;
+    if let Some(id) = v.get("id").and_then(Value::as_str).map(link_run) {
+        v["link"] = json!(id);
+    }
+    Ok(v)
+}
+
+async fn pr_act(state: &AppState, args: &Value) -> R {
+    let pid = req_str(args, "project_id")?;
+    let n = req_int(args, "number")?;
+    let st = || State(state.clone());
+    let p = Path((pid, n));
+    match req_str(args, "action")?.as_str() {
+        "merge" => {
+            let mut a = args.clone();
+            if a.get("method").is_none() {
+                a["method"] = json!("squash");
+            }
+            js(prs::merge_pr(st(), p, Json(de(&a)?)).await)
+        }
+        "ready" => js(prs::set_pr_ready(st(), p, Json(de(args)?)).await),
+        "review" => js(prs::submit_pr_review(st(), p, Json(de(args)?)).await),
+        "comment" => js(prs::post_pr_comment(st(), p, Json(de(args)?)).await),
+        "reply" => {
+            let cid = req_int(args, "comment_id")?;
+            js(prs::reply_pr_comment(st(), Path((p.0 .0, n, cid)), Json(de(args)?)).await)
+        }
+        "update_branch" => js(prs::update_pr_branch(st(), p, Json(de(args)?)).await),
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+async fn dispatch_tool(state: &AppState, args: &Value) -> R {
+    match req_str(args, "kind")?.as_str() {
+        "batch" => js(runs::dispatch_batch(State(state.clone()), Json(de(args)?)).await),
+        "tsk" => js(ops::dispatch_tsk_task(Path(req_str(args, "task_id")?), Json(de(args)?)).await),
+        "comments" => js(notes::dispatch_comments(State(state.clone()), Json(de(args)?)).await),
+        k => Err(format!("unknown kind '{k}'")),
+    }
+}
+
+/// Coordinator runs, each with a short summary of its proxy owner (state, decision and hold counts).
+async fn coordinator_runs_with_proxy(state: &AppState) -> R {
+    let mut runs = js(runs::list_coordinator_runs(State(state.clone())).await)?;
+    if let Some(list) = runs.as_array_mut() {
+        for run in list {
+            let (Some(repo_dir), Some(id)) = (str_arg(run, "repo_dir"), str_arg(run, "id")) else { continue };
+            let sum = coordinator_proxy::summary(state, &repo_dir, &id).await;
+            run["proxy"] = serde_json::to_value(sum).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(runs)
+}
+
+async fn coordinator_control(state: &AppState, args: &Value) -> R {
+    let action = req_str(args, "action")?;
+    if action == "create" {
+        return js(runs::create_coordinator_run_with(state.clone(), de(args)?, coordinator_proxy::GRANT_TAG_MCP).await);
+    }
+    let path = Path((req_str(args, "repo_dir")?, req_str(args, "run_id")?));
+    match action.as_str() {
+        "pause" => {
+            let body: runs::PauseCoordinatorReq = de(&json!({ "mode": "next" }))?;
+            js(runs::pause_coordinator_run(path, Some(Json(body))).await)
+        }
+        "stop" => {
+            let body: runs::PauseCoordinatorReq = de(&json!({ "mode": "all" }))?;
+            js(runs::pause_coordinator_run(path, Some(Json(body))).await)
+        }
+        "resume" => {
+            let body: runs::ResumeCoordinatorReq = de(args)?;
+            js(runs::resume_coordinator_run(path, Some(Json(body))).await)
+        }
+        "attach_proxy" => js(runs::attach_proxy_with(state, &path.0 .0, &path.0 .1, coordinator_proxy::GRANT_TAG_MCP).await),
+        "detach_proxy" => js(runs::detach_coordinator_proxy(State(state.clone()), path).await),
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+async fn settings_update(state: &AppState, args: &Value) -> R {
+    let patch = args.get("settings").and_then(Value::as_object).ok_or("'settings' must be an object")?;
+    let current = db::get_settings(&state.pool).await.map_err(|e| e.to_string())?;
+    let mut merged = serde_json::to_value(&current).map_err(|e| e.to_string())?;
+    if let Value::Object(m) = &mut merged {
+        for (k, v) in patch {
+            m.insert(k.clone(), v.clone());
+        }
+    }
+    let new: WorkbenchSettings = de(&merged)?;
+    js(system::update_settings(State(state.clone()), Json(new)).await)
+}
+
+/// A human sentence describing exactly what an outward call will do.
+pub fn summarize(name: &str, args: &Value) -> String {
+    let s = |k: &str| str_arg(args, k).unwrap_or_else(|| "?".to_string());
+    let n = |k: &str| args.get(k).and_then(Value::as_i64).map(|v| v.to_string()).unwrap_or_else(|| "?".into());
+    let clip = |t: String| if t.chars().count() > 160 { format!("{}...", t.chars().take(160).collect::<String>()) } else { t };
+    match name {
+        "pr_act" => {
+            let target = format!("PR #{} of project {}", n("number"), s("project_id"));
+            match s("action").as_str() {
+                "merge" => format!(
+                    "Merge {target} using {}{}",
+                    str_arg(args, "method").unwrap_or_else(|| "squash".into()),
+                    if args.get("delete_branch").and_then(Value::as_bool).unwrap_or(false) { " and delete the branch" } else { "" }
+                ),
+                "ready" => {
+                    if args.get("ready").and_then(Value::as_bool).unwrap_or(true) {
+                        format!("Mark {target} ready for review")
+                    } else {
+                        format!("Convert {target} to draft")
+                    }
+                }
+                "review" => format!("Submit a {} review on {target}: \"{}\"", s("event"), clip(s("body"))),
+                "comment" => format!("Post a comment on {target}: \"{}\"", clip(s("body"))),
+                "reply" => format!("Reply to inline comment {} on {target}: \"{}\"", n("comment_id"), clip(s("body"))),
+                "update_branch" => format!("Update the branch of {target} from its base"),
+                a => format!("Run pr_act '{a}' on {target}"),
+            }
+        }
+        "slack_send" => format!("Send a Slack message to {}: \"{}\"", str_arg(args, "recipient_label").unwrap_or_else(|| s("recipient_id")), clip(s("body"))),
+        "dispatch" => match s("kind").as_str() {
+            "batch" => format!(
+                "Dispatch skill {} for {} issue(s) as a batch",
+                s("skill_id"),
+                args.get("issues").and_then(Value::as_array).map(Vec::len).unwrap_or(0)
+            ),
+            "tsk" => format!("Dispatch tsk task {}", s("task_id")),
+            "comments" => format!("Dispatch an agent to revise {} from its open comments", s("file_path")),
+            k => format!("Dispatch '{k}'"),
+        },
+        "coordinator_control" => match s("action").as_str() {
+            "create" => format!(
+                "Create a coordinator run for project {} from {}{}",
+                s("project_id"),
+                s("source"),
+                if args.get("attach_proxy").and_then(Value::as_bool).unwrap_or(false) { ", with a proxy owner that answers its questions for you" } else { "" }
+            ),
+            "attach_proxy" => format!("Attach a proxy owner to coordinator run {}/{}: it answers the coordinator's questions on your behalf", s("repo_dir"), s("run_id")),
+            "detach_proxy" => format!("Detach the proxy owner of coordinator run {}/{}", s("repo_dir"), s("run_id")),
+            a => format!("{} coordinator run {}/{}", a, s("repo_dir"), s("run_id")),
+        },
+        "make_run" => format!("Run make target '{}' in source {}", s("target"), s("source")),
+        "settings_update" => format!(
+            "Change Workbench settings: {}",
+            args.get("settings").and_then(Value::as_object).map(|m| m.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()
+        ),
+        "run_start" => format!(
+            "Start an agent run with permission mode '{}' in {}: \"{}\"",
+            s("permission_mode"),
+            str_arg(args, "repo_path").or_else(|| str_arg(args, "project_id")).unwrap_or_else(|| "home".into()),
+            clip(s("prompt"))
+        ),
+        other => format!("Run {other}"),
+    }
+}
+
+async fn quick_notes_find(state: &AppState, args: &Value) -> R {
+    match str_arg(args, "mode").as_deref().unwrap_or("list") {
+        "list" | "search" => {
+            let mut a = args.clone();
+            let limit = a.get("limit").and_then(Value::as_i64).unwrap_or(40).clamp(1, 100);
+            a["limit"] = json!(limit);
+            let mut v = js(quick_notes::list_quick_notes(State(state.clone()), Query(de(&a)?)).await)?;
+            add_links(&mut v, |m| m.get("id").and_then(Value::as_str).map(link_quick_note));
+            Ok(v)
+        }
+        "get" => {
+            let id = req_str(args, "id")?;
+            let mut v = js(quick_notes::get_quick_note(State(state.clone()), Path(id.clone())).await)?;
+            if let Value::Object(m) = &mut v {
+                m.insert("link".into(), json!(link_quick_note(&id)));
+            }
+            Ok(v)
+        }
+        "meta" => js(quick_notes::get_quick_notes_meta(State(state.clone())).await),
+        m => Err(format!("unknown mode '{m}'")),
+    }
+}
+
+async fn quick_notes_write(state: &AppState, args: &Value) -> R {
+    match req_str(args, "action")?.as_str() {
+        "create" => {
+            let mut v = js(quick_notes::create_quick_note(State(state.clone()), Json(de(args)?)).await)?;
+            if let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_string) {
+                if let Value::Object(m) = &mut v {
+                    m.insert("link".into(), json!(link_quick_note(&id)));
+                }
+            }
+            Ok(v)
+        }
+        "update" => {
+            let id = req_str(args, "id")?;
+            let body = with(args, "tags", "manual_tags");
+            let mut v = js(quick_notes::update_quick_note(State(state.clone()), Path(id.clone()), Json(de(&body)?)).await)?;
+            if let Value::Object(m) = &mut v {
+                m.insert("link".into(), json!(link_quick_note(&id)));
+            }
+            Ok(v)
+        }
+        "append" => {
+            let id = req_str(args, "id")?;
+            let mut v = js(quick_notes::append_quick_note(State(state.clone()), Path(id.clone()), Json(de(args)?)).await)?;
+            if let Value::Object(m) = &mut v {
+                m.insert("link".into(), json!(link_quick_note(&id)));
+            }
+            Ok(v)
+        }
+        "archive" => {
+            let id = req_str(args, "id")?;
+            js(quick_notes::update_quick_note(
+                State(state.clone()),
+                Path(id),
+                Json(crate::services::quick_notes::UpdateQuickNoteInput {
+                    archived: Some(true),
+                    pinned: Some(false),
+                    ..Default::default()
+                }),
+            )
+            .await)
+        }
+        "unarchive" => {
+            let id = req_str(args, "id")?;
+            js(quick_notes::update_quick_note(
+                State(state.clone()),
+                Path(id),
+                Json(crate::services::quick_notes::UpdateQuickNoteInput {
+                    archived: Some(false),
+                    ..Default::default()
+                }),
+            )
+            .await)
+        }
+        "trash" => {
+            let id = req_str(args, "id")?;
+            js(quick_notes::trash_quick_note(State(state.clone()), Path(id)).await)
+        }
+        "restore" => {
+            let id = req_str(args, "id")?;
+            js(quick_notes::restore_quick_note(State(state.clone()), Path(id)).await)
+        }
+        "toggle_checkbox" => {
+            let id = req_str(args, "id")?;
+            js(quick_notes::toggle_quick_note_checkbox(State(state.clone()), Path(id), Json(de(args)?)).await)
+        }
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+

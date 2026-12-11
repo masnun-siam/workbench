@@ -1,0 +1,483 @@
+package com.workbench.mobile.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private sealed class MdBlock {
+    data class Heading(val level: Int, val text: String) : MdBlock()
+    data class CodeBlock(val lang: String, val code: String) : MdBlock()
+    data class Quote(val text: String) : MdBlock()
+    data class Bullet(val indent: Int, val marker: String, val text: String) : MdBlock()
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock()
+    data object Divider : MdBlock()
+    data class Paragraph(val text: String) : MdBlock()
+}
+
+private val MD_HEADING_REGEX = Regex("^(#{1,6})\\s+(.*)$")
+private val MD_CHECK_REGEX = Regex("^(\\s*)[-*+]\\s+\\[([ xX])\\]\\s+(.*)$")
+private val MD_UL_REGEX = Regex("^(\\s*)[-*+]\\s+(.*)$")
+private val MD_OL_REGEX = Regex("^(\\s*)(\\d+\\.)\\s+(.*)$")
+private val MD_UL_PREFIX_REGEX = Regex("^\\s*[-*+]\\s+")
+private val MD_OL_PREFIX_REGEX = Regex("^\\s*\\d+\\.\\s+")
+
+private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
+    val lines = raw.replace("\r\n", "\n").lines()
+    val blocks = mutableListOf<MdBlock>()
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmed = line.trim()
+
+        if (trimmed.isEmpty()) {
+            i++
+            continue
+        }
+
+        // Fenced code block
+        if (trimmed.startsWith("```")) {
+            val lang = trimmed.removePrefix("```").trim()
+            val codeLines = mutableListOf<String>()
+            i++
+            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                codeLines.add(lines[i])
+                i++
+            }
+            if (i < lines.size) i++ // consume closing ```
+            blocks.add(MdBlock.CodeBlock(lang, codeLines.joinToString("\n")))
+            continue
+        }
+
+        // Horizontal rule
+        if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
+            blocks.add(MdBlock.Divider)
+            i++
+            continue
+        }
+
+        // Heading
+        val headingMatch = MD_HEADING_REGEX.find(trimmed)
+        if (headingMatch != null) {
+            val level = headingMatch.groupValues[1].length
+            blocks.add(MdBlock.Heading(level, headingMatch.groupValues[2]))
+            i++
+            continue
+        }
+
+        // Pipe table (header + separator row)
+        if (trimmed.contains("|") && i + 1 < lines.size && isTableSeparator(lines[i + 1].trim())) {
+            val headers = splitTableRow(trimmed)
+            i += 2
+            val rows = mutableListOf<List<String>>()
+            while (i < lines.size && lines[i].trim().contains("|") && lines[i].trim().isNotEmpty()) {
+                rows.add(splitTableRow(lines[i].trim()))
+                i++
+            }
+            blocks.add(MdBlock.Table(headers, rows))
+            continue
+        }
+
+        // Blockquote
+        if (trimmed.startsWith(">")) {
+            val quoteLines = mutableListOf<String>()
+            while (i < lines.size && lines[i].trim().startsWith(">")) {
+                quoteLines.add(lines[i].trim().removePrefix(">").trimStart())
+                i++
+            }
+            blocks.add(MdBlock.Quote(quoteLines.joinToString("\n")))
+            continue
+        }
+
+        // Checklist item
+        val checkMatch = MD_CHECK_REGEX.find(line)
+        if (checkMatch != null) {
+            val indent = (checkMatch.groupValues[1].length / 2).coerceAtMost(3)
+            val checked = checkMatch.groupValues[2].equals("x", ignoreCase = true)
+            blocks.add(MdBlock.Bullet(indent, if (checked) "☑" else "☐", checkMatch.groupValues[3]))
+            i++
+            continue
+        }
+
+        // Unordered list item
+        val ulMatch = MD_UL_REGEX.find(line)
+        if (ulMatch != null) {
+            val indent = (ulMatch.groupValues[1].length / 2).coerceAtMost(3)
+            blocks.add(MdBlock.Bullet(indent, "•", ulMatch.groupValues[2]))
+            i++
+            continue
+        }
+
+        // Ordered list item
+        val olMatch = MD_OL_REGEX.find(line)
+        if (olMatch != null) {
+            val indent = (olMatch.groupValues[1].length / 2).coerceAtMost(3)
+            blocks.add(MdBlock.Bullet(indent, olMatch.groupValues[2], olMatch.groupValues[3]))
+            i++
+            continue
+        }
+
+        // Paragraph: collect contiguous normal lines
+        val para = mutableListOf<String>()
+        while (i < lines.size) {
+            val cur = lines[i]
+            val curTrim = cur.trim()
+            if (curTrim.isEmpty() ||
+                curTrim.startsWith("```") ||
+                curTrim.startsWith("#") ||
+                curTrim.startsWith(">") ||
+                curTrim == "---" || curTrim == "***" || curTrim == "___" ||
+                MD_UL_PREFIX_REGEX.containsMatchIn(cur) ||
+                MD_OL_PREFIX_REGEX.containsMatchIn(cur) ||
+                (curTrim.contains("|") && i + 1 < lines.size && isTableSeparator(lines[i + 1].trim()))
+            ) {
+                break
+            }
+            para.add(cur)
+            i++
+        }
+        if (para.isNotEmpty()) {
+            blocks.add(MdBlock.Paragraph(para.joinToString("\n")))
+        } else {
+            i++
+        }
+    }
+    return blocks
+}
+
+private fun isTableSeparator(line: String): Boolean {
+    if (!line.contains("-")) return false
+    val stripped = line.replace("|", "").replace(":", "").replace("-", "").replace(" ", "")
+    return stripped.isEmpty()
+}
+
+private fun splitTableRow(line: String): List<String> =
+    line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+
+private val INLINE_TOKEN_REGEX = Regex(
+    """(`[^`\n]+`)|(\[[^\]\n]+\]\([^)\n]+\))|(https?://[^\s<>\[\](),"']+)|(\*\*[^*\n]+\*\*)|((?<![\w])__[^_\n]+__(?![\w]))|(~~[^~\n]+~~)|(\*[^*\n]+\*)|((?<![\w])_[^_\n]+_(?![\w]))"""
+)
+
+fun buildInlineMarkdown(text: String, baseColor: Color = Zinc100): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    for (match in INLINE_TOKEN_REGEX.findAll(text)) {
+        if (match.range.first > cursor) {
+            withStyle(SpanStyle(color = baseColor)) {
+                append(text.substring(cursor, match.range.first))
+            }
+        }
+        val token = match.value
+        when {
+            token.startsWith("`") && token.endsWith("`") -> {
+                withStyle(
+                    SpanStyle(
+                        color = Indigo400,
+                        background = Zinc800,
+                        fontFamily = FontFamily.Monospace
+                    )
+                ) {
+                    append(" ${token.substring(1, token.length - 1)} ")
+                }
+            }
+            token.startsWith("[") && token.contains("](") -> {
+                val closeBracket = token.indexOf("](")
+                val label = token.substring(1, closeBracket)
+                val url = token.substring(closeBracket + 2, token.length - 1)
+                pushStringAnnotation(tag = "URL", annotation = url)
+                withStyle(
+                    SpanStyle(
+                        color = Indigo400,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium
+                    )
+                ) {
+                    append(label)
+                }
+                pop()
+            }
+            token.startsWith("http://") || token.startsWith("https://") -> {
+                val cleanUrl = token.trimEnd('.', ',', ';', ':', '!', '?')
+                val trailing = token.removePrefix(cleanUrl)
+                pushStringAnnotation(tag = "URL", annotation = cleanUrl)
+                withStyle(
+                    SpanStyle(
+                        color = Indigo400,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium
+                    )
+                ) {
+                    append(cleanUrl)
+                }
+                pop()
+                if (trailing.isNotEmpty()) {
+                    withStyle(SpanStyle(color = baseColor)) { append(trailing) }
+                }
+            }
+            (token.startsWith("**") && token.endsWith("**")) || (token.startsWith("__") && token.endsWith("__")) -> {
+                withStyle(SpanStyle(color = Zinc100, fontWeight = FontWeight.Bold)) {
+                    append(token.substring(2, token.length - 2))
+                }
+            }
+            token.startsWith("~~") && token.endsWith("~~") -> {
+                withStyle(SpanStyle(color = Zinc400, textDecoration = TextDecoration.LineThrough)) {
+                    append(token.substring(2, token.length - 2))
+                }
+            }
+            (token.startsWith("*") && token.endsWith("*")) || (token.startsWith("_") && token.endsWith("_")) -> {
+                withStyle(SpanStyle(color = baseColor, fontStyle = FontStyle.Italic)) {
+                    append(token.substring(1, token.length - 1))
+                }
+            }
+            else -> append(token)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        withStyle(SpanStyle(color = baseColor)) {
+            append(text.substring(cursor))
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun InlineMarkdownText(
+    text: String,
+    color: Color,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    fontWeight: FontWeight = FontWeight.Normal,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val annotated = remember(text, color) { buildInlineMarkdown(text, color) }
+    ClickableText(
+        text = annotated,
+        style = TextStyle(
+            color = color,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = fontWeight
+        ),
+        modifier = modifier,
+        onClick = { offset ->
+            annotated.getStringAnnotations(tag = "URL", start = offset, end = offset)
+                .firstOrNull()?.let { ann ->
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ann.item)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }
+                }
+        }
+    )
+}
+
+@Composable
+fun MarkdownText(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    color: Color = Zinc100,
+    fontSize: TextUnit = 13.sp,
+    lineHeight: TextUnit = 19.sp
+) {
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is MdBlock.Heading -> {
+                    val (size, weight) = when (block.level) {
+                        1 -> 18.sp to FontWeight.Bold
+                        2 -> 16.sp to FontWeight.Bold
+                        3 -> 14.sp to FontWeight.SemiBold
+                        else -> 13.sp to FontWeight.SemiBold
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    InlineMarkdownText(
+                        text = block.text,
+                        color = Zinc100,
+                        fontSize = size,
+                        lineHeight = (size.value + 5f).sp,
+                        fontWeight = weight
+                    )
+                }
+
+                is MdBlock.CodeBlock -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Zinc950)
+                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                    ) {
+                        if (block.lang.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Zinc900)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = block.lang,
+                                    color = Zinc400,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = block.code,
+                                color = Zinc200,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
+
+                is MdBlock.Quote -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Zinc950.copy(alpha = 0.6f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(20.dp)
+                                .background(Indigo500)
+                        )
+                        InlineMarkdownText(
+                            text = block.text,
+                            color = Zinc400,
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                is MdBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = (block.indent * 12).dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = block.marker,
+                            color = if (block.marker == "☑") Emerald400 else Indigo400,
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            fontWeight = FontWeight.Bold
+                        )
+                        InlineMarkdownText(
+                            text = block.text,
+                            color = color,
+                            fontSize = fontSize,
+                            lineHeight = lineHeight,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                is MdBlock.Table -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Zinc950)
+                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            block.headers.forEach { h ->
+                                Text(
+                                    text = h,
+                                    color = Zinc100,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = Zinc800)
+                        block.rows.forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                row.forEach { cell ->
+                                    Text(
+                                        text = cell,
+                                        color = Zinc200,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MdBlock.Divider -> {
+                    HorizontalDivider(color = Zinc800, modifier = Modifier.padding(vertical = 4.dp))
+                }
+
+                is MdBlock.Paragraph -> {
+                    InlineMarkdownText(
+                        text = block.text,
+                        color = color,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight
+                    )
+                }
+            }
+        }
+    }
+}

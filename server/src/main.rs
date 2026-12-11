@@ -1,0 +1,76 @@
+mod config;
+mod db;
+mod error;
+mod mcp;
+mod models;
+mod routes;
+mod services;
+mod state;
+
+use clap::Parser;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+use crate::{
+    config::{AppConfig, CliArgs},
+    services::queue,
+    state::AppState,
+};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "workbench_server=info,tower_http=info".into()),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    let args = CliArgs::parse();
+    let cfg = AppConfig::load(args)?;
+
+    if cfg.bearer_token.is_some() {
+        if let Some(ref config_path) = cfg.config_path {
+            tracing::info!(
+                "Bearer token auth active ({})",
+                config_path.display()
+            );
+        } else {
+            tracing::info!("Bearer token auth active (explicit --auth-token)");
+        }
+    }
+
+    let pool = db::init_pool(&cfg.db_path).await?;
+    let state = AppState::new(cfg.clone(), pool.clone());
+
+    {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            loop {
+                services::jev::prune(&pool).await;
+                tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+            }
+        });
+    }
+    services::run_health::spawn_run_health_loop(pool.clone());
+    services::auto_end::spawn_auto_end_loop(pool.clone(), state.runner.clone());
+    services::idle_nudge::spawn_idle_nudge_loop(pool.clone(), state.runner.clone());
+    queue::spawn_queue_scheduler(pool, state.runner.clone());
+    queue::spawn_transcript_watcher(state.runner.clone());
+    queue::spawn_proxy_reconciler(state.clone());
+
+    let app = routes::build_router(state.clone());
+    let addr = format!("{}:{}", cfg.host, cfg.port);
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    tracing::info!("Workbench daemon listening on http://{addr}");
+
+    // Run terminals live in hc and outlive the daemon; nothing to stop here.
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            tracing::info!("Shutting down");
+        })
+        .await?;
+
+    Ok(())
+}

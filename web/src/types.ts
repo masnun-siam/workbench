@@ -1,0 +1,1007 @@
+export type Engine = "claude" | "agy";
+export type PermissionMode = "accept-edits" | "auto" | "plan";
+
+export interface CliToolStatus {
+  name: string;
+  available: boolean;
+  path?: string | null;
+  version?: string | null;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  auth_required: boolean;
+  active_runs: number;
+  tools: CliToolStatus[];
+}
+
+export interface WorkbenchSettings {
+  workspace_roots: string[];
+  obsidian_vault_path: string;
+  meeting_manager_folder: string;
+  default_engine: Engine;
+  default_permission_mode: PermissionMode;
+  max_parallel: number;
+  /** Make targets that run without confirmation from the MCP front door. */
+  mcp_make_allowlist?: string[];
+  /** Use the jev CLI for calibrated decisions (needs-you, stuck runs, triage hints). */
+  jev_enabled?: boolean;
+  /** End interactive sessions that sat done/idle for `auto_end_idle_minutes` when jev judges them finished. */
+  auto_end_idle_sessions?: boolean;
+  auto_end_idle_minutes?: number;
+  /** Type `idle_nudge_prompt` into Claude sessions idle for `idle_nudge_minutes` that are not finished or waiting on the user. */
+  idle_nudge_enabled?: boolean;
+  idle_nudge_minutes?: number;
+  idle_nudge_prompt?: string;
+  /** Relative folder inside the Obsidian vault for Quick Notes export (default "Inbox"). */
+  quick_notes_obsidian_inbox?: string;
+}
+
+/** A jev hint as the server returns it: a label plus its probability/confidence. */
+export interface JevHint {
+  label: string;
+  confidence: number;
+  detail?: string;
+}
+
+export interface JevRouteResult {
+  id: string | null;
+  confidence: number;
+  probabilities: { id: string; p: number }[];
+}
+
+export interface SkillSuggestion {
+  id: string;
+  name: string;
+  command: string;
+  p: number;
+}
+
+export interface JevUsagePurpose {
+  purpose: string;
+  calls: number;
+  cached: number;
+  errors: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  avg_latency_ms: number | null;
+}
+
+export interface JevUsage {
+  enabled: boolean;
+  available: boolean;
+  calls_24h: number;
+  cached_24h: number;
+  errors_24h: number;
+  tokens_24h: number;
+  cost_usd_24h: number;
+  last_error: { error: string; at: string } | null;
+  by_purpose: JevUsagePurpose[];
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  path: string;
+  kind: "repo" | "product_docs";
+  github_repo?: string | null;
+  parent_product_id?: string | null;
+  repos_json?: string | null;
+  discovered_auto: number;
+  pinned: number;
+  created_at: string;
+}
+
+export interface GitStatusInfo {
+  branch: string;
+  dirty_count: number;
+  worktrees: {
+    path: string;
+    head?: string | null;
+    branch?: string | null;
+  }[];
+}
+
+export interface SkillSummary {
+  id: string;
+  name: string;
+  namespace: string;
+  command: string;
+  description: string;
+  argument_hint: string;
+  category: string;
+  source_path: string;
+}
+
+export interface SkillInfo extends SkillSummary {
+  body: string;
+}
+
+export interface PinnedAction {
+  id: string;
+  title: string;
+  skill_id: string;
+  engine: Engine;
+  project_id?: string | null;
+  permission_mode: PermissionMode;
+  prompt_template?: string | null;
+  default_args?: string | null;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface GitHubIssue {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  body?: string | null;
+  updatedAt: string;
+  labels: { name?: string; color?: string }[];
+  assignees: { login?: string }[];
+  github_repo: string;
+  coordinator_claimed: boolean;
+  projectItems?: { title?: string; status?: { name?: string } | null }[];
+}
+
+export interface GitHubIssueComment {
+  id?: string;
+  author?: { login?: string } | null;
+  authorAssociation?: string;
+  body: string;
+  createdAt: string;
+  url?: string;
+}
+
+export interface GitHubIssueDetail extends Omit<GitHubIssue, "coordinator_claimed"> {
+  stateReason?: string | null;
+  author?: { login?: string } | null;
+  createdAt?: string;
+  closedAt?: string | null;
+  milestone?: { title?: string } | null;
+  comments: GitHubIssueComment[];
+}
+
+export interface GitHubPr {
+  number: number;
+  title: string;
+  state: string;
+  isDraft: boolean;
+  headRefName: string;
+  baseRefName: string;
+  reviewDecision?: string | null;
+  url: string;
+  updatedAt: string;
+  author?: { login?: string } | null;
+  statusCheckRollup?: PrCheck[] | null;
+  createdAt?: string | null;
+  additions?: number | null;
+  deletions?: number | null;
+  /** MERGEABLE | CONFLICTING | UNKNOWN */
+  mergeable?: string | null;
+  labels?: { name?: string; color?: string }[] | null;
+  reviewRequests?: { login?: string; name?: string; slug?: string }[] | null;
+  github_repo: string;
+}
+
+/** One entry of gh's statusCheckRollup: a CheckRun (name/status/conclusion) or a StatusContext (context/state). */
+export interface PrCheck {
+  __typename?: string;
+  name?: string;
+  workflowName?: string;
+  status?: string;
+  conclusion?: string;
+  context?: string;
+  state?: string;
+  detailsUrl?: string;
+  targetUrl?: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface QuestionOption {
+  label: string;
+  description?: string | null;
+}
+
+export interface QuestionItem {
+  question: string;
+  header?: string | null;
+  options: QuestionOption[];
+  multi_select?: boolean;
+}
+
+export interface PendingQuestion {
+  source: string;
+  question: string;
+  options: QuestionOption[];
+  raw?: unknown;
+  /** Every question of one AskUserQuestion call; absent for single questions. */
+  questions?: QuestionItem[];
+  current?: number;
+  multi_select?: boolean;
+}
+
+/** jev's verdict on one idle/done session, from the End done sessions preview. */
+export interface EndDonePreviewItem {
+  run_id: string;
+  title: string;
+  done: boolean;
+  confidence: number;
+  reason: string;
+}
+
+export interface EndDoneResult {
+  run_id: string;
+  ended: boolean;
+  message: string;
+}
+
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "waiting_for_input"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interactive"
+  | "handed_off";
+
+export interface RunRecord {
+  id: string;
+  project_id?: string | null;
+  repo_path: string;
+  skill_id?: string | null;
+  title: string;
+  prompt: string;
+  engine: Engine;
+  mode: string;
+  permission_mode: string;
+  status: RunStatus;
+  provider_session_id?: string | null;
+  issue_number?: number | null;
+  github_repo?: string | null;
+  batch_id?: string | null;
+  pending_question_json?: string | null;
+  exit_code?: number | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  pty_session_id?: string | null;
+  transcript_cursor?: number | null;
+  /** Terminal activity from hc: working | blocked | done | idle. */
+  activity?: string | null;
+  /** Set when the run was launched for a pull request of `github_repo`. */
+  pr_number?: number | null;
+  /** jev run-health verdict, JSON `{level,label,confidence,checked_at}` (level 1 looping, 2 stuck). */
+  jev_health?: string | null;
+}
+
+/** jev's guess for the pending question's option (advisory). */
+export interface QuestionHint {
+  question_id?: string | null;
+  tool_id?: string | null;
+  likely_option?: string | null;
+  confidence: number;
+  probabilities: Record<string, number>;
+}
+
+export interface RunEventRecord {
+  id: number;
+  run_id: string;
+  seq: number;
+  event_type: string;
+  payload_json: string;
+  raw_json?: string | null;
+  created_at: string;
+}
+
+export interface CoordinatorSessionInfo {
+  run_id: string;
+  pty_id: string | null;
+  alive: boolean;
+}
+
+export interface ProxyAttachment {
+  id: string;
+  repo_dir: string;
+  coord_run_id: string;
+  run_id: string;
+  pty_id: string | null;
+  status: "attached" | "detached" | "lost";
+  attached_at: string;
+  detached_at: string | null;
+  detach_reason: string | null;
+  log_path: string;
+}
+
+export interface ProxyDecision {
+  proxy_id: string;
+  id: string;
+  received_at: string;
+  issue: string | null;
+  pr: string | null;
+  question: string;
+  options: string[];
+  asker_rec: string | null;
+  jev_choice: string | null;
+  jev_p: number | null;
+  opus: string | null;
+  /** "hold" means held for the owner. */
+  decision: string;
+  why: string;
+  answered_at: string | null;
+}
+
+export interface CoordinatorProxyView {
+  eligible: boolean;
+  ineligible_reason: string | null;
+  active: ProxyAttachment | null;
+  attachments: ProxyAttachment[];
+  decisions: ProxyDecision[];
+  skipped_lines: number;
+}
+
+export interface CoordinatorRunSummary {
+  coordinator_session?: CoordinatorSessionInfo | null;
+  id: string;
+  repo_dir: string;
+  repo?: string | null;
+  launch_path?: string | null;
+  max_slots?: number | null;
+  started?: string | null;
+  is_live: boolean;
+  /** running: loop alive · paused: loop ended with work left · drained: the run finished its queue. */
+  loop_state: "running" | "paused" | "drained";
+  /** Terminal backend Workbench last started the loop with. */
+  terminal?: string | null;
+  loop_pid?: number | null;
+  poll_calls?: number | null;
+  poll_result?: string | null;
+  queued_issues: string[];
+  tracked_prs: Record<string, unknown>;
+  recent_events: string[];
+  run_path: string;
+  config: CoordinatorRunConfig;
+  poll: CoordinatorPollStats;
+  queue: CoordinatorQueueEntry[];
+  issues: CoordinatorIssue[];
+  events: CoordinatorEvent[];
+  push?: CoordinatorPushQueue | null;
+  relaunch: string[];
+  pull_held?: string | null;
+  children: { name: string; path: string }[];
+  hold_secs: number;
+  now: number;
+}
+
+export interface CoordinatorRunConfig {
+  source?: string | null;
+  destination?: string | null;
+  implement_skill?: string | null;
+  product?: string | null;
+  auto_merge: boolean;
+  merge_gate?: string | null;
+  grind: boolean;
+  grind_mode?: string | null;
+  push_queue: boolean;
+  round_robin: boolean;
+}
+
+export interface CoordinatorPollStats {
+  calls?: number | null;
+  last?: number | null;
+  last_ok?: number | null;
+  result?: string | null;
+  every?: number | null;
+}
+
+export interface CoordinatorQueueEntry {
+  number: string;
+  verdict: string;
+  title: string;
+  tag: string;
+  repo?: string | null;
+}
+
+export interface CoordinatorPrInfo {
+  state?: string | null;
+  merged?: boolean | null;
+  mergeable?: string | null;
+  review?: string | null;
+  checks?: string | null;
+  head?: string | null;
+  reviews?: number | null;
+  activity?: number | null;
+}
+
+export type CoordinatorSection =
+  | "needs_you"
+  | "working"
+  | "grinding"
+  | "held"
+  | "merge"
+  | "no_pane"
+  | "done"
+  | "stopped";
+
+export interface CoordinatorIssue {
+  number: string;
+  tag: string;
+  repo?: string | null;
+  title?: string | null;
+  status?: string | null;
+  state?: string | null;
+  section: CoordinatorSection;
+  stage: number;
+  needs_you: boolean;
+  /** Set when jev, not a status file, promoted the issue to needs_you. */
+  needs_you_reason?: string | null;
+  jev_waiting?: number | null;
+  holds_slot: boolean;
+  pr?: number | null;
+  pr_info?: CoordinatorPrInfo | null;
+  gate?: string | null;
+  gate_met?: boolean | null;
+  session_id?: string | null;
+  window_id?: string | null;
+  last_message?: string | null;
+  turns?: number | null;
+  started?: number | null;
+  ended?: number | null;
+  held_since?: number | null;
+  hold_left_secs?: number | null;
+  waiting_since?: number | null;
+  state_age_secs?: number | null;
+  grind_ok?: string | null;
+  grind_retries?: number | null;
+  grind_left?: number | null;
+  merge_anyway: boolean;
+  no_automerge: boolean;
+  merge_failed?: string | null;
+  merged_by_coordinator?: string | null;
+  grind?: {
+    state?: string | null;
+    started?: number | null;
+    attempts?: number | null;
+    session_id?: string | null;
+    last_message?: string | null;
+    exit_code?: string | null;
+  } | null;
+}
+
+export interface CoordinatorEvent {
+  time: string;
+  kind: string;
+  issue?: string | null;
+  message: string;
+  tag: string;
+}
+
+export interface CoordinatorPushQueue {
+  owner_issue?: string | null;
+  owner_other_run?: string | null;
+  owner_since?: number | null;
+  waiting: [string, number][];
+  recent: [number, string, string][];
+}
+
+export interface PtySessionInfo {
+  id: string;
+  backend: "hc" | "local";
+  cwd: string;
+  command: string;
+  name?: string | null;
+  state: string;
+  status?: string | null;
+  where_label?: string | null;
+  parent?: string | null;
+  turn?: number | null;
+  managed_by_workbench: boolean;
+  created_at: string;
+  run_id?: string | null;
+  role?: "coordinator" | "proxy" | null;
+}
+
+export interface SlackTemplate {
+  id: string;
+  name: string;
+  category: string;
+  recipient_id: string;
+  recipient_label: string;
+  body_template: string;
+  ai_skill_id?: string | null;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface SlackSearchResult {
+  id: string;
+  label: string;
+  kind: "channel" | "person";
+  extra?: string | null;
+}
+
+export interface SlackDirectory {
+  items: SlackSearchResult[];
+  updated_at?: string | null;
+  /** a background refresh is running; refetch shortly for fresh data */
+  refreshing: boolean;
+}
+
+export interface SlackSendLog {
+  id: string;
+  request_id?: string | null;
+  template_id?: string | null;
+  recipient_id: string;
+  recipient_label: string;
+  body: string;
+  permalink?: string | null;
+  status: string;
+  error_text?: string | null;
+  sent_at: string;
+}
+
+export interface DiffLine {
+  kind: "context" | "add" | "del" | "hunk";
+  old_line?: number | null;
+  new_line?: number | null;
+  content: string;
+}
+
+export interface DiffHunk {
+  header: string;
+  lines: DiffLine[];
+}
+
+export interface DiffFile {
+  old_path: string;
+  new_path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+}
+
+export interface PrDetailResponse {
+  detail: {
+    number: number;
+    title: string;
+    body?: string;
+    state: string;
+    isDraft: boolean;
+    headRefName: string;
+    baseRefName: string;
+    headRefOid?: string;
+    reviewDecision?: string | null;
+    url: string;
+    updatedAt: string;
+    createdAt?: string;
+    mergedAt?: string | null;
+    closedAt?: string | null;
+    author?: { login?: string };
+    statusCheckRollup?: PrCheck[];
+    reviews?: { id?: string; author?: { login?: string }; state?: string; body?: string; submittedAt?: string }[];
+    comments?: { id?: string; author?: { login?: string }; body?: string; createdAt?: string; url?: string }[];
+    /** MERGEABLE | CONFLICTING | UNKNOWN */
+    mergeable?: string;
+    /** CLEAN | BLOCKED | BEHIND | DIRTY | UNSTABLE | HAS_HOOKS | DRAFT | UNKNOWN */
+    mergeStateStatus?: string;
+    additions?: number;
+    deletions?: number;
+    labels?: { name?: string; color?: string }[];
+    reviewRequests?: { login?: string; name?: string; slug?: string }[];
+    closingIssuesReferences?: { number: number; url?: string; repository?: { name?: string; owner?: { login?: string } } }[];
+    commits?: { oid?: string; messageHeadline?: string }[];
+    isCrossRepository?: boolean;
+  };
+  diff_files: DiffFile[];
+  inline_comments: {
+    id: number;
+    path: string;
+    line?: number;
+    original_line?: number;
+    side?: "LEFT" | "RIGHT" | string | null;
+    body: string;
+    user?: { login?: string };
+    created_at?: string;
+  }[];
+  github_repo: string;
+}
+
+export interface NoteEntry {
+  path: string;
+  rel_path: string;
+  name: string;
+  folder: string;
+  modified_at: string;
+  size_bytes: number;
+  meeting_date?: string | null;
+  meeting_time?: string | null;
+  meeting_title?: string | null;
+  preview: string;
+}
+
+export interface NoteVariant {
+  label: string;
+  path: string;
+  branch?: string | null;
+  source_kind: "working_tree" | "worktree" | "git_ref";
+  writable: boolean;
+}
+
+export interface ResolvedNote {
+  path: string;
+  display_path: string;
+  name: string;
+  content: string;
+  branch?: string | null;
+  source_kind: "working_tree" | "worktree" | "git_ref";
+  writable: boolean;
+  repo_root?: string | null;
+  variants: NoteVariant[];
+}
+
+export interface OpenMarkdownTarget {
+  path: string;
+  repoPath?: string;
+  branch?: string;
+  runId?: string;
+  runTitle?: string;
+  nonce: number;
+}
+
+export interface DocCommentRecord {
+  id: string;
+  file_path: string;
+  anchor_quote: string;
+  anchor_prefix?: string | null;
+  anchor_suffix?: string | null;
+  start_line?: number | null;
+  end_line?: number | null;
+  body: string;
+  status: "open" | "sent" | "resolved";
+  dispatched_run_id?: string | null;
+  created_at: string;
+}
+
+export interface TskStep {
+  id?: string;
+  short_id: string;
+  text: string;
+  done: boolean;
+}
+
+/** tsk timestamps are [seconds, nanos]. */
+export type TskTime = [number, number];
+
+export interface TskReply {
+  at: TskTime;
+  by: string;
+  text: string;
+}
+
+export interface TskBlock {
+  why?: string | null;
+  needs?: string | null;
+  options?: string[];
+  /** "you", "task:<n>", "agent:<name>", "other:<text>" (or bare values on older boards). */
+  on?: string | null;
+  by?: string | null;
+  at?: TskTime;
+  replies?: TskReply[];
+  answered?: boolean;
+}
+
+export interface TskCheck {
+  text: string;
+  state: "open" | "passed" | "failed";
+}
+
+export interface TskReview {
+  done?: string | null;
+  checks?: TskCheck[];
+  next?: string | null;
+  on?: string | null;
+  by?: string | null;
+  at?: TskTime;
+  round?: number;
+  feedback?: TskReply[];
+  answered?: boolean;
+}
+
+export interface TskActivity {
+  at: TskTime;
+  by: string;
+  kind: string;
+  detail?: Record<string, unknown> | null;
+}
+
+export type TskStatus = "open" | "ready" | "started" | "blocked" | "review" | "done";
+
+export interface TskTask {
+  id: string;
+  number: number;
+  title: string;
+  notes?: string | null;
+  status: TskStatus;
+  project?: string | null;
+  thread?: string | null;
+  assignee?: string | null;
+  assignee_kind?: string | null;
+  base?: string | null;
+  due?: string | null;
+  after?: { task: number; done: boolean }[];
+  before?: number[];
+  steps?: TskStep[];
+  steps_done?: number;
+  steps_total?: number;
+  block?: TskBlock | null;
+  review?: TskReview | null;
+  dispatch?: { host?: string | null; session?: string | null; [k: string]: unknown } | null;
+  activity?: TskActivity[];
+}
+
+export interface VibexpStatus {
+  authenticated: boolean;
+  id?: string | null;
+  name?: string | null;
+  email?: string | null;
+  raw: string;
+}
+
+export interface VibexpList<T = Record<string, unknown>> {
+  items: T[];
+  page: number;
+  total_pages: number;
+  total_count?: number | null;
+}
+
+export interface VibexpScope {
+  team_id: string | null;
+  project_id: string | null;
+  cached?: boolean;
+  reason?: "no-github-repo" | "no-match";
+  github_repo?: string | null;
+}
+
+export type VibexpKind = "memory" | "artifact" | "blueprint" | "prompt" | "feed";
+
+export interface MakeSource {
+  id: string;
+  name: string;
+  dir: string;
+  is_workbench: boolean;
+}
+
+export interface MakeTarget {
+  name: string;
+  description?: string | null;
+}
+
+export type MakeJobStatus = "running" | "succeeded" | "failed" | "cancelled" | "lost";
+
+export interface MakeJob {
+  id: string;
+  source: string;
+  source_name: string;
+  dir: string;
+  target: string;
+  pid: number;
+  started_at: string;
+  status: MakeJobStatus;
+  exit_code?: number | null;
+  finished_at?: string | null;
+  output?: string;
+  output_truncated?: boolean;
+}
+
+export type CoordinatorTerminal = "auto" | "herdr" | "rex" | "iterm" | "tmux" | "wezterm";
+
+export interface CreateCoordinatorRequest {
+  project_id: string;
+  source: string;
+  destination?: string;
+  max?: number;
+  grind?: boolean;
+  grind_mode?: "simple" | "full";
+  auto_merge?: boolean;
+  merge_gate?: "approval" | "grind" | "both" | "either" | "none";
+  require_up_to_date?: boolean;
+  push_queue?: boolean;
+  round_robin?: boolean;
+  dry_run?: boolean;
+  start?: boolean;
+  terminal?: CoordinatorTerminal;
+  attach_proxy?: boolean;
+}
+
+export interface CreateCoordinatorResponse {
+  status: "created" | "dry_run" | "no_destination";
+  output: string;
+  run_path?: string | null;
+  last_destination?: string | null;
+  started_pid?: number | null;
+  start_error?: string | null;
+  terminal?: string | null;
+  coordinator_session_run_id?: string | null;
+  coordinator_session_error?: string | null;
+  proxy_id?: string | null;
+  proxy_error?: string | null;
+}
+
+/** A product's repo map and PRDs, for the Flows page. */
+export interface FlowContext {
+  map: { name: string; role?: string | null; repo?: string | null; rel_path: string; abs_path: string; exists: boolean }[];
+  monorepo: boolean;
+  prds: { path: string; module?: string | null; title?: string | null; status?: string | null; slug?: string | null; modified: number }[];
+  modules: string[];
+}
+
+export type Confirmation = {
+  token: string;
+  tool: string;
+  args: unknown;
+  summary: string;
+  client: string;
+  chat_id: string | null;
+  status: "pending" | "approved" | "denied" | "expired" | "executed";
+  created_at: string;
+  expires_at: string;
+  /** jev risk 0 (harmless) to 4 (production/payments/all tenants); null until scored or when jev is off. */
+  risk_level?: number | null;
+  risk_confidence?: number | null;
+};
+
+export type McpCall = {
+  id: string;
+  client: string;
+  chat_id: string | null;
+  tool: string;
+  args: unknown;
+  tier: "read" | "local" | "outward";
+  confirmed: boolean;
+  status: string;
+  error: string | null;
+  duration_ms: number;
+  created_at: string;
+};
+
+export type FrontdoorModel = "auto" | "haiku" | "sonnet" | "opus";
+
+export interface IssueReadiness {
+  /** Fractional level 0-3. */
+  score: number;
+  /** Rounded level: 0 title only, 1 needs scope, 2 ready, 3 fully refined. */
+  level: 0 | 1 | 2 | 3;
+  label: string;
+  confidence: number;
+}
+
+export interface MakeDiagnosis {
+  kind: string;
+  confidence: number;
+  /** rerun | fix | check_environment */
+  action: "rerun" | "fix" | "check_environment";
+  suggestion: string;
+}
+
+export interface MeetingInsights {
+  project: { id: string; name: string; confidence: number } | null;
+  has_action_items: boolean | null;
+  action_items_confidence: number | null;
+}
+
+export interface TskSuggestion {
+  project: string | null;
+  project_confidence: number | null;
+  thread: string | null;
+  thread_confidence: number | null;
+}
+
+
+export interface PrPriority {
+  /** 0 can wait .. 3 urgent */
+  level: number;
+  label: string;
+  confidence: number;
+}
+
+export type CommentKindName = "blocking" | "question" | "suggestion" | "nit" | "praise" | "other";
+
+export interface CommentKind {
+  kind: CommentKindName | string;
+  confidence: number;
+}
+
+export interface SlackPrecheckFlag {
+  id: string;
+  label: string;
+  p: number;
+}
+
+export interface SlackPrecheckResult {
+  available: boolean;
+  flags: SlackPrecheckFlag[];
+}
+
+export type QuickNoteColor = "none" | "indigo" | "amber" | "emerald" | "rose";
+export type QuickNoteView = "all" | "pinned" | "archived" | "trash";
+
+export interface QuickNoteContext {
+  page?: string;
+  project_id?: string;
+  project_name?: string;
+  pr_number?: number;
+  run_id?: string;
+  task_id?: string;
+  label?: string;
+  link?: string;
+}
+
+export interface QuickNotePromotion {
+  kind: "task" | "obsidian" | string;
+  target_id?: string | null;
+  label: string;
+  link?: string | null;
+  path?: string | null;
+  promoted_at: string;
+}
+
+export interface QuickNote {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  manual_tags: string[];
+  color: QuickNoteColor;
+  pinned: boolean;
+  archived: boolean;
+  trashed_at?: string | null;
+  context?: QuickNoteContext | null;
+  promotions: QuickNotePromotion[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuickNotesMeta {
+  counts: {
+    all: number;
+    pinned: number;
+    archived: number;
+    trash: number;
+  };
+  tags: { tag: string; count: number }[];
+}
+
+export interface ExportObsidianResult {
+  note: QuickNote;
+  file_path: string;
+  relative_path: string;
+  copied_assets: number;
+}
+
+export interface UploadedQuickNoteAsset {
+  id: string;
+  url: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+}
+
+export interface ConnectionRoute {
+  kind: "lan" | "tailscale_domain" | "tailscale_ip" | string;
+  label: string;
+  url: string;
+}
+
+export interface ConnectionInfo {
+  v: number;
+  name: string;
+  port: number;
+  local_only: boolean;
+  auth_required: boolean;
+  token?: string;
+  routes: ConnectionRoute[];
+}

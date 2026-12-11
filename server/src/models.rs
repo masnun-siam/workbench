@@ -1,0 +1,450 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ProjectRecord {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: String, // "repo" | "product_docs"
+    pub github_repo: Option<String>,
+    pub parent_product_id: Option<String>,
+    pub repos_json: Option<String>,
+    pub discovered_auto: i64,
+    pub pinned: i64,
+    pub created_at: String,
+    #[sqlx(default)]
+    pub vibexp_team_id: Option<String>,
+    #[sqlx(default)]
+    pub vibexp_project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct PinnedActionRecord {
+    pub id: String,
+    pub title: String,
+    pub skill_id: String,
+    pub engine: String,
+    pub project_id: Option<String>,
+    pub permission_mode: String,
+    pub prompt_template: Option<String>,
+    pub default_args: Option<String>,
+    pub sort_order: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct DispatchBatchRecord {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub skill_id: String,
+    pub engine: String,
+    pub permission_mode: String,
+    pub max_parallel: i64,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct RunRecord {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub repo_path: String,
+    pub skill_id: Option<String>,
+    pub title: String,
+    pub prompt: String,
+    pub engine: String,
+    pub mode: String,
+    pub permission_mode: String,
+    pub status: String,
+    pub provider_session_id: Option<String>,
+    pub issue_number: Option<i64>,
+    pub github_repo: Option<String>,
+    pub batch_id: Option<String>,
+    pub pending_question_json: Option<String>,
+    pub exit_code: Option<i64>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    #[sqlx(default)]
+    pub pty_session_id: Option<String>,
+    #[sqlx(default)]
+    pub transcript_cursor: Option<i64>,
+    #[sqlx(default)]
+    pub activity: Option<String>,
+    #[sqlx(default)]
+    pub pr_number: Option<i64>,
+    /// jev run-health verdict as JSON `{level,label,confidence,checked_at}` (see run_health.rs).
+    #[sqlx(default)]
+    pub jev_health: Option<String>,
+    /// When the terminal went done/idle (cleared when it works again); see auto_end.rs.
+    #[sqlx(default)]
+    pub idle_since: Option<String>,
+    /// Time of the last jev verdict "not done" for the current idle period.
+    #[sqlx(default)]
+    pub auto_end_checked_at: Option<String>,
+    /// Nudges typed into this idle session since the user last wrote to it; see idle_nudge.rs.
+    #[sqlx(default)]
+    pub idle_nudges: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct RunEventRecord {
+    pub id: i64,
+    pub run_id: String,
+    pub seq: i64,
+    pub event_type: String,
+    pub payload_json: String,
+    pub raw_json: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct SlackTemplateRecord {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub recipient_id: String,
+    pub recipient_label: String,
+    pub body_template: String,
+    pub ai_skill_id: Option<String>,
+    pub sort_order: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct SlackSendLogRecord {
+    pub id: String,
+    pub request_id: Option<String>,
+    pub template_id: Option<String>,
+    pub recipient_id: String,
+    pub recipient_label: String,
+    pub body: String,
+    pub permalink: Option<String>,
+    pub status: String,
+    pub error_text: Option<String>,
+    pub sent_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct DocCommentRecord {
+    pub id: String,
+    pub file_path: String,
+    pub anchor_quote: String,
+    pub anchor_prefix: Option<String>,
+    pub anchor_suffix: Option<String>,
+    pub start_line: Option<i64>,
+    pub end_line: Option<i64>,
+    pub body: String,
+    pub status: String,
+    pub dispatched_run_id: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkbenchSettings {
+    pub workspace_roots: Vec<String>,
+    pub obsidian_vault_path: String,
+    pub meeting_manager_folder: String,
+    pub default_engine: String,          // "claude" | "agy"
+    pub default_permission_mode: String, // "accept-edits" | "auto" | "plan"
+    pub max_parallel: i64,
+    /// Make targets the MCP `make_run` tool may start without a confirmation.
+    #[serde(default = "default_mcp_make_allowlist")]
+    pub mcp_make_allowlist: Vec<String>,
+    /// Use the jev CLI for calibrated decisions (needs-you, stuck runs, triage hints...).
+    #[serde(default = "default_true")]
+    pub jev_enabled: bool,
+    /// End interactive sessions that sat done/idle for `auto_end_idle_minutes` when jev judges
+    /// their work finished.
+    #[serde(default = "default_true")]
+    pub auto_end_idle_sessions: bool,
+    #[serde(default = "default_auto_end_idle_minutes")]
+    pub auto_end_idle_minutes: u32,
+    /// Type `idle_nudge_prompt` into interactive sessions idle for `idle_nudge_minutes` that are
+    /// not finished and not waiting on the user (see idle_nudge.rs).
+    #[serde(default = "default_true")]
+    pub idle_nudge_enabled: bool,
+    #[serde(default = "default_idle_nudge_minutes")]
+    pub idle_nudge_minutes: u32,
+    #[serde(default = "default_idle_nudge_prompt")]
+    pub idle_nudge_prompt: String,
+    /// Relative folder inside the Obsidian vault where Quick Notes are exported (default "Inbox").
+    #[serde(default = "default_quick_notes_obsidian_inbox")]
+    pub quick_notes_obsidian_inbox: String,
+}
+
+pub fn default_quick_notes_obsidian_inbox() -> String {
+    "Inbox".to_string()
+}
+
+pub fn default_idle_nudge_minutes() -> u32 {
+    5
+}
+
+pub fn default_idle_nudge_prompt() -> String {
+    "You have been idle for a while. Do not stop idle: continue the task if work remains; if you are \
+     waiting on CI, a merge or a review, start a monitor or background wait that re-checks every 3-5 \
+     minutes; if you need a decision, ask with AskUserQuestion; if you are done, end with a very short \
+     table with check-mark emojis."
+        .to_string()
+}
+
+pub fn default_auto_end_idle_minutes() -> u32 {
+    120
+}
+
+pub fn default_true() -> bool {
+    true
+}
+
+pub fn default_mcp_make_allowlist() -> Vec<String> {
+    vec!["build".to_string(), "test".to_string(), "status".to_string()]
+}
+
+pub fn detect_obsidian_vault_path() -> String {
+    let Some(home) = dirs::home_dir() else {
+        return String::new();
+    };
+    let obs_json = home.join("Library/Application Support/obsidian/obsidian.json");
+    let Ok(raw) = std::fs::read_to_string(obs_json) else {
+        return String::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return String::new();
+    };
+    let Some(vaults) = val.get("vaults").and_then(|v| v.as_object()) else {
+        return String::new();
+    };
+
+    let mut fallback = String::new();
+    for (_id, entry) in vaults {
+        let Some(p) = entry.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if fallback.is_empty() && std::path::Path::new(p).is_dir() {
+            fallback = p.to_string();
+        }
+        if entry.get("open").and_then(|v| v.as_bool()) == Some(true)
+            && std::path::Path::new(p).is_dir()
+        {
+            return p.to_string();
+        }
+    }
+    fallback
+}
+
+pub fn detect_meeting_manager_folder() -> String {
+    let Some(home) = dirs::home_dir() else {
+        return String::new();
+    };
+    let cfg_path = home.join(".config/meeting-manager/config.toml");
+    let Ok(raw) = std::fs::read_to_string(cfg_path) else {
+        return String::new();
+    };
+    let Ok(val) = toml::from_str::<toml::Value>(&raw) else {
+        return String::new();
+    };
+    let vault_dir = val
+        .get("vault_dir")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let vault_folder = val
+        .get("vault_folder")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+
+    if vault_dir.is_empty() {
+        return String::new();
+    }
+    let combined = if vault_folder.is_empty() {
+        std::path::PathBuf::from(vault_dir)
+    } else {
+        std::path::PathBuf::from(vault_dir).join(vault_folder)
+    };
+    if combined.is_dir() {
+        combined.to_string_lossy().to_string()
+    } else if std::path::Path::new(vault_dir).is_dir() {
+        vault_dir.to_string()
+    } else {
+        String::new()
+    }
+}
+
+impl Default for WorkbenchSettings {
+    fn default() -> Self {
+        let mut roots = Vec::new();
+        if let Some(home) = dirs::home_dir() {
+            let blubird = home.join("Documents/Projects/BluBird");
+            if blubird.exists() {
+                roots.push(blubird.to_string_lossy().to_string());
+            }
+            let personal = home.join("Documents/Projects/Personal");
+            if personal.exists() {
+                roots.push(personal.to_string_lossy().to_string());
+            }
+        }
+        Self {
+            workspace_roots: roots,
+            obsidian_vault_path: detect_obsidian_vault_path(),
+            meeting_manager_folder: detect_meeting_manager_folder(),
+            default_engine: "claude".to_string(),
+            default_permission_mode: "auto".to_string(),
+            max_parallel: 2,
+            mcp_make_allowlist: default_mcp_make_allowlist(),
+            jev_enabled: true,
+            auto_end_idle_sessions: true,
+            auto_end_idle_minutes: default_auto_end_idle_minutes(),
+            idle_nudge_enabled: true,
+            idle_nudge_minutes: default_idle_nudge_minutes(),
+            idle_nudge_prompt: default_idle_nudge_prompt(),
+            quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillInfo {
+    pub id: String,
+    pub name: String,
+    pub namespace: String,
+    pub command: String,
+    pub description: String,
+    pub argument_hint: String,
+    pub category: String,
+    pub source_path: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliToolStatus {
+    pub name: String,
+    pub available: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PendingQuestion {
+    pub source: String,
+    /// The question being asked right now (mirrors `questions[current]` when that is set).
+    pub question: String,
+    pub options: Vec<QuestionOption>,
+    pub raw: Option<Value>,
+    /// Every question of one call (Claude's AskUserQuestion takes 1-4); empty for single ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<QuestionItem>,
+    /// Index into `questions` of the one awaiting an answer.
+    #[serde(default)]
+    pub current: usize,
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+impl PendingQuestion {
+    /// Moves to the next question of the same call; `false` once the last one is answered.
+    pub fn advance(&mut self) -> bool {
+        let next = self.current + 1;
+        let Some(item) = self.questions.get(next).cloned() else { return false };
+        self.current = next;
+        self.question = item.question;
+        self.options = item.options;
+        self.multi_select = item.multi_select;
+        true
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestionItem {
+    pub question: String,
+    pub header: Option<String>,
+    pub options: Vec<QuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickNoteContext {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickNotePromotion {
+    pub kind: String, // "task" | "obsidian"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub promoted_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct QuickNoteRow {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub tags_json: String,
+    pub manual_tags_json: String,
+    pub color: String,
+    pub pinned: i64,
+    pub archived: i64,
+    pub trashed_at: Option<String>,
+    pub context_json: Option<String>,
+    pub promotions_json: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuickNote {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub tags: Vec<String>,
+    pub manual_tags: Vec<String>,
+    pub color: String,
+    pub pinned: bool,
+    pub archived: bool,
+    pub trashed_at: Option<String>,
+    pub context: Option<QuickNoteContext>,
+    pub promotions: Vec<QuickNotePromotion>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct QuickNoteAssetRecord {
+    pub id: String,
+    pub note_id: Option<String>,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub disk_name: String,
+    pub created_at: String,
+}

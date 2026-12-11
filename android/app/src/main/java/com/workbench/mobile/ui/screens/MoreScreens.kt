@@ -1,0 +1,1390 @@
+package com.workbench.mobile.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.workbench.mobile.api.JevUsage
+import com.workbench.mobile.api.MakeJob
+import com.workbench.mobile.api.MakeSource
+import com.workbench.mobile.api.MakeTarget
+import com.workbench.mobile.api.NoteEntry
+import com.workbench.mobile.api.ProjectRecord
+import com.workbench.mobile.api.SkillInfo
+import com.workbench.mobile.api.SkillSummary
+import com.workbench.mobile.api.SlackSearchResult
+import com.workbench.mobile.api.SlackSendLog
+import com.workbench.mobile.api.SlackTemplate
+import com.workbench.mobile.api.VibexpScope
+import com.workbench.mobile.api.VibexpStatus
+import com.workbench.mobile.api.WorkbenchApi
+import com.workbench.mobile.api.WorkbenchSettings
+import com.workbench.mobile.ui.Amber400
+import com.workbench.mobile.ui.Emerald400
+import com.workbench.mobile.ui.EmptyBox
+import com.workbench.mobile.ui.ErrorBanner
+import com.workbench.mobile.ui.FilterChipPill
+import com.workbench.mobile.ui.Indigo400
+import com.workbench.mobile.ui.Indigo500
+import com.workbench.mobile.ui.LoadingBox
+import com.workbench.mobile.ui.MarkdownText
+import com.workbench.mobile.ui.MonoBlock
+import com.workbench.mobile.ui.Rose400
+import com.workbench.mobile.ui.SectionLabel
+import com.workbench.mobile.ui.StatusPill
+import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.Zinc100
+import com.workbench.mobile.ui.Zinc200
+import com.workbench.mobile.ui.Zinc400
+import com.workbench.mobile.ui.Zinc500
+import com.workbench.mobile.ui.Zinc800
+import com.workbench.mobile.ui.Zinc900
+import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.wbTextFieldColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+// ---- Notes & Meetings ----
+
+@Composable
+fun NotesMeetingsScreen(
+    api: WorkbenchApi,
+    selectedProjectId: String?,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var source by remember { mutableStateOf("obsidian") }
+    var search by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf<List<NoteEntry>>(emptyList()) }
+    var openPath by remember { mutableStateOf<String?>(null) }
+    var content by remember { mutableStateOf("") }
+    var loadingFile by remember { mutableStateOf(false) }
+    var fileError by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var listError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(api.baseUrl, source, search, selectedProjectId) {
+        if (search.isNotBlank()) delay(250)
+        loading = true
+        runCatching {
+            if (source == "meetings") api.listMeetings(search.ifBlank { null })
+            else api.listNotesTree(source, selectedProjectId, search.ifBlank { null })
+        }
+            .onSuccess { entries = it; listError = null }
+            .onFailure { listError = it.message }
+        loading = false
+    }
+
+    if (openPath != null) {
+        BackHandler { openPath = null }
+        var editMode by remember(openPath) { mutableStateOf(false) }
+        LaunchedEffect(api.baseUrl, openPath) {
+            loadingFile = true
+            fileError = null
+            content = ""
+            runCatching { api.readNoteFile(openPath!!).content }
+                .onSuccess { content = it }
+                .onFailure { fileError = it.message ?: "Failed to read file" }
+            loadingFile = false
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { openPath = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
+                }
+                Text(openPath!!.substringAfterLast('/'), color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(
+                    onClick = { editMode = !editMode },
+                    enabled = !loadingFile && fileError == null
+                ) {
+                    Icon(
+                        if (editMode) Icons.Default.Visibility else Icons.Default.Edit,
+                        contentDescription = if (editMode) "Preview" else "Edit",
+                        tint = Zinc100
+                    )
+                }
+                if (editMode) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                runCatching { api.writeNoteFile(openPath!!, content) }
+                                    .onSuccess { onToast("Note saved") }
+                                    .onFailure { onToast(it.message ?: "Save failed") }
+                            }
+                        },
+                        enabled = !loadingFile && fileError == null
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = "Save", tint = Indigo500)
+                    }
+                }
+            }
+            when {
+                loadingFile -> LoadingBox("Opening note…")
+                fileError != null -> Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(fileError!!) }
+                editMode -> OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                else -> Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    MarkdownText(markdown = content.ifBlank { "_Empty note_" })
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(modifier = Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChipPill("Obsidian", source == "obsidian") { source = "obsidian" }
+            FilterChipPill("Meetings", source == "meetings") { source = "meetings" }
+            FilterChipPill("Project Docs", source == "project") { source = "project" }
+        }
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Search notes…", fontSize = 13.sp) },
+            singleLine = true,
+            colors = wbTextFieldColors(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (listError != null) item { ErrorBanner(listError!!) }
+            if (loading) item { LoadingBox("Loading notes…") }
+            else if (entries.isEmpty()) item { EmptyBox("No notes found") }
+            else {
+                items(entries.take(80), key = { it.path }) { entry ->
+                    WbCard(onClick = { openPath = entry.path }) {
+                        Text(entry.meetingTitle ?: entry.name, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(entry.relPath.ifBlank { entry.folder }, color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        if (entry.preview.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val cleanPreview = remember(entry.preview) {
+                                entry.preview
+                                    .replace(Regex("\\|[-: ]+\\|[-|: ]*"), " ")
+                                    .replace(Regex("[*_`#]+"), "")
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                            }
+                            Text(cleanPreview, color = Zinc400, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Slack ----
+
+@Composable
+fun SlackScreen(
+    api: WorkbenchApi,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var directory by remember { mutableStateOf<List<SlackSearchResult>>(emptyList()) }
+    var templates by remember { mutableStateOf<List<SlackTemplate>>(emptyList()) }
+    var history by remember { mutableStateOf<List<SlackSendLog>>(emptyList()) }
+    var recipientQuery by remember { mutableStateOf("") }
+    var selectedRecipient by remember { mutableStateOf<SlackSearchResult?>(null) }
+    var body by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+
+    fun load() {
+        scope.launch {
+            runCatching { directory = api.slackDirectory().items }
+            runCatching { templates = api.listSlackTemplates() }
+            runCatching { history = api.slackHistory() }
+        }
+    }
+
+    LaunchedEffect(api.baseUrl) { load() }
+
+    val matchingRecipients = remember(directory, recipientQuery) {
+        if (recipientQuery.isBlank()) directory.take(12)
+        else directory.filter { it.label.contains(recipientQuery, ignoreCase = true) }.take(12)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item {
+            SectionLabel("Send Slack Message")
+            WbCard {
+                OutlinedTextField(
+                    value = recipientQuery,
+                    onValueChange = { recipientQuery = it },
+                    placeholder = { Text("Filter channel or person…", fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    matchingRecipients.forEach { rec ->
+                        FilterChipPill(rec.label, selectedRecipient?.id == rec.id) { selectedRecipient = rec }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    placeholder = { Text("Message text…", fontSize = 13.sp) },
+                    minLines = 3,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = selectedRecipient?.let { "To: ${it.label}" } ?: "Select a channel or person",
+                        color = if (selectedRecipient != null) Indigo400 else Zinc500,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val rec = selectedRecipient ?: return@Button
+                            if (body.isBlank() || sending) return@Button
+                            sending = true
+                            scope.launch {
+                                runCatching { api.sendSlack(rec.id, rec.label, body.trim()) }
+                                    .onSuccess { body = ""; onToast("Sent to ${rec.label}"); load() }
+                                    .onFailure { onToast(it.message ?: "Send failed") }
+                                sending = false
+                            }
+                        },
+                        enabled = selectedRecipient != null && body.isNotBlank() && !sending,
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (sending) "Sending…" else "Send", fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        if (templates.isNotEmpty()) {
+            item { SectionLabel("Templates") }
+            items(templates, key = { "tpl-${it.id}" }) { tpl ->
+                WbCard(onClick = {
+                    selectedRecipient = SlackSearchResult(tpl.recipientId, tpl.recipientLabel)
+                    body = tpl.bodyTemplate
+                    onToast("Loaded template: ${tpl.name}")
+                }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(tpl.name, color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tpl.recipientLabel, color = Indigo400, fontSize = 11.sp)
+                    }
+                    if (tpl.bodyTemplate.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(tpl.bodyTemplate, color = Zinc400, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        if (history.isNotEmpty()) {
+            item { SectionLabel("Recent Sends") }
+            items(history.take(15), key = { "log-${it.id}" }) { log ->
+                WbCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(log.recipientLabel, color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(log.status)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(log.body, color = Zinc400, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+// ---- Skills Catalog ----
+
+@Composable
+fun SkillsScreen(
+    api: WorkbenchApi,
+    selectedProjectId: String?,
+    onOpenRun: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var skills by remember { mutableStateOf<List<SkillSummary>>(emptyList()) }
+    var query by remember { mutableStateOf("") }
+    var selectedSkill by remember { mutableStateOf<SkillInfo?>(null) }
+    var argsText by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+
+    fun load() {
+        scope.launch {
+            loading = true
+            runCatching { api.listSkills() }.onSuccess { skills = it }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(api.baseUrl) { load() }
+
+    val detail = selectedSkill
+    if (detail != null) {
+        BackHandler { selectedSkill = null }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { selectedSkill = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
+                }
+                Text(detail.command.ifBlank { detail.name }, color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    WbCard {
+                        Text(detail.description, color = Zinc100, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = argsText,
+                            onValueChange = { argsText = it },
+                            placeholder = { Text(detail.argumentHint.ifBlank { "Arguments (optional)" }, fontSize = 12.sp) },
+                            singleLine = true,
+                            colors = wbTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val fullPrompt = "${detail.command} ${argsText.trim()}".trim()
+                                    runCatching {
+                                        api.createRun(
+                                            prompt = fullPrompt,
+                                            projectId = selectedProjectId,
+                                            skillId = detail.id,
+                                            title = detail.name
+                                        )
+                                    }.onSuccess { run ->
+                                        onToast("Started ${detail.name}")
+                                        onOpenRun(run.id)
+                                    }.onFailure { onToast(it.message ?: "Failed") }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Launch Skill")
+                        }
+                    }
+                }
+                if (detail.body.isNotBlank()) {
+                    item {
+                        WbCard {
+                            MarkdownText(markdown = detail.body.take(8000), fontSize = 12.sp, lineHeight = 18.sp)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val filtered = remember(skills, query) {
+        if (query.isBlank()) skills
+        else skills.filter {
+            it.name.contains(query, ignoreCase = true) ||
+                it.description.contains(query, ignoreCase = true) ||
+                it.command.contains(query, ignoreCase = true)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search skills…", fontSize = 13.sp) },
+                singleLine = true,
+                colors = wbTextFieldColors(),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = {
+                scope.launch {
+                    runCatching { api.refreshSkills() }
+                        .onSuccess { skills = it; onToast("Refreshed ${it.size} skills") }
+                }
+            }) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400)
+            }
+        }
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (loading) item { LoadingBox("Loading skills…") }
+            else items(filtered, key = { it.id }) { s ->
+                WbCard(onClick = {
+                    scope.launch {
+                        runCatching { api.getSkill(s.id) }
+                            .onSuccess { selectedSkill = it; argsText = "" }
+                            .onFailure { onToast(it.message ?: "Failed") }
+                    }
+                }) {
+                    Text(s.command.ifBlank { s.name }, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(s.description, color = Zinc400, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+// ---- Make ----
+
+@Composable
+fun MakeScreen(
+    api: WorkbenchApi,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var sources by remember { mutableStateOf<List<MakeSource>>(emptyList()) }
+    var selectedSource by remember { mutableStateOf<MakeSource?>(null) }
+    var targets by remember { mutableStateOf<List<MakeTarget>>(emptyList()) }
+    var jobs by remember { mutableStateOf<List<MakeJob>>(emptyList()) }
+    var activeJob by remember { mutableStateOf<MakeJob?>(null) }
+
+    LaunchedEffect(api.baseUrl) {
+        runCatching {
+            sources = api.makeSources()
+            selectedSource = sources.firstOrNull()
+            jobs = api.makeJobs()
+        }
+    }
+
+    LaunchedEffect(selectedSource?.id) {
+        val src = selectedSource ?: return@LaunchedEffect
+        targets = runCatching { api.makeTargets(src.id) }.getOrDefault(emptyList())
+    }
+
+    LaunchedEffect(activeJob?.id) {
+        val jid = activeJob?.id ?: return@LaunchedEffect
+        while (true) {
+            val fresh = runCatching { api.makeJob(jid) }.getOrNull()
+            if (fresh != null) {
+                activeJob = fresh
+                if (fresh.status != "running") break
+            }
+            delay(1500)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                sources.forEach { s ->
+                    FilterChipPill(s.name, s.id == selectedSource?.id) { selectedSource = s }
+                }
+            }
+        }
+
+        activeJob?.let { job ->
+            item {
+                WbCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("make ${job.target}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill(job.status)
+                            if (job.status == "running") {
+                                IconButton(onClick = {
+                                    scope.launch { runCatching { api.cancelMakeJob(job.id) } }
+                                }, modifier = Modifier.size(26.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Rose400, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MonoBlock(job.output?.takeLast(3000)?.ifBlank { "Running…" } ?: "Running…")
+                }
+            }
+        }
+
+        item { SectionLabel("Targets (${targets.size})") }
+        items(targets, key = { "target-${it.name}" }) { t ->
+            WbCard(onClick = {
+                val src = selectedSource ?: return@WbCard
+                scope.launch {
+                    runCatching { api.runMake(src.id, t.name) }
+                        .onSuccess { job ->
+                            activeJob = job
+                            jobs = (listOf(job) + jobs).distinctBy { it.id }
+                            onToast("Running make ${t.name}")
+                        }
+                        .onFailure { onToast(it.message ?: "Failed") }
+                }
+            }) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(t.name, color = Zinc100, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                        t.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = Zinc400, fontSize = 11.sp)
+                        }
+                    }
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Run", tint = Indigo500)
+                }
+            }
+        }
+
+        if (jobs.isNotEmpty()) {
+            item { SectionLabel("Recent Jobs") }
+            items(jobs.take(10), key = { "job-${it.id}" }) { j ->
+                WbCard(onClick = { activeJob = j }) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${j.sourceName} · ${j.target}", color = Zinc100, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPill(j.status)
+                    }
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+// ---- VibeXP ----
+
+private fun JsonObject.strField(vararg keys: String): String {
+    for (k in keys) {
+        val el = this[k] ?: continue
+        if (el is JsonPrimitive) {
+            val s = el.contentOrNull?.trim()
+            if (!s.isNullOrEmpty() && s != "null") return s
+        }
+    }
+    return ""
+}
+
+private fun vibexpItemKey(kind: String, obj: JsonObject): String =
+    if (kind == "memory" || kind == "feed") obj.strField("id", "slug")
+    else obj.strField("slug", "id")
+
+private fun vibexpItemTitle(obj: JsonObject): String =
+    obj.strField("title", "name", "slug", "id").ifBlank { "Entry" }
+
+private fun vibexpItemBody(obj: JsonObject): String =
+    obj.strField("text", "content", "body", "excerpt", "summary", "description")
+
+@Composable
+fun VibexpScreen(
+    api: WorkbenchApi,
+    selectedProjectId: String? = null,
+    onSelectProject: (String?) -> Unit = {}
+) {
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<VibexpStatus?>(null) }
+    var wbProjects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
+    var wbProjectId by remember(selectedProjectId) { mutableStateOf(selectedProjectId.orEmpty()) }
+    var teams by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var selectedTeam by remember { mutableStateOf("") }
+    var vxProjects by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var selectedVxProject by remember { mutableStateOf("") }
+    var vxScope by remember { mutableStateOf<VibexpScope?>(null) }
+    var kind by remember { mutableStateOf("memory") }
+    var query by remember { mutableStateOf("") }
+    var itemsList by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refreshTick by remember { mutableStateOf(0) }
+    var openItem by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var activePicker by remember { mutableStateOf<String?>(null) } // "wb" | "team" | "vx"
+
+    LaunchedEffect(api.baseUrl) {
+        status = runCatching { api.vibexpStatus() }.getOrNull()
+        wbProjects = runCatching { api.listProjects() }.getOrDefault(emptyList())
+        teams = runCatching { api.vibexpTeams().items }.getOrDefault(emptyList())
+        if (selectedTeam.isBlank() && teams.isNotEmpty()) {
+            selectedTeam = teams.first().strField("id", "slug")
+        }
+        loading = false
+    }
+
+    // Resolve VibeXP scope whenever the Workbench project changes
+    LaunchedEffect(api.baseUrl, wbProjectId, status?.authenticated, refreshTick) {
+        if (wbProjectId.isBlank() || status?.authenticated != true) {
+            vxScope = null
+            return@LaunchedEffect
+        }
+        val sc = runCatching { api.vibexpScope(wbProjectId, refresh = refreshTick > 0) }.getOrNull()
+        vxScope = sc
+        if (!sc?.teamId.isNullOrBlank()) {
+            selectedTeam = sc!!.teamId!!
+            selectedVxProject = sc.projectId.orEmpty()
+        }
+    }
+
+    // Load VibeXP projects for the selected team
+    LaunchedEffect(api.baseUrl, selectedTeam) {
+        if (selectedTeam.isBlank()) {
+            vxProjects = emptyList()
+            return@LaunchedEffect
+        }
+        vxProjects = runCatching { api.vibexpProjects(selectedTeam).items }.getOrDefault(emptyList())
+    }
+
+    // Load list or search results
+    LaunchedEffect(api.baseUrl, selectedTeam, selectedVxProject, kind, query, refreshTick) {
+        if (selectedTeam.isBlank()) return@LaunchedEffect
+        if (query.isNotBlank()) delay(250)
+        loading = true
+        val projFilter = if (kind == "feed" && query.isBlank()) null else selectedVxProject.ifBlank { null }
+        runCatching {
+            if (query.isNotBlank()) api.vibexpSearch(selectedTeam, query.trim(), projFilter).items
+            else api.vibexpList(kind, selectedTeam, projFilter).items
+        }.onSuccess {
+            itemsList = it
+            error = null
+        }.onFailure {
+            error = it.message ?: "Failed to load VibeXP items"
+        }
+        loading = false
+    }
+
+    openItem?.let { (itemKind, itemId) ->
+        VibexpDetailView(
+            api = api,
+            kind = itemKind,
+            id = itemId,
+            team = selectedTeam,
+            project = selectedVxProject.ifBlank { null },
+            onBack = { openItem = null }
+        )
+        return
+    }
+
+    val wbProjectName = remember(wbProjectId, wbProjects) {
+        if (wbProjectId.isBlank()) "No project (team-wide)"
+        else wbProjects.firstOrNull { it.id == wbProjectId }?.name ?: "Project"
+    }
+    val teamName = remember(selectedTeam, teams) {
+        teams.firstOrNull { it.strField("id", "slug") == selectedTeam }?.strField("name", "slug", "id")
+            ?.ifBlank { "Team" } ?: "Select team"
+    }
+    val vxProjectName = remember(selectedVxProject, vxProjects) {
+        if (selectedVxProject.isBlank()) "All projects"
+        else vxProjects.firstOrNull { it.strField("id") == selectedVxProject }?.strField("name", "slug", "id")
+            ?.ifBlank { "All projects" } ?: "All projects"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { Spacer(modifier = Modifier.height(4.dp)) }
+
+        status?.let { st ->
+            item {
+                WbCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(st.name ?: st.email ?: "VibeXP", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(if (st.authenticated) "connected" else "disconnected", if (st.authenticated) Emerald400 else Rose400)
+                            IconButton(onClick = { refreshTick++ }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Workbench Project + VibeXP Team & Project selectors
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                VibexpPickerButton(
+                    label = "Workbench Project",
+                    value = wbProjectName,
+                    onClick = { activePicker = "wb" },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VibexpPickerButton(
+                        label = "Team",
+                        value = teamName,
+                        onClick = { activePicker = "team" },
+                        modifier = Modifier.weight(1f)
+                    )
+                    VibexpPickerButton(
+                        label = "VibeXP Project",
+                        value = vxProjectName,
+                        onClick = { activePicker = "vx" },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (vxScope != null && vxScope!!.teamId.isNullOrBlank() && wbProjectId.isNotBlank()) {
+                    WbCard(borderColor = Amber400.copy(alpha = 0.5f)) {
+                        Text(
+                            text = if (vxScope!!.reason == "no-github-repo")
+                                "This project has no GitHub remote, so it can't be matched to a VibeXP project."
+                            else
+                                "No VibeXP project matches ${vxScope!!.githubRepo ?: "this repo"}. Showing the team.",
+                            color = Amber400,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search VibeXP knowledge…", fontSize = 13.sp) },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Zinc400, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                colors = wbTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "memory" to "Memories",
+                    "artifact" to "Artifacts",
+                    "blueprint" to "Blueprints",
+                    "prompt" to "Prompts",
+                    "feed" to "Feed"
+                ).forEach { (k, label) ->
+                    FilterChipPill(label, kind == k) { kind = k }
+                }
+            }
+        }
+
+        if (error != null) item { ErrorBanner(error!!) }
+        if (loading) item { LoadingBox("Loading VibeXP…") }
+        else if (itemsList.isEmpty()) item { EmptyBox("No items found") }
+        else {
+            items(itemsList.take(50)) { obj ->
+                val itemKind = obj.strField("type", "kind").ifBlank { kind }
+                val key = vibexpItemKey(itemKind, obj)
+                val title = vibexpItemTitle(obj)
+                val preview = vibexpItemBody(obj).replace(Regex("\\s+"), " ").trim()
+                val updated = obj.strField("updated_at", "created_at").take(10)
+                WbCard(onClick = {
+                    if (key.isNotBlank()) openItem = itemKind to key
+                }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = title,
+                            color = Zinc100,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (updated.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(updated, color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                    if (preview.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = preview,
+                            color = Zinc400,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+
+    // Searchable Picker Dialog for Workbench Project / Team / VibeXP Project
+    if (activePicker != null) {
+        val pickerTitle = when (activePicker) {
+            "wb" -> "Workbench Project"
+            "team" -> "VibeXP Team"
+            else -> "VibeXP Project"
+        }
+        val options: List<Triple<String, String, String?>> = when (activePicker) {
+            "wb" -> buildList {
+                add(Triple("", "No project (team-wide)", null))
+                wbProjects.forEach { p -> add(Triple(p.id, p.name, p.githubRepo ?: p.path)) }
+            }
+            "team" -> teams.map { t ->
+                Triple(t.strField("id", "slug"), t.strField("name", "slug", "id"), t.strField("slug").ifBlank { null })
+            }
+            else -> buildList {
+                add(Triple("", "All projects", null))
+                vxProjects.forEach { p ->
+                    add(Triple(p.strField("id"), p.strField("name", "slug", "id"), p.strField("git_url").ifBlank { null }))
+                }
+            }
+        }
+        val currentVal = when (activePicker) {
+            "wb" -> wbProjectId
+            "team" -> selectedTeam
+            else -> selectedVxProject
+        }
+        VibexpSearchablePickerDialog(
+            title = pickerTitle,
+            options = options,
+            selectedValue = currentVal,
+            onDismiss = { activePicker = null },
+            onSelect = { chosen ->
+                when (activePicker) {
+                    "wb" -> {
+                        wbProjectId = chosen
+                        if (chosen.isNotBlank()) onSelectProject(chosen)
+                        else selectedVxProject = ""
+                    }
+                    "team" -> {
+                        selectedTeam = chosen
+                        selectedVxProject = ""
+                    }
+                    "vx" -> {
+                        selectedVxProject = chosen
+                    }
+                }
+                activePicker = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun VibexpPickerButton(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Zinc900)
+            .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, color = Zinc500, fontSize = 10.sp)
+            Text(
+                text = value,
+                color = Zinc100,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Zinc400, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun VibexpSearchablePickerDialog(
+    title: String,
+    options: List<Triple<String, String, String?>>,
+    selectedValue: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(search, options) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) options
+        else options.filter { (_, label, hint) ->
+            label.lowercase().contains(q) || (hint?.lowercase()?.contains(q) == true)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, Zinc800, RoundedCornerShape(16.dp)),
+            color = Zinc900
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(title, color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (options.size > 5) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("Search…", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
+                        singleLine = true,
+                        colors = wbTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (filtered.isEmpty()) {
+                        item {
+                            Text("No matches", color = Zinc500, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                        }
+                    } else {
+                        items(filtered, key = { it.first + "|" + it.second }) { (value, label, hint) ->
+                            val selected = value == selectedValue
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable { onSelect(value) }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Indigo400 else Zinc100,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!hint.isNullOrBlank()) {
+                                        Text(
+                                            text = hint,
+                                            color = Zinc500,
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (selected) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Indigo400, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VibexpDetailView(
+    api: WorkbenchApi,
+    kind: String,
+    id: String,
+    team: String,
+    project: String?,
+    onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+
+    val isFeed = kind == "feed"
+    var detail by remember { mutableStateOf<JsonObject?>(null) }
+    var feedItems by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(api.baseUrl, kind, id, team, project) {
+        loading = true
+        runCatching {
+            if (isFeed) {
+                feedItems = api.vibexpFeedItems(id, team).items
+            } else {
+                detail = api.vibexpGet(kind, id, team, project)
+            }
+            error = null
+        }.onFailure {
+            error = it.message ?: "Failed to load entry"
+        }
+        loading = false
+    }
+
+    val bodyObj = remember(detail) {
+        val d = detail ?: return@remember null
+        val nested = d["memory"] ?: d["artifact"] ?: d["blueprint"] ?: d["prompt"] ?: d["data"]
+        (nested as? JsonObject) ?: d
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(kind.uppercase(), color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    text = bodyObj?.let { vibexpItemTitle(it) } ?: id,
+                    color = Zinc100,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (loading) item { LoadingBox("Loading…") }
+            if (error != null) item { ErrorBanner(error!!) }
+
+            if (isFeed && !loading) {
+                if (feedItems.isEmpty()) item { EmptyBox("No items in feed") }
+                else {
+                    items(feedItems) { fi ->
+                        WbCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(vibexpItemTitle(fi), color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                Text(fi.strField("created_at").take(16).replace("T", " "), color = Zinc500, fontSize = 10.sp)
+                            }
+                            val b = vibexpItemBody(fi)
+                            if (b.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                MarkdownText(markdown = b, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+                }
+            } else if (!isFeed && bodyObj != null) {
+                item {
+                    val statusStr = bodyObj.strField("status")
+                    val updated = bodyObj.strField("updated_at").take(10)
+                    val labels = (bodyObj["labels"] as? JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        .orEmpty()
+                    if (statusStr.isNotBlank() || labels.isNotEmpty() || updated.isNotBlank()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (statusStr.isNotBlank()) StatusPill(statusStr)
+                            labels.forEach { lbl ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Zinc800)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(lbl, color = Zinc200, fontSize = 10.sp)
+                                }
+                            }
+                            if (updated.isNotBlank()) {
+                                Text(
+                                    text = "updated $updated",
+                                    color = Zinc500,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    WbCard {
+                        val content = vibexpItemBody(bodyObj)
+                        if (content.isNotBlank()) {
+                            MarkdownText(markdown = content, fontSize = 13.sp, lineHeight = 19.sp)
+                        } else {
+                            Text("No content.", color = Zinc500, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+// ---- Settings ----
+
+@Composable
+fun SettingsScreen(
+    api: WorkbenchApi,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var settings by remember { mutableStateOf<WorkbenchSettings?>(null) }
+    var jev by remember { mutableStateOf<JevUsage?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    fun load() {
+        scope.launch {
+            loading = true
+            runCatching { api.getSettings() }
+                .onSuccess { settings = it; error = null }
+                .onFailure { error = it.message ?: "Failed to load settings" }
+            jev = runCatching { api.jevUsage() }.getOrNull()
+            loading = false
+        }
+    }
+
+    LaunchedEffect(api.baseUrl) { load() }
+
+    val s = settings
+    if (s == null) {
+        if (loading) {
+            LoadingBox("Loading settings…")
+        } else {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ErrorBanner(error ?: "Failed to load settings")
+                Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = Indigo500)) {
+                    Text("Retry", fontSize = 12.sp)
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item {
+            SectionLabel("Defaults")
+            WbCard {
+                Text("Default Engine", color = Zinc400, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChipPill("claude", s.defaultEngine == "claude") { settings = s.copy(defaultEngine = "claude") }
+                    FilterChipPill("agy", s.defaultEngine == "agy") { settings = s.copy(defaultEngine = "agy") }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Permission Mode", color = Zinc400, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("accept-edits", "auto", "plan").forEach { pm ->
+                        FilterChipPill(pm, s.defaultPermissionMode == pm) { settings = s.copy(defaultPermissionMode = pm) }
+                    }
+                }
+            }
+        }
+        item {
+            SectionLabel("Automation")
+            WbCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Jev AI hints", color = Zinc100, fontSize = 13.sp)
+                    Switch(checked = s.jevEnabled, onCheckedChange = { settings = s.copy(jevEnabled = it) })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Auto-end idle sessions", color = Zinc100, fontSize = 13.sp)
+                    Switch(checked = s.autoEndIdleSessions, onCheckedChange = { settings = s.copy(autoEndIdleSessions = it) })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Idle nudge", color = Zinc100, fontSize = 13.sp)
+                    Switch(checked = s.idleNudgeEnabled, onCheckedChange = { settings = s.copy(idleNudgeEnabled = it) })
+                }
+            }
+        }
+        item {
+            Button(
+                onClick = {
+                    saving = true
+                    scope.launch {
+                        runCatching { api.updateSettings(s) }
+                            .onSuccess { settings = it; onToast("Settings saved") }
+                            .onFailure { onToast(it.message ?: "Save failed") }
+                        saving = false
+                    }
+                },
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+            ) { Text(if (saving) "Saving…" else "Save Settings") }
+        }
+        jev?.let { j ->
+            item {
+                SectionLabel("Jev 24h Usage")
+                val safeCost = if (kotlin.math.abs(j.costUsd24h) < 0.00005) 0.0 else j.costUsd24h
+                WbCard {
+                    Text(
+                        "Calls: ${"%,d".format(j.calls24h)} (cached ${"%,d".format(j.cached24h)}) · Errors: ${j.errors24h}",
+                        color = Zinc100,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "Tokens: ${"%,d".format(j.tokens24h)} · Cost: $${"%.4f".format(safeCost)}",
+                        color = Zinc400,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}

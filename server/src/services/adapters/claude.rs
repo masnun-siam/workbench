@@ -1,0 +1,369 @@
+use serde_json::{json, Value};
+
+use crate::models::{PendingQuestion, QuestionItem, QuestionOption};
+
+use super::NormalizedEvent;
+
+pub fn map_permission_mode(mode: &str) -> &'static str {
+    match mode {
+        "auto" => "auto",
+        "plan" => "plan",
+        "bypassPermissions" | "bypass" => "bypassPermissions",
+        "dontAsk" => "dontAsk",
+        "manual" => "manual",
+        _ => "acceptEdits",
+    }
+}
+
+pub fn parse_line(line: &str) -> NormalizedEvent {
+    let trimmed = line.trim();
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return NormalizedEvent {
+            event_type: "log".to_string(),
+            payload: json!({ "text": trimmed }),
+            session_id: None,
+            pending_question: None,
+            is_terminal_success: None,
+        };
+    };
+
+    let session_id = val
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("unknown");
+
+    match msg_type {
+        "system" => {
+            let subtype = val
+                .get("subtype")
+                .and_then(|v| v.as_str())
+                .unwrap_or("system");
+            if subtype == "init" {
+                NormalizedEvent {
+                    event_type: "init".to_string(),
+                    payload: json!({
+                        "session_id": session_id,
+                        "model": val.get("model"),
+                        "cwd": val.get("cwd"),
+                        "permission_mode": val.get("permissionMode"),
+                    }),
+                    session_id,
+                    pending_question: None,
+                    is_terminal_success: None,
+                }
+            } else {
+                NormalizedEvent {
+                    event_type: "system".to_string(),
+                    payload: json!({ "subtype": subtype, "hook_name": val.get("hook_name") }),
+                    session_id,
+                    pending_question: None,
+                    is_terminal_success: None,
+                }
+            }
+        }
+        "assistant" => {
+            let mut texts = Vec::new();
+            let mut tool_uses = Vec::new();
+            let mut thinking_len = 0usize;
+            let mut pending_question: Option<PendingQuestion> = None;
+
+            if let Some(blocks) = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())
+            {
+                for block in blocks {
+                    let btype = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    match btype {
+                        "text" => {
+                            if let Some(t) = block.get("text").and_then(|v| v.as_str()) {
+                                texts.push(t.to_string());
+                            }
+                        }
+                        "thinking" => {
+                            if let Some(t) = block.get("thinking").and_then(|v| v.as_str()) {
+                                thinking_len += t.len();
+                            }
+                        }
+                        "tool_use" => {
+                            let name = block
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("tool");
+                            let input = block.get("input").cloned().unwrap_or(Value::Null);
+                            if name == "AskUserQuestion" {
+                                pending_question = extract_ask_user_question(&input);
+                            }
+                            tool_uses.push(json!({
+                                "id": block.get("id"),
+                                "name": name,
+                                "input": input,
+                            }));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            if let Some(pq) = pending_question {
+                return NormalizedEvent {
+                    event_type: "question".to_string(),
+                    payload: json!({
+                        "question": pq.question,
+                        "options": pq.options,
+                        "questions": pq.questions,
+                        "tool_uses": tool_uses,
+                    }),
+                    session_id,
+                    pending_question: Some(pq),
+                    is_terminal_success: None,
+                };
+            }
+
+            if !tool_uses.is_empty() {
+                return NormalizedEvent {
+                    event_type: "tool_use".to_string(),
+                    payload: json!({
+                        "tools": tool_uses,
+                        "text": texts.join("\n"),
+                    }),
+                    session_id,
+                    pending_question: None,
+                    is_terminal_success: None,
+                };
+            }
+
+            if !texts.is_empty() {
+                return NormalizedEvent {
+                    event_type: "assistant".to_string(),
+                    payload: json!({
+                        "text": texts.join("\n"),
+                        "message_id": val.get("message").and_then(|m| m.get("id")),
+                    }),
+                    session_id,
+                    pending_question: None,
+                    is_terminal_success: None,
+                };
+            }
+
+            NormalizedEvent {
+                event_type: "thinking".to_string(),
+                payload: json!({ "chars": thinking_len }),
+                session_id,
+                pending_question: None,
+                is_terminal_success: None,
+            }
+        }
+        "user" => {
+            let mut results = Vec::new();
+            if let Some(blocks) = val
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_array())
+            {
+                for block in blocks {
+                    if block.get("type").and_then(|v| v.as_str()) == Some("tool_result") {
+                        results.push(json!({
+                            "tool_use_id": block.get("tool_use_id"),
+                            "is_error": block.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false),
+                            "content": block.get("content"),
+                        }));
+                    }
+                }
+            }
+            NormalizedEvent {
+                event_type: "tool_result".to_string(),
+                payload: json!({ "results": results }),
+                session_id,
+                pending_question: None,
+                is_terminal_success: None,
+            }
+        }
+        "result" => {
+            let is_error = val
+                .get("is_error")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let denials = val
+                .get("permission_denials")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+
+            let pending_question = if !denials.is_empty() {
+                let tools_desc = denials
+                    .iter()
+                    .filter_map(|d| d.get("tool_name").and_then(|v| v.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some(PendingQuestion {
+                    source: "permission_denial".to_string(),
+                    question: format!(
+                        "Claude Code needed permission for: {}. Reply to continue or approve.",
+                        if tools_desc.is_empty() {
+                            "requested tool action"
+                        } else {
+                            &tools_desc
+                        }
+                    ),
+                    options: vec![
+                        QuestionOption {
+                            label: "Proceed with permission".to_string(),
+                            description: Some("Resume session and allow continuing".to_string()),
+                        },
+                        QuestionOption {
+                            label: "Skip this step".to_string(),
+                            description: None,
+                        },
+                    ],
+                    raw: Some(Value::Array(denials)),
+                    ..Default::default()
+                })
+            } else {
+                None
+            };
+
+            NormalizedEvent {
+                event_type: "result".to_string(),
+                payload: json!({
+                    "subtype": val.get("subtype"),
+                    "is_error": is_error,
+                    "result": val.get("result"),
+                    "duration_ms": val.get("duration_ms"),
+                    "total_cost_usd": val.get("total_cost_usd"),
+                    "num_turns": val.get("num_turns"),
+                }),
+                session_id,
+                pending_question,
+                is_terminal_success: Some(!is_error),
+            }
+        }
+        other => NormalizedEvent {
+            event_type: other.to_string(),
+            payload: val,
+            session_id,
+            pending_question: None,
+            is_terminal_success: None,
+        },
+    }
+}
+
+fn parse_options(arr: Option<&Vec<Value>>) -> Vec<QuestionOption> {
+    arr.map(|arr| {
+        arr.iter()
+            .filter_map(|item| match item {
+                Value::String(s) => Some(QuestionOption {
+                    label: s.clone(),
+                    description: None,
+                }),
+                Value::Object(obj) => obj.get("label").and_then(|v| v.as_str()).map(|lbl| {
+                    QuestionOption {
+                        label: lbl.to_string(),
+                        description: obj
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string()),
+                    }
+                }),
+                _ => None,
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn extract_ask_user_question(input: &Value) -> Option<PendingQuestion> {
+    let questions: Vec<QuestionItem> = input
+        .get("questions")
+        .and_then(|q| q.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|q| {
+                    Some(QuestionItem {
+                        question: q.get("question")?.as_str()?.to_string(),
+                        header: q.get("header").and_then(|v| v.as_str()).map(String::from),
+                        options: parse_options(q.get("options").and_then(|v| v.as_array())),
+                        multi_select: q.get("multiSelect").and_then(Value::as_bool) == Some(true),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if let Some(first) = questions.first().cloned() {
+        return Some(PendingQuestion {
+            source: "AskUserQuestion".to_string(),
+            question: first.question,
+            options: first.options,
+            multi_select: first.multi_select,
+            raw: Some(input.clone()),
+            questions,
+            current: 0,
+        });
+    }
+
+    Some(PendingQuestion {
+        source: "AskUserQuestion".to_string(),
+        question: input
+            .get("question")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Agent asked a question")
+            .to_string(),
+        options: parse_options(input.get("options").and_then(|v| v.as_array())),
+        raw: Some(input.clone()),
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_every_question_of_one_ask_user_question_call() {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_9","name":"AskUserQuestion","input":{"questions":[{"question":"File the follow-up?","header":"Follow-up","options":[{"label":"File it"},{"label":"Skip"}]},{"question":"Which areas?","header":"Areas","multiSelect":true,"options":[{"label":"API"},{"label":"UI"},{"label":"DB"}]}]}}]}}"#;
+        let ev = parse_line(line);
+        assert_eq!(ev.event_type, "question");
+        assert_eq!(ev.payload["questions"].as_array().unwrap().len(), 2);
+        let mut pq = ev.pending_question.unwrap();
+        assert_eq!(pq.question, "File the follow-up?");
+        assert!(!pq.multi_select);
+        assert!(pq.advance());
+        assert_eq!((pq.current, pq.question.as_str(), pq.options.len()), (1, "Which areas?", 3));
+        assert!(pq.multi_select);
+        assert!(!pq.advance(), "no question after the last");
+    }
+
+    #[test]
+    fn parses_real_claude_init_assistant_and_result() {
+        let init = r#"{"type":"system","subtype":"init","cwd":"/tmp","session_id":"4089df81-1688-4eff-a6df-7bc9cb71f21d","model":"claude-opus-5-5","permissionMode":"plan"}"#;
+        let ev = parse_line(init);
+        assert_eq!(ev.event_type, "init");
+        assert_eq!(
+            ev.session_id.as_deref(),
+            Some("4089df81-1688-4eff-a6df-7bc9cb71f21d")
+        );
+
+        let asst = r#"{"type":"assistant","session_id":"4089df81-1688-4eff-a6df-7bc9cb71f21d","message":{"id":"msg_1","content":[{"type":"text","text":"PONG"}]}}"#;
+        let ev2 = parse_line(asst);
+        assert_eq!(ev2.event_type, "assistant");
+        assert_eq!(ev2.payload.get("text").and_then(|v| v.as_str()), Some("PONG"));
+
+        let res = r#"{"type":"result","subtype":"success","is_error":false,"result":"PONG","duration_ms":2065,"session_id":"4089df81-1688-4eff-a6df-7bc9cb71f21d"}"#;
+        let ev3 = parse_line(res);
+        assert_eq!(ev3.event_type, "result");
+        assert_eq!(ev3.is_terminal_success, Some(true));
+    }
+
+    #[test]
+    fn detects_ask_user_question_tool_use() {
+        let line = r#"{"type":"assistant","session_id":"s1","message":{"content":[{"type":"tool_use","id":"tu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Which database?","options":[{"label":"SQLite"},{"label":"Postgres"}]}]}}]}}"#;
+        let ev = parse_line(line);
+        assert_eq!(ev.event_type, "question");
+        let pq = ev.pending_question.expect("pending question");
+        assert_eq!(pq.question, "Which database?");
+        assert_eq!(pq.options.len(), 2);
+        assert_eq!(pq.options[0].label, "SQLite");
+    }
+}

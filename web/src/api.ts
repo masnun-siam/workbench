@@ -1,0 +1,856 @@
+import type {
+  EndDonePreviewItem,
+  EndDoneResult,
+  FlowContext,
+  Confirmation,
+  McpCall,
+  FrontdoorModel,
+  CoordinatorRunSummary,
+  CoordinatorProxyView,
+  ProxyAttachment,
+  CoordinatorTerminal,
+  CreateCoordinatorRequest,
+  CreateCoordinatorResponse,
+  MakeJob,
+  MakeSource,
+  MakeTarget,
+  DocCommentRecord,
+  Engine,
+  GitHubIssue,
+  GitHubIssueDetail,
+  GitHubPr,
+  GitStatusInfo,
+  HealthResponse,
+  JevUsage,
+  CommentKind,
+  PrPriority,
+  SlackPrecheckResult,
+  JevRouteResult,
+  SkillSuggestion,
+  IssueReadiness,
+  MakeDiagnosis,
+  MeetingInsights,
+  TskSuggestion,
+  NoteEntry,
+  ResolvedNote,
+  PermissionMode,
+  PinnedAction,
+  PrDetailResponse,
+  ProjectRecord,
+  PtySessionInfo,
+  RunEventRecord,
+  RunRecord,
+  QuestionHint,
+  SkillInfo,
+  SkillSummary,
+  SlackDirectory,
+  SlackSearchResult,
+  SlackSendLog,
+  SlackTemplate,
+  TskTask,
+  VibexpStatus,
+  VibexpList,
+  VibexpScope,
+  VibexpKind,
+  WorkbenchSettings,
+  QuickNote,
+  QuickNoteColor,
+  QuickNoteContext,
+  QuickNoteView,
+  QuickNotesMeta,
+  ExportObsidianResult,
+  UploadedQuickNoteAsset,
+  ConnectionInfo,
+} from "./types";
+
+const TOKEN_STORAGE_KEY = "workbench_bearer_token";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getStoredToken(): string {
+  return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+}
+
+export function setStoredToken(token: string) {
+  if (token.trim()) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export function bootstrapTokenFromUrl() {
+  if (typeof window === "undefined") return;
+  const sp = new URLSearchParams(window.location.search);
+  const token = sp.get("token");
+  if (token && token.trim()) {
+    setStoredToken(token.trim());
+    sp.delete("token");
+    const nextSearch = sp.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (init?.body && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, { ...init, headers });
+  if (!res.ok) {
+    const errText = await res.text();
+    let msg = `Request failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new ApiError(res.status, msg);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+export function withAuthQuery(url: string): string {
+  const token = getStoredToken();
+  if (!token) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
+export const api = {
+  health: () => req<HealthResponse>("/api/health"),
+  connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
+  getSettings: () => req<WorkbenchSettings>("/api/settings"),
+  jevUsage: () => req<JevUsage>("/api/jev/usage"),
+  prTriage: (id: string, prs: unknown[]) =>
+    req<Record<string, PrPriority>>(`/api/projects/${encodeURIComponent(id)}/prs/triage`, {
+      method: "POST",
+      body: JSON.stringify({ prs }),
+    }),
+  prCommentKinds: (id: string, prNumber: number, comments: { id: string; author: string; body: string; context: string }[]) =>
+    req<Record<string, CommentKind>>(`/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/comment-kinds`, {
+      method: "POST",
+      body: JSON.stringify({ comments }),
+    }),
+  prSuggestAgent: (id: string, prNumber: number, body: unknown) =>
+    req<CommentKind | null>(`/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/suggest-agent`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  slackTriage: (items: { id: string; text: string; channel: string; user: string }[]) =>
+    req<Record<string, number>>("/api/slack/triage", { method: "POST", body: JSON.stringify({ items }) }),
+  slackPrecheck: (body: { channel: string; text: string }) =>
+    req<SlackPrecheckResult>("/api/slack/precheck", { method: "POST", body: JSON.stringify(body) }),
+  jevRoute: (query: string, options: { id: string; label: string; description?: string }[]) =>
+    req<JevRouteResult>("/api/jev/route", { method: "POST", body: JSON.stringify({ query, options }) }),
+  suggestSkills: (text: string, projectId?: string | null) =>
+    req<{ suggestions: SkillSuggestion[] }>("/api/skills/suggest", {
+      method: "POST",
+      body: JSON.stringify({ text, project_id: projectId || undefined }),
+    }),
+  vibexpDupeCheck: (body: { team: string; project?: string | null; text: string; kind?: string }) =>
+    req<{ candidates: Record<string, unknown>[]; jev: boolean }>("/api/vibexp/dupe-check", {
+      method: "POST",
+      body: JSON.stringify({ ...body, project: body.project || undefined }),
+    }),
+  updateSettings: (body: WorkbenchSettings) =>
+    req<WorkbenchSettings>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  frontdoorListChats: (limit = 100) =>
+    req<RunRecord[]>(`/api/frontdoor/chats?limit=${limit}`),
+  frontdoorCreateChat: (body: { message: string; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
+    req<{ chat: RunRecord }>("/api/frontdoor/chats", { method: "POST", body: JSON.stringify(body) }),
+  frontdoorSend: (id: string, body: { message: string; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
+    req<{ ok: boolean }>(`/api/frontdoor/chats/${encodeURIComponent(id)}/messages`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  frontdoorCancel: (id: string) =>
+    req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  frontdoorDelete: (id: string) =>
+    req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  mcpConfirmations: (chatId: string, status = "pending") =>
+    req<Confirmation[]>(
+      `/api/mcp/confirmations?chat_id=${encodeURIComponent(chatId)}&status=${encodeURIComponent(status)}`
+    ),
+  mcpApprove: (token: string) =>
+    req<{ result: unknown }>(`/api/mcp/confirmations/${encodeURIComponent(token)}/approve`, { method: "POST" }),
+  mcpDeny: (token: string) =>
+    req<unknown>(`/api/mcp/confirmations/${encodeURIComponent(token)}/deny`, { method: "POST" }),
+  mcpCalls: (params: { limit?: number; client?: string; chat_id?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.client) qs.set("client", params.client);
+    if (params.chat_id) qs.set("chat_id", params.chat_id);
+    return req<McpCall[]>(`/api/mcp/calls?${qs.toString()}`);
+  },
+
+  listProjects: () => req<ProjectRecord[]>("/api/projects"),
+  scanProjects: (roots?: string[]) =>
+    req<ProjectRecord[]>("/api/projects/scan", {
+      method: "POST",
+      body: JSON.stringify({ roots }),
+    }),
+  createProject: (body: { name?: string; path: string; github_repo?: string }) =>
+    req<ProjectRecord>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateProject: (id: string, body: { pinned?: boolean; name?: string }) =>
+    req<ProjectRecord>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteProject: (id: string) =>
+    req<{ deleted: boolean }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  projectGitStatus: (id: string) =>
+    req<GitStatusInfo>(`/api/projects/${encodeURIComponent(id)}/git-status`),
+  projectIssues: (
+    id: string,
+    params?: { state?: string; label?: string; search?: string; repo?: string }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.state) sp.set("state", params.state);
+    if (params?.label) sp.set("label", params.label);
+    if (params?.search) sp.set("search", params.search);
+    if (params?.repo) sp.set("repo", params.repo);
+    const qs = sp.toString();
+    return req<GitHubIssue[]>(
+      `/api/projects/${encodeURIComponent(id)}/issues${qs ? `?${qs}` : ""}`
+    );
+  },
+  issueDetail: (id: string, number: number, repo?: string) =>
+    req<GitHubIssueDetail>(
+      `/api/projects/${encodeURIComponent(id)}/issues/${number}${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`
+    ),
+  issuesReadiness: (
+    id: string,
+    params?: { state?: string; repo?: string }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.state) sp.set("state", params.state);
+    if (params?.repo) sp.set("repo", params.repo);
+    const qs = sp.toString();
+    return req<Record<string, IssueReadiness>>(
+      `/api/projects/${encodeURIComponent(id)}/issues/readiness${qs ? `?${qs}` : ""}`
+    );
+  },
+  projectFlowContext: (id: string) =>
+    req<FlowContext>(`/api/projects/${encodeURIComponent(id)}/flow-context`),
+  projectPrs: (id: string, state?: string) =>
+    req<GitHubPr[]>(
+      `/api/projects/${encodeURIComponent(id)}/prs${state ? `?state=${encodeURIComponent(state)}` : ""}`
+    ),
+  projectPrDetail: (id: string, prNumber: number, repo?: string) =>
+    req<PrDetailResponse>(
+      `/api/projects/${encodeURIComponent(id)}/prs/${prNumber}${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`
+    ),
+  submitPrReview: (
+    id: string,
+    prNumber: number,
+    body: {
+      repo?: string;
+      event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+      body: string;
+      comments: { path: string; line: number; side: "RIGHT" | "LEFT"; body: string }[];
+      replies?: { comment_id: number; body: string }[];
+    }
+  ) =>
+    req<{ review: unknown; replies_posted: number; reply_errors: string[] }>(
+      `/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/review`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  mergePr: (
+    id: string,
+    prNumber: number,
+    body: { repo?: string; method: "merge" | "squash" | "rebase"; expected_head_sha?: string; delete_branch: boolean }
+  ) =>
+    req<{ merge: unknown; branch_deleted: boolean; branch_error?: string | null }>(
+      `/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/merge`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  setPrReady: (id: string, prNumber: number, body: { repo?: string; ready: boolean }) =>
+    req<unknown>(`/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/ready`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updatePrBranch: (id: string, prNumber: number, repo?: string) =>
+    req<unknown>(`/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/update-branch`, {
+      method: "POST",
+      body: JSON.stringify({ repo }),
+    }),
+  rerunFailedChecks: (id: string, prNumber: number, repo?: string) =>
+    req<{ rerun: string[]; errors: string[] }>(
+      `/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/rerun-failed`,
+      { method: "POST", body: JSON.stringify({ repo }) }
+    ),
+  postPrComment: (id: string, prNumber: number, body: { repo?: string; body: string }) =>
+    req<unknown>(`/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/comments`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  replyPrComment: (id: string, prNumber: number, commentId: number, body: { repo?: string; body: string }) =>
+    req<unknown>(
+      `/api/projects/${encodeURIComponent(id)}/prs/${prNumber}/comments/${commentId}/reply`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  githubViewer: () => req<{ login: string | null }>(`/api/github/viewer`),
+
+  listSkills: () => req<SkillSummary[]>("/api/skills"),
+  skillsMeta: () =>
+    req<{ blubird_version?: string | null; playbook_path?: string | null }>("/api/skills-meta"),
+  getSkill: (id: string) => req<SkillInfo>(`/api/skills/${encodeURIComponent(id)}`),
+  refreshSkills: () =>
+    req<SkillSummary[]>("/api/skills/refresh", { method: "POST" }),
+
+  listPinnedActions: () => req<PinnedAction[]>("/api/pinned-actions"),
+  createPinnedAction: (body: {
+    title: string;
+    skill_id: string;
+    engine: Engine;
+    project_id?: string | null;
+    permission_mode?: PermissionMode;
+    default_args?: string;
+  }) =>
+    req<PinnedAction>("/api/pinned-actions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deletePinnedAction: (id: string) =>
+    req<{ deleted: boolean }>(`/api/pinned-actions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  listRuns: (status?: string) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return req<RunRecord[]>(`/api/runs${qs}`);
+  },
+  /** Runs launched for PRs of one repo (optionally one PR). */
+  listPrRuns: (githubRepo: string, prNumber?: number) => {
+    const qs = new URLSearchParams({ github_repo: githubRepo, has_pr: "true", limit: "200" });
+    if (prNumber) qs.set("pr_number", String(prNumber));
+    return req<RunRecord[]>(`/api/runs?${qs.toString()}`);
+  },
+  getRun: (id: string) => req<RunRecord>(`/api/runs/${encodeURIComponent(id)}`),
+  getQuestionHint: (id: string) =>
+    req<QuestionHint>(`/api/runs/${encodeURIComponent(id)}/question-hint`),
+  getRunEvents: (id: string) =>
+    req<RunEventRecord[]>(`/api/runs/${encodeURIComponent(id)}/events`),
+  createRun: (body: {
+    project_id?: string | null;
+    repo_path?: string;
+    skill_id?: string;
+    title?: string;
+    prompt: string;
+    engine?: Engine;
+    permission_mode?: PermissionMode;
+    issue_number?: number;
+    github_repo?: string;
+    pr_number?: number;
+  }) =>
+    req<RunRecord>("/api/runs", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  /** Types into the run's terminal (or resumes it). `optionIndex` picks an option of the open question. */
+  replyRun: (id: string, message: string, optionIndices?: number[]) =>
+    req<RunRecord>(`/api/runs/${encodeURIComponent(id)}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ message, option_indices: optionIndices ?? [] }),
+    }),
+  openRunTerminal: (id: string) =>
+    req<RunRecord>(`/api/runs/${encodeURIComponent(id)}/open-terminal`, {
+      method: "POST",
+    }),
+  cancelRun: (id: string) =>
+    req<{ cancelled: boolean }>(`/api/runs/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    }),
+  endDonePreview: () => req<{ runs: EndDonePreviewItem[] }>("/api/runs/end-done/preview", { method: "POST" }),
+  endDone: (runs: { id: string; reason: string }[]) =>
+    req<{ ended: number; results: EndDoneResult[] }>("/api/runs/end-done", {
+      method: "POST",
+      body: JSON.stringify({ runs }),
+    }),
+  dispatchBatch: (body: {
+    project_id?: string;
+    skill_id: string;
+    engine: Engine;
+    permission_mode: PermissionMode;
+    max_parallel: number;
+    issues: { number: number; title?: string; github_repo: string }[];
+    /** Skip the jev readiness gate for implement-issue. */
+    force?: boolean;
+  }) =>
+    req<{ batch_id: string; runs: RunRecord[] }>("/api/dispatch/batch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listCoordinatorRuns: () =>
+    req<CoordinatorRunSummary[]>("/api/coordinator-runs"),
+  coordinatorDefaults: () =>
+    req<{ installed: boolean; default_terminal?: string | null }>("/api/coordinator-runs/defaults"),
+  createCoordinatorRun: (body: CreateCoordinatorRequest) =>
+    req<CreateCoordinatorResponse>("/api/coordinator-runs", { method: "POST", body: JSON.stringify(body) }),
+  /** `next`: stop the loop only. `all`: stop the loop and interrupt (Esc) every open session. */
+  pauseCoordinatorRun: (repoDir: string, id: string, mode: "next" | "all" = "next") =>
+    req<{ ok: boolean; message: string }>(
+      `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/pause`,
+      { method: "POST", body: JSON.stringify({ mode }) }
+    ),
+  /** Types "continue" into sessions stopped mid-task, then starts the loop; `message` reports the former. */
+  resumeCoordinatorRun: (repoDir: string, id: string, terminal?: CoordinatorTerminal) =>
+    req<{ ok: boolean; pid: number; terminal?: string | null; message?: string }>(
+      `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/resume`,
+      { method: "POST", body: JSON.stringify(terminal ? { terminal } : {}) }
+    ),
+
+  coordinatorProxy: (repoDir: string, id: string) =>
+    req<CoordinatorProxyView>(
+      `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/proxy`
+    ),
+  attachCoordinatorProxy: (repoDir: string, id: string) =>
+    req<ProxyAttachment>(
+      `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/proxy`,
+      { method: "POST" }
+    ),
+  detachCoordinatorProxy: (repoDir: string, id: string) =>
+    req<{ ok: boolean; message: string }>(
+      `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/proxy`,
+      { method: "DELETE" }
+    ),
+  deleteCoordinatorProxy: (proxyId: string) =>
+    req<{ ok: boolean }>(`/api/coordinator-proxies/${encodeURIComponent(proxyId)}`, { method: "DELETE" }),
+
+  listPtySessions: () => req<PtySessionInfo[]>("/api/pty/sessions"),
+  createPtySession: (body: {
+    cwd?: string;
+    command?: "shell" | "claude" | "agy";
+    name?: string;
+    cols?: number;
+    rows?: number;
+  }) =>
+    req<PtySessionInfo>("/api/pty/sessions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deletePtySession: (id: string) =>
+    req<{ killed: boolean }>(`/api/pty/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  sendPtyText: (id: string, text: string, force = false) =>
+    req<unknown>(`/api/pty/sessions/${encodeURIComponent(id)}/send`, {
+      method: "POST",
+      body: JSON.stringify({ text, force }),
+    }),
+  interruptPty: (id: string) =>
+    req<unknown>(`/api/pty/sessions/${encodeURIComponent(id)}/interrupt`, {
+      method: "POST",
+    }),
+
+  listSlackTemplates: () => req<SlackTemplate[]>("/api/slack/templates"),
+  createSlackTemplate: (body: {
+    name: string;
+    category: string;
+    recipient_id: string;
+    recipient_label: string;
+    body_template: string;
+    ai_skill_id?: string | null;
+  }) =>
+    req<SlackTemplate>("/api/slack/templates", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateSlackTemplate: (
+    id: string,
+    body: {
+      name: string;
+      category: string;
+      recipient_id: string;
+      recipient_label: string;
+      body_template: string;
+      ai_skill_id?: string | null;
+    }
+  ) =>
+    req<SlackTemplate>(`/api/slack/templates/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteSlackTemplate: (id: string) =>
+    req<{ deleted: boolean }>(
+      `/api/slack/templates/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ),
+  searchSlack: (kind: "channels" | "people", q: string) =>
+    req<SlackSearchResult[]>(
+      `/api/slack/search?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(q)}`
+    ),
+  slackDirectory: () => req<SlackDirectory>("/api/slack/directory"),
+  refreshSlackDirectory: () =>
+    req<SlackDirectory>("/api/slack/directory/refresh", { method: "POST" }),
+  sendSlack: (body: {
+    request_id: string;
+    template_id?: string | null;
+    recipient_id: string;
+    recipient_label?: string;
+    body: string;
+  }) =>
+    req<SlackSendLog>("/api/slack/send", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  slackHistory: () => req<SlackSendLog[]>("/api/slack/history"),
+
+  listNotesTree: (params: {
+    source: "obsidian" | "meetings" | "project";
+    projectId?: string;
+    q?: string;
+  }) => {
+    const sp = new URLSearchParams({ source: params.source });
+    if (params.projectId) sp.set("project_id", params.projectId);
+    if (params.q) sp.set("q", params.q);
+    return req<NoteEntry[]>(`/api/notes/tree?${sp.toString()}`);
+  },
+  listMeetings: (q?: string) =>
+    req<NoteEntry[]>(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  readNoteFile: (path: string) =>
+    req<{ path: string; content: string }>(
+      `/api/notes/file?path=${encodeURIComponent(path)}`
+    ),
+  resolveNoteFile: (params: {
+    path: string;
+    repoPath?: string;
+    branch?: string;
+    runId?: string;
+  }) => {
+    const sp = new URLSearchParams({ path: params.path });
+    if (params.repoPath) sp.set("repo_path", params.repoPath);
+    if (params.branch) sp.set("branch", params.branch);
+    if (params.runId) sp.set("run_id", params.runId);
+    return req<ResolvedNote>(`/api/notes/resolve?${sp.toString()}`);
+  },
+  writeNoteFile: (path: string, content: string) =>
+    req<{ saved: boolean; path: string }>("/api/notes/file", {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    }),
+  moveNoteFile: (body: {
+    path: string;
+    new_name?: string;
+    target_folder?: string;
+  }) =>
+    req<{ method: string; new_path: string }>("/api/notes/move", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listDocComments: (path: string) =>
+    req<DocCommentRecord[]>(
+      `/api/notes/comments?path=${encodeURIComponent(path)}`
+    ),
+  createDocComment: (body: {
+    file_path: string;
+    anchor_quote?: string;
+    anchor_prefix?: string;
+    anchor_suffix?: string;
+    start_line?: number;
+    end_line?: number;
+    body: string;
+  }) =>
+    req<DocCommentRecord>("/api/notes/comments", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateDocComment: (id: string, body: { status?: string; body?: string }) =>
+    req<DocCommentRecord>(`/api/notes/comments/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteDocComment: (id: string) =>
+    req<{ deleted: boolean }>(`/api/notes/comments/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  dispatchDocComments: (body: {
+    file_path: string;
+    engine?: Engine;
+    permission_mode?: PermissionMode;
+    extra_instructions?: string;
+    target_run_id?: string;
+    display_path?: string;
+    branch?: string;
+  }) =>
+    req<{ run: RunRecord; dispatched_count: number; snapshot_before: string }>(
+      "/api/notes/comments/dispatch",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  listTskTasks: (scope?: string, project?: string, thread?: string) => {
+    const sp = new URLSearchParams();
+    if (scope) sp.set("scope", scope);
+    if (project) sp.set("project", project);
+    if (thread) sp.set("thread", thread);
+    const qs = sp.toString();
+    return req<TskTask[]>(`/api/tsk/tasks${qs ? `?${qs}` : ""}`);
+  },
+  getTskTask: (id: string | number) =>
+    req<TskTask>(`/api/tsk/tasks/${encodeURIComponent(String(id))}`),
+  meetingInsights: (path: string) =>
+    req<{ insights: MeetingInsights | null }>(`/api/meetings/insights?path=${encodeURIComponent(path)}`),
+  suggestTskTask: (body: { title: string; notes?: string }) =>
+    req<{ suggestion: TskSuggestion | null }>("/api/tsk/suggest", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  createTskTask: (body: {
+    title: string;
+    notes?: string;
+    project?: string;
+    desk?: boolean;
+    thread?: string;
+  }) =>
+    req<unknown>("/api/tsk/tasks", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateTskStatus: (
+    id: string | number,
+    status: string,
+    opts: {
+      why?: string;
+      needs?: string;
+      options?: string[];
+      on?: string;
+      done?: string;
+      checks?: string[];
+      next?: string;
+      dispatch?: boolean;
+      force?: boolean;
+      clean?: boolean;
+    } = {}
+  ) =>
+    req<{ ok: boolean; output: string }>(`/api/tsk/tasks/${encodeURIComponent(String(id))}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status, ...opts }),
+    }),
+  updateTskStep: (id: string | number, action: "add" | "toggle", value: string) =>
+    req<unknown>(`/api/tsk/tasks/${encodeURIComponent(String(id))}/steps`, {
+      method: "POST",
+      body: JSON.stringify({ action, value }),
+    }),
+  replyTskTask: (id: string | number, body: { text: string; send?: boolean; resume?: boolean }) =>
+    req<{ ok: boolean; output: string }>(`/api/tsk/tasks/${encodeURIComponent(String(id))}/reply`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  setTskCheck: (id: string | number, n: number, state: "open" | "passed" | "failed") =>
+    req<unknown>(`/api/tsk/tasks/${encodeURIComponent(String(id))}/checks`, {
+      method: "POST",
+      body: JSON.stringify({ n, state }),
+    }),
+  dispatchTskTask: (id: string | number, body: { again?: boolean; base?: string } = {}) =>
+    req<{ ok: boolean; output: string; task?: TskTask | null }>(
+      `/api/tsk/tasks/${encodeURIComponent(String(id))}/dispatch`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  editTskTask: (
+    id: string | number,
+    body: { title?: string; notes?: string; assignee?: string; unassign?: boolean; thread?: string; due?: string; clear_due?: boolean }
+  ) =>
+    req<unknown>(`/api/tsk/tasks/${encodeURIComponent(String(id))}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  vibexpTeams: () => req<VibexpList>("/api/vibexp/teams"),
+  vibexpProjects: (team: string) =>
+    req<VibexpList>(`/api/vibexp/projects?team=${encodeURIComponent(team)}`),
+  vibexpScope: (projectId: string, refresh = false) =>
+    req<VibexpScope>(
+      `/api/vibexp/scope?project_id=${encodeURIComponent(projectId)}${refresh ? "&refresh=true" : ""}`
+    ),
+  vibexpCreateProject: (projectId: string, team: string) =>
+    req<VibexpScope & { created: boolean }>("/api/vibexp/projects", {
+      method: "POST",
+      body: JSON.stringify({ project_id: projectId, team }),
+    }),
+  vibexpList: (kind: VibexpKind, team: string, project?: string | null, page = 1) => {
+    const sp = new URLSearchParams({ team, page: String(page) });
+    if (project) sp.set("project", project);
+    return req<VibexpList>(`/api/vibexp/list/${kind}?${sp}`);
+  },
+  vibexpGet: (kind: VibexpKind, id: string, team: string, project?: string | null) => {
+    const sp = new URLSearchParams({ team });
+    if (project) sp.set("project", project);
+    return req<Record<string, unknown>>(`/api/vibexp/get/${kind}/${encodeURIComponent(id)}?${sp}`);
+  },
+  vibexpFeedItems: (feed: string, team: string) =>
+    req<VibexpList>(`/api/vibexp/feeds/${encodeURIComponent(feed)}/items?team=${encodeURIComponent(team)}`),
+  vibexpSearch: (team: string, q: string, project?: string | null, type?: string) => {
+    const sp = new URLSearchParams({ team, q });
+    if (project) sp.set("project", project);
+    if (type) sp.set("type", type);
+    return req<VibexpList>(`/api/vibexp/search?${sp}`);
+  },
+  getVibexpStatus: () => req<VibexpStatus>("/api/vibexp/status"),
+
+  makeSources: () => req<MakeSource[]>("/api/make/sources"),
+  makeTargets: (source: string) =>
+    req<MakeTarget[]>(`/api/make/sources/${encodeURIComponent(source)}/targets`),
+  runMake: (source: string, target: string) =>
+    req<MakeJob>("/api/make/run", {
+      method: "POST",
+      body: JSON.stringify({ source, target }),
+    }),
+  makeJobs: () => req<MakeJob[]>("/api/make/jobs"),
+  makeJob: (id: string) => req<MakeJob>(`/api/make/jobs/${encodeURIComponent(id)}`),
+  makeJobDiagnosis: (id: string) =>
+    req<{ diagnosis: MakeDiagnosis | null }>(`/api/make/jobs/${encodeURIComponent(id)}/diagnosis`),
+  cancelMakeJob: (id: string) =>
+    req<{ cancelled: boolean }>(`/api/make/jobs/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+    }),
+
+  // ---- Quick Notes ----
+  listQuickNotes: (params: {
+    view?: QuickNoteView | "every";
+    q?: string;
+    tag?: string;
+    project_id?: string;
+    limit?: number;
+  } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.view) sp.set("view", params.view);
+    if (params.q) sp.set("q", params.q);
+    if (params.tag) sp.set("tag", params.tag);
+    if (params.project_id) sp.set("project_id", params.project_id);
+    if (params.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return req<QuickNote[]>(`/api/quick-notes${qs ? `?${qs}` : ""}`);
+  },
+  getQuickNotesMeta: () => req<QuickNotesMeta>("/api/quick-notes/meta"),
+  getQuickNote: (id: string) => req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}`),
+  createQuickNote: (body: {
+    title?: string;
+    body: string;
+    tags?: string[];
+    color?: QuickNoteColor;
+    pinned?: boolean;
+    context?: QuickNoteContext | null;
+  }) =>
+    req<QuickNote>("/api/quick-notes", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateQuickNote: (
+    id: string,
+    body: {
+      title?: string;
+      body?: string;
+      manual_tags?: string[];
+      color?: QuickNoteColor;
+      pinned?: boolean;
+      archived?: boolean;
+      context?: QuickNoteContext | null;
+    }
+  ) =>
+    req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  appendQuickNote: (id: string, text: string, separator?: string) =>
+    req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}/append`, {
+      method: "POST",
+      body: JSON.stringify({ text, separator }),
+    }),
+  toggleQuickNoteCheckbox: (id: string, index: number) =>
+    req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}/checkbox`, {
+      method: "POST",
+      body: JSON.stringify({ index }),
+    }),
+  trashQuickNote: (id: string) =>
+    req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}/trash`, { method: "POST" }),
+  restoreQuickNote: (id: string) =>
+    req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}/restore`, { method: "POST" }),
+  purgeQuickNote: (id: string) =>
+    req<{ ok: boolean; id: string }>(`/api/quick-notes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  emptyQuickNotesTrash: () =>
+    req<{ ok: boolean; purged: number }>("/api/quick-notes/trash/empty", { method: "POST" }),
+  bulkQuickNotes: (
+    ids: string[],
+    action: "archive" | "unarchive" | "trash" | "restore" | "pin" | "unpin" | "add_tag" | "purge",
+    tag?: string
+  ) =>
+    req<{ ok: boolean; affected: number }>("/api/quick-notes/bulk", {
+      method: "POST",
+      body: JSON.stringify({ ids, action, tag }),
+    }),
+  mergeQuickNotes: (ids: string[], title?: string) =>
+    req<QuickNote>("/api/quick-notes/merge", {
+      method: "POST",
+      body: JSON.stringify({ ids, title }),
+    }),
+  exportQuickNoteObsidian: (id: string) =>
+    req<ExportObsidianResult>(`/api/quick-notes/${encodeURIComponent(id)}/export-obsidian`, {
+      method: "POST",
+    }),
+  recordQuickNotePromotion: (
+    id: string,
+    body: { kind: string; target_id?: string; label: string; link?: string; path?: string }
+  ) =>
+    req<QuickNote>(`/api/quick-notes/${encodeURIComponent(id)}/promotions`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  uploadQuickNoteAsset: async (file: File | Blob, noteId?: string): Promise<UploadedQuickNoteAsset> => {
+    const token = getStoredToken();
+    const filename = file instanceof File && file.name ? file.name : "pasted-image.png";
+    const sp = new URLSearchParams({ filename });
+    if (noteId) sp.set("note_id", noteId);
+    const headers: Record<string, string> = {
+      "Content-Type": file.type || "image/png",
+      "X-Filename": filename,
+    };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch(`/api/quick-notes/assets?${sp}`, {
+      method: "POST",
+      headers,
+      body: file,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      let msg = `Upload failed (${res.status})`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        if (errText) msg = errText;
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return (await res.json()) as UploadedQuickNoteAsset;
+  },
+};

@@ -1,0 +1,1016 @@
+use std::{collections::HashMap, sync::Arc};
+
+use chrono::Utc;
+use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use tokio::sync::{broadcast, Notify};
+use uuid::Uuid;
+
+use crate::models::{PendingQuestion, RunEventRecord, RunRecord};
+
+use super::transcript;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunStreamItem {
+    pub run_id: String,
+    pub kind: String, // "event" | "status" | "activity"
+    pub event: Option<RunEventRecord>,
+    pub status: Option<String>,
+    pub pending_question: Option<PendingQuestion>,
+    /// Terminal activity from hc (`working` | `blocked` | `done` | `idle`), on "activity" items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+}
+
+impl RunStreamItem {
+    fn status(run_id: &str, status: &str, pending_question: Option<PendingQuestion>) -> Self {
+        Self {
+            run_id: run_id.to_string(),
+            kind: "status".to_string(),
+            event: None,
+            status: Some(status.to_string()),
+            pending_question,
+            activity: None,
+        }
+    }
+}
+
+/// Every run lives in a terminal (hc when installed). Its Pretty view is built by following the
+/// agent's transcript on disk, so the same session can be watched raw or rendered.
+pub struct RunManager {
+    pool: SqlitePool,
+    broadcasters: DashMap<String, broadcast::Sender<RunStreamItem>>,
+    pub queue_notify: Arc<Notify>,
+    /// Terminal backend (set once at startup).
+    pty: std::sync::OnceLock<Arc<crate::services::pty::PtyManager>>,
+    /// Serialises transcript ingestion per run (watcher tick vs. reconcile).
+    ingest_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl RunManager {
+    pub fn new(pool: SqlitePool) -> Arc<Self> {
+        Arc::new(Self {
+            pool,
+            broadcasters: DashMap::new(),
+            queue_notify: Arc::new(Notify::new()),
+            pty: std::sync::OnceLock::new(),
+            ingest_locks: DashMap::new(),
+        })
+    }
+
+    pub fn set_pty(&self, pty: Arc<crate::services::pty::PtyManager>) {
+        let _ = self.pty.set(pty);
+    }
+
+    fn pty(&self) -> anyhow::Result<Arc<crate::services::pty::PtyManager>> {
+        self.pty
+            .get()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("terminal backend not available"))
+    }
+
+    async fn load(&self, run_id: &str) -> anyhow::Result<RunRecord> {
+        Ok(sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+            .bind(run_id)
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    async fn terminal_alive(&self, run: &RunRecord) -> bool {
+        match (self.pty.get(), run.pty_session_id.as_deref()) {
+            (Some(pty), Some(sid)) => pty.is_alive(sid).await,
+            _ => false,
+        }
+    }
+
+    /// Opens (or re-attaches) the run's terminal. A run that never started launches its prompt
+    /// (Claude with a fixed `--session-id`); a run whose terminal is gone resumes its
+    /// conversation, submitting `prompt` first when given.
+    pub async fn open_terminal(self: &Arc<Self>, run_id: &str) -> anyhow::Result<RunRecord> {
+        self.open_terminal_with(run_id, None).await
+    }
+
+    /// The user wrote to this session: it may be nudged again.
+    pub async fn reset_idle_nudges(&self, run_id: &str) {
+        let _ = sqlx::query("UPDATE runs SET idle_nudges = 0 WHERE id = ? AND idle_nudges > 0")
+            .bind(run_id)
+            .execute(&self.pool)
+            .await;
+    }
+
+    /// Types `text` into the live terminal of an idle run and counts it as a nudge.
+    pub async fn nudge(&self, run: &RunRecord, text: &str) -> anyhow::Result<()> {
+        let Some(sid) = run.pty_session_id.as_deref() else {
+            anyhow::bail!("run has no terminal");
+        };
+        if !self.terminal_alive(run).await {
+            anyhow::bail!("terminal is not alive");
+        }
+        self.pty()?.send_text(sid, text, false).await?;
+        sqlx::query("UPDATE runs SET idle_nudges = idle_nudges + 1 WHERE id = ?")
+            .bind(&run.id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn open_terminal_with(self: &Arc<Self>, run_id: &str, prompt: Option<&str>) -> anyhow::Result<RunRecord> {
+        use crate::services::pty::{interactive_argv, resume_argv, PtyLaunch};
+        let pty = self.pty()?;
+        let run = self.load(run_id).await?;
+
+        if self.terminal_alive(&run).await {
+            if let (Some(p), Some(sid)) = (prompt, run.pty_session_id.as_deref()) {
+                pty.send_text(sid, p, false).await?;
+                self.reset_idle_nudges(&run.id).await;
+            }
+            return Ok(run);
+        }
+
+        let fresh = run.started_at.is_none();
+        let mut session_id = run.provider_session_id.clone().filter(|s| !s.is_empty());
+        let mut cursor = run.transcript_cursor;
+        let (argv, event_kind) = if fresh {
+            if run.engine == "claude" && session_id.is_none() {
+                session_id = Some(Uuid::new_v4().to_string());
+            }
+            cursor = Some(if run.engine == "agy" { -1 } else { 0 });
+            (
+                interactive_argv(&run.engine, &run.prompt, &run.permission_mode, session_id.as_deref()),
+                "terminal_started",
+            )
+        } else {
+            let Some(sid) = session_id.clone() else {
+                anyhow::bail!("This run has no provider session ID to resume in a terminal");
+            };
+            if cursor.is_none() {
+                // An old headless run: its history is already in the timeline.
+                cursor = Some(transcript_end(&run.engine, &run.repo_path, &sid).await);
+            }
+            (resume_argv(&run.engine, &sid, &run.permission_mode, prompt), "terminal_resumed")
+        };
+
+        let launch = PtyLaunch {
+            argv,
+            command_label: run.engine.clone(),
+            labels: vec![("workbench_run".to_string(), run.id.clone())],
+        };
+        let name = format!("wb-{}", &run.id[..8.min(run.id.len())]);
+        let info = pty.launch(&run.repo_path, launch, Some(&name), 120, 32).await?;
+
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "UPDATE runs SET status = 'interactive',
+             mode = CASE WHEN mode IN ('coordinator', 'proxy') THEN mode ELSE 'interactive' END, pty_session_id = ?, provider_session_id = ?,
+             transcript_cursor = ?, activity = 'working', started_at = COALESCE(started_at, ?), finished_at = NULL,
+             pending_question_json = NULL, idle_since = NULL, auto_end_checked_at = NULL WHERE id = ?",
+        )
+        .bind(&info.id)
+        .bind(&session_id)
+        .bind(cursor)
+        .bind(&now)
+        .bind(run_id)
+        .execute(&self.pool)
+        .await?;
+        let seq = self.next_seq(run_id).await;
+        let _ = self
+            .record_event(run_id, seq, event_kind, json!({ "terminal": info.id, "backend": info.backend }), None)
+            .await;
+        self.emit(RunStreamItem::status(run_id, "interactive", None));
+        self.load(run_id).await
+    }
+
+    /// Marks runs whose terminal is gone as completed, after reading the last of their transcript.
+    pub async fn reconcile_terminals(&self) -> anyhow::Result<usize> {
+        let rows: Vec<RunRecord> =
+            sqlx::query_as("SELECT * FROM runs WHERE status IN ('interactive', 'handed_off') AND mode != 'frontdoor'")
+                .fetch_all(&self.pool)
+                .await?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let Some(pty) = self.pty.get() else { return Ok(0) };
+        let live: std::collections::HashSet<String> = pty
+            .list_sessions()
+            .await
+            .into_iter()
+            .filter(|s| s.state != "exited" && s.state != "dead")
+            .map(|s| s.id)
+            .collect();
+        let now = Utc::now().to_rfc3339();
+        let mut closed = 0;
+        for run in rows {
+            if run.pty_session_id.as_deref().is_some_and(|s| live.contains(s)) {
+                continue;
+            }
+            let _ = self.ingest_transcript(&run).await;
+            sqlx::query("UPDATE runs SET status = 'completed', activity = NULL, pending_question_json = NULL, finished_at = ? WHERE id = ?")
+                .bind(&now)
+                .bind(&run.id)
+                .execute(&self.pool)
+                .await?;
+            self.emit(RunStreamItem::status(&run.id, "completed", None));
+            closed += 1;
+        }
+        if closed > 0 {
+            self.queue_notify.notify_one();
+        }
+        Ok(closed)
+    }
+
+    /// One watcher tick: refresh terminal activity and read new transcript entries for every
+    /// live run.
+    pub async fn sync_live_runs(&self) -> anyhow::Result<()> {
+        let rows: Vec<RunRecord> =
+            sqlx::query_as("SELECT * FROM runs WHERE status IN ('interactive', 'handed_off') AND mode != 'frontdoor'")
+                .fetch_all(&self.pool)
+                .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let activity: HashMap<String, String> = match self.pty.get() {
+            Some(pty) => pty
+                .list_sessions()
+                .await
+                .into_iter()
+                .filter_map(|s| {
+                    let a = if s.backend == "local" { Some("working".to_string()) } else { s.status };
+                    a.map(|a| (s.id, a))
+                })
+                .collect(),
+            None => HashMap::new(),
+        };
+        let mut freed_slot = false;
+        for run in rows {
+            let reported = run.pty_session_id.as_deref().and_then(|id| activity.get(id));
+            if let Some(a) = reported {
+                if run.activity.as_deref() != Some(a.as_str()) {
+                    sqlx::query("UPDATE runs SET activity = ? WHERE id = ?")
+                        .bind(a)
+                        .bind(&run.id)
+                        .execute(&self.pool)
+                        .await?;
+                    freed_slot |= matches!(a.as_str(), "done" | "idle");
+                    self.emit(RunStreamItem {
+                        run_id: run.id.clone(),
+                        kind: "activity".to_string(),
+                        event: None,
+                        status: None,
+                        pending_question: None,
+                        activity: Some(a.clone()),
+                    });
+                }
+            }
+            // Idle clock for auto-end: starts when the activity turns done/idle, resets otherwise.
+            let current = reported.map(String::as_str).or(run.activity.as_deref());
+            if matches!(current, Some("done" | "idle")) {
+                if run.idle_since.is_none() {
+                    sqlx::query("UPDATE runs SET idle_since = ?, auto_end_checked_at = NULL WHERE id = ? AND idle_since IS NULL")
+                        .bind(Utc::now().to_rfc3339())
+                        .bind(&run.id)
+                        .execute(&self.pool)
+                        .await?;
+                }
+            } else if run.idle_since.is_some() || run.auto_end_checked_at.is_some() {
+                sqlx::query("UPDATE runs SET idle_since = NULL, auto_end_checked_at = NULL WHERE id = ?")
+                    .bind(&run.id)
+                    .execute(&self.pool)
+                    .await?;
+            }
+            if let Err(err) = self.ingest_transcript(&run).await {
+                tracing::debug!(run = %run.id, error = ?err, "transcript ingest");
+            }
+        }
+        if freed_slot {
+            self.queue_notify.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Reads transcript entries past the run's cursor into `run_events`.
+    async fn ingest_transcript(&self, run: &RunRecord) -> anyhow::Result<()> {
+        let lock = self
+            .ingest_locks
+            .entry(run.id.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+        let _guard = lock.lock().await;
+        // Re-read: the cursor may have moved while we waited for the lock.
+        let run = self.load(&run.id).await?;
+        let Some(cursor) = run.transcript_cursor else { return Ok(()) };
+        if run.engine == "agy" {
+            self.ingest_agy(&run, cursor).await
+        } else {
+            self.ingest_claude(&run, cursor).await
+        }
+    }
+
+    async fn ingest_claude(&self, run: &RunRecord, cursor: i64) -> anyhow::Result<()> {
+        let Some(sid) = run.provider_session_id.as_deref() else { return Ok(()) };
+        let Some(path) = transcript::claude_transcript_path(&run.repo_path, sid) else { return Ok(()) };
+        let len = tokio::fs::metadata(&path).await?.len() as i64;
+        if len <= cursor {
+            return Ok(());
+        }
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let mut f = tokio::fs::File::open(&path).await?;
+        f.seek(std::io::SeekFrom::Start(cursor as u64)).await?;
+        let mut buf = Vec::with_capacity((len - cursor) as usize);
+        f.take((len - cursor) as u64).read_to_end(&mut buf).await?;
+        // Only whole lines; a partial last line is read on the next tick.
+        let Some(last_nl) = buf.iter().rposition(|b| *b == b'\n') else { return Ok(()) };
+        let complete = &buf[..=last_nl];
+        let mut events = Vec::new();
+        for line in complete.split(|b| *b == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else { continue };
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(ev) = transcript::map_claude_line(line, &run.prompt) {
+                events.push((ev, Some(line.to_string())));
+            }
+        }
+        self.apply_transcript_events(run, events, cursor + complete.len() as i64).await
+    }
+
+    async fn ingest_agy(&self, run: &RunRecord, cursor: i64) -> anyhow::Result<()> {
+        let Some(dir) = transcript::agy_conversations_dir() else { return Ok(()) };
+        let conv_id = match run.provider_session_id.clone().filter(|s| !s.is_empty()) {
+            Some(id) => id,
+            None => {
+                let since = run
+                    .started_at
+                    .as_deref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                    .map(|t| std::time::SystemTime::from(t) - std::time::Duration::from_secs(10))
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                let claimed: Vec<String> = sqlx::query_as::<_, (String,)>(
+                    "SELECT provider_session_id FROM runs WHERE engine = 'agy' AND provider_session_id IS NOT NULL",
+                )
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|r| r.0)
+                .collect();
+                let Some(id) =
+                    transcript::discover_agy_conversation(&run.repo_path, &run.prompt, since, &claimed).await
+                else {
+                    return Ok(());
+                };
+                sqlx::query("UPDATE runs SET provider_session_id = ? WHERE id = ?")
+                    .bind(&id)
+                    .bind(&run.id)
+                    .execute(&self.pool)
+                    .await?;
+                let pending = run
+                    .pending_question_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok());
+                self.emit(RunStreamItem::status(&run.id, &run.status, pending));
+                id
+            }
+        };
+        let path = dir.join(format!("{conv_id}.db"));
+        self.ingest_agy_from_path(run, &path, cursor).await
+    }
+
+    async fn ingest_agy_from_path(
+        &self,
+        run: &RunRecord,
+        path: &std::path::Path,
+        cursor: i64,
+    ) -> anyhow::Result<()> {
+        if !path.is_file() {
+            return Ok(());
+        }
+        let steps = transcript::agy_steps_after(path, cursor).await?;
+        let mut events = Vec::new();
+        let mut new_cursor = cursor;
+        for step in &steps {
+            // Stop at the first non-terminal step (pending=1, running=2, generating=8, waiting=9)
+            // so we never advance the cursor past a half-written step or lose tool calls/output.
+            if !transcript::agy_step_is_terminal(step.status) {
+                break;
+            }
+            new_cursor = step.idx;
+            if let Some(ev) = transcript::map_agy_step(step, &run.prompt) {
+                events.push((ev, None));
+            }
+        }
+        self.apply_transcript_events(run, events, new_cursor).await
+    }
+
+    /// Stores mapped events, tracks an open question (cleared once answered), saves the cursor.
+    async fn apply_transcript_events(
+        &self,
+        run: &RunRecord,
+        events: Vec<(super::adapters::NormalizedEvent, Option<String>)>,
+        new_cursor: i64,
+    ) -> anyhow::Result<()> {
+        let mut pending: Option<PendingQuestion> = run
+            .pending_question_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
+        let before = run.pending_question_json.clone();
+        let mut seq = self.next_seq(&run.id).await;
+        for (ev, raw) in events {
+            if ev.event_type == "tool_result" || ev.event_type == "user_reply" {
+                if ev.event_type == "user_reply" || pending.as_ref().is_some_and(|pq| {
+                    let ids = transcript::answered_tool_ids(&ev);
+                    question_tool_id(pq).is_none_or(|id| ids.contains(&id))
+                }) {
+                    pending = None;
+                }
+            }
+            if let Some(mut pq) = ev.pending_question.clone() {
+                if let (Some(raw), Some(id)) = (pq.raw.as_mut(), first_tool_id(&ev.payload)) {
+                    if let Value::Object(m) = raw {
+                        m.insert("_tool_use_id".to_string(), Value::String(id));
+                    }
+                }
+                pending = Some(pq);
+            }
+            self.record_event(&run.id, seq, &ev.event_type, ev.payload, raw).await?;
+            seq += 1;
+        }
+        let pending_json = pending.as_ref().and_then(|p| serde_json::to_string(p).ok());
+        if pending_json == before {
+            // Untouched by these events: leave the column alone so a reply that moved a
+            // multi-question picker on meanwhile is not overwritten by this stale copy.
+            sqlx::query("UPDATE runs SET transcript_cursor = ? WHERE id = ?")
+                .bind(new_cursor)
+                .bind(&run.id)
+                .execute(&self.pool)
+                .await?;
+        } else {
+            sqlx::query("UPDATE runs SET transcript_cursor = ?, pending_question_json = ? WHERE id = ?")
+                .bind(new_cursor)
+                .bind(&pending_json)
+                .bind(&run.id)
+                .execute(&self.pool)
+                .await?;
+        }
+        if pending_json != before {
+            self.emit(RunStreamItem::status(&run.id, &run.status, pending));
+        }
+        Ok(())
+    }
+
+    pub fn subscribe(&self, run_id: &str) -> broadcast::Receiver<RunStreamItem> {
+        let tx = self
+            .broadcasters
+            .entry(run_id.to_string())
+            .or_insert_with(|| broadcast::channel(512).0)
+            .clone();
+        tx.subscribe()
+    }
+
+    /// Publishes a status change on the run's stream (front-door turns drive their own status).
+    pub(crate) fn emit_status(&self, run_id: &str, status: &str) {
+        self.emit(RunStreamItem::status(run_id, status, None));
+    }
+
+    fn emit(&self, item: RunStreamItem) {
+        if let Some(tx) = self.broadcasters.get(&item.run_id) {
+            let _ = tx.send(item);
+        }
+    }
+
+    /// Runs holding a parallelism slot: terminals still working (an agent that finished its
+    /// turn and sits idle at the prompt frees its slot).
+    pub async fn active_count(&self) -> i64 {
+        let row: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM runs WHERE mode NOT IN ('frontdoor', 'coordinator', 'proxy') AND (status = 'running'
+             OR (status = 'interactive' AND COALESCE(activity, 'working') NOT IN ('done', 'idle')))",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or((0,));
+        row.0
+    }
+
+    /// Like `make_run_record` for a helper session of a coordinator run (`coordinator` or `proxy`): it never
+    /// holds a dispatch slot.
+    pub fn helper_run_record(mode: &str, repo_path: String, title: String, prompt: String, permission_mode: String) -> RunRecord {
+        let mut r = make_run_record(None, repo_path, None, title, prompt, "claude".into(), permission_mode, None, None, None, false);
+        r.mode = mode.to_string();
+        r
+    }
+
+    pub async fn create_and_maybe_start(
+        self: &Arc<Self>,
+        mut run: RunRecord,
+        start_immediately: bool,
+    ) -> anyhow::Result<RunRecord> {
+        sqlx::query(
+            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&run.id)
+        .bind(&run.project_id)
+        .bind(&run.repo_path)
+        .bind(&run.skill_id)
+        .bind(&run.title)
+        .bind(&run.prompt)
+        .bind(&run.engine)
+        .bind(&run.mode)
+        .bind(&run.permission_mode)
+        .bind(&run.status)
+        .bind(&run.provider_session_id)
+        .bind(run.issue_number)
+        .bind(&run.github_repo)
+        .bind(&run.batch_id)
+        .bind(&run.pending_question_json)
+        .bind(run.exit_code)
+        .bind(&run.created_at)
+        .bind(&run.started_at)
+        .bind(&run.finished_at)
+        .bind(run.pr_number)
+        .execute(&self.pool)
+        .await?;
+
+        if start_immediately {
+            if let Err(err) = self.start_run(&run.id).await {
+                self.mark_failed_with_error(&run.id, &err.to_string()).await;
+                return Err(err);
+            }
+            run = sqlx::query_as::<_, RunRecord>("SELECT * FROM runs WHERE id = ?")
+                .bind(&run.id)
+                .fetch_one(&self.pool)
+                .await?;
+        } else {
+            self.queue_notify.notify_one();
+        }
+
+        Ok(run)
+    }
+
+    pub async fn mark_failed_with_error(&self, run_id: &str, message: &str) {
+        let now = Utc::now().to_rfc3339();
+        let updated = sqlx::query(
+            "UPDATE runs SET status = 'failed', finished_at = COALESCE(finished_at, ?) WHERE id = ? AND status IN ('queued', 'running')",
+        )
+        .bind(&now)
+        .bind(run_id)
+        .execute(&self.pool)
+        .await;
+
+        let changed = updated.map(|r| r.rows_affected() > 0).unwrap_or(false);
+        if !changed {
+            return;
+        }
+
+        let seq = self.next_seq(run_id).await;
+        let _ = self
+            .record_event(run_id, seq, "error", json!({ "message": message }), None)
+            .await;
+        self.emit(RunStreamItem::status(run_id, "failed", None));
+        self.queue_notify.notify_one();
+    }
+
+    pub async fn start_run(self: &Arc<Self>, run_id: &str) -> anyhow::Result<()> {
+        let run = self.load(run_id).await?;
+        if !std::path::Path::new(&run.repo_path).is_dir() {
+            anyhow::bail!("Working directory does not exist: {}", run.repo_path);
+        }
+        let seq = self.next_seq(run_id).await;
+        self.record_event(
+            run_id,
+            seq,
+            "user_prompt",
+            json!({ "prompt": run.prompt, "engine": run.engine, "mode": "interactive" }),
+            None,
+        )
+        .await?;
+        self.open_terminal(run_id).await?;
+        Ok(())
+    }
+
+    /// Sends a reply into the run's terminal (resuming the conversation in a new terminal if the
+    /// old one is gone). With `option_indices`, answers the open question by picking those
+    /// options (several only for a multi-select question). A Claude AskUserQuestion with several
+    /// questions stays open, moved to its next question, until the last one is answered; then
+    /// its "Submit answers" step is confirmed.
+    pub async fn reply_run(
+        self: &Arc<Self>,
+        run_id: &str,
+        message: String,
+        option_indices: Vec<usize>,
+    ) -> anyhow::Result<RunRecord> {
+        let run = self.load(run_id).await?;
+        if matches!(run.status.as_str(), "queued") {
+            anyhow::bail!("Run has not started yet");
+        }
+        let alive = self.terminal_alive(&run).await;
+        let pending: Option<PendingQuestion> = run
+            .pending_question_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
+        let mut still_open: Option<PendingQuestion> = None;
+
+        if let (false, true, Some(term)) = (option_indices.is_empty(), alive, run.pty_session_id.as_deref()) {
+            let pty = self.pty()?;
+            if run.engine == "claude" && option_indices.iter().all(|&i| i < 9) {
+                // Claude's question picker selects (or, multi-select, toggles) an option by its
+                // number; a multi-select tab is left with → once the picks are made.
+                let multi = pending.as_ref().is_some_and(|pq| pq.multi_select);
+                let picks = if multi { &option_indices[..] } else { &option_indices[..1] };
+                let mut keys: Vec<String> = picks.iter().map(|i| (i + 1).to_string()).collect();
+                if multi {
+                    keys.push("right".to_string());
+                }
+                let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                pty.send_keys(term, &keys).await?;
+
+                if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
+                    if pq.advance() {
+                        still_open = Some(pq);
+                    } else {
+                        // Last question answered: the picker now shows its review tab.
+                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                        pty.send_keys(term, &["1"]).await?;
+                    }
+                }
+            } else {
+                pty.send_text(term, &message, true).await?;
+            }
+        } else if alive {
+            let term = run.pty_session_id.as_deref().unwrap_or_default();
+            self.pty()?.send_text(term, &message, false).await?;
+        } else {
+            if run.provider_session_id.as_deref().is_none_or(str::is_empty) {
+                anyhow::bail!("This run has no provider session ID to resume");
+            }
+            self.open_terminal_with(run_id, Some(&message)).await?;
+        }
+
+        let pending_json = still_open.as_ref().and_then(|p| serde_json::to_string(p).ok());
+        sqlx::query("UPDATE runs SET pending_question_json = ?, activity = ?, idle_since = NULL, auto_end_checked_at = NULL WHERE id = ?")
+            .bind(&pending_json)
+            .bind(if still_open.is_some() { "blocked" } else { "working" })
+            .bind(run_id)
+            .execute(&self.pool)
+            .await?;
+        let updated = self.load(run_id).await?;
+        self.emit(RunStreamItem::status(run_id, &updated.status, still_open));
+        Ok(updated)
+    }
+
+    /// Cancels a queued run, or ends a live run by killing its terminal.
+    pub async fn cancel_run(self: &Arc<Self>, run_id: &str) -> anyhow::Result<()> {
+        let run = self.load(run_id).await?;
+        if let (Some(pty), Some(term)) = (self.pty.get(), run.pty_session_id.as_deref()) {
+            if matches!(run.status.as_str(), "interactive" | "handed_off") {
+                let _ = self.ingest_transcript(&run).await;
+                let _ = pty.kill_session(term).await;
+            }
+        }
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "UPDATE runs SET status = 'cancelled', activity = NULL, pending_question_json = NULL, finished_at = ?
+             WHERE id = ? AND status IN ('queued', 'running', 'waiting_for_input', 'interactive', 'handed_off')",
+        )
+        .bind(&now)
+        .bind(run_id)
+        .execute(&self.pool)
+        .await?;
+
+        self.emit(RunStreamItem::status(run_id, "cancelled", None));
+        self.queue_notify.notify_one();
+        Ok(())
+    }
+
+    /// Ends a live interactive session whose work is finished: reads the last of its transcript,
+    /// kills the terminal and marks it `completed` (resumable like any completed run).
+    /// Returns false when the run is not `interactive` any more (nothing was changed).
+    pub async fn finish_run(self: &Arc<Self>, run_id: &str, event_text: &str) -> anyhow::Result<bool> {
+        let run = self.load(run_id).await?;
+        if run.status != "interactive" {
+            return Ok(false);
+        }
+        let _ = self.ingest_transcript(&run).await;
+        let now = Utc::now().to_rfc3339();
+        let res = sqlx::query(
+            "UPDATE runs SET status = 'completed', activity = NULL, pending_question_json = NULL,
+             idle_since = NULL, auto_end_checked_at = NULL, finished_at = ?
+             WHERE id = ? AND status = 'interactive'",
+        )
+        .bind(&now)
+        .bind(run_id)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Ok(false);
+        }
+        if let (Some(pty), Some(term)) = (self.pty.get(), run.pty_session_id.as_deref()) {
+            let _ = pty.kill_session(term).await;
+        }
+        let seq = self.next_seq(run_id).await;
+        let _ = self.record_event(run_id, seq, "auto_ended", json!({ "text": event_text }), None).await;
+        self.emit(RunStreamItem::status(run_id, "completed", None));
+        self.queue_notify.notify_one();
+        Ok(true)
+    }
+
+    pub(crate) async fn next_seq(&self, run_id: &str) -> i64 {
+        let row: (Option<i64>,) =
+            sqlx::query_as("SELECT MAX(seq) FROM run_events WHERE run_id = ?")
+                .bind(run_id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap_or((None,));
+        row.0.unwrap_or(0) + 1
+    }
+
+    pub(crate) async fn record_event(
+        &self,
+        run_id: &str,
+        seq: i64,
+        event_type: &str,
+        payload: Value,
+        raw_json: Option<String>,
+    ) -> anyhow::Result<RunEventRecord> {
+        let now = Utc::now().to_rfc3339();
+        let payload_json = serde_json::to_string(&payload)?;
+        let res = sqlx::query(
+            "INSERT INTO run_events (run_id, seq, event_type, payload_json, raw_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(run_id)
+        .bind(seq)
+        .bind(event_type)
+        .bind(&payload_json)
+        .bind(&raw_json)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        let record = RunEventRecord {
+            id: res.last_insert_rowid(),
+            run_id: run_id.to_string(),
+            seq,
+            event_type: event_type.to_string(),
+            payload_json,
+            raw_json,
+            created_at: now,
+        };
+
+        self.emit(RunStreamItem {
+            run_id: run_id.to_string(),
+            kind: "event".to_string(),
+            event: Some(record.clone()),
+            status: None,
+            pending_question: None,
+            activity: None,
+        });
+
+        Ok(record)
+    }
+}
+
+/// Where a transcript ends now (Claude: file length; agy: last step index), so a resumed old
+/// run only adds what happens from here on.
+async fn transcript_end(engine: &str, cwd: &str, session_id: &str) -> i64 {
+    if engine == "agy" {
+        match transcript::agy_conversations_dir() {
+            Some(dir) => transcript::agy_max_idx(&dir.join(format!("{session_id}.db"))).await,
+            None => -1,
+        }
+    } else {
+        transcript::claude_transcript_path(cwd, session_id)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len() as i64)
+            .unwrap_or(0)
+    }
+}
+
+fn first_tool_id(payload: &Value) -> Option<String> {
+    payload
+        .get("tool_uses")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+fn question_tool_id(pq: &PendingQuestion) -> Option<String> {
+    pq.raw
+        .as_ref()
+        .and_then(|r| r.get("_tool_use_id"))
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+pub fn make_run_record(
+    project_id: Option<String>,
+    repo_path: String,
+    skill_id: Option<String>,
+    title: String,
+    prompt: String,
+    engine: String,
+    permission_mode: String,
+    issue_number: Option<i64>,
+    github_repo: Option<String>,
+    batch_id: Option<String>,
+    queued: bool,
+) -> RunRecord {
+    RunRecord {
+        id: Uuid::new_v4().to_string(),
+        project_id,
+        repo_path,
+        skill_id,
+        title,
+        prompt,
+        engine,
+        mode: "interactive".to_string(),
+        permission_mode,
+        status: if queued { "queued" } else { "running" }.to_string(),
+        provider_session_id: None,
+        issue_number,
+        github_repo,
+        batch_id,
+        pending_question_json: None,
+        exit_code: None,
+        created_at: Utc::now().to_rfc3339(),
+        started_at: None,
+        finished_at: None,
+        pty_session_id: None,
+        transcript_cursor: None,
+        activity: None,
+        pr_number: None,
+        jev_health: None,
+        idle_since: None,
+        auto_end_checked_at: None,
+        idle_nudges: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::init_pool;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn marks_run_failed_if_start_run_errors_after_inserting_running_row() {
+        let tmp = TempDir::new().unwrap();
+        let pool = init_pool(&tmp.path().join("runner.db")).await.unwrap();
+        let mgr = RunManager::new(pool.clone());
+
+        let missing_dir = tmp.path().join("does-not-exist");
+        let rec = make_run_record(
+            None,
+            missing_dir.to_string_lossy().to_string(),
+            None,
+            "Bad dir run".to_string(),
+            "hello".to_string(),
+            "claude".to_string(),
+            "plan".to_string(),
+            None,
+            None,
+            None,
+            false,
+        );
+        let run_id = rec.id.clone();
+
+        let res = mgr.create_and_maybe_start(rec, true).await;
+        assert!(res.is_err());
+
+        let saved: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+            .bind(&run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(saved.status, "failed");
+        assert!(saved.finished_at.is_some());
+
+        let events: Vec<RunEventRecord> =
+            sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC")
+                .bind(&run_id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(events.iter().filter(|e| e.event_type == "error").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn ingest_agy_waits_for_generating_and_waiting_steps_before_advancing_cursor() {
+        use sqlx::{sqlite::SqliteConnectOptions, ConnectOptions, Connection};
+
+        fn varint(mut n: u64, out: &mut Vec<u8>) {
+            while n >= 0x80 {
+                out.push((n as u8) | 0x80);
+                n >>= 7;
+            }
+            out.push(n as u8);
+        }
+        fn ld(field: u64, body: &[u8]) -> Vec<u8> {
+            let mut v = Vec::new();
+            varint((field << 3) | 2, &mut v);
+            varint(body.len() as u64, &mut v);
+            v.extend_from_slice(body);
+            v
+        }
+
+        let tmp = TempDir::new().unwrap();
+        let pool = init_pool(&tmp.path().join("runner.db")).await.unwrap();
+        let mgr = RunManager::new(pool.clone());
+
+        let run_id = "run-agy-1";
+        sqlx::query(
+            "INSERT INTO runs (id, repo_path, title, prompt, engine, mode, permission_mode, status, provider_session_id, transcript_cursor, created_at)
+             VALUES (?, '/tmp', 'agy test', 'hi', 'agy', 'interactive', 'auto', 'interactive', 'conv-1', -1, datetime('now'))",
+        )
+        .bind(run_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let agy_db_path = tmp.path().join("conv-1.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&agy_db_path)
+            .create_if_missing(true)
+            .disable_statement_logging();
+        let mut agy_conn = sqlx::SqliteConnection::connect_with(&opts).await.unwrap();
+        sqlx::query(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+        )
+        .execute(&mut agy_conn)
+        .await
+        .unwrap();
+
+        // Step 0: initial prompt (done), Step 1: model response still generating (status = 8, thinking only)
+        let user_payload = ld(19, &ld(2, b"hi"));
+        let partial_model_payload = ld(20, &ld(3, b"thinking..."));
+        sqlx::query("INSERT INTO steps VALUES (0, 14, 3, ?), (1, 15, 8, ?)")
+            .bind(&user_payload)
+            .bind(&partial_model_payload)
+            .execute(&mut agy_conn)
+            .await
+            .unwrap();
+
+        let run = mgr.load(run_id).await.unwrap();
+        mgr.ingest_agy_from_path(&run, &agy_db_path, -1).await.unwrap();
+
+        // Cursor must stop at 0 (not advance past status=8 step 1)
+        let run = mgr.load(run_id).await.unwrap();
+        assert_eq!(run.transcript_cursor, Some(0));
+
+        // Step 1 finishes (status = 3) with a tool call; Step 2 is waiting for user approval (status = 9, no output yet)
+        let mut call = ld(1, b"call_1");
+        call.extend(ld(2, b"run_command"));
+        call.extend(ld(3, br#"{"CommandLine":"echo ok"}"#));
+        let full_model_payload = ld(20, &ld(7, &call));
+        let waiting_tool_payload = ld(5, &ld(4, &ld(1, b"call_1")));
+        sqlx::query("UPDATE steps SET status = 3, step_payload = ? WHERE idx = 1")
+            .bind(&full_model_payload)
+            .execute(&mut agy_conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO steps VALUES (2, 132, 9, ?)")
+            .bind(&waiting_tool_payload)
+            .execute(&mut agy_conn)
+            .await
+            .unwrap();
+
+        mgr.ingest_agy_from_path(&run, &agy_db_path, 0).await.unwrap();
+
+        // Step 1 tool_use must be recorded; cursor must stop at 1 (not advance past status=9 step 2)
+        let run = mgr.load(run_id).await.unwrap();
+        assert_eq!(run.transcript_cursor, Some(1));
+        let events: Vec<RunEventRecord> =
+            sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC")
+                .bind(run_id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "tool_use");
+
+        // Step 2 finishes (status = 3) with command output
+        let mut done_tool_payload = ld(5, &ld(4, &ld(1, b"call_1")));
+        done_tool_payload.extend(ld(140, &ld(2, &ld(1, b"ok"))));
+        sqlx::query("UPDATE steps SET status = 3, step_payload = ? WHERE idx = 2")
+            .bind(&done_tool_payload)
+            .execute(&mut agy_conn)
+            .await
+            .unwrap();
+
+        mgr.ingest_agy_from_path(&run, &agy_db_path, 1).await.unwrap();
+
+        let run = mgr.load(run_id).await.unwrap();
+        assert_eq!(run.transcript_cursor, Some(2));
+        let events: Vec<RunEventRecord> =
+            sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC")
+                .bind(run_id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].event_type, "tool_result");
+        assert!(events[1].payload_json.contains("\"content\":\"ok\""));
+    }
+}

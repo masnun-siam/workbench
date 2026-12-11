@@ -1,0 +1,499 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, Check, ChevronRight, Loader2, Send, ShieldQuestion, Square, X } from "lucide-react";
+import { api, withAuthQuery } from "../api";
+import { onFrontdoorPrompt, takeFrontdoorPrompt } from "../lib/quickNoteDraft";
+import type { Confirmation, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
+import { MarkdownContent } from "./MarkdownContent";
+
+const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
+
+function safeParse(json: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((c) => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : JSON.stringify(c)))
+      .join("\n");
+  }
+  return content == null ? "" : JSON.stringify(content, null, 2);
+}
+
+interface ToolInfo {
+  id?: string;
+  name: string;
+  input: unknown;
+  result?: { text: string; isError: boolean };
+}
+
+type Item =
+  | { kind: "user"; key: string; text: string; modelNote?: string; toolsNote?: string }
+  | { kind: "assistant"; key: string; text: string }
+  | { kind: "tools"; key: string; tools: ToolInfo[] }
+  | { kind: "error"; key: string; text: string };
+
+function buildItems(events: RunEventRecord[]): Item[] {
+  const results = new Map<string, { text: string; isError: boolean }>();
+  for (const ev of events) {
+    if (ev.event_type !== "tool_result") continue;
+    const list = safeParse(ev.payload_json).results;
+    if (!Array.isArray(list)) continue;
+    for (const r of list as Record<string, unknown>[]) {
+      if (typeof r.tool_use_id === "string") {
+        results.set(r.tool_use_id, { text: resultText(r.content), isError: r.is_error === true });
+      }
+    }
+  }
+  const out: Item[] = [];
+  for (const ev of events) {
+    const p = safeParse(ev.payload_json);
+    switch (ev.event_type) {
+      case "user_message":
+        out.push({
+          kind: "user",
+          key: `u${ev.seq}`,
+          text: String(p.text ?? ""),
+          modelNote: typeof p.model_reason === "string" && p.model_reason ? p.model_reason : undefined,
+          toolsNote: typeof p.tools_reason === "string" && p.tools_reason ? p.tools_reason : undefined,
+        });
+        break;
+      case "assistant":
+      case "assistant_delta": {
+        const text = String(p.text ?? "");
+        if (!text.trim() && ev.event_type === "assistant") break;
+        const last = out[out.length - 1];
+        if (ev.event_type === "assistant_delta" && last?.kind === "assistant") {
+          last.text += text;
+        } else if (text) {
+          out.push({ kind: "assistant", key: `a${ev.seq}`, text });
+        }
+        break;
+      }
+      case "tool_use": {
+        const text = typeof p.text === "string" ? p.text : "";
+        if (text.trim()) out.push({ kind: "assistant", key: `a${ev.seq}`, text });
+        const raw = Array.isArray(p.tools) ? (p.tools as Record<string, unknown>[]) : [];
+        const tools: ToolInfo[] = raw.map((t) => {
+          const id = typeof t.id === "string" ? t.id : undefined;
+          return { id, name: typeof t.name === "string" ? t.name : "tool", input: t.input, result: id ? results.get(id) : undefined };
+        });
+        const last = out[out.length - 1];
+        if (last?.kind === "tools") last.tools.push(...tools);
+        else out.push({ kind: "tools", key: `t${ev.seq}`, tools });
+        break;
+      }
+      case "result":
+        if (p.is_error === true) {
+          out.push({ kind: "error", key: `r${ev.seq}`, text: String(p.result ?? p.error ?? "The agent turn failed.") });
+        }
+        break;
+      case "error":
+        out.push({ kind: "error", key: `x${ev.seq}`, text: String(p.message ?? p.text ?? p.error ?? "Error") });
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+const isBusy = (r: RunRecord | null) => r?.status === "running" || r?.status === "queued";
+
+interface Props {
+  chatId: string | null;
+  onChatCreated: (chat: RunRecord) => void;
+  /** Current page context, evaluated when a message is sent. */
+  getContext: () => Record<string, unknown>;
+  /** Return true when an answer link was handled in-app. */
+  onLink: (href: string) => boolean;
+  /** Notify parent that chat list data changed (e.g. new chat, turn finished). */
+  onChanged?: () => void;
+  autoFocus?: boolean;
+  /** Changing this value re-focuses the input (keyboard shortcut from the host). */
+  focusTick?: number;
+  /** Shortcut hint shown under the input. */
+  hint?: string;
+  model: FrontdoorModel;
+}
+
+export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onChanged, autoFocus, focusTick, hint, model }: Props) {
+  const qc = useQueryClient();
+  const [events, setEvents] = useState<RunEventRecord[]>([]);
+  const [run, setRun] = useState<RunRecord | null>(null);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [actingToken, setActingToken] = useState<string | null>(null);
+  const seen = useRef(new Set<number>());
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const wasBusy = useRef(false);
+
+  // Accept prefilled prompts handed off from Quick Notes ("Ask AI").
+  useEffect(() => {
+    const initial = takeFrontdoorPrompt();
+    if (initial) {
+      setInput(initial);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+    return onFrontdoorPrompt((prompt) => {
+      const consumed = takeFrontdoorPrompt() ?? prompt;
+      setInput(consumed);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    });
+  }, []);
+
+  const addEvents = useCallback((batch: RunEventRecord[]) => {
+    const fresh = batch.filter((e) => {
+      if (NOISE.has(e.event_type) || seen.current.has(e.seq)) return false;
+      seen.current.add(e.seq);
+      return true;
+    });
+    if (fresh.length) setEvents((prev) => [...prev, ...fresh].sort((a, b) => a.seq - b.seq));
+  }, []);
+
+  // Load history and follow the live stream for the open chat.
+  useEffect(() => {
+    setEvents([]);
+    setRun(null);
+    setError("");
+    seen.current = new Set();
+    if (!chatId) return;
+    let cancelled = false;
+    api.getRun(chatId).then((r) => !cancelled && setRun(r)).catch(() => {});
+    api.getRunEvents(chatId).then((evs) => !cancelled && addEvents(evs)).catch(() => {});
+    const es = new EventSource(withAuthQuery(`/api/runs/${encodeURIComponent(chatId)}/stream`));
+    es.onmessage = (msg) => {
+      if (cancelled) return;
+      try {
+        const data = JSON.parse(msg.data);
+        if (data.kind === "event" && data.event) {
+          addEvents([data.event as RunEventRecord]);
+        } else if (data.kind === "status" && data.status) {
+          setRun((prev) => (prev ? { ...prev, status: data.status } : prev));
+          api.getRun(chatId).then((r) => !cancelled && setRun(r)).catch(() => {});
+        }
+      } catch {
+        // ignore malformed chunk
+      }
+    };
+    return () => {
+      cancelled = true;
+      es.close();
+    };
+  }, [chatId, addEvents]);
+
+  const busy = isBusy(run) || sending;
+
+  // While a turn runs, poll the run record as a safety net for a missed status event.
+  useEffect(() => {
+    if (!chatId || !isBusy(run)) return;
+    const t = window.setInterval(() => {
+      api.getRun(chatId).then(setRun).catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(t);
+  }, [chatId, run?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const { data: confirmations = [] } = useQuery({
+    queryKey: ["fd-confirmations", chatId],
+    queryFn: () => api.mcpConfirmations(chatId!, "pending"),
+    enabled: !!chatId,
+    refetchInterval: 3000,
+    retry: false,
+  });
+
+  // Turn ended: refresh confirmations + chat lists.
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      qc.invalidateQueries({ queryKey: ["fd-confirmations", chatId] });
+      qc.invalidateQueries({ queryKey: ["fd-chats"] });
+      onChanged?.();
+    }
+    wasBusy.current = busy;
+  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const items = useMemo(() => buildItems(events), [events]);
+
+  // Stick to bottom unless the user scrolled up.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+    if (nearBottom) bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [items, confirmations.length, busy]);
+
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus();
+  }, [autoFocus, chatId, focusTick]);
+
+  const send = async () => {
+    const message = input.trim();
+    if (!message || busy) return;
+    setSending(true);
+    setError("");
+    try {
+      const body = { message, model, context: getContext() };
+      if (chatId) {
+        await api.frontdoorSend(chatId, body);
+        setRun((prev) => (prev ? { ...prev, status: "running" } : prev));
+      } else {
+        const { chat } = await api.frontdoorCreateChat(body);
+        onChatCreated(chat);
+      }
+      setInput("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to send");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const decide = async (c: Confirmation, approve: boolean) => {
+    setActingToken(c.token);
+    setError("");
+    try {
+      if (approve) await api.mcpApprove(c.token);
+      else await api.mcpDeny(c.token);
+      qc.invalidateQueries({ queryKey: ["fd-confirmations", chatId] });
+      if (chatId) api.getRun(chatId).then(setRun).catch(() => {});
+      qc.invalidateQueries({ queryKey: ["mcp-calls"] });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Action failed");
+    } finally {
+      setActingToken(null);
+    }
+  };
+
+  const cancel = async () => {
+    if (!chatId) return;
+    try {
+      await api.frontdoorCancel(chatId);
+      api.getRun(chatId).then(setRun).catch(() => {});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Cancel failed");
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div ref={scrollerRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+        {!chatId && items.length === 0 && (
+          <div className="mt-10 space-y-2 text-center text-xs text-zinc-500">
+            <p className="text-sm font-medium text-zinc-300">Ask Workbench</p>
+            <p>Query projects, PRs, runs, notes and tasks, or have the agent act on them.</p>
+            <p>Risky actions always wait for your Approve.</p>
+          </div>
+        )}
+        {items.map((it) => {
+          if (it.kind === "user") {
+            return (
+              <div key={it.key} className="flex flex-col items-end gap-0.5">
+                <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-indigo-600 px-3 py-2 text-sm text-white">
+                  {it.text}
+                </div>
+                {it.modelNote && (
+                  <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500" title="Model chosen by jev">
+                    {it.modelNote}
+                  </span>
+                )}
+                {it.toolsNote && (
+                  <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500" title="Tools chosen by jev">
+                    {it.toolsNote}
+                  </span>
+                )}
+              </div>
+            );
+          }
+          if (it.kind === "assistant") {
+            return (
+              <div key={it.key} className="rounded-2xl rounded-bl-sm border border-zinc-800/80 bg-zinc-900/70 px-3 py-2">
+                <MarkdownContent content={it.text} compact onLinkClick={onLink} />
+              </div>
+            );
+          }
+          if (it.kind === "error") {
+            return (
+              <div key={it.key} className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 break-words">{it.text}</span>
+              </div>
+            );
+          }
+          return (
+            <div key={it.key} className="space-y-1">
+              {it.tools.map((t, i) => (
+                <ToolChip key={t.id ?? i} tool={t} />
+              ))}
+            </div>
+          );
+        })}
+        {busy && (
+          <div className="flex items-center gap-2 text-xs text-zinc-500">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" /> Thinking…
+          </div>
+        )}
+        {confirmations.map((c) => (
+          <ConfirmationCard key={c.token} c={c} acting={actingToken === c.token} onDecide={decide} />
+        ))}
+        <div ref={bottomRef} />
+      </div>
+
+      {error && (
+        <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 break-words">{error}</span>
+        </div>
+      )}
+
+      <div className="shrink-0 border-t border-zinc-800 p-2.5 pb-safe">
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={inputRef}
+            value={input}
+            rows={1}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            placeholder={busy ? "Agent is working…" : "Ask anything (Enter to send)"}
+            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500 md:text-xs"
+          />
+          {isBusy(run) && chatId ? (
+            <button
+              onClick={cancel}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+              aria-label="Cancel turn"
+              title="Cancel turn"
+            >
+              <Square className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              onClick={() => void send()}
+              disabled={!input.trim() || busy}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-40"
+              aria-label="Send"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        {hint && <p className="mt-1.5 hidden truncate px-0.5 text-[10px] text-zinc-600 md:block">{hint}</p>}
+      </div>
+    </div>
+  );
+}
+
+function ToolChip({ tool }: { tool: ToolInfo }) {
+  const name = tool.name.replace(/^mcp__workbench__/, "").replace(/^mcp__/, "");
+  const inputStr = JSON.stringify(tool.input ?? {}, null, 2);
+  const out = tool.result?.text ?? "";
+  return (
+    <details className="group rounded-lg border border-zinc-800 bg-zinc-950/60">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-[11px] [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-3 w-3 shrink-0 text-zinc-600 transition-transform group-open:rotate-90" />
+        {!tool.result ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-400" />
+        ) : tool.result.isError ? (
+          <X className="h-3 w-3 shrink-0 text-rose-400" />
+        ) : (
+          <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+        )}
+        <span className="min-w-0 truncate font-mono text-sky-300">{name}</span>
+      </summary>
+      <div className="space-y-1.5 px-2 pb-2">
+        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[10px] text-zinc-400">
+          {inputStr}
+        </pre>
+        {tool.result && (
+          <pre
+            className={`max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[10px] ${
+              tool.result.isError ? "border-rose-500/30 text-rose-200" : "border-zinc-800 text-zinc-400"
+            }`}
+          >
+            {out.length > 4000 ? `${out.slice(0, 4000)}\n… (${out.length - 4000} more chars)` : out || "(no output)"}
+          </pre>
+        )}
+      </div>
+    </details>
+  );
+}
+
+const RISK_LABELS = ["Harmless", "Local, easy to undo", "Visible to others", "Hard to reverse", "Production / everyone"];
+
+/** Approve-button styling by jev risk level; a missing score keeps the plain button. */
+function riskInfo(level: number | null | undefined) {
+  if (level == null || !Number.isFinite(level)) {
+    return { label: "", button: "bg-emerald-600 hover:bg-emerald-500", confirmTwice: false };
+  }
+  const r = Math.min(4, Math.max(0, Math.round(level)));
+  const label = `Risk ${r}: ${RISK_LABELS[r]}`;
+  if (r >= 3) return { label, button: "bg-rose-600 hover:bg-rose-500", confirmTwice: true };
+  if (r === 2) return { label, button: "bg-amber-600 hover:bg-amber-500", confirmTwice: false };
+  return { label, button: "bg-emerald-600 hover:bg-emerald-500", confirmTwice: false };
+}
+
+function ConfirmationCard({
+  c,
+  acting,
+  onDecide,
+}: {
+  c: Confirmation;
+  acting: boolean;
+  onDecide: (c: Confirmation, approve: boolean) => void;
+}) {
+  const [armed, setArmed] = useState(false);
+  const risk = riskInfo(c.risk_level);
+  const approve = () => {
+    if (risk.confirmTwice && !armed) {
+      setArmed(true);
+      return;
+    }
+    onDecide(c, true);
+  };
+  return (
+    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+        <ShieldQuestion className="h-3.5 w-3.5" /> Needs your approval
+        <span className="ml-auto rounded bg-zinc-900 px-1.5 py-0.5 font-mono normal-case text-amber-200">{c.tool}</span>
+      </div>
+      <p className="mt-1.5 break-words text-sm text-zinc-100 md:text-xs">{c.summary}</p>
+      <details className="mt-1.5">
+        <summary className="cursor-pointer text-[10px] text-zinc-500">Arguments</summary>
+        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10px] text-zinc-400">
+          {JSON.stringify(c.args, null, 2)}
+        </pre>
+      </details>
+      <div className="mt-2.5 flex gap-2">
+        <button
+          disabled={acting}
+          onClick={approve}
+          title={risk.label ? `${risk.label}${c.risk_confidence != null ? ` (jev ${c.risk_confidence.toFixed(2)})` : ""}` : undefined}
+          className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 md:min-h-0 ${risk.button}`}
+        >
+          {acting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          {armed ? "Click again to approve — high risk" : risk.label ? `Approve · ${risk.label}` : "Approve"}
+        </button>
+        <button
+          disabled={acting}
+          onClick={() => onDecide(c, false)}
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50 md:min-h-0"
+        >
+          <X className="h-3.5 w-3.5" /> Deny
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,526 @@
+use std::path::PathBuf;
+
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use chrono::Utc;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    db,
+    error::{AppError, AppResult},
+    models::{PinnedActionRecord, ProjectRecord},
+    services::{
+        coordinator_monitor,
+        github::{self, GitHubIssue, GitHubPr},
+        issue_readiness,
+        projects::{self, FlowContext, GitStatusInfo},
+    },
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProjectReq {
+    pub name: Option<String>,
+    pub path: String,
+    pub github_repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProjectReq {
+    pub pinned: Option<bool>,
+    pub name: Option<String>,
+    pub github_repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScanReq {
+    pub roots: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IssueFilterQuery {
+    pub state: Option<String>,
+    pub label: Option<String>,
+    pub search: Option<String>,
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePinnedActionReq {
+    pub title: String,
+    pub skill_id: String,
+    pub engine: String,
+    pub project_id: Option<String>,
+    pub permission_mode: Option<String>,
+    pub prompt_template: Option<String>,
+    pub default_args: Option<String>,
+}
+
+pub async fn list_projects(State(state): State<AppState>) -> AppResult<Json<Vec<ProjectRecord>>> {
+    let mut rows: Vec<ProjectRecord> =
+        sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, LOWER(name) ASC")
+            .fetch_all(&state.pool)
+            .await?;
+
+    if rows.is_empty() {
+        let settings = db::get_settings(&state.pool).await?;
+        let discovered = projects::scan_workspace_roots(&settings.workspace_roots);
+        if !discovered.is_empty() {
+            rows = projects::upsert_discovered_projects(&state.pool, discovered).await?;
+        }
+    }
+
+    Ok(Json(rows))
+}
+
+pub async fn scan_projects(
+    State(state): State<AppState>,
+    body: Option<Json<ScanReq>>,
+) -> AppResult<Json<Vec<ProjectRecord>>> {
+    let roots = match body.and_then(|b| b.0.roots) {
+        Some(r) if !r.is_empty() => r,
+        _ => db::get_settings(&state.pool).await?.workspace_roots,
+    };
+
+    let discovered = projects::scan_workspace_roots(&roots);
+    let rows = projects::upsert_discovered_projects(&state.pool, discovered).await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_project(
+    State(state): State<AppState>,
+    Json(req): Json<CreateProjectReq>,
+) -> AppResult<Json<ProjectRecord>> {
+    let pb = PathBuf::from(req.path.trim());
+    if !pb.is_dir() {
+        return Err(AppError::BadRequest(format!(
+            "Directory does not exist: {}",
+            pb.display()
+        )));
+    }
+    let canonical = pb
+        .canonicalize()
+        .unwrap_or(pb.clone())
+        .to_string_lossy()
+        .to_string();
+
+    let name = req
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            pb.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| canonical.clone())
+        });
+
+    let repos_json_file = pb.join(".blubird/repos.json");
+    let (kind, repos_json) = if repos_json_file.is_file() {
+        (
+            "product_docs".to_string(),
+            std::fs::read_to_string(&repos_json_file).ok(),
+        )
+    } else {
+        ("repo".to_string(), None)
+    };
+
+    let github_repo = req
+        .github_repo
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| projects::read_github_repo_from_git(&pb));
+
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        "INSERT INTO projects (id, name, path, kind, github_repo, parent_product_id, repos_json, discovered_auto, pinned, created_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, 0, 1, ?)
+         ON CONFLICT(path) DO UPDATE SET name = excluded.name, github_repo = COALESCE(excluded.github_repo, projects.github_repo), repos_json = COALESCE(excluded.repos_json, projects.repos_json)",
+    )
+    .bind(&id)
+    .bind(&name)
+    .bind(&canonical)
+    .bind(&kind)
+    .bind(&github_repo)
+    .bind(&repos_json)
+    .bind(&now)
+    .execute(&state.pool)
+    .await?;
+
+    let saved: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE path = ?")
+        .bind(&canonical)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(Json(saved))
+}
+
+pub async fn update_project(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateProjectReq>,
+) -> AppResult<Json<ProjectRecord>> {
+    let existing: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let pinned = req.pinned.map(|b| if b { 1 } else { 0 }).unwrap_or(existing.pinned);
+    let name = match req.name {
+        Some(n) if n.trim().is_empty() => {
+            return Err(AppError::BadRequest("Project name cannot be empty".to_string()));
+        }
+        Some(n) => n.trim().to_string(),
+        None => existing.name,
+    };
+    let github_repo = req.github_repo.or(existing.github_repo);
+
+    sqlx::query("UPDATE projects SET pinned = ?, name = ?, github_repo = ? WHERE id = ?")
+        .bind(pinned)
+        .bind(name)
+        .bind(github_repo)
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+
+    let updated: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(Json(updated))
+}
+
+pub async fn delete_project(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    sqlx::query("DELETE FROM projects WHERE id = ?")
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+pub async fn project_git_status(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<GitStatusInfo>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let path = PathBuf::from(&proj.path);
+    if !path.is_dir() {
+        return Err(AppError::BadRequest(format!(
+            "Project directory does not exist: {}",
+            path.display()
+        )));
+    }
+    let status = projects::get_git_status(&path)
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(status))
+}
+
+fn collect_project_repos(proj: &ProjectRecord, specific_repo: Option<&str>) -> Vec<String> {
+    let mut repos_to_query: Vec<String> = Vec::new();
+    if let Some(specific) = specific_repo.map(str::trim).filter(|s| !s.is_empty()) {
+        repos_to_query.push(specific.to_string());
+    } else {
+        if let Some(gh) = proj.github_repo.as_ref().filter(|s| !s.trim().is_empty()) {
+            repos_to_query.push(gh.clone());
+        }
+        if let Some(rj) = proj.repos_json.as_deref() {
+            for (slug, _) in projects::extract_product_repos(rj) {
+                if !repos_to_query.contains(&slug) {
+                    repos_to_query.push(slug);
+                }
+            }
+        }
+    }
+    repos_to_query
+}
+
+async fn fetch_project_issues_with<F, Fut>(
+    proj: &ProjectRecord,
+    q: &IssueFilterQuery,
+    mut fetch_fn: F,
+) -> AppResult<Vec<GitHubIssue>>
+where
+    F: FnMut(String, String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Vec<GitHubIssue>>>,
+{
+    let repos_to_query = collect_project_repos(proj, q.repo.as_deref());
+    if repos_to_query.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let state_filter = q.state.as_deref().unwrap_or("open").to_string();
+    let claimed = coordinator_monitor::active_claimed_issues(None);
+    let mut all_issues = Vec::new();
+    for repo in repos_to_query.into_iter().take(6) {
+        let mut items = fetch_fn(repo, state_filter.clone())
+            .await
+            .map_err(|err| AppError::BadGateway(err.to_string()))?;
+        for issue in &mut items {
+            if claimed.contains(&(issue.github_repo.clone(), issue.number)) {
+                issue.coordinator_claimed = true;
+            }
+        }
+        all_issues.extend(items);
+    }
+
+    all_issues.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(all_issues)
+}
+
+async fn fetch_project_prs_with<F, Fut>(
+    proj: &ProjectRecord,
+    q: &IssueFilterQuery,
+    mut fetch_fn: F,
+) -> AppResult<Vec<GitHubPr>>
+where
+    F: FnMut(String, String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Vec<GitHubPr>>>,
+{
+    let repos_to_query = collect_project_repos(proj, q.repo.as_deref());
+    if repos_to_query.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let state_filter = q.state.as_deref().unwrap_or("open").to_string();
+    let mut all_prs = Vec::new();
+    for repo in repos_to_query.into_iter().take(6) {
+        let items = fetch_fn(repo, state_filter.clone())
+            .await
+            .map_err(|err| AppError::BadGateway(err.to_string()))?;
+        all_prs.extend(items);
+    }
+    all_prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(all_prs)
+}
+
+pub async fn project_issues(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<IssueFilterQuery>,
+) -> AppResult<Json<Vec<GitHubIssue>>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let label = q.label.clone();
+    let search = q.search.clone();
+    let all_issues = fetch_project_issues_with(&proj, &q, move |repo, st| {
+        let lbl = label.clone();
+        let srch = search.clone();
+        async move { github::list_issues(&repo, &st, lbl.as_deref(), srch.as_deref(), 50).await }
+    })
+    .await?;
+
+    Ok(Json(all_issues))
+}
+
+/// jev readiness (0-3) per open issue, keyed `owner/repo#number`. Empty when jev is off.
+pub async fn project_issues_readiness(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<IssueFilterQuery>,
+) -> AppResult<Json<serde_json::Value>> {
+    if !crate::services::jev::enabled(&state.pool).await {
+        return Ok(Json(serde_json::json!({})));
+    }
+    let issues = project_issues(State(state.clone()), Path(id), Query(q)).await?.0;
+    let checks = issues.iter().take(40).map(|i| {
+        let pool = state.pool.clone();
+        async move { (format!("{}#{}", i.github_repo, i.number), issue_readiness::assess_issue(&pool, i).await) }
+    });
+    let mut map = serde_json::Map::new();
+    for (key, r) in futures::future::join_all(checks).await {
+        if let Some(r) = r {
+            map.insert(key, serde_json::json!(r));
+        }
+    }
+    Ok(Json(serde_json::Value::Object(map)))
+}
+
+pub async fn project_flow_context(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<FlowContext>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    // Re-read the map from disk: onboarding may have rewritten it since the last scan.
+    let path = PathBuf::from(&proj.path);
+    let live = std::fs::read_to_string(path.join(".blubird/repos.json")).ok();
+    let ctx = tokio::task::spawn_blocking(move || {
+        projects::flow_context(&path, live.as_deref().or(proj.repos_json.as_deref()))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.into()))?;
+    Ok(Json(ctx))
+}
+
+pub async fn project_prs(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<IssueFilterQuery>,
+) -> AppResult<Json<Vec<GitHubPr>>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let all_prs =
+        fetch_project_prs_with(&proj, &q, |repo, st| async move { github::list_prs(&repo, &st).await })
+            .await?;
+    Ok(Json(all_prs))
+}
+
+pub async fn list_pinned_actions(
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<PinnedActionRecord>>> {
+    let rows: Vec<PinnedActionRecord> =
+        sqlx::query_as("SELECT * FROM pinned_actions ORDER BY sort_order ASC, created_at ASC")
+            .fetch_all(&state.pool)
+            .await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_pinned_action(
+    State(state): State<AppState>,
+    Json(req): Json<CreatePinnedActionReq>,
+) -> AppResult<Json<PinnedActionRecord>> {
+    if req.title.trim().is_empty() {
+        return Err(AppError::BadRequest("Title cannot be empty".to_string()));
+    }
+    if req.skill_id.trim().is_empty() {
+        return Err(AppError::BadRequest("skill_id cannot be empty".to_string()));
+    }
+    if !matches!(req.engine.as_str(), "claude" | "agy") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid engine '{}': must be 'claude' or 'agy'",
+            req.engine
+        )));
+    }
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let perm = req.permission_mode.unwrap_or_else(|| "auto".to_string());
+    if !matches!(perm.as_str(), "accept-edits" | "auto" | "plan") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid permission_mode '{perm}'"
+        )));
+    }
+
+    sqlx::query(
+        "INSERT INTO pinned_actions (id, title, skill_id, engine, project_id, permission_mode, prompt_template, default_args, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+    )
+    .bind(&id)
+    .bind(&req.title)
+    .bind(&req.skill_id)
+    .bind(&req.engine)
+    .bind(&req.project_id)
+    .bind(&perm)
+    .bind(&req.prompt_template)
+    .bind(&req.default_args)
+    .bind(&now)
+    .execute(&state.pool)
+    .await?;
+
+    let saved: PinnedActionRecord = sqlx::query_as("SELECT * FROM pinned_actions WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(Json(saved))
+}
+
+pub async fn delete_pinned_action(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    sqlx::query("DELETE FROM pinned_actions WHERE id = ?")
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+
+    fn sample_project(github_repo: Option<&str>) -> ProjectRecord {
+        ProjectRecord {
+            id: "p1".to_string(),
+            name: "sample".to_string(),
+            path: "/tmp/sample".to_string(),
+            kind: "repo".to_string(),
+            github_repo: github_repo.map(str::to_string),
+            parent_product_id: None,
+            repos_json: None,
+            discovered_auto: 0,
+            pinned: 0,
+            created_at: "2026-12-09T00:00:00Z".to_string(),
+            vibexp_team_id: None,
+            vibexp_project_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn project_issues_and_prs_return_empty_when_no_repo_and_502_on_gh_error() {
+        let q = IssueFilterQuery {
+            state: None,
+            label: None,
+            search: None,
+            repo: None,
+        };
+
+        let local_proj = sample_project(None);
+        let issues = fetch_project_issues_with(&local_proj, &q, |_, _| async {
+            anyhow::bail!("should not be called")
+        })
+        .await
+        .unwrap();
+        assert!(issues.is_empty());
+
+        let prs = fetch_project_prs_with(&local_proj, &q, |_, _| async {
+            anyhow::bail!("should not be called")
+        })
+        .await
+        .unwrap();
+        assert!(prs.is_empty());
+
+        let gh_proj = sample_project(Some("org/repo"));
+        let err_issues = fetch_project_issues_with(&gh_proj, &q, |_, _| async {
+            anyhow::bail!("gh auth failed")
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err_issues.into_response().status(),
+            axum::http::StatusCode::BAD_GATEWAY
+        );
+
+        let err_prs = fetch_project_prs_with(&gh_proj, &q, |_, _| async {
+            anyhow::bail!("gh pr failed")
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err_prs.into_response().status(),
+            axum::http::StatusCode::BAD_GATEWAY
+        );
+    }
+}

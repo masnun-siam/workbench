@@ -1,0 +1,63 @@
+# ── OS / editors ───────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+*.iml
+.fleet/
+
+# ── Secrets / local env ────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+keystore.properties
+
+# ── Local runtime state ────────────────────────────────────
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+logs/
+tmp/
+coverage/
+
+# ── Rust (server) ──────────────────────────────────────────
+**/target/
+**/*.rs.bk
+
+# ── Node / Vite (web) ──────────────────────────────────────
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+.vite/
+.eslintcache
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ── Android / Gradle ───────────────────────────────────────
+.gradle/
+.kotlin/
+local.properties
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+google-services.json
+
+# ── Claude Code local settings ─────────────────────────────
+.claude/settings.local.json
