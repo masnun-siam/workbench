@@ -267,6 +267,12 @@ fn openrouter_model_rank(id: &str) -> u32 {
     }
 }
 
+/// Models known to be retired/unavailable (HTTP 404) that should always be skipped.
+fn is_skipped_model(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.contains("gemini-2.0-flash")
+}
+
 /// Strictly filters OpenRouter models to `:free`, tool-capable, `>= 64k` context, ranked best-first.
 pub fn filter_openrouter_free_models(raw_json: &str, max_models: usize) -> anyhow::Result<Vec<ChainEntry>> {
     let parsed: OpenRouterModelsResp = serde_json::from_str(raw_json)?;
@@ -274,6 +280,7 @@ pub fn filter_openrouter_free_models(raw_json: &str, max_models: usize) -> anyho
         .data
         .into_iter()
         .filter(|m| m.id.ends_with(":free"))
+        .filter(|m| !is_skipped_model(&m.id))
         .filter(|m| m.context_length.unwrap_or(0) >= MIN_CONTEXT_LENGTH)
         .filter(|m| {
             m.supported_parameters
@@ -320,9 +327,9 @@ fn curated_openrouter_free() -> Vec<ChainEntry> {
 pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
     match provider {
         "google" => [
-            ("gemini-2.5-flash", 1_048_576),
-            ("gemini-2.5-pro", 1_048_576),
-            ("gemini-2.0-flash", 1_048_576),
+            ("gemini-3.8-flash", 1_048_576),
+            ("gemini-3.5-flash-lite", 1_048_576),
+            ("gemini-flash-latest", 1_048_576),
         ]
         .into_iter()
         .map(|(m, ctx)| ChainEntry {
@@ -348,8 +355,8 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
         })
         .collect(),
         "groq" => [
-            ("llama-3.3-70b-versatile", 131_072),
-            ("qwen/qwen3-32b", 131_072),
+            ("qwen/qwen3.8-27b", 131_072),
+            ("openai/gpt-oss-120b", 131_072),
         ]
         .into_iter()
         .map(|(m, ctx)| ChainEntry {
@@ -361,8 +368,8 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
         })
         .collect(),
         "cerebras" => [
-            ("llama-3.3-70b", 131_072),
-            ("qwen-3-32b", 131_072),
+            ("qwen-3.8-27b", 131_072),
+            ("gpt-oss-120b", 131_072),
         ]
         .into_iter()
         .map(|(m, ctx)| ChainEntry {
@@ -389,6 +396,9 @@ pub fn interleave_chains(
     for idx in 0..max_len {
         for bucket in &buckets {
             if let Some(entry) = bucket.get(idx) {
+                if is_skipped_model(&entry.model) {
+                    continue;
+                }
                 let key = (entry.hermes_provider.clone(), entry.model.clone());
                 if seen.insert(key) {
                     out.push(entry.clone());
@@ -1203,5 +1213,53 @@ mod tests {
             parse_hermes_sse_data(r#"{"event":"run.cancelled"}"#),
             TranslatedEvent::Cancelled
         );
+    }
+
+    #[test]
+    fn skips_retired_gemini_2_0_flash() {
+        let google = curated_provider_models("google");
+        assert!(google.iter().all(|e| !e.model.contains("gemini-2.0-flash")));
+        assert!(google.iter().any(|e| e.model == "gemini-3.8-flash"));
+
+        let groq = curated_provider_models("groq");
+        assert!(groq.iter().any(|e| e.model == "qwen/qwen3.8-27b"));
+        assert!(groq.iter().any(|e| e.model == "openai/gpt-oss-120b"));
+
+        let cerebras = curated_provider_models("cerebras");
+        assert!(cerebras.iter().any(|e| e.model == "qwen-3.8-27b"));
+        assert!(cerebras.iter().any(|e| e.model == "gpt-oss-120b"));
+
+        let sample = json!({
+            "data": [
+                { "id": "google/gemini-2.0-flash-exp:free", "context_length": 1048576, "supported_parameters": ["tools"] },
+                { "id": "qwen/qwen3-coder:free", "context_length": 262144, "supported_parameters": ["tools"] }
+            ]
+        })
+        .to_string();
+        let filtered = filter_openrouter_free_models(&sample, 8).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].model, "qwen/qwen3-coder:free");
+
+        let chain = interleave_chains(
+            vec![vec![
+                ChainEntry {
+                    provider: "google".into(),
+                    hermes_provider: "gemini".into(),
+                    model: "gemini-2.0-flash".into(),
+                    base_url: None,
+                    context_length: Some(1_048_576),
+                },
+                ChainEntry {
+                    provider: "google".into(),
+                    hermes_provider: "gemini".into(),
+                    model: "gemini-3.8-flash".into(),
+                    base_url: None,
+                    context_length: Some(1_048_576),
+                },
+            ]],
+            false,
+        );
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].model, "gemini-3.8-flash");
     }
 }
