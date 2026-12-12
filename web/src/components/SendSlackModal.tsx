@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, Send, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertCircle, AlertTriangle, Blocks, CheckCircle2, Loader2, Send, Sparkles, X } from "lucide-react";
 import { api } from "../api";
 import type { SlackPrecheckFlag, SlackTemplate } from "../types";
 import { SlackRecipientPicker } from "./SlackRecipientPicker";
+import { VoiceTextarea } from "./DictationControls";
+import { BlockKitPreview } from "./BlockKitPreview";
+import { parseBlockKit } from "../lib/blockKit";
 
 interface SendSlackModalProps {
   open: boolean;
@@ -27,6 +30,10 @@ export function SendSlackModal({
   const [warnings, setWarnings] = useState<SlackPrecheckFlag[]>([]);
   const [warnedBody, setWarnedBody] = useState<string | null>(null);
   const [sentResult, setSentResult] = useState<{ status: string; error?: string | null } | null>(null);
+  const [aiContext, setAiContext] = useState("");
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const kit = useMemo(() => parseBlockKit(body), [body]);
 
   useEffect(() => {
     if (open) {
@@ -44,6 +51,9 @@ export function SendSlackModal({
       setChecking(false);
       setWarnings([]);
       setWarnedBody(null);
+      setAiContext("");
+      setAiError("");
+      setAiDrafting(false);
     }
   }, [open, template]);
 
@@ -58,7 +68,24 @@ export function SendSlackModal({
 
   if (!open) return null;
 
+  const handleAiDraft = async () => {
+    if (!template || aiDrafting) return;
+    setAiDrafting(true);
+    setAiError("");
+    try {
+      const res = await api.draftSlackTemplate(template.id, aiContext.trim());
+      setBody(res.body);
+      setWarnings([]);
+      setWarnedBody(null);
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "AI draft failed");
+    } finally {
+      setAiDrafting(false);
+    }
+  };
+
   const handleSend = async () => {
+    if (kit.kind === "invalid") return;
     if (!recipientId.trim() || !body.trim() || sending || checking || sentResult?.status === "sent") {
       return;
     }
@@ -154,21 +181,70 @@ export function SendSlackModal({
             </div>
           </div>
 
+          {template?.ai_skill_id && (
+            <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-indigo-300">
+                <Sparkles className="h-3.5 w-3.5" /> Draft with {template.ai_skill_id}
+              </div>
+              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                <input
+                  value={aiContext}
+                  onChange={(e) => setAiContext(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleAiDraft()}
+                  placeholder="PR / issue URL or notes for the skill"
+                  className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+                />
+                <button
+                  onClick={handleAiDraft}
+                  disabled={aiDrafting}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 sm:min-h-0 sm:py-2"
+                >
+                  {aiDrafting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {aiDrafting ? "Drafting… (can take a minute)" : "Draft"}
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] text-zinc-500">
+                Runs the skill in draft mode: it reads, but cannot post. You review below before sending.
+              </p>
+              {aiError && <p className="mt-1 text-[11px] text-rose-400">{aiError}</p>}
+            </div>
+          )}
+
           <div>
-            <label className="block text-xs font-medium text-zinc-400">
-              Message Preview (Slack mrkdwn)
+            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+              {kit.kind === "blocks" ? (
+                <>
+                  <Blocks className="h-3 w-3 text-sky-400" /> Message (Block Kit JSON)
+                </>
+              ) : (
+                "Message Preview (Slack mrkdwn)"
+              )}
             </label>
-            <textarea
+            <VoiceTextarea
               rows={7}
               value={body}
-              onChange={(e) => {
-                setBody(e.target.value);
+              onValueChange={(next) => {
+                setBody(next);
                 setWarnings([]);
                 setWarnedBody(null);
               }}
-              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500"
+              wrapperClassName="mt-1"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500"
             />
           </div>
+
+          {kit.kind === "blocks" && <BlockKitPreview blocks={kit.blocks} />}
+          {kit.kind === "invalid" && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              Block Kit JSON is invalid: {kit.error}
+            </div>
+          )}
+          {/\{\{\s*[\w.-]+\s*\}\}/.test(body) && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Some {"{{placeholders}}"} are still unfilled.
+            </div>
+          )}
 
           {body.includes("<!here>") && (
             <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
@@ -227,6 +303,8 @@ export function SendSlackModal({
               checking ||
               !recipientId.trim() ||
               !body.trim() ||
+              kit.kind === "invalid" ||
+              aiDrafting ||
               sentResult?.status === "sent"
             }
             onClick={handleSend}

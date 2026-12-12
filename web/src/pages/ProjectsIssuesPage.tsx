@@ -1125,6 +1125,7 @@ export function ProjectsIssuesPage({
                     <option value="accept-edits">Accept Edits</option>
                     <option value="auto">Auto</option>
                     <option value="plan">Plan</option>
+                    <option value="bypass">Bypass (YOLO)</option>
                   </Select>
                 </div>
                 <div>

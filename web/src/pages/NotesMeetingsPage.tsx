@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
+import { VoiceTextarea } from "../components/DictationControls";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -1138,9 +1139,10 @@ export function NotesMeetingsPage({
                       {savingFile ? "Saving..." : "Save File"}
                     </button>
                   </div>
-                  <textarea
+                  <VoiceTextarea
                     value={rawContent}
-                    onChange={(e) => setRawContent(e.target.value)}
+                    onValueChange={setRawContent}
+                    wrapperClassName="flex min-h-0 flex-1 flex-col"
                     className="min-h-[240px] md:min-h-[320px] flex-1 w-full resize-none rounded-xl border border-zinc-800 bg-zinc-950 p-4 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500"
                   />
                 </div>

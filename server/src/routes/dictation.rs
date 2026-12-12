@@ -1,0 +1,400 @@
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        State,
+    },
+    response::Response,
+    Json,
+};
+use futures::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+use crate::{
+    config::mask_api_key,
+    db,
+    error::{AppError, AppResult},
+    models::DictationSettings,
+    services::dictation::{
+        get_provider, DictationEvent, DictationMode, MAX_BATCH_PCM_BYTES, MAX_SESSION_DURATION_SECS,
+    },
+    state::AppState,
+};
+
+#[derive(Debug, Serialize)]
+pub struct ProviderKeyStatus {
+    pub configured: bool,
+    pub source: &'static str,
+    pub hint: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DictationStatusResponse {
+    pub configured: bool,
+    pub provider: String,
+    pub model: String,
+    pub mode: String,
+    pub base_url: String,
+    pub language: String,
+    pub smart_format: bool,
+    pub keyterms: Vec<String>,
+    pub keys: serde_json::Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateDictationSecretReq {
+    pub provider: String,
+    /// `None` or empty string removes the stored key from config.toml.
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TestDictationReq {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+    pub language: Option<String>,
+    pub smart_format: Option<bool>,
+    pub keyterms: Option<Vec<String>>,
+    /// Optional unsaved API key to test before saving.
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WsClientControl {
+    Stop,
+    Cancel,
+}
+
+async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
+    let settings = db::get_settings(&state.pool).await?;
+    let d = settings.dictation;
+
+    let mut keys = serde_json::Map::new();
+    for prov_id in ["deepgram", "openai_compatible"] {
+        let (key_opt, source) = state.config.resolve_dictation_api_key(prov_id);
+        let status = ProviderKeyStatus {
+            configured: key_opt.is_some(),
+            source,
+            hint: key_opt.as_deref().map(mask_api_key).unwrap_or_default(),
+        };
+        keys.insert(prov_id.to_string(), serde_json::to_value(status)?);
+    }
+
+    let provider_impl = get_provider(&d.provider);
+    let mode = provider_impl
+        .as_ref()
+        .map(|p| p.mode().as_str().to_string())
+        .unwrap_or_else(|| "streaming".to_string());
+    let (active_key, _) = state.config.resolve_dictation_api_key(&d.provider);
+    let configured = active_key.is_some()
+        || provider_impl
+            .as_ref()
+            .map(|p| p.allows_empty_api_key(&d))
+            .unwrap_or(false);
+
+    Ok(DictationStatusResponse {
+        configured,
+        provider: d.provider,
+        model: d.model,
+        mode,
+        base_url: d.base_url,
+        language: d.language,
+        smart_format: d.smart_format,
+        keyterms: d.keyterms,
+        keys,
+    })
+}
+
+pub async fn get_status(State(state): State<AppState>) -> AppResult<Json<DictationStatusResponse>> {
+    Ok(Json(build_status(&state).await?))
+}
+
+pub async fn update_secret(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateDictationSecretReq>,
+) -> AppResult<Json<DictationStatusResponse>> {
+    if !matches!(req.provider.as_str(), "deepgram" | "openai_compatible") {
+        return Err(AppError::BadRequest(format!(
+            "Unknown dictation provider '{}'",
+            req.provider
+        )));
+    }
+    state
+        .config
+        .write_dictation_api_key(&req.provider, req.api_key.as_deref())
+        .map_err(AppError::Internal)?;
+    Ok(Json(build_status(&state).await?))
+}
+
+pub async fn test_connection(
+    State(state): State<AppState>,
+    payload: Option<Json<TestDictationReq>>,
+) -> AppResult<Json<Value>> {
+    let settings = db::get_settings(&state.pool).await?;
+    let req = payload.map(|Json(p)| p).unwrap_or_default();
+
+    let cfg = DictationSettings {
+        provider: req.provider.unwrap_or(settings.dictation.provider),
+        model: req.model.unwrap_or(settings.dictation.model),
+        base_url: req.base_url.unwrap_or(settings.dictation.base_url),
+        language: req.language.unwrap_or(settings.dictation.language),
+        smart_format: req.smart_format.unwrap_or(settings.dictation.smart_format),
+        keyterms: req.keyterms.unwrap_or(settings.dictation.keyterms),
+    };
+
+    let Some(provider) = get_provider(&cfg.provider) else {
+        return Ok(Json(json!({
+            "ok": false,
+            "error": format!("Unknown dictation provider '{}'", cfg.provider),
+        })));
+    };
+
+    let api_key = req
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| state.config.resolve_dictation_api_key(&cfg.provider).0)
+        .unwrap_or_default();
+
+    if api_key.is_empty() && !provider.allows_empty_api_key(&cfg) {
+        return Ok(Json(json!({
+            "ok": false,
+            "error": format!("No API key configured for '{}'", cfg.provider),
+        })));
+    }
+
+    match provider.test_connection(&cfg, &api_key).await {
+        Ok(msg) => Ok(Json(json!({ "ok": true, "message": msg }))),
+        Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
+    }
+}
+
+pub async fn ws_dictate(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    ws.on_upgrade(move |socket| handle_dictate_socket(socket, state))
+}
+
+async fn send_event(
+    sink: &mut futures::stream::SplitSink<WebSocket, Message>,
+    event: &DictationEvent,
+) -> bool {
+    let Ok(txt) = serde_json::to_string(event) else {
+        return false;
+    };
+    sink.send(Message::Text(txt.into())).await.is_ok()
+}
+
+async fn handle_dictate_socket(socket: WebSocket, state: AppState) {
+    let (mut ws_tx, mut ws_rx) = socket.split();
+
+    let settings = match db::get_settings(&state.pool).await {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = send_event(
+                &mut ws_tx,
+                &DictationEvent::Error {
+                    message: format!("Failed to load settings: {e}"),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+
+    let d = settings.dictation;
+    let Some(provider) = get_provider(&d.provider) else {
+        let _ = send_event(
+            &mut ws_tx,
+            &DictationEvent::Error {
+                message: format!("Unknown dictation provider '{}'", d.provider),
+            },
+        )
+        .await;
+        return;
+    };
+
+    let (api_key_opt, _) = state.config.resolve_dictation_api_key(&d.provider);
+    let api_key = api_key_opt.unwrap_or_default();
+    if api_key.is_empty() && !provider.allows_empty_api_key(&d) {
+        let _ = send_event(
+            &mut ws_tx,
+            &DictationEvent::Error {
+                message: "Dictation API key is not configured. Open Settings to add one."
+                    .to_string(),
+            },
+        )
+        .await;
+        return;
+    }
+
+    let mode = provider.mode();
+    if !send_event(
+        &mut ws_tx,
+        &DictationEvent::Ready {
+            mode: mode.as_str().to_string(),
+            provider: d.provider.clone(),
+            model: d.model.clone(),
+        },
+    )
+    .await
+    {
+        return;
+    }
+
+    match mode {
+        DictationMode::Streaming => {
+            let (audio_tx, audio_rx) = mpsc::channel::<Vec<u8>>(64);
+            let (event_tx, mut event_rx) = mpsc::channel::<DictationEvent>(64);
+
+            let cfg_clone = d.clone();
+            let api_key_clone = api_key.clone();
+            let provider_task = tokio::spawn(async move {
+                if let Err(e) = provider
+                    .run_streaming(&cfg_clone, &api_key_clone, audio_rx, event_tx.clone())
+                    .await
+                {
+                    let _ = event_tx
+                        .send(DictationEvent::Error {
+                            message: e.to_string(),
+                        })
+                        .await;
+                }
+                let _ = event_tx.send(DictationEvent::Done).await;
+            });
+
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(MAX_SESSION_DURATION_SECS);
+            let mut audio_tx_opt = Some(audio_tx);
+            let mut cancelled = false;
+
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline), if audio_tx_opt.is_some() => {
+                        audio_tx_opt = None;
+                    }
+                    ev = event_rx.recv() => {
+                        match ev {
+                            Some(event) => {
+                                let is_done = matches!(event, DictationEvent::Done);
+                                if !send_event(&mut ws_tx, &event).await || is_done {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    msg = ws_rx.next(), if audio_tx_opt.is_some() => {
+                        match msg {
+                            Some(Ok(Message::Binary(data))) => {
+                                if let Some(ref tx) = audio_tx_opt {
+                                    if tx.send(data.to_vec()).await.is_err() {
+                                        audio_tx_opt = None;
+                                    }
+                                }
+                            }
+                            Some(Ok(Message::Text(txt))) => {
+                                if let Ok(ctrl) = serde_json::from_str::<WsClientControl>(&txt) {
+                                    match ctrl {
+                                        WsClientControl::Stop => {
+                                            audio_tx_opt = None;
+                                        }
+                                        WsClientControl::Cancel => {
+                                            cancelled = true;
+                                            drop(audio_tx_opt.take());
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            Some(Ok(Message::Close(_))) | None => {
+                                audio_tx_opt = None;
+                            }
+                            Some(Err(_)) => {
+                                cancelled = true;
+                                drop(audio_tx_opt.take());
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            if cancelled {
+                provider_task.abort();
+            } else {
+                let _ = provider_task.await;
+            }
+        }
+        DictationMode::Batch => {
+            let mut pcm_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
+            let mut cancelled = false;
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(MAX_SESSION_DURATION_SECS);
+
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => {
+                        break;
+                    }
+                    msg = ws_rx.next() => {
+                        match msg {
+                            Some(Ok(Message::Binary(data))) => {
+                                let remaining = MAX_BATCH_PCM_BYTES.saturating_sub(pcm_buf.len());
+                                if remaining == 0 {
+                                    break;
+                                }
+                                let take = data.len().min(remaining);
+                                pcm_buf.extend_from_slice(&data[..take]);
+                                if pcm_buf.len() >= MAX_BATCH_PCM_BYTES {
+                                    break;
+                                }
+                            }
+                            Some(Ok(Message::Text(txt))) => {
+                                if let Ok(ctrl) = serde_json::from_str::<WsClientControl>(&txt) {
+                                    match ctrl {
+                                        WsClientControl::Stop => break,
+                                        WsClientControl::Cancel => {
+                                            cancelled = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            Some(Ok(Message::Close(_))) | None => break,
+                            Some(Err(_)) => {
+                                cancelled = true;
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            if !cancelled && !pcm_buf.is_empty() {
+                match provider.transcribe_batch(&pcm_buf, &d, &api_key).await {
+                    Ok(text) => {
+                        if !text.is_empty() {
+                            let _ = send_event(&mut ws_tx, &DictationEvent::Final { text }).await;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = send_event(
+                            &mut ws_tx,
+                            &DictationEvent::Error {
+                                message: e.to_string(),
+                            },
+                        )
+                        .await;
+                    }
+                }
+            }
+            let _ = send_event(&mut ws_tx, &DictationEvent::Done).await;
+        }
+    }
+}

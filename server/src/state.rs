@@ -5,7 +5,10 @@ use sqlx::SqlitePool;
 use crate::{
     config::AppConfig,
     models::SkillInfo,
-    services::{frontdoor::FrontdoorManager, pty::PtyManager, runner::RunManager, skills, slack::SlackService},
+    services::{
+        attention::AttentionHub, frontdoor::FrontdoorManager, hermes::HermesManager,
+        pty::PtyManager, runner::RunManager, skills, slack::SlackService,
+    },
 };
 
 #[derive(Clone)]
@@ -16,6 +19,8 @@ pub struct AppState {
     pub pty: Arc<PtyManager>,
     pub slack: Arc<SlackService>,
     pub frontdoor: Arc<FrontdoorManager>,
+    pub hermes: Arc<HermesManager>,
+    pub attention: Arc<AttentionHub>,
     pub skills_cache: Arc<RwLock<Vec<SkillInfo>>>,
 }
 
@@ -33,6 +38,8 @@ impl AppState {
             pty,
             slack,
             frontdoor: FrontdoorManager::new(),
+            hermes: HermesManager::new(),
+            attention: AttentionHub::new(),
             skills_cache: Arc::new(RwLock::new(initial_skills)),
         }
     }

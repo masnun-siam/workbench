@@ -4,7 +4,6 @@ import { useFollow } from "../lib/useFollow";
 import {
   AlertCircle,
   ArrowRight,
-  CalendarClock,
   MessageSquare,
   Pin,
   Play,
@@ -22,7 +21,10 @@ import type {
 } from "../types";
 import { EngineBadge, StatusBadge } from "../components/StatusBadge";
 import SearchableSelect from "../components/SearchableSelect";
+import { HomePulseStrip } from "../components/HomePulseStrip";
 import { QuickNotesHomeWidget } from "../components/quick-notes/QuickNotesHomeWidget";
+import { ScheduledRoutinesSection } from "../components/ScheduledRoutinesSection";
+import { VoiceTextarea } from "../components/DictationControls";
 
 interface CommandCenterPageProps {
   projects: ProjectRecord[];
@@ -49,15 +51,6 @@ interface CommandCenterPageProps {
   onOpenQuickNote?: (noteId?: string) => void;
 }
 
-/** Recurring runs from PLAYBOOK flows 8 and 10 plus the personal monthly update. */
-const ROUTINES: { title: string; when: string; skill_id: string; prompt: string; desc: string; docsRepo?: boolean }[] = [
-  { title: "Day-End Reconcile", when: "Every day", skill_id: "blubird:day-end-reconcile", prompt: "", desc: "Slack + GitHub activity into your worklog and board." },
-  { title: "Weekly Review", when: "Every week", skill_id: "blubird:weekly-review", prompt: "", desc: "Last week's deliveries and next week's plan ticket." },
-  { title: "Security Sweep", when: "Every week", skill_id: "blubird:security-sweep", prompt: "", desc: "Scan every repo of the product; one security issue per fix.", docsRepo: true },
-  { title: "Monthly Update", when: "Every month", skill_id: "workflow:monthly-update", prompt: "", desc: "Merged-to-master features as the all-hands update.", docsRepo: true },
-  { title: "Mine PR Learnings", when: "Periodically", skill_id: "blubird:skill-feedback", prompt: "reconcile", desc: "Recurring lessons from closed PRs into skill edits." },
-];
-
 export function CommandCenterPage({
   projects,
   selectedProjectId,
@@ -75,19 +68,11 @@ export function CommandCenterPage({
   onOpenQuickNote,
 }: CommandCenterPageProps) {
   const [prompt, setPrompt] = useState("");
-  const [routineError, setRoutineError] = useState("");
   // Follows the global project; "Home directory" is a local-only override.
   const [projectId, setProjectId] = useFollow(selectedProjectId);
   const [engine, setEngine] = useState<Engine>(defaultEngine);
   const [permissionMode, setPermissionMode] =
     useState<PermissionMode>(defaultPermissionMode);
-  // Docs-repo routines run in the product's Documentation Repo: the selected project if it is one,
-  // otherwise the product the selected repo belongs to.
-  const selectedProject = projects.find((p) => p.id === projectId);
-  const docsProject =
-    selectedProject?.kind === "product_docs"
-      ? selectedProject
-      : projects.find((p) => p.kind === "product_docs" && p.id === selectedProject?.parent_product_id) ?? null;
   const [launching, setLaunching] = useState(false);
   const [actionError, setActionError] = useState("");
   const userTouchedEngineRef = useRef(false);
@@ -182,6 +167,13 @@ export function CommandCenterPage({
         </div>
       </div>
 
+      {/* Cross-Project Today / Pulse Strip */}
+      <HomePulseStrip
+        onSelectRun={onSelectRun}
+        onSelectProject={onSelectProjectId}
+        onNavigate={onNavigate}
+      />
+
       {/* Quick Prompt Bar */}
       <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 sm:p-4">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-zinc-400">
@@ -222,16 +214,26 @@ export function CommandCenterPage({
               <option value="accept-edits">Accept Edits</option>
               <option value="auto">Auto</option>
               <option value="plan">Plan</option>
+              <option value="bypass">Bypass (YOLO)</option>
             </Select>
           </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <VoiceTextarea
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleLaunchPrompt()}
+            onValueChange={setPrompt}
+            rows={1}
+            autoGrow
+            maxAutoGrowHeight={160}
+            wrapperClassName="min-w-0 flex-1"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleLaunchPrompt();
+              }
+            }}
             placeholder="e.g. /blubird:implement-issue 142, or /blubird:day-end-reconcile, or ask anything..."
-            className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
+            className="min-h-11 w-full resize-none rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 py-3 font-mono text-xs leading-5 text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
           />
           <button
             disabled={launching || !prompt.trim()}
@@ -282,50 +284,14 @@ export function CommandCenterPage({
         </div>
       )}
 
-      {/* Routines (PLAYBOOK flow 10 + recurring) */}
-      <div className="space-y-3">
-        <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          <CalendarClock className="h-3.5 w-3.5" /> Routines
-        </h2>
-        {routineError && <div className="text-xs text-rose-400">{routineError}</div>}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-          {ROUTINES.map((r) => {
-            const target = r.docsRepo ? docsProject : null;
-            const disabled = r.docsRepo && !docsProject;
-            return (
-              <button
-                key={r.skill_id + r.prompt}
-                disabled={disabled}
-                onClick={async () => {
-                  setRoutineError("");
-                  try {
-                    await onQuickRun({
-                      project_id: target?.id ?? null,
-                      skill_id: r.skill_id,
-                      prompt: r.prompt,
-                      engine,
-                      permission_mode: permissionMode,
-                      title: `${r.title}${target ? ` · ${target.name}` : ""}`,
-                    });
-                  } catch (e) {
-                    setRoutineError(e instanceof Error ? e.message : "Failed to launch");
-                  }
-                }}
-                title={disabled ? "Select a product docs repo in the project picker above" : r.desc}
-                className="min-w-0 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-left hover:border-indigo-500/40 hover:bg-zinc-900 disabled:opacity-40"
-              >
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">{r.when}</div>
-                <div className="mt-0.5 text-sm font-medium text-zinc-100">{r.title}</div>
-                <div className="mt-1 line-clamp-2 text-[11px] text-zinc-400">{r.desc}</div>
-                <div className="mt-1.5 truncate font-mono text-[10px] text-indigo-300">
-                  /{r.skill_id} {r.prompt}
-                  {r.docsRepo && <span className="text-zinc-500"> · docs repo</span>}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* Scheduled Routines */}
+      <ScheduledRoutinesSection
+        projects={projects}
+        defaultEngine={defaultEngine}
+        defaultPermissionMode={defaultPermissionMode}
+        onSelectRun={onSelectRun}
+        onNavigate={onNavigate}
+      />
 
       <div className="grid gap-5 sm:gap-6 lg:grid-cols-3">
         {/* Pinned Actions */}

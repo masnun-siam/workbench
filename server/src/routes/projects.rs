@@ -420,7 +420,7 @@ pub async fn create_pinned_action(
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let perm = req.permission_mode.unwrap_or_else(|| "auto".to_string());
-    if !matches!(perm.as_str(), "accept-edits" | "auto" | "plan") {
+    if !crate::models::is_valid_permission_mode(&perm) {
         return Err(AppError::BadRequest(format!(
             "Invalid permission_mode '{perm}'"
         )));

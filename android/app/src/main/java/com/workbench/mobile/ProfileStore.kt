@@ -73,9 +73,23 @@ class ProfileStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_SWITCH, enabled).apply()
     }
 
+    fun isBgNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_BG_NOTIFICATIONS, false)
+
+    fun setBgNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BG_NOTIFICATIONS, enabled).apply()
+    }
+
+    fun getLastActiveRouteUrl(): String? = prefs.getString(KEY_LAST_ROUTE_URL, null)
+
+    fun setLastActiveRouteUrl(url: String?) {
+        prefs.edit().putString(KEY_LAST_ROUTE_URL, url).apply()
+    }
+
     companion object {
         private const val KEY_PROFILES = "profiles_json"
         private const val KEY_ACTIVE_ID = "active_profile_id"
         private const val KEY_AUTO_SWITCH = "auto_switch_enabled"
+        private const val KEY_BG_NOTIFICATIONS = "bg_notifications_enabled"
+        private const val KEY_LAST_ROUTE_URL = "last_route_url"
     }
 }

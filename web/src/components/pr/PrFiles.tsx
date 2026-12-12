@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { VoiceTextarea } from "../DictationControls";
 import {
   ChevronDown,
   ChevronLeft,
@@ -154,11 +155,11 @@ export function PrFiles(p: Props) {
             <div className="mb-1.5 font-mono text-[10px] text-indigo-300">
               {t.path}:{t.line} ({t.side === "LEFT" ? "old" : "new"})
             </div>
-            <textarea
+            <VoiceTextarea
               autoFocus
               rows={3}
               value={composerText}
-              onChange={(e) => setComposerText(e.target.value)}
+              onValueChange={setComposerText}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && composerText.trim()) {
                   p.onAddDraft({ ...t, body: composerText.trim() });
@@ -512,11 +513,11 @@ function ThreadView({
           ))}
           {open ? (
             <div>
-              <textarea
+              <VoiceTextarea
                 autoFocus
                 rows={2}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onValueChange={setText}
                 onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
                 placeholder="Reply…"
                 className="w-full rounded-md border border-zinc-800 bg-zinc-950 p-2 text-xs text-zinc-100 outline-none focus:border-indigo-500"

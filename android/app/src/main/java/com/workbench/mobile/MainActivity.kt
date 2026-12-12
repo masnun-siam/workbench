@@ -1,15 +1,21 @@
 package com.workbench.mobile
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -99,6 +105,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -138,6 +145,8 @@ import com.workbench.mobile.ui.Indigo600
 import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.Sky400
 import com.workbench.mobile.ui.WorkbenchDarkColors
+import com.workbench.mobile.ui.LocalDictationApi
+import com.workbench.mobile.ui.LocalOpenSettings
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc500
@@ -180,9 +189,18 @@ enum class WbTab(val title: String, val shortLabel: String, val icon: ImageVecto
     SETTINGS("Settings", "Settings", Icons.Default.Settings)
 }
 
+data class PendingLaunchAction(
+    val openRunId: String? = null,
+    val openTab: WbTab? = null,
+    val shareTitle: String? = null,
+    val shareBody: String? = null,
+    val openNoteCreate: Boolean = false
+)
+
 class MainActivity : ComponentActivity() {
     private lateinit var store: ProfileStore
     private val pendingQrResult = mutableStateOf<String?>(null)
+    private val pendingLaunch = mutableStateOf<PendingLaunchAction?>(null)
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val contents = result.contents
@@ -191,10 +209,68 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            store.setBgNotificationsEnabled(true)
+            AttentionNotificationService.start(this)
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                val body = text ?: if (intent.type?.startsWith("image/") == true) {
+                    "Shared image from Android"
+                } else ""
+                pendingLaunch.value = PendingLaunchAction(
+                    openTab = WbTab.QUICK_NOTES,
+                    shareTitle = subject,
+                    shareBody = body,
+                    openNoteCreate = true
+                )
+            }
+            else -> {
+                val runId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_RUN_ID)
+                val action = intent.getStringExtra(AttentionNotificationService.EXTRA_ACTION)
+                if (!runId.isNullOrBlank()) {
+                    pendingLaunch.value = PendingLaunchAction(
+                        openRunId = runId,
+                        openTab = WbTab.RUNS
+                    )
+                } else if (action == AttentionNotificationService.ACTION_OPEN_RUNS) {
+                    pendingLaunch.value = PendingLaunchAction(openTab = WbTab.RUNS)
+                } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE ||
+                    action == AttentionNotificationService.ACTION_NEW_NOTE
+                ) {
+                    pendingLaunch.value = PendingLaunchAction(
+                        openTab = WbTab.QUICK_NOTES,
+                        openNoteCreate = true
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         store = ProfileStore(this)
+        handleIncomingIntent(intent)
+
+        if (store.isBgNotificationsEnabled()) {
+            AttentionNotificationService.start(this)
+        }
 
         setContent {
             MaterialTheme(colorScheme = WorkbenchDarkColors) {
@@ -203,6 +279,26 @@ class MainActivity : ComponentActivity() {
                         store = store,
                         pendingQr = pendingQrResult.value,
                         onConsumeQr = { pendingQrResult.value = null },
+                        pendingLaunch = pendingLaunch.value,
+                        onConsumeLaunch = { pendingLaunch.value = null },
+                        onToggleBgNotifications = { enable ->
+                            if (enable) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(
+                                        this,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    store.setBgNotificationsEnabled(true)
+                                    AttentionNotificationService.start(this)
+                                }
+                            } else {
+                                store.setBgNotificationsEnabled(false)
+                                AttentionNotificationService.stop(this)
+                            }
+                        },
                         onLaunchQrScanner = {
                             val options = ScanOptions().apply {
                                 setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -227,6 +323,9 @@ private fun WorkbenchNativeApp(
     store: ProfileStore,
     pendingQr: String?,
     onConsumeQr: () -> Unit,
+    pendingLaunch: PendingLaunchAction?,
+    onConsumeLaunch: () -> Unit,
+    onToggleBgNotifications: (Boolean) -> Unit,
     onLaunchQrScanner: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -236,6 +335,10 @@ private fun WorkbenchNativeApp(
     var profiles by remember { mutableStateOf(store.getProfiles()) }
     var activeProfile by remember { mutableStateOf(store.getActiveProfile()) }
     var autoSwitch by remember { mutableStateOf(store.isAutoSwitchEnabled()) }
+    var bgNotifications by remember { mutableStateOf(store.isBgNotificationsEnabled()) }
+    var pendingNoteTitle by remember { mutableStateOf<String?>(null) }
+    var pendingNoteBody by remember { mutableStateOf<String?>(null) }
+    var pendingNoteCreate by remember { mutableStateOf(false) }
 
     var isProbing by remember { mutableStateOf(false) }
     var probeResults by remember { mutableStateOf<List<RouteProbeResult>>(emptyList()) }
@@ -265,6 +368,26 @@ private fun WorkbenchNativeApp(
     val latestAutoSwitch by rememberUpdatedState(autoSwitch)
     val latestShowPairing by rememberUpdatedState(showPairingScreen)
     val latestConnectedRoute by rememberUpdatedState(connectedRoute)
+
+    LaunchedEffect(connectedRoute?.route?.url) {
+        store.setLastActiveRouteUrl(connectedRoute?.route?.url)
+    }
+
+    LaunchedEffect(pendingLaunch) {
+        val act = pendingLaunch ?: return@LaunchedEffect
+        if (!act.openRunId.isNullOrBlank()) {
+            openRunId = act.openRunId
+        }
+        if (act.openTab != null) {
+            currentTab = act.openTab
+        }
+        if (act.openNoteCreate || !act.shareTitle.isNullOrBlank() || !act.shareBody.isNullOrBlank()) {
+            pendingNoteTitle = act.shareTitle
+            pendingNoteBody = act.shareBody
+            pendingNoteCreate = true
+        }
+        onConsumeLaunch()
+    }
 
     fun showToast(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -500,6 +623,10 @@ private fun WorkbenchNativeApp(
                 globalProjects.firstOrNull { it.id == selectedProjectId }
             }
 
+            CompositionLocalProvider(
+                LocalDictationApi provides api,
+                LocalOpenSettings provides { currentTab = WbTab.SETTINGS }
+            ) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
@@ -717,7 +844,18 @@ private fun WorkbenchNativeApp(
                                 onToast = ::showToast
                             )
                             WbTab.ASK -> AskScreen(api = api, onToast = ::showToast)
-                            WbTab.QUICK_NOTES -> QuickNotesScreen(api = api, onToast = ::showToast)
+                            WbTab.QUICK_NOTES -> QuickNotesScreen(
+                                api = api,
+                                onToast = ::showToast,
+                                pendingTitle = pendingNoteTitle,
+                                pendingBody = pendingNoteBody,
+                                pendingOpenCreate = pendingNoteCreate,
+                                onConsumePending = {
+                                    pendingNoteTitle = null
+                                    pendingNoteBody = null
+                                    pendingNoteCreate = false
+                                }
+                            )
                             WbTab.TASKS -> TasksScreen(
                                 api = api,
                                 selectedProjectId = selectedProjectId,
@@ -795,6 +933,7 @@ private fun WorkbenchNativeApp(
                     onDismiss = { showProjectSwitcher = false }
                 )
             }
+            }
         }
     }
 
@@ -822,6 +961,11 @@ private fun WorkbenchNativeApp(
                 onToggleAutoSwitch = { enabled ->
                     autoSwitch = enabled
                     store.setAutoSwitchEnabled(enabled)
+                },
+                bgNotifications = bgNotifications,
+                onToggleBgNotifications = { enabled ->
+                    bgNotifications = enabled
+                    onToggleBgNotifications(enabled)
                 },
                 onReprobe = { probeProfile(sheetProfile) },
                 onSelectRoute = { route ->
@@ -1136,6 +1280,8 @@ private fun ConnectionSheetContent(
     isProbing: Boolean,
     autoSwitch: Boolean,
     onToggleAutoSwitch: (Boolean) -> Unit,
+    bgNotifications: Boolean,
+    onToggleBgNotifications: (Boolean) -> Unit,
     onReprobe: () -> Unit,
     onSelectRoute: (WorkbenchRoute) -> Unit,
     onScanNewQr: () -> Unit,
@@ -1194,6 +1340,19 @@ private fun ConnectionSheetContent(
                 Text("Automatically switch between LAN and Tailscale", color = Zinc400, fontSize = 11.sp)
             }
             Switch(checked = autoSwitch, onCheckedChange = onToggleAutoSwitch)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Background run alerts (SSE)", color = Zinc100, fontSize = 13.sp)
+                Text("Instant notifications when runs wait for input or fail", color = Zinc400, fontSize = 11.sp)
+            }
+            Switch(checked = bgNotifications, onCheckedChange = onToggleBgNotifications)
         }
 
         Spacer(modifier = Modifier.height(14.dp))

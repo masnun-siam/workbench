@@ -281,12 +281,9 @@ pub async fn update_settings(
             payload.default_engine
         )));
     }
-    if !matches!(
-        payload.default_permission_mode.as_str(),
-        "accept-edits" | "auto" | "plan"
-    ) {
+    if !crate::models::is_valid_permission_mode(&payload.default_permission_mode) {
         return Err(AppError::BadRequest(format!(
-            "Invalid default_permission_mode '{}': must be 'accept-edits', 'auto', or 'plan'",
+            "Invalid default_permission_mode '{}': must be 'accept-edits', 'auto', 'plan', or 'bypass'",
             payload.default_permission_mode
         )));
     }
@@ -308,6 +305,20 @@ pub async fn update_settings(
     }
     if payload.idle_nudge_enabled && payload.idle_nudge_prompt.trim().is_empty() {
         return Err(AppError::BadRequest("idle_nudge_prompt cannot be empty".to_string()));
+    }
+    if !matches!(
+        payload.dictation.provider.as_str(),
+        "deepgram" | "openai_compatible"
+    ) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid dictation.provider '{}': must be 'deepgram' or 'openai_compatible'",
+            payload.dictation.provider
+        )));
+    }
+    if payload.dictation.model.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "dictation.model cannot be empty".to_string(),
+        ));
     }
 
     db::save_settings(&state.pool, &payload).await?;

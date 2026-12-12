@@ -511,7 +511,7 @@ pub async fn dispatch_comments(
     let perm = req
         .permission_mode
         .unwrap_or_else(|| "auto".to_string());
-    if !matches!(perm.as_str(), "accept-edits" | "auto" | "plan") {
+    if !crate::models::is_valid_permission_mode(&perm) {
         return Err(AppError::BadRequest(format!(
             "Invalid permission_mode: {perm}"
         )));

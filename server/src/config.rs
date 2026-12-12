@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -30,6 +31,12 @@ pub struct CliArgs {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FileConfig {
     pub auth_token: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dictation_api_keys: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub frontdoor_api_keys: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hermes_bin: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +137,217 @@ impl AppConfig {
             static_dir: args.static_dir,
             bearer_token,
         })
+    }
+
+    /// Path to `config.toml` used for persisting secrets (e.g. dictation API keys).
+    /// Always stays alongside `db_path` when `config_path` is not explicitly set.
+    pub fn secrets_config_path(&self) -> PathBuf {
+        if let Some(ref p) = self.config_path {
+            return p.clone();
+        }
+        self.db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join("config.toml")
+    }
+
+    pub fn read_file_config(&self) -> FileConfig {
+        let path = self.secrets_config_path();
+        if !path.exists() {
+            return FileConfig::default();
+        }
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| toml::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn write_dictation_api_key(
+        &self,
+        provider: &str,
+        api_key: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let path = self.secrets_config_path();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create {}", parent.display()))?;
+        }
+        let mut cfg = self.read_file_config();
+        match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(key) => {
+                cfg.dictation_api_keys
+                    .insert(provider.to_string(), key.to_string());
+            }
+            None => {
+                cfg.dictation_api_keys.remove(provider);
+            }
+        }
+        let serialized = toml::to_string_pretty(&cfg)?;
+        std::fs::write(&path, serialized)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    /// Resolve a dictation provider API key from `config.toml` first, then env vars.
+    /// Returns `(Option<key>, source)` where `source` is `"config"`, `"env"`, or `"none"`.
+    pub fn resolve_dictation_api_key(&self, provider: &str) -> (Option<String>, &'static str) {
+        let cfg = self.read_file_config();
+        if let Some(key) = cfg
+            .dictation_api_keys
+            .get(provider)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            return (Some(key.to_string()), "config");
+        }
+
+        let env_candidates: &[&str] = match provider {
+            "deepgram" => &[
+                "DEEPGRAM_API_KEY",
+                "WORKBENCH_DEEPGRAM_API_KEY",
+                "WORKBENCH_DICTATION_API_KEY",
+            ],
+            "openai_compatible" => &[
+                "OPENAI_API_KEY",
+                "WORKBENCH_OPENAI_API_KEY",
+                "WORKBENCH_DICTATION_API_KEY",
+            ],
+            _ => &["WORKBENCH_DICTATION_API_KEY"],
+        };
+        for var in env_candidates {
+            if let Ok(val) = std::env::var(var) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return (Some(trimmed.to_string()), "env");
+                }
+            }
+        }
+        (None, "none")
+    }
+
+    pub fn write_frontdoor_api_key(
+        &self,
+        provider: &str,
+        api_key: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let mut cfg = self.read_file_config();
+        match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(key) => {
+                cfg.frontdoor_api_keys
+                    .insert(provider.to_string(), key.to_string());
+            }
+            None => {
+                cfg.frontdoor_api_keys.remove(provider);
+            }
+        }
+        self.write_file_config(&cfg)
+    }
+
+    pub fn write_hermes_bin(&self, bin: Option<&str>) -> anyhow::Result<()> {
+        let mut cfg = self.read_file_config();
+        cfg.hermes_bin = bin.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        self.write_file_config(&cfg)
+    }
+
+    fn write_file_config(&self, cfg: &FileConfig) -> anyhow::Result<()> {
+        let path = self.secrets_config_path();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create {}", parent.display()))?;
+        }
+        let serialized = toml::to_string_pretty(cfg)?;
+        std::fs::write(&path, serialized)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    /// Resolve a front-door LLM provider API key from `config.toml` first, then env vars.
+    /// Returns `(Option<key>, source)` where `source` is `"config"`, `"env"`, or `"none"`.
+    pub fn resolve_frontdoor_api_key(&self, provider: &str) -> (Option<String>, &'static str) {
+        let cfg = self.read_file_config();
+        if let Some(key) = cfg
+            .frontdoor_api_keys
+            .get(provider)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            return (Some(key.to_string()), "config");
+        }
+
+        let env_candidates: &[&str] = match provider {
+            "openrouter" => &["OPENROUTER_API_KEY"],
+            "google" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            "nvidia" => &["NVIDIA_API_KEY"],
+            "groq" => &["GROQ_API_KEY"],
+            "cerebras" => &["CEREBRAS_API_KEY"],
+            _ => &[],
+        };
+        for var in env_candidates {
+            if let Ok(val) = std::env::var(var) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return (Some(trimmed.to_string()), "env");
+                }
+            }
+        }
+        (None, "none")
+    }
+
+    /// Resolve the `hermes` binary path from `config.toml`, `WORKBENCH_HERMES_BIN`, `PATH`, or `~/.local/bin/hermes`.
+    pub fn resolve_hermes_bin(&self) -> Option<PathBuf> {
+        let cfg = self.read_file_config();
+        if let Some(bin) = cfg.hermes_bin.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(bin);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        if let Ok(bin) = std::env::var("WORKBENCH_HERMES_BIN") {
+            let trimmed = bin.trim();
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+        if let Ok(path_var) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join("hermes");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        if let Some(home) = dirs::home_dir() {
+            let local = home.join(".local/bin/hermes");
+            if local.is_file() {
+                return Some(local);
+            }
+        }
+        None
+    }
+}
+
+pub fn mask_api_key(key: &str) -> String {
+    let trimmed = key.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() >= 8 {
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("••••{tail}")
+    } else if !chars.is_empty() {
+        "••••".to_string()
+    } else {
+        String::new()
     }
 }
 

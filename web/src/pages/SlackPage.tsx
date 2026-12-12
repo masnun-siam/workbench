@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Edit2, Inbox, MessageSquare, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
+import { AlertCircle, Blocks, Edit2, Inbox, MessageSquare, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import { SlackRecipientPicker } from "../components/SlackRecipientPicker";
+import { VoiceTextarea } from "../components/DictationControls";
+import SearchableSelect from "../components/SearchableSelect";
+import { BlockKitPreview } from "../components/BlockKitPreview";
+import { SlackChannelBrowser } from "../components/SlackChannelBrowser";
+import { SlackSchedulesSection } from "../components/SlackSchedulesSection";
+import { BLOCK_KIT_SAMPLE, parseBlockKit } from "../lib/blockKit";
 import type { Engine, PermissionMode, SlackTemplate } from "../types";
 
 interface SlackPageProps {
@@ -25,6 +31,7 @@ export function SlackPage({
   const [recipientId, setRecipientId] = useState("");
   const [recipientLabel, setRecipientLabel] = useState("");
   const [bodyTemplate, setBodyTemplate] = useState("");
+  const [aiSkillId, setAiSkillId] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [pageError, setPageError] = useState("");
@@ -44,6 +51,21 @@ export function SlackPage({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [editorOpen]);
+
+  const editorKit = useMemo(() => parseBlockKit(bodyTemplate), [bodyTemplate]);
+  const { data: skills = [] } = useQuery({
+    queryKey: ["skills"],
+    queryFn: api.listSkills,
+    enabled: editorOpen,
+    staleTime: 5 * 60_000,
+  });
+  const skillOptions = useMemo(
+    () => [
+      { value: "", label: "None — write the message yourself" },
+      ...skills.map((sk) => ({ value: sk.command, label: sk.command, hint: sk.description })),
+    ],
+    [skills]
+  );
 
   const { data: history = [], refetch: refetchHistory } = useQuery({
     queryKey: ["slack-history"],
@@ -81,6 +103,7 @@ export function SlackPage({
       setRecipientId(tpl.recipient_id);
       setRecipientLabel(tpl.recipient_label);
       setBodyTemplate(tpl.body_template);
+      setAiSkillId(tpl.ai_skill_id || "");
     } else {
       setEditing(null);
       setCreating(true);
@@ -89,6 +112,7 @@ export function SlackPage({
       setRecipientId("");
       setRecipientLabel("");
       setBodyTemplate("");
+      setAiSkillId("");
     }
   };
 
@@ -101,6 +125,10 @@ export function SlackPage({
       setFormError("Body template cannot be empty.");
       return;
     }
+    if (editorKit.kind === "invalid") {
+      setFormError(`Block Kit JSON is invalid: ${editorKit.error}`);
+      return;
+    }
     setSaving(true);
     setFormError("");
     setPageError("");
@@ -111,7 +139,7 @@ export function SlackPage({
         recipient_id: recipientId.trim(),
         recipient_label: recipientLabel.trim(),
         body_template: bodyTemplate,
-        ai_skill_id: editing?.ai_skill_id || null,
+        ai_skill_id: aiSkillId.trim() || null,
       };
       if (editing) {
         await api.updateSlackTemplate(editing.id, payload);
@@ -236,7 +264,21 @@ export function SlackPage({
                   {tpl.recipient_label || tpl.recipient_id || "Select on send"}
                 </span>
               </div>
-              <pre className="mt-2.5 overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-2.5 font-mono text-[11px] text-zinc-300">
+              {(tpl.ai_skill_id || parseBlockKit(tpl.body_template).kind === "blocks") && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {tpl.ai_skill_id && (
+                    <span className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                      <Sparkles className="h-3 w-3" /> AI: {tpl.ai_skill_id}
+                    </span>
+                  )}
+                  {parseBlockKit(tpl.body_template).kind === "blocks" && (
+                    <span className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
+                      <Blocks className="h-3 w-3" /> Block Kit
+                    </span>
+                  )}
+                </div>
+              )}
+              <pre className="mt-2.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-2.5 font-mono text-[11px] text-zinc-300">
                 {tpl.body_template}
               </pre>
             </div>
@@ -266,6 +308,10 @@ export function SlackPage({
           </div>
         ))}
       </div>
+
+      <SlackSchedulesSection templates={templates} />
+
+      <SlackChannelBrowser />
 
       {/* Send Audit Log */}
       <div className="space-y-2">
@@ -316,7 +362,13 @@ export function SlackPage({
                   <span className="shrink-0 font-medium text-zinc-200">
                     {h.recipient_label}
                   </span>
+                  {h.thread_ts && <span className="shrink-0 text-[10px] text-sky-400">thread</span>}
                   <span className="min-w-0 flex-1 truncate text-zinc-400">{h.body}</span>
+                  {h.permalink && (
+                    <a href={h.permalink} target="_blank" rel="noreferrer" className="shrink-0 text-[10px] text-indigo-400 hover:text-indigo-300">
+                      open
+                    </a>
+                  )}
                 </div>
                 {h.error_text && (
                   <div className="mt-1 truncate font-mono text-[10px] text-rose-400">
@@ -394,15 +446,55 @@ export function SlackPage({
                 />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400">
-                  Body Template *
+                <label className="mb-1 block text-xs text-zinc-400">
+                  AI Draft Skill <span className="text-zinc-600">(optional — drafts the message from a PR/issue on send)</span>
                 </label>
-                <textarea
-                  rows={5}
-                  value={bodyTemplate}
-                  onChange={(e) => setBodyTemplate(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-xs text-zinc-100"
+                <SearchableSelect
+                  value={aiSkillId}
+                  onChange={setAiSkillId}
+                  options={skillOptions}
+                  placeholder="None"
+                  searchPlaceholder="Search skills…"
+                  fallbackLabel={aiSkillId || undefined}
+                  maxResults={100}
                 />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs text-zinc-400">
+                    Body Template * <span className="text-zinc-600">(Slack mrkdwn, or Block Kit JSON)</span>
+                  </label>
+                  {!bodyTemplate.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setBodyTemplate(BLOCK_KIT_SAMPLE)}
+                      className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
+                    >
+                      <Blocks className="h-3 w-3" /> Start from Block Kit
+                    </button>
+                  )}
+                </div>
+                <VoiceTextarea
+                  rows={editorKit.kind === "text" ? 5 : 10}
+                  value={bodyTemplate}
+                  onValueChange={setBodyTemplate}
+                  wrapperClassName="mt-1"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-xs text-zinc-100"
+                />
+                {editorKit.kind === "invalid" && (
+                  <p className="mt-1 text-[11px] text-rose-400">
+                    Looks like JSON but isn't valid Block Kit: {editorKit.error}. Keep placeholders inside strings, e.g. "{"{{summary}}"}".
+                  </p>
+                )}
+                {editorKit.kind === "blocks" && (
+                  <div className="mt-2 space-y-1">
+                    <div className="text-[11px] text-sky-300">Block Kit preview ({editorKit.blocks.length} blocks)</div>
+                    <BlockKitPreview blocks={editorKit.blocks} />
+                  </div>
+                )}
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Placeholders: <code>{"{{name}}"}</code>; <code>{"{{date}}"}</code> fills itself.
+                </p>
               </div>
               {formError && (
                 <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">

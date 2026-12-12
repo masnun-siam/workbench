@@ -2,21 +2,23 @@
 //! MCP server. A chat is a `runs` row with `mode = 'frontdoor'`; its events go through the run
 //! event store + broadcast so `/api/runs/{id}/events` and `/stream` work unchanged.
 
-use std::{path::PathBuf, process::Stdio, sync::Arc};
+use std::{path::PathBuf, process::Stdio, sync::{Arc, RwLock}};
 
 use chrono::Utc;
 use dashmap::{mapref::entry::Entry, DashMap};
+use futures::StreamExt;
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     process::Command,
-    sync::Notify,
+    sync::{Mutex, Notify},
 };
+use uuid::Uuid;
 
 use crate::{
     error::{AppError, AppResult},
     models::RunRecord,
-    services::{adapters::claude, jev, runner::make_run_record},
+    services::{adapters::claude, hermes, jev, runner::make_run_record},
     state::AppState,
 };
 
@@ -32,14 +34,41 @@ The first line of a user message may be a [context] block describing the page th
 /// Appended to the system prompt when the jev MCP server is wired in.
 pub const JEV_PROMPT_LINE: &str = " You can also use the jev MCP tools for quick yes/no, choice and score judgements.";
 
+#[derive(Debug, Clone)]
+pub struct ActiveHermesTurn {
+    pub chat_id: String,
+    pub allowed_tools: Option<Vec<&'static str>>,
+}
+
 pub struct FrontdoorManager {
     /// chat id -> cancel signal of its running turn.
     running: DashMap<String, Arc<Notify>>,
+    /// Serializes Hermes turns so `frontdoor:hermes` binds cleanly to the active chat + jev tools.
+    hermes_turn_lock: Mutex<()>,
+    active_hermes: RwLock<Option<ActiveHermesTurn>>,
 }
 
 impl FrontdoorManager {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { running: DashMap::new() })
+        Arc::new(Self {
+            running: DashMap::new(),
+            hermes_turn_lock: Mutex::new(()),
+            active_hermes: RwLock::new(None),
+        })
+    }
+
+    pub fn active_hermes_chat_id(&self) -> Option<String> {
+        self.active_hermes.read().ok()?.as_ref().map(|t| t.chat_id.clone())
+    }
+
+    pub fn active_hermes_tools(&self) -> Option<Vec<&'static str>> {
+        self.active_hermes.read().ok()?.as_ref()?.allowed_tools.clone()
+    }
+
+    pub fn set_active_hermes(&self, turn: Option<ActiveHermesTurn>) {
+        if let Ok(mut g) = self.active_hermes.write() {
+            *g = turn;
+        }
     }
 }
 
@@ -53,7 +82,18 @@ pub fn frontdoor_dir(state: &AppState) -> PathBuf {
         .join("frontdoor")
 }
 
-/// Requested model: `auto` (default, resolved per turn with jev), `haiku`, `sonnet` or `opus`.
+/// Requested front-door engine: `hermes` (default) or `claude` (optional escape hatch).
+pub fn norm_engine(engine: Option<&str>) -> AppResult<&'static str> {
+    match engine.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("hermes") {
+        "hermes" => Ok("hermes"),
+        "claude" => Ok("claude"),
+        other => Err(AppError::BadRequest(format!(
+            "Invalid frontdoor engine '{other}': must be 'hermes' or 'claude'"
+        ))),
+    }
+}
+
+/// Requested model (used for Claude chats): `auto` (default, resolved per turn with jev), `haiku`, `sonnet` or `opus`.
 fn norm_model(model: Option<&str>) -> AppResult<&'static str> {
     match model.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("auto") {
         "auto" => Ok("auto"),
@@ -100,7 +140,7 @@ pub const TOOL_GROUPS: &[(&str, &str, &[&str])] = &[
     ("runs", "agent runs / terminal sessions: listing, inspecting, replying to or cancelling a run", &["runs_list", "run_get", "run_control"]),
     ("coordination", "coordinators and bulk dispatch: running many issues at once, pausing/resuming coordinators, dispatching tasks or note revisions", &["coordinator_status", "coordinator_control", "dispatch"]),
     ("notes", "quick notes scratchpad, Obsidian files, meeting notes and their review comments", &["notes_find", "notes_comments", "notes_write", "meetings_list", "quick_notes_find", "quick_notes_write"]),
-    ("slack", "Slack: finding channels or people, sent-message history, message templates, sending a message", &["slack_read", "slack_templates_list", "slack_templates_write", "slack_send"]),
+    ("slack", "Slack: finding channels or people, reading a channel or thread, sent-message history, message templates, sending a message or thread reply, reacting", &["slack_read", "slack_templates_list", "slack_templates_write", "slack_send", "slack_react"]),
     ("tasks", "tsk tasks: listing, creating, editing, status, steps and checks", &["tasks_list", "tasks_update"]),
     ("vibexp", "VibeXP team knowledge base: memories, blueprints, artifacts, feed", &["vibexp_find"]),
     ("make", "make targets and make jobs: build, test, restart, job output", &["make_list", "make_run"]),
@@ -167,9 +207,16 @@ async fn previous_message(state: &AppState, chat_id: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// One jev request per turn: which tool groups it needs, and the model when `auto`.
+/// One jev request per turn: which tool groups it needs, and (for Claude `auto`) the model.
 /// Fails soft: sonnet and every tool.
-async fn route_turn(state: &AppState, chat_id: &str, message: &str, context: Option<&Value>, requested: &'static str) -> Route {
+async fn route_turn(
+    state: &AppState,
+    chat_id: &str,
+    engine: &str,
+    message: &str,
+    context: Option<&Value>,
+    requested: &'static str,
+) -> Route {
     let st = json!({
         "message": message.trim(),
         "page_context": context_block(context),
@@ -177,12 +224,15 @@ async fn route_turn(state: &AppState, chat_id: &str, message: &str, context: Opt
     });
     let mut questions = serde_json::Map::new();
     questions.insert("area".into(), area_question());
-    if requested == "auto" {
+    let ask_claude_model = engine == "claude" && requested == "auto";
+    if ask_claude_model {
         questions.insert("model".into(), model_question());
     }
     let answers = jev::eval(&state.pool, "frontdoor.route", st, Value::Object(questions), 3600).await.ok();
     let (tools, tools_reason) = pick_tools(answers.as_ref());
-    let (model, model_reason) = if requested == "auto" {
+    let (model, model_reason) = if engine == "hermes" {
+        ("hermes-free", None)
+    } else if requested == "auto" {
         let (m, why) = pick_model(answers.as_ref().and_then(|a| a.choice("model")));
         (m, Some(why))
     } else {
@@ -229,11 +279,20 @@ pub async fn list_chats(state: &AppState, limit: i64) -> AppResult<Vec<RunRecord
         .await?)
 }
 
-pub async fn create_chat(state: &AppState, message: &str, model: Option<&str>, context: Option<Value>) -> AppResult<RunRecord> {
+pub async fn create_chat(
+    state: &AppState,
+    message: &str,
+    engine: Option<&str>,
+    model: Option<&str>,
+    context: Option<Value>,
+) -> AppResult<RunRecord> {
     if message.trim().is_empty() {
         return Err(AppError::BadRequest("Message cannot be empty".into()));
     }
-    norm_model(model)?;
+    let eng = norm_engine(engine)?;
+    if eng == "claude" {
+        norm_model(model)?;
+    }
     let dir = frontdoor_dir(state);
     std::fs::create_dir_all(&dir).map_err(|e| AppError::Internal(e.into()))?;
     let title: String = message.trim().lines().next().unwrap_or("Chat").chars().take(80).collect();
@@ -243,7 +302,7 @@ pub async fn create_chat(state: &AppState, message: &str, model: Option<&str>, c
         None,
         title,
         message.trim().to_string(),
-        "claude".into(),
+        eng.into(),
         "accept-edits".into(),
         None,
         None,
@@ -252,17 +311,37 @@ pub async fn create_chat(state: &AppState, message: &str, model: Option<&str>, c
     );
     rec.mode = "frontdoor".into();
     let saved = state.runner.create_and_maybe_start(rec, false).await?;
-    start_turn(state, &saved.id, message, model, context).await?;
+    start_turn(state, &saved.id, message, Some(eng), model, context).await?;
     Ok(sqlx::query_as("SELECT * FROM runs WHERE id = ?").bind(&saved.id).fetch_one(&state.pool).await?)
 }
 
-/// Starts the next turn of a chat (409 if one is running).
-pub async fn start_turn(state: &AppState, chat_id: &str, message: &str, model: Option<&str>, context: Option<Value>) -> AppResult<()> {
+/// Starts the next turn of a chat (409 if one is running). Engine is locked per chat.
+pub async fn start_turn(
+    state: &AppState,
+    chat_id: &str,
+    message: &str,
+    engine: Option<&str>,
+    model: Option<&str>,
+    context: Option<Value>,
+) -> AppResult<()> {
     if message.trim().is_empty() {
         return Err(AppError::BadRequest("Message cannot be empty".into()));
     }
-    let requested = norm_model(model)?;
     let chat = load_chat(state, chat_id).await?;
+    let chat_engine = if chat.engine == "hermes" { "hermes" } else { "claude" };
+    if let Some(req_eng) = engine.map(str::trim).filter(|s| !s.is_empty()) {
+        let parsed = norm_engine(Some(req_eng))?;
+        if parsed != chat_engine {
+            return Err(AppError::BadRequest(format!(
+                "This chat is locked to engine '{chat_engine}'. Start a new chat to use '{parsed}'."
+            )));
+        }
+    }
+    let requested = if chat_engine == "claude" {
+        norm_model(model)?
+    } else {
+        "hermes-free"
+    };
     let cancel = Arc::new(Notify::new());
     match state.frontdoor.running.entry(chat_id.to_string()) {
         Entry::Occupied(_) => return Err(AppError::Conflict("A turn is already running in this chat".into())),
@@ -273,7 +352,8 @@ pub async fn start_turn(state: &AppState, chat_id: &str, message: &str, model: O
 
     let now = Utc::now().to_rfc3339();
     let ctx_block = context_block(context.as_ref());
-    let Route { model, model_reason, tools, tools_reason } = route_turn(state, chat_id, message, context.as_ref(), requested).await;
+    let Route { model, model_reason, tools, tools_reason } =
+        route_turn(state, chat_id, chat_engine, message, context.as_ref(), requested).await;
     let seq = state.runner.next_seq(chat_id).await;
     let _ = state
         .runner
@@ -281,7 +361,7 @@ pub async fn start_turn(state: &AppState, chat_id: &str, message: &str, model: O
             chat_id,
             seq,
             "user_message",
-            json!({ "text": message, "context": context, "model": model, "model_requested": requested, "model_reason": model_reason,
+            json!({ "text": message, "context": context, "engine": chat_engine, "model": model, "model_requested": requested, "model_reason": model_reason,
                     "tools": tools, "tools_reason": tools_reason }),
             None,
         )
@@ -302,8 +382,13 @@ pub async fn start_turn(state: &AppState, chat_id: &str, message: &str, model: O
     let st = state.clone();
     let id = chat_id.to_string();
     let session = chat.provider_session_id.clone().filter(|s| !s.is_empty());
+    let eng_owned = chat_engine.to_string();
     tokio::spawn(async move {
-        let outcome = run_turn(&st, &id, &prompt, model, session, tools, cancel).await;
+        let outcome = if eng_owned == "hermes" {
+            run_hermes_turn(&st, &id, &prompt, tools, cancel).await
+        } else {
+            run_turn(&st, &id, &prompt, model, session, tools, cancel).await
+        };
         finish_turn(&st, &id, outcome).await;
         st.frontdoor.running.remove(&id);
     });
@@ -478,6 +563,314 @@ async fn run_turn(
     TurnEnd::Done { ok, error, saw_result, code }
 }
 
+/// Builds prior conversation history (`user` / `assistant` turns) from `run_events` for Hermes,
+/// excluding the most recent `user_message` (which is sent as `input`).
+async fn build_hermes_history(state: &AppState, chat_id: &str) -> Vec<Value> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT event_type, payload_json FROM run_events WHERE run_id = ? AND event_type IN ('user_message', 'assistant', 'assistant_delta') ORDER BY seq ASC",
+    )
+    .bind(chat_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let mut msgs: Vec<(String, String)> = Vec::new();
+    for (ev_type, payload_json) in rows {
+        let Ok(v) = serde_json::from_str::<Value>(&payload_json) else { continue };
+        match ev_type.as_str() {
+            "user_message" => {
+                if let Some(t) = v.get("text").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    msgs.push(("user".into(), t.to_string()));
+                }
+            }
+            "assistant" | "assistant_delta" => {
+                if let Some(t) = v.get("text").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    if let Some((role, buf)) = msgs.last_mut() {
+                        if role == "assistant" {
+                            buf.push_str(t);
+                            continue;
+                        }
+                    }
+                    msgs.push(("assistant".into(), t.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    // Drop the trailing current user_message (already passed as `input`).
+    if msgs.last().map(|(r, _)| r.as_str()) == Some("user") {
+        msgs.pop();
+    }
+    // Cap history to last 20 turns to keep free-model context clean.
+    if msgs.len() > 20 {
+        msgs = msgs.split_off(msgs.len() - 20);
+    }
+    msgs.into_iter()
+        .map(|(role, content)| json!({ "role": role, "content": content }))
+        .collect()
+}
+
+async fn run_hermes_turn(
+    state: &AppState,
+    chat_id: &str,
+    prompt: &str,
+    tools: Option<Vec<&'static str>>,
+    cancel: Arc<Notify>,
+) -> TurnEnd {
+    let _turn_guard = state.frontdoor.hermes_turn_lock.lock().await;
+    state.frontdoor.set_active_hermes(Some(ActiveHermesTurn {
+        chat_id: chat_id.to_string(),
+        allowed_tools: tools,
+    }));
+    state.hermes.begin_turn();
+
+    let res = run_hermes_turn_inner(state, chat_id, prompt, cancel).await;
+
+    state.frontdoor.set_active_hermes(None);
+    let needs_reload = state.hermes.end_turn();
+    if needs_reload {
+        let st = state.clone();
+        tokio::spawn(async move {
+            st.hermes.stop().await;
+            let _ = hermes::ensure_running(&st).await;
+        });
+    }
+    res
+}
+
+async fn run_hermes_turn_inner(
+    state: &AppState,
+    chat_id: &str,
+    prompt: &str,
+    cancel: Arc<Notify>,
+) -> TurnEnd {
+    if let Err(e) = hermes::ensure_running(state).await {
+        return TurnEnd::Done {
+            ok: false,
+            error: Some(e.to_string()),
+            saw_result: false,
+            code: None,
+        };
+    }
+
+    let history = build_hermes_history(state, chat_id).await;
+    let payload = hermes::build_run_payload(prompt, SYSTEM_PROMPT, chat_id, &history);
+    let base = state.hermes.base_url();
+    let client = match reqwest::Client::builder().build() {
+        Ok(c) => c,
+        Err(e) => {
+            return TurnEnd::Done {
+                ok: false,
+                error: Some(format!("HTTP client error: {e}")),
+                saw_result: false,
+                code: None,
+            }
+        }
+    };
+
+    let start_resp = match client
+        .post(format!("{base}/v1/runs"))
+        .bearer_auth(&state.hermes.api_key)
+        .json(&payload)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return TurnEnd::Done {
+                ok: false,
+                error: Some(format!("Failed to reach Hermes api_server: {e}")),
+                saw_result: false,
+                code: None,
+            }
+        }
+    };
+
+    if !start_resp.status().is_success() {
+        let status = start_resp.status();
+        let body = start_resp.text().await.unwrap_or_default();
+        return TurnEnd::Done {
+            ok: false,
+            error: Some(format!("Hermes /v1/runs returned HTTP {status}: {}", body.chars().take(400).collect::<String>())),
+            saw_result: false,
+            code: None,
+        };
+    }
+
+    let start_json: Value = match start_resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return TurnEnd::Done {
+                ok: false,
+                error: Some(format!("Invalid Hermes /v1/runs response: {e}")),
+                saw_result: false,
+                code: None,
+            }
+        }
+    };
+    let Some(hermes_run_id) = start_json.get("run_id").and_then(Value::as_str).map(str::to_string) else {
+        return TurnEnd::Done {
+            ok: false,
+            error: Some("Hermes /v1/runs did not return a run_id".into()),
+            saw_result: false,
+            code: None,
+        };
+    };
+
+    let events_resp = match client
+        .get(format!("{base}/v1/runs/{hermes_run_id}/events"))
+        .bearer_auth(&state.hermes.api_key)
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            return TurnEnd::Done {
+                ok: false,
+                error: Some(format!("Hermes SSE stream returned HTTP {}", r.status())),
+                saw_result: false,
+                code: None,
+            }
+        }
+        Err(e) => {
+            return TurnEnd::Done {
+                ok: false,
+                error: Some(format!("Failed to open Hermes SSE stream: {e}")),
+                saw_result: false,
+                code: None,
+            }
+        }
+    };
+
+    let mut stream = events_resp.bytes_stream();
+    let mut buf = String::new();
+    let mut saw_delta = false;
+    let mut pending_tools: Vec<(String, String)> = Vec::new(); // (tool_name, tool_id)
+
+    loop {
+        let chunk = tokio::select! {
+            _ = cancel.notified() => {
+                let _ = client
+                    .post(format!("{base}/v1/runs/{hermes_run_id}/stop"))
+                    .bearer_auth(&state.hermes.api_key)
+                    .send()
+                    .await;
+                return TurnEnd::Cancelled;
+            }
+            next = stream.next() => next,
+        };
+
+        let Some(item) = chunk else { break };
+        let Ok(bytes) = item else {
+            return TurnEnd::Done {
+                ok: false,
+                error: Some("Hermes SSE stream interrupted".into()),
+                saw_result: false,
+                code: None,
+            };
+        };
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+
+        while let Some(nl) = buf.find('\n') {
+            let line = buf[..nl].trim_end_matches('\r').to_string();
+            buf.drain(..=nl);
+            let Some(data) = line.strip_prefix("data:") else { continue };
+            match hermes::parse_hermes_sse_data(data) {
+                hermes::TranslatedEvent::Delta(text) => {
+                    saw_delta = true;
+                    let seq = state.runner.next_seq(chat_id).await;
+                    let _ = state
+                        .runner
+                        .record_event(chat_id, seq, "assistant_delta", json!({ "text": text }), None)
+                        .await;
+                }
+                hermes::TranslatedEvent::ToolStarted { tool, preview } => {
+                    let tool_id = format!("ht_{}", Uuid::new_v4().simple());
+                    pending_tools.push((tool.clone(), tool_id.clone()));
+                    let input_val = preview
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .unwrap_or_else(|| json!({ "preview": preview.unwrap_or_default() }));
+                    let seq = state.runner.next_seq(chat_id).await;
+                    let _ = state
+                        .runner
+                        .record_event(
+                            chat_id,
+                            seq,
+                            "tool_use",
+                            json!({ "tools": [{ "id": tool_id, "name": tool, "input": input_val }] }),
+                            None,
+                        )
+                        .await;
+                }
+                hermes::TranslatedEvent::ToolCompleted { tool, is_error, duration } => {
+                    let tool_id = pending_tools
+                        .iter()
+                        .rposition(|(n, _)| n == &tool)
+                        .map(|idx| pending_tools.remove(idx).1)
+                        .unwrap_or_else(|| format!("ht_{}", Uuid::new_v4().simple()));
+                    let summary = match duration {
+                        Some(d) => format!("completed in {d:.2}s"),
+                        None => "completed".into(),
+                    };
+                    let seq = state.runner.next_seq(chat_id).await;
+                    let _ = state
+                        .runner
+                        .record_event(
+                            chat_id,
+                            seq,
+                            "tool_result",
+                            json!({ "results": [{ "tool_use_id": tool_id, "content": summary, "is_error": is_error }] }),
+                            None,
+                        )
+                        .await;
+                }
+                hermes::TranslatedEvent::Completed { output, model } => {
+                    let (fetched_model, provider_used) = hermes::fetch_run_model(state, &hermes_run_id).await;
+                    let model_used = model.filter(|m| !m.is_empty() && m != "hermes-agent").or(fetched_model);
+                    if !saw_delta && !output.trim().is_empty() {
+                        let seq = state.runner.next_seq(chat_id).await;
+                        let _ = state
+                            .runner
+                            .record_event(
+                                chat_id,
+                                seq,
+                                "assistant",
+                                json!({ "text": output, "model_used": model_used, "provider_used": provider_used }),
+                                None,
+                            )
+                            .await;
+                    }
+                    let seq = state.runner.next_seq(chat_id).await;
+                    let _ = state
+                        .runner
+                        .record_event(
+                            chat_id,
+                            seq,
+                            "result",
+                            json!({ "is_error": false, "model_used": model_used, "provider_used": provider_used }),
+                            None,
+                        )
+                        .await;
+                    return TurnEnd::Done { ok: true, error: None, saw_result: true, code: Some(0) };
+                }
+                hermes::TranslatedEvent::Failed(err) => {
+                    let seq = state.runner.next_seq(chat_id).await;
+                    let _ = state
+                        .runner
+                        .record_event(chat_id, seq, "result", json!({ "is_error": true, "result": err }), None)
+                        .await;
+                    return TurnEnd::Done { ok: false, error: Some(err), saw_result: true, code: Some(1) };
+                }
+                hermes::TranslatedEvent::Cancelled => return TurnEnd::Cancelled,
+                hermes::TranslatedEvent::Ignore => {}
+            }
+        }
+    }
+
+    TurnEnd::Done { ok: true, error: None, saw_result: saw_delta, code: Some(0) }
+}
+
 async fn finish_turn(state: &AppState, chat_id: &str, end: TurnEnd) {
     let now = Utc::now().to_rfc3339();
     let (status, code) = match end {
@@ -523,8 +916,9 @@ pub async fn delete_chat(state: &AppState, chat_id: &str) -> AppResult<()> {
 }
 
 /// Sends an automatic follow-up turn (after an approval/denial); silently skipped when busy.
+/// Resumes on the chat's own engine (Hermes or Claude).
 pub async fn follow_up(state: &AppState, chat_id: &str, text: &str) {
-    match start_turn(state, chat_id, text, Some("sonnet"), None).await {
+    match start_turn(state, chat_id, text, None, Some("sonnet"), None).await {
         Ok(()) => {}
         Err(e) => tracing::debug!(chat = chat_id, error = %e, "front-door follow-up skipped"),
     }
@@ -616,6 +1010,15 @@ mod tests {
         assert!(pick_tools(Some(&ans(json!({"github": 0.05, "make": 0.05})))).0.is_none());
         assert!(pick_tools(Some(&jev::Answers(json!({})))).0.is_none());
         assert!(pick_tools(None).0.is_none());
+    }
+
+    #[test]
+    fn norm_engine_defaults_to_hermes() {
+        assert_eq!(norm_engine(None).unwrap(), "hermes");
+        assert_eq!(norm_engine(Some("  ")).unwrap(), "hermes");
+        assert_eq!(norm_engine(Some("hermes")).unwrap(), "hermes");
+        assert_eq!(norm_engine(Some("claude")).unwrap(), "claude");
+        assert!(norm_engine(Some("openai")).is_err());
     }
 
     #[test]

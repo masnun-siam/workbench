@@ -156,6 +156,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "slack_read" => match req_str(args, "mode")?.as_str() {
             "search" => js(slack::search_slack(State(state.clone()), Query(de(args)?)).await)?,
             "history" => js(slack::list_history(State(state.clone())).await)?,
+            "channel" => js(slack::read_conversation(State(state.clone()), Query(de(args)?)).await)?,
             m => return Err(format!("unknown mode '{m}'")),
         },
         "slack_templates_list" => match str_arg(args, "id") {
@@ -214,7 +215,8 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "create" => {
                 let mut a = args.clone();
                 if a.get("permission_mode").is_none() {
-                    a["permission_mode"] = json!("accept-edits");
+                    let s = crate::db::get_settings(&state.pool).await.map_err(|e| e.to_string())?;
+                    a["permission_mode"] = json!(s.default_permission_mode);
                 }
                 js(projects::create_pinned_action(State(state.clone()), Json(de(&a)?)).await)?
             }
@@ -228,6 +230,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             a["request_id"] = Value::Null;
             js(slack::send_slack(State(state.clone()), Json(de(&a)?)).await)?
         }
+        "slack_react" => js(slack::react_slack(State(state.clone()), Json(de(args)?)).await)?,
         "dispatch" => dispatch_tool(state, args).await?,
         "coordinator_control" => coordinator_control(state, args).await?,
         "make_run" => js(make::run_target(State(state.clone()), Json(de(args)?)).await)?,
@@ -278,7 +281,18 @@ async fn slack_templates_write(state: &AppState, args: &Value) -> R {
 }
 
 /// Fills `{{key}}` placeholders from `vars`; `{{date}}` defaults to `today`. Errors on any left unfilled.
+/// In a Block Kit (JSON) template the values are JSON-string-escaped so quotes and newlines
+/// in them keep the blocks valid.
 pub fn fill_template(body: &str, vars: &Map<String, Value>, today: &str) -> Result<String, String> {
+    let is_blocks = crate::services::slack::parse_block_kit(body).is_some();
+    let esc = |s: String| -> String {
+        if is_blocks {
+            let q = Value::String(s).to_string();
+            q[1..q.len() - 1].to_string()
+        } else {
+            s
+        }
+    };
     let mut out = body.to_string();
     for (k, v) in vars {
         let val = match v {
@@ -286,9 +300,9 @@ pub fn fill_template(body: &str, vars: &Map<String, Value>, today: &str) -> Resu
             Value::Null => String::new(),
             other => other.to_string(),
         };
-        out = out.replace(&format!("{{{{{k}}}}}"), &val);
+        out = out.replace(&format!("{{{{{k}}}}}"), &esc(val));
     }
-    out = out.replace("{{date}}", today);
+    out = out.replace("{{date}}", &esc(today.to_string()));
     let mut missing = Vec::new();
     let mut rest = out.as_str();
     while let Some(i) = rest.find("{{") {
@@ -307,6 +321,9 @@ pub fn fill_template(body: &str, vars: &Map<String, Value>, today: &str) -> Resu
 /// `template_id` it fills the template into a concrete body and recipient, so the user confirms
 /// the exact message, and a template edited after confirmation no longer matches the token.
 pub async fn prepare(state: &AppState, name: &str, args: Value) -> Result<Value, String> {
+    if name == "run_start" {
+        return prepare_run_start(state, args).await;
+    }
     if name != "slack_send" {
         return Ok(args);
     }
@@ -485,6 +502,17 @@ async fn tasks_update(args: &Value) -> R {
     }
 }
 
+/// Fills an omitted `permission_mode` with the Settings default, so the run starts in
+/// that mode and the confirmation check (auto/bypass need one) sees the real mode.
+async fn prepare_run_start(state: &AppState, args: Value) -> Result<Value, String> {
+    let mut a = if args.is_object() { args } else { json!({}) };
+    if str_arg(&a, "permission_mode").is_none() {
+        let s = crate::db::get_settings(&state.pool).await.map_err(|e| e.to_string())?;
+        a["permission_mode"] = json!(s.default_permission_mode);
+    }
+    Ok(a)
+}
+
 /// Permission modes a `run_start` call may use without confirmation.
 pub fn run_permission_is_safe(mode: Option<&str>) -> bool {
     matches!(mode.map(str::trim), None | Some("") | Some("accept-edits") | Some("acceptEdits") | Some("plan"))
@@ -493,12 +521,22 @@ pub fn run_permission_is_safe(mode: Option<&str>) -> bool {
 async fn run_start(state: &AppState, args: &Value) -> R {
     let mut a = args.clone();
     let mode = match str_arg(args, "permission_mode").as_deref() {
-        None | Some("accept-edits") | Some("acceptEdits") => "accept-edits",
+        // No mode given: use the default from Settings, like runs started in the UI.
+        None => {
+            if let Some(m) = a.as_object_mut() {
+                m.remove("permission_mode");
+            }
+            ""
+        }
+        Some("accept-edits") | Some("acceptEdits") => "accept-edits",
         Some("plan") => "plan",
-        Some("auto") | Some("bypass") | Some("bypassPermissions") => "auto",
+        Some("auto") => "auto",
+        Some("bypass") | Some("bypassPermissions") | Some("yolo") => "bypass",
         Some(other) => return Err(format!("invalid permission_mode '{other}'")),
     };
-    a["permission_mode"] = json!(mode);
+    if !mode.is_empty() {
+        a["permission_mode"] = json!(mode);
+    }
     let v = js(runs::create_run(State(state.clone()), Json(de(&a)?)).await)?;
     let mut v = v;
     if let Some(id) = v.get("id").and_then(Value::as_str).map(link_run) {
@@ -620,7 +658,13 @@ pub fn summarize(name: &str, args: &Value) -> String {
                 a => format!("Run pr_act '{a}' on {target}"),
             }
         }
-        "slack_send" => format!("Send a Slack message to {}: \"{}\"", str_arg(args, "recipient_label").unwrap_or_else(|| s("recipient_id")), clip(s("body"))),
+        "slack_send" => format!(
+            "Send a Slack message to {}{}: \"{}\"",
+            str_arg(args, "recipient_label").unwrap_or_else(|| s("recipient_id")),
+            if str_arg(args, "thread_ts").is_some() { " (thread reply)" } else { "" },
+            clip(s("body"))
+        ),
+        "slack_react" => format!("React :{}: to Slack message {} in {}", s("emoji").trim_matches(':'), s("ts"), s("channel")),
         "dispatch" => match s("kind").as_str() {
             "batch" => format!(
                 "Dispatch skill {} for {} issue(s) as a batch",

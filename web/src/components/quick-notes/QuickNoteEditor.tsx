@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DictateButton, DictationBanner, useDictationInput } from "../DictationControls";
 import {
   Bold,
   CheckSquare,
@@ -59,6 +60,11 @@ export function QuickNoteEditor({
   const [dragging, setDragging] = useState(false);
   const [tagQuery, setTagQuery] = useState<{ start: number; query: string } | null>(null);
   const [tagIndex, setTagIndex] = useState(0);
+  const dictation = useDictationInput({
+    value,
+    onChange,
+    inputRef: taRef,
+  });
 
   useEffect(() => {
     if (autoFocus && mode !== "preview") {
@@ -421,28 +427,37 @@ export function QuickNoteEditor({
       >
         {mode !== "preview" && (
           <div className="relative flex flex-col">
-            <textarea
-              ref={taRef}
-              value={value}
-              onChange={(e) => {
-                onChange(e.target.value);
-                updateTagTrigger(e.target.value, e.target.selectionStart);
-              }}
-              onKeyDown={handleKeyDown}
-              onPaste={(e) => {
-                const items = Array.from(e.clipboardData?.items ?? []);
-                const imgFiles = items
-                  .filter((i) => i.type.startsWith("image/"))
-                  .map((i) => i.getAsFile())
-                  .filter((f): f is File => Boolean(f));
-                if (imgFiles.length > 0) {
-                  e.preventDefault();
-                  void handleUploadFiles(imgFiles);
-                }
-              }}
-              placeholder={placeholder}
-              className={`w-full flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none ${minHeightClass}`}
-            />
+            <DictationBanner dictation={dictation} className="mx-2 mt-2" />
+            <div className="relative flex flex-1 flex-col">
+              <textarea
+                ref={taRef}
+                value={value}
+                onChange={(e) => {
+                  onChange(e.target.value);
+                  updateTagTrigger(e.target.value, e.target.selectionStart);
+                }}
+                onKeyDown={(e) => {
+                  if (dictation.handleKeyDown(e)) return;
+                  handleKeyDown(e);
+                }}
+                onPaste={(e) => {
+                  const items = Array.from(e.clipboardData?.items ?? []);
+                  const imgFiles = items
+                    .filter((i) => i.type.startsWith("image/"))
+                    .map((i) => i.getAsFile())
+                    .filter((f): f is File => Boolean(f));
+                  if (imgFiles.length > 0) {
+                    e.preventDefault();
+                    void handleUploadFiles(imgFiles);
+                  }
+                }}
+                placeholder={placeholder}
+                className={`block w-full flex-1 resize-none bg-transparent p-3 pr-11 font-mono text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none ${minHeightClass}`}
+              />
+              <div className="absolute right-2 top-2 z-10">
+                <DictateButton dictation={dictation} size="sm" />
+              </div>
+            </div>
 
             {tagQuery && matchingTags.length > 0 && (
               <div className="absolute bottom-2 left-3 z-20 w-48 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl">

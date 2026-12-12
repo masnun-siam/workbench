@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, ChevronRight, Loader2, Send, ShieldQuestion, Square, X } from "lucide-react";
 import { api, withAuthQuery } from "../api";
 import { onFrontdoorPrompt, takeFrontdoorPrompt } from "../lib/quickNoteDraft";
-import type { Confirmation, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
+import type { Confirmation, FrontdoorEngine, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
+import { DictateButton, DictationBanner, useDictationInput } from "./DictationControls";
 
 const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
 
@@ -36,9 +37,17 @@ interface ToolInfo {
 
 type Item =
   | { kind: "user"; key: string; text: string; modelNote?: string; toolsNote?: string }
-  | { kind: "assistant"; key: string; text: string }
+  | { kind: "assistant"; key: string; text: string; modelBadge?: string }
   | { kind: "tools"; key: string; tools: ToolInfo[] }
   | { kind: "error"; key: string; text: string };
+
+function formatModelBadge(p: Record<string, unknown>): string | undefined {
+  const m = typeof p.model_used === "string" && p.model_used.trim() ? p.model_used.trim() : undefined;
+  const prov = typeof p.provider_used === "string" && p.provider_used.trim() ? p.provider_used.trim() : undefined;
+  if (!m) return undefined;
+  const shortModel = m.replace(/:free$/, "").split("/").pop() || m;
+  return prov ? `${shortModel} · ${prov}` : shortModel;
+}
 
 function buildItems(events: RunEventRecord[]): Item[] {
   const results = new Map<string, { text: string; isError: boolean }>();
@@ -69,11 +78,13 @@ function buildItems(events: RunEventRecord[]): Item[] {
       case "assistant_delta": {
         const text = String(p.text ?? "");
         if (!text.trim() && ev.event_type === "assistant") break;
+        const badge = formatModelBadge(p);
         const last = out[out.length - 1];
         if (ev.event_type === "assistant_delta" && last?.kind === "assistant") {
           last.text += text;
+          if (badge) last.modelBadge = badge;
         } else if (text) {
-          out.push({ kind: "assistant", key: `a${ev.seq}`, text });
+          out.push({ kind: "assistant", key: `a${ev.seq}`, text, modelBadge: badge });
         }
         break;
       }
@@ -93,6 +104,18 @@ function buildItems(events: RunEventRecord[]): Item[] {
       case "result":
         if (p.is_error === true) {
           out.push({ kind: "error", key: `r${ev.seq}`, text: String(p.result ?? p.error ?? "The agent turn failed.") });
+        } else {
+          const badge = formatModelBadge(p);
+          if (badge) {
+            for (let i = out.length - 1; i >= 0; i--) {
+              const item = out[i];
+              if (item.kind === "assistant") {
+                if (!item.modelBadge) item.modelBadge = badge;
+                break;
+              }
+              if (item.kind === "user") break;
+            }
+          }
         }
         break;
       case "error":
@@ -121,10 +144,13 @@ interface Props {
   focusTick?: number;
   /** Shortcut hint shown under the input. */
   hint?: string;
+  engine: FrontdoorEngine;
   model: FrontdoorModel;
+  onOpenSettings?: () => void;
+  onSwitchEngine?: (e: FrontdoorEngine) => void;
 }
 
-export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onChanged, autoFocus, focusTick, hint, model }: Props) {
+export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onChanged, autoFocus, focusTick, hint, engine, model, onOpenSettings, onSwitchEngine }: Props) {
   const qc = useQueryClient();
   const [events, setEvents] = useState<RunEventRecord[]>([]);
   const [run, setRun] = useState<RunRecord | null>(null);
@@ -137,6 +163,12 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   const scrollerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const wasBusy = useRef(false);
+
+  const dictation = useDictationInput({
+    value: input,
+    onChange: setInput,
+    inputRef,
+  });
 
   // Accept prefilled prompts handed off from Quick Notes ("Ask AI").
   useEffect(() => {
@@ -211,6 +243,21 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     retry: false,
   });
 
+  const effectiveEngine: FrontdoorEngine = chatId && run ? (run.engine === "claude" ? "claude" : "hermes") : engine;
+
+  const { data: hermesStatus } = useQuery({
+    queryKey: ["hermes-status"],
+    queryFn: () => api.hermesStatus(),
+    enabled: effectiveEngine === "hermes",
+    staleTime: 15_000,
+    retry: false,
+  });
+
+  const hermesNeedsSetup =
+    effectiveEngine === "hermes" &&
+    hermesStatus != null &&
+    (!hermesStatus.installed || !hermesStatus.providers.some((p) => p.configured));
+
   // Turn ended: refresh confirmations + chat lists.
   useEffect(() => {
     if (wasBusy.current && !busy) {
@@ -241,12 +288,20 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     setSending(true);
     setError("");
     try {
-      const body = { message, model, context: getContext() };
       if (chatId) {
-        await api.frontdoorSend(chatId, body);
+        await api.frontdoorSend(chatId, {
+          message,
+          model: effectiveEngine === "claude" ? model : undefined,
+          context: getContext(),
+        });
         setRun((prev) => (prev ? { ...prev, status: "running" } : prev));
       } else {
-        const { chat } = await api.frontdoorCreateChat(body);
+        const { chat } = await api.frontdoorCreateChat({
+          message,
+          engine,
+          model: engine === "claude" ? model : undefined,
+          context: getContext(),
+        });
         onChatCreated(chat);
       }
       setInput("");
@@ -286,6 +341,38 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={scrollerRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+        {hermesNeedsSetup && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-2">
+            <div className="font-medium text-amber-100">
+              {!hermesStatus?.installed
+                ? "Hermes binary not found on PATH"
+                : "No free-model provider API key configured"}
+            </div>
+            <p className="text-[11px] text-amber-200/80">
+              {!hermesStatus?.installed
+                ? "Install Hermes Agent or set a binary path in Settings, or switch to Claude."
+                : "Add an OpenRouter, Gemini, NVIDIA NIM, Groq, or Cerebras key in Settings to use Hermes with automatic free-model failover."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {onOpenSettings && (
+                <button
+                  onClick={onOpenSettings}
+                  className="rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30"
+                >
+                  Open Settings
+                </button>
+              )}
+              {onSwitchEngine && (
+                <button
+                  onClick={() => onSwitchEngine("claude")}
+                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
+                >
+                  Use Claude
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {!chatId && items.length === 0 && (
           <div className="mt-10 space-y-2 text-center text-xs text-zinc-500">
             <p className="text-sm font-medium text-zinc-300">Ask Workbench</p>
@@ -315,8 +402,15 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           }
           if (it.kind === "assistant") {
             return (
-              <div key={it.key} className="rounded-2xl rounded-bl-sm border border-zinc-800/80 bg-zinc-900/70 px-3 py-2">
-                <MarkdownContent content={it.text} compact onLinkClick={onLink} />
+              <div key={it.key} className="space-y-1">
+                <div className="rounded-2xl rounded-bl-sm border border-zinc-800/80 bg-zinc-900/70 px-3 py-2">
+                  <MarkdownContent content={it.text} compact onLinkClick={onLink} />
+                </div>
+                {it.modelBadge && (
+                  <div className="px-1 font-mono text-[10px] text-zinc-500" title="Free model that answered">
+                    {it.modelBadge}
+                  </div>
+                )}
               </div>
             );
           }
@@ -354,7 +448,8 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
         </div>
       )}
 
-      <div className="shrink-0 border-t border-zinc-800 p-2.5 pb-safe">
+      <div className="shrink-0 space-y-1.5 border-t border-zinc-800 p-2.5 pb-safe">
+        <DictationBanner dictation={dictation} />
         <div className="flex items-end gap-2">
           <textarea
             ref={inputRef}
@@ -362,13 +457,25 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             rows={1}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if (dictation.handleKeyDown(e)) return;
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void send();
               }
             }}
             placeholder={busy ? "Agent is working…" : "Ask anything (Enter to send)"}
-            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500 md:text-xs"
+            className={`block max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border bg-zinc-950 px-3 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition-shadow focus:border-indigo-500 md:text-xs ${
+              dictation.isRecording
+                ? "border-rose-500/60 ring-2 ring-rose-500/15"
+                : dictation.isBusy
+                  ? "border-amber-500/50 ring-2 ring-amber-500/10"
+                  : "border-zinc-800"
+            }`}
+          />
+          <DictateButton
+            dictation={dictation}
+            variant="standalone"
+            className="h-11 w-11"
           />
           {isBusy(run) && chatId ? (
             <button

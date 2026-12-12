@@ -1,5 +1,5 @@
 export type Engine = "claude" | "agy";
-export type PermissionMode = "accept-edits" | "auto" | "plan";
+export type PermissionMode = "accept-edits" | "auto" | "plan" | "bypass";
 
 export interface CliToolStatus {
   name: string;
@@ -35,6 +35,37 @@ export interface WorkbenchSettings {
   idle_nudge_prompt?: string;
   /** Relative folder inside the Obsidian vault for Quick Notes export (default "Inbox"). */
   quick_notes_obsidian_inbox?: string;
+  /** Voice dictation configuration (provider, model, language, smart_format, keyterms). */
+  dictation?: DictationSettings;
+}
+
+export type DictationProviderId = "deepgram" | "openai_compatible";
+
+export interface DictationSettings {
+  provider: DictationProviderId;
+  model: string;
+  base_url: string;
+  language: string;
+  smart_format: boolean;
+  keyterms: string[];
+}
+
+export interface DictationKeyStatus {
+  configured: boolean;
+  source: "config" | "env" | "none";
+  hint: string;
+}
+
+export interface DictationStatusResponse {
+  configured: boolean;
+  provider: DictationProviderId;
+  model: string;
+  mode: "streaming" | "batch";
+  base_url: string;
+  language: string;
+  smart_format: boolean;
+  keyterms: string[];
+  keys: Record<string, DictationKeyStatus>;
 }
 
 /** A jev hint as the server returns it: a label plus its probability/confidence. */
@@ -541,6 +572,31 @@ export interface SlackSendLog {
   status: string;
   error_text?: string | null;
   sent_at: string;
+  channel_id?: string | null;
+  ts?: string | null;
+  thread_ts?: string | null;
+}
+
+export interface SlackReaction {
+  name: string;
+  count: number;
+}
+
+export interface SlackMessage {
+  ts: string;
+  thread_ts?: string | null;
+  user?: string | null;
+  user_name?: string | null;
+  text: string;
+  reply_count: number;
+  reactions: SlackReaction[];
+  is_bot: boolean;
+}
+
+export interface SlackConversation {
+  channel_id: string;
+  has_more: boolean;
+  messages: SlackMessage[];
 }
 
 export interface DiffLine {
@@ -868,7 +924,45 @@ export type McpCall = {
   created_at: string;
 };
 
+export type FrontdoorEngine = "hermes" | "claude";
 export type FrontdoorModel = "auto" | "haiku" | "sonnet" | "opus";
+
+export interface HermesChainEntry {
+  provider: string;
+  hermes_provider: string;
+  model: string;
+  base_url?: string | null;
+  context_length?: number | null;
+}
+
+export interface HermesProviderKeyStatus {
+  provider: string;
+  label: string;
+  configured: boolean;
+  source: "config" | "env" | "none" | string;
+  masked: string;
+}
+
+export interface HermesStatus {
+  installed: boolean;
+  bin_path: string | null;
+  configured_bin_override: string | null;
+  version: string | null;
+  running: boolean;
+  port: number;
+  last_sync_at: string | null;
+  last_sync_error: string | null;
+  primary: HermesChainEntry | null;
+  fallbacks: HermesChainEntry[];
+  providers: HermesProviderKeyStatus[];
+}
+
+export interface HermesMemory {
+  memory_md: string;
+  user_md: string;
+  memory_path: string;
+  user_path: string;
+}
 
 export interface IssueReadiness {
   /** Fractional level 0-3. */
@@ -1133,4 +1227,119 @@ export interface CleanupRunResult {
   cleaned_caches: string[];
   reclaimed_bytes: number;
   errors: string[];
+}
+
+export type AttentionKind =
+  | "run_waiting"
+  | "run_failed"
+  | "run_unhealthy"
+  | "coordinator_stall"
+  | "pr_failing_ci"
+  | "pr_needs_review"
+  | "tsk_blocked";
+
+export interface AttentionItem {
+  key: string;
+  kind: AttentionKind;
+  severity: "urgent" | "warning" | "info";
+  notify: boolean;
+  title: string;
+  subtitle: string;
+  timestamp: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  run_id?: string | null;
+  pr_number?: number | null;
+  pr_url?: string | null;
+  task_id?: string | null;
+  snoozed_until?: string | null;
+  dismissed: boolean;
+}
+
+export interface AttentionSnapshot {
+  items: AttentionItem[];
+  active_count: number;
+  passive_count: number;
+  total_count: number;
+  snoozed_count: number;
+  updated_at: string;
+}
+
+export type AttentionStreamEvent =
+  | { type: "snapshot"; snapshot: AttentionSnapshot }
+  | { type: "alert"; item: AttentionItem };
+
+export interface GlobalSearchResult {
+  id: string;
+  kind: "run" | "quick_note" | "obsidian" | "task" | "pr";
+  title: string;
+  subtitle: string;
+  badge?: string | null;
+  run_id?: string | null;
+  note_id?: string | null;
+  file_path?: string | null;
+  task_id?: string | null;
+  project_id?: string | null;
+  pr_number?: number | null;
+}
+
+export interface ScheduledRoutine {
+  id: string;
+  name: string;
+  description: string;
+  kind: "skill" | "prompt" | "make" | "slack";
+  skill_id?: string | null;
+  prompt: string;
+  slack_template_id?: string | null;
+  slack_recipient_id?: string | null;
+  slack_recipient_label?: string | null;
+  make_source?: string | null;
+  make_target?: string | null;
+  project_id?: string | null;
+  engine: Engine;
+  permission_mode: PermissionMode;
+  schedule_preset: "daily" | "weekdays" | "weekly" | "monthly" | "cron";
+  cron_expr: string;
+  enabled: number;
+  builtin: number;
+  last_run_at?: string | null;
+  last_run_id?: string | null;
+  last_status?: string | null;
+  next_run_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PulseSnapshot {
+  scope: "pinned" | "all";
+  waiting_runs: {
+    id: string;
+    title: string;
+    project_name?: string | null;
+    created_at: string;
+  }[];
+  prs: {
+    project_id: string;
+    project_name: string;
+    number: number;
+    title: string;
+    head_ref: string;
+    url: string;
+    kind: "ready_to_merge" | "failing_ci";
+  }[];
+  dirty_repos: {
+    project_id: string;
+    project_name: string;
+    branch: string;
+    dirty_count: number;
+    ahead: number;
+    behind: number;
+  }[];
+  blocked_tasks: {
+    id: string;
+    title: string;
+    project?: string | null;
+    reason: string;
+  }[];
+  updated_at: string;
 }

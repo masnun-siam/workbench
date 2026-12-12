@@ -3,6 +3,7 @@ import Select from "./Select";
 import { Pin, Play, X } from "lucide-react";
 import type { Engine, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 import SearchableSelect from "./SearchableSelect";
+import { VoiceTextarea } from "./DictationControls";
 
 interface RunSkillModalProps {
   skill: SkillSummary | null;
@@ -183,6 +184,7 @@ export function RunSkillModal({
                 <option value="accept-edits">Accept Edits</option>
                 <option value="auto">Auto</option>
                 <option value="plan">Plan (Read-only)</option>
+                <option value="bypass">Bypass (YOLO)</option>
               </Select>
             </div>
           </div>
@@ -196,12 +198,13 @@ export function RunSkillModal({
                 </span>
               )}
             </label>
-            <textarea
+            <VoiceTextarea
               rows={3}
               value={argsText}
-              onChange={(e) => setArgsText(e.target.value)}
+              onValueChange={setArgsText}
+              wrapperClassName="mt-1"
               placeholder="e.g. 142 or --dry-run or extra context..."
-              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
             />
           </div>
 

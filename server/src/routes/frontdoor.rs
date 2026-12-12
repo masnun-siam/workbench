@@ -7,16 +7,17 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    error::AppResult,
+    error::{AppError, AppResult},
     mcp::{confirm, pipeline},
     models::RunRecord,
-    services::frontdoor,
+    services::{frontdoor, hermes},
     state::AppState,
 };
 
 #[derive(Debug, Deserialize)]
 pub struct ChatReq {
     pub message: String,
+    pub engine: Option<String>,
     pub model: Option<String>,
     pub context: Option<Value>,
 }
@@ -27,7 +28,14 @@ pub struct ListChatsQuery {
 }
 
 pub async fn create_chat(State(state): State<AppState>, Json(req): Json<ChatReq>) -> AppResult<Json<Value>> {
-    let chat = frontdoor::create_chat(&state, &req.message, req.model.as_deref(), req.context).await?;
+    let chat = frontdoor::create_chat(
+        &state,
+        &req.message,
+        req.engine.as_deref(),
+        req.model.as_deref(),
+        req.context,
+    )
+    .await?;
     Ok(Json(json!({ "chat": chat })))
 }
 
@@ -36,7 +44,15 @@ pub async fn send_message(
     Path(id): Path<String>,
     Json(req): Json<ChatReq>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
-    frontdoor::start_turn(&state, &id, &req.message, req.model.as_deref(), req.context).await?;
+    frontdoor::start_turn(
+        &state,
+        &id,
+        &req.message,
+        req.engine.as_deref(),
+        req.model.as_deref(),
+        req.context,
+    )
+    .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true }))))
 }
 
@@ -118,5 +134,51 @@ pub async fn list_calls(State(state): State<AppState>, Query(q): Query<CallsQuer
     )
     .await?;
     Ok(Json(rows))
+}
+
+pub async fn hermes_status(State(state): State<AppState>) -> AppResult<Json<hermes::HermesStatus>> {
+    Ok(Json(hermes::status(&state).await))
+}
+
+pub async fn hermes_sync(State(state): State<AppState>) -> AppResult<Json<hermes::HermesStatus>> {
+    Ok(Json(hermes::sync_models(&state).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateHermesKeysReq {
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    pub hermes_bin: Option<String>,
+}
+
+pub async fn hermes_update_keys(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateHermesKeysReq>,
+) -> AppResult<Json<hermes::HermesStatus>> {
+    if let Some(prov) = req.provider.as_deref() {
+        let valid = hermes::PROVIDER_DEFS.iter().any(|(id, _)| *id == prov);
+        if !valid {
+            return Err(AppError::BadRequest(format!("Unknown provider '{prov}'")));
+        }
+        state
+            .config
+            .write_frontdoor_api_key(prov, req.api_key.as_deref())
+            .map_err(AppError::Internal)?;
+    }
+    if req.hermes_bin.is_some() {
+        state
+            .config
+            .write_hermes_bin(req.hermes_bin.as_deref())
+            .map_err(AppError::Internal)?;
+    }
+    Ok(Json(hermes::sync_models(&state).await?))
+}
+
+pub async fn hermes_get_memory(State(state): State<AppState>) -> AppResult<Json<hermes::HermesMemory>> {
+    Ok(Json(hermes::read_memory(&state)))
+}
+
+pub async fn hermes_clear_memory(State(state): State<AppState>) -> AppResult<Json<hermes::HermesMemory>> {
+    Ok(Json(hermes::clear_memory(&state)?))
 }
 

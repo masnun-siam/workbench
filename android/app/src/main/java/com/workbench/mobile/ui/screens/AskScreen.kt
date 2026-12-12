@@ -77,6 +77,7 @@ import com.workbench.mobile.ui.Zinc500
 import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -282,12 +283,11 @@ fun AskScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            VoiceOutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
                 placeholder = { Text("Ask anything…", fontSize = 13.sp) },
                 maxLines = 4,
-                colors = wbTextFieldColors(),
                 modifier = Modifier.weight(1f)
             )
             if (activeChatId != null && isRunning) {

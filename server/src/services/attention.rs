@@ -1,0 +1,749 @@
+//! Unified "Needs Attention" aggregator and SSE alert broadcaster.
+//!
+//! Fast tick (5s): active alerts from runs (`waiting_for_input`, recent `failed`,
+//! `jev_health` looping/stuck) and active coordinator runs (`needs_you`).
+//! Slow tick (90s, cached): passive items from pinned projects' GitHub PRs
+//! (failing CI / review needed) and blocked `tsk` tasks.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, RwLock},
+    time::{Duration, Instant},
+};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::SqlitePool;
+use tokio::sync::broadcast;
+
+use crate::{
+    models::{ProjectRecord, RunRecord},
+    services::{coordinator_monitor, github, run_health::RunHealth, tsk},
+    state::AppState,
+};
+
+const FAST_INTERVAL: Duration = Duration::from_secs(5);
+const PASSIVE_TTL: Duration = Duration::from_secs(90);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AttentionItem {
+    pub key: String,
+    /// `run_waiting` | `run_failed` | `run_unhealthy` | `coordinator_stall`
+    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked`
+    pub kind: String,
+    /// `urgent` | `warning` | `info`
+    pub severity: String,
+    /// True for high-signal events that should trigger active notifications.
+    pub notify: bool,
+    pub title: String,
+    pub subtitle: String,
+    pub timestamp: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<String>,
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AttentionSnapshot {
+    pub items: Vec<AttentionItem>,
+    pub active_count: usize,
+    pub passive_count: usize,
+    pub total_count: usize,
+    pub snoozed_count: usize,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AttentionStreamEvent {
+    Snapshot { snapshot: AttentionSnapshot },
+    Alert { item: AttentionItem },
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct AttentionStateRow {
+    item_key: String,
+    dismissed_at: Option<String>,
+    snoozed_until: Option<String>,
+}
+
+struct PassiveCache {
+    items: Vec<AttentionItem>,
+    fetched_at: Option<Instant>,
+}
+
+pub struct AttentionHub {
+    tx: broadcast::Sender<AttentionStreamEvent>,
+    snapshot: RwLock<AttentionSnapshot>,
+    /// Active alert keys currently live; used to emit `Alert` only on transitions into live set.
+    seen_alerts: RwLock<HashSet<String>>,
+    /// Guard so the very first startup tick doesn't blast notifications for pre-existing items.
+    initialized: RwLock<bool>,
+    passive: tokio::sync::Mutex<PassiveCache>,
+}
+
+impl AttentionHub {
+    pub fn new() -> Arc<Self> {
+        let (tx, _) = broadcast::channel(128);
+        Arc::new(Self {
+            tx,
+            snapshot: RwLock::new(AttentionSnapshot {
+                updated_at: Utc::now().to_rfc3339(),
+                ..Default::default()
+            }),
+            seen_alerts: RwLock::new(HashSet::new()),
+            initialized: RwLock::new(false),
+            passive: tokio::sync::Mutex::new(PassiveCache {
+                items: Vec::new(),
+                fetched_at: None,
+            }),
+        })
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<AttentionStreamEvent> {
+        self.tx.subscribe()
+    }
+
+    pub fn current_snapshot(&self) -> AttentionSnapshot {
+        self.snapshot
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    /// Recomputes attention items (optionally forcing a passive refresh) and broadcasts updates.
+    pub async fn refresh(&self, pool: &SqlitePool, force_passive: bool) -> anyhow::Result<AttentionSnapshot> {
+        let projects: Vec<ProjectRecord> =
+            sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, name ASC")
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default();
+        let proj_names: HashMap<String, String> = projects
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+
+        let mut raw_items = collect_fast_items(pool, &proj_names).await;
+
+        let passive_items = {
+            let mut guard = self.passive.lock().await;
+            let stale = force_passive
+                || guard
+                    .fetched_at
+                    .map(|t| t.elapsed() >= PASSIVE_TTL)
+                    .unwrap_or(true);
+            if stale {
+                let fresh = collect_passive_items(&projects).await;
+                guard.items = fresh;
+                guard.fetched_at = Some(Instant::now());
+            }
+            guard.items.clone()
+        };
+        raw_items.extend(passive_items);
+
+        let states = load_states(pool).await.unwrap_or_default();
+        let now = Utc::now();
+
+        let mut visible = Vec::new();
+        let mut snoozed_count = 0usize;
+
+        for mut item in raw_items {
+            if let Some(st) = states.get(&item.key) {
+                if st.dismissed_at.is_some() {
+                    item.dismissed = true;
+                    continue;
+                }
+                if let Some(ref until) = st.snoozed_until {
+                    if let Ok(dt) = DateTime::parse_from_rfc3339(until) {
+                        if dt.with_timezone(&Utc) > now {
+                            item.snoozed_until = Some(until.clone());
+                            snoozed_count += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            visible.push(item);
+        }
+
+        visible.sort_by(|a, b| {
+            severity_rank(&a.severity)
+                .cmp(&severity_rank(&b.severity))
+                .then_with(|| b.notify.cmp(&a.notify))
+                .then_with(|| b.timestamp.cmp(&a.timestamp))
+        });
+
+        let active_count = visible.iter().filter(|i| i.notify).count();
+        let passive_count = visible.len().saturating_sub(active_count);
+        let snap = AttentionSnapshot {
+            total_count: visible.len(),
+            active_count,
+            passive_count,
+            snoozed_count,
+            items: visible,
+            updated_at: now.to_rfc3339(),
+        };
+
+        // Detect newly-appeared active alerts for push notifications.
+        let new_alerts: Vec<AttentionItem> = {
+            let mut seen = self.seen_alerts.write().unwrap();
+            let mut init = self.initialized.write().unwrap();
+            let current_active_keys: HashSet<String> = snap
+                .items
+                .iter()
+                .filter(|i| i.notify)
+                .map(|i| i.key.clone())
+                .collect();
+
+            let newly_added = if *init {
+                snap.items
+                    .iter()
+                    .filter(|i| i.notify && !seen.contains(&i.key))
+                    .cloned()
+                    .collect()
+            } else {
+                *init = true;
+                Vec::new()
+            };
+
+            *seen = current_active_keys;
+            newly_added
+        };
+
+        let changed = {
+            let mut guard = self.snapshot.write().unwrap();
+            let diff = guard.items != snap.items || guard.snoozed_count != snap.snoozed_count;
+            *guard = snap.clone();
+            diff
+        };
+
+        for item in new_alerts {
+            let _ = self.tx.send(AttentionStreamEvent::Alert { item });
+        }
+        if changed || force_passive {
+            let _ = self.tx.send(AttentionStreamEvent::Snapshot {
+                snapshot: snap.clone(),
+            });
+        }
+
+        Ok(snap)
+    }
+
+    pub async fn list_with_snoozed(&self, pool: &SqlitePool) -> anyhow::Result<Vec<AttentionItem>> {
+        let projects: Vec<ProjectRecord> =
+            sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, name ASC")
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default();
+        let proj_names: HashMap<String, String> = projects
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let mut raw = collect_fast_items(pool, &proj_names).await;
+        {
+            let guard = self.passive.lock().await;
+            raw.extend(guard.items.clone());
+        }
+        let states = load_states(pool).await.unwrap_or_default();
+        let now = Utc::now();
+        let mut out = Vec::new();
+        for mut item in raw {
+            if let Some(st) = states.get(&item.key) {
+                if st.dismissed_at.is_some() {
+                    continue;
+                }
+                if let Some(ref until) = st.snoozed_until {
+                    if let Ok(dt) = DateTime::parse_from_rfc3339(until) {
+                        if dt.with_timezone(&Utc) > now {
+                            item.snoozed_until = Some(until.clone());
+                        }
+                    }
+                }
+            }
+            out.push(item);
+        }
+        out.sort_by(|a, b| {
+            a.snoozed_until
+                .is_some()
+                .cmp(&b.snoozed_until.is_some())
+                .then_with(|| severity_rank(&a.severity).cmp(&severity_rank(&b.severity)))
+                .then_with(|| b.timestamp.cmp(&a.timestamp))
+        });
+        Ok(out)
+    }
+}
+
+pub fn spawn_attention_loop(state: AppState) {
+    tokio::spawn(async move {
+        // Initial warm-up shortly after server start.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        loop {
+            if let Err(e) = state.attention.refresh(&state.pool, false).await {
+                tracing::debug!("attention refresh failed: {e}");
+            }
+            tokio::time::sleep(FAST_INTERVAL).await;
+        }
+    });
+}
+
+pub async fn dismiss_item(pool: &SqlitePool, key: &str) -> anyhow::Result<()> {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO attention_state (item_key, dismissed_at, snoozed_until, updated_at)
+         VALUES (?, ?, NULL, ?)
+         ON CONFLICT(item_key) DO UPDATE SET
+           dismissed_at = excluded.dismissed_at,
+           snoozed_until = NULL,
+           updated_at = excluded.updated_at",
+    )
+    .bind(key)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn snooze_item(pool: &SqlitePool, key: &str, minutes: i64) -> anyhow::Result<String> {
+    let now = Utc::now();
+    let until = (now + chrono::Duration::minutes(minutes.clamp(5, 60 * 24 * 14))).to_rfc3339();
+    let now_s = now.to_rfc3339();
+    sqlx::query(
+        "INSERT INTO attention_state (item_key, dismissed_at, snoozed_until, updated_at)
+         VALUES (?, NULL, ?, ?)
+         ON CONFLICT(item_key) DO UPDATE SET
+           dismissed_at = NULL,
+           snoozed_until = excluded.snoozed_until,
+           updated_at = excluded.updated_at",
+    )
+    .bind(key)
+    .bind(&until)
+    .bind(&now_s)
+    .execute(pool)
+    .await?;
+    Ok(until)
+}
+
+pub async fn restore_item(pool: &SqlitePool, key: &str) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM attention_state WHERE item_key = ?")
+        .bind(key)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+async fn load_states(pool: &SqlitePool) -> anyhow::Result<HashMap<String, AttentionStateRow>> {
+    let rows: Vec<AttentionStateRow> =
+        sqlx::query_as("SELECT item_key, dismissed_at, snoozed_until FROM attention_state")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|r| (r.item_key.clone(), r)).collect())
+}
+
+fn severity_rank(s: &str) -> u8 {
+    match s {
+        "urgent" => 0,
+        "warning" => 1,
+        _ => 2,
+    }
+}
+
+fn clip(s: &str, max: usize) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max {
+        one
+    } else {
+        format!("{}…", one.chars().take(max).collect::<String>())
+    }
+}
+
+fn extract_question_preview(pending_json: Option<&str>) -> String {
+    let Some(raw) = pending_json else {
+        return "Waiting for your reply".to_string();
+    };
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        if let Some(q) = v.get("question").and_then(Value::as_str) {
+            return clip(q, 140);
+        }
+        if let Some(qs) = v.get("questions").and_then(Value::as_array) {
+            if let Some(first) = qs.first().and_then(|x| x.get("question")).and_then(Value::as_str) {
+                return clip(first, 140);
+            }
+        }
+        if let Some(text) = v.get("text").and_then(Value::as_str) {
+            return clip(text, 140);
+        }
+    }
+    clip(raw, 140)
+}
+
+async fn collect_fast_items(
+    pool: &SqlitePool,
+    proj_names: &HashMap<String, String>,
+) -> Vec<AttentionItem> {
+    let mut items = Vec::new();
+    let cutoff_24h = (Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
+
+    let runs: Vec<RunRecord> = sqlx::query_as(
+        "SELECT * FROM runs
+         WHERE mode != 'frontdoor'
+           AND (
+             status = 'waiting_for_input'
+             OR (status = 'failed' AND COALESCE(finished_at, created_at) >= ?)
+             OR (status = 'running' AND jev_health IS NOT NULL)
+           )
+         ORDER BY created_at DESC
+         LIMIT 50",
+    )
+    .bind(&cutoff_24h)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    for run in runs {
+        let project_name = run
+            .project_id
+            .as_ref()
+            .and_then(|id| proj_names.get(id))
+            .cloned();
+
+        if run.status == "waiting_for_input" {
+            let subtitle = extract_question_preview(run.pending_question_json.as_deref());
+            items.push(AttentionItem {
+                key: format!("run:waiting:{}", run.id),
+                kind: "run_waiting".to_string(),
+                severity: "urgent".to_string(),
+                notify: true,
+                title: run.title.clone(),
+                subtitle,
+                timestamp: run
+                    .started_at
+                    .clone()
+                    .unwrap_or_else(|| run.created_at.clone()),
+                project_id: run.project_id.clone(),
+                project_name,
+                run_id: Some(run.id.clone()),
+                pr_number: run.pr_number,
+                pr_url: None,
+                task_id: None,
+                snoozed_until: None,
+                dismissed: false,
+            });
+        } else if run.status == "failed" {
+            let code = run
+                .exit_code
+                .map(|c| format!("Exited with code {c}"))
+                .unwrap_or_else(|| "Run failed".to_string());
+            items.push(AttentionItem {
+                key: format!("run:failed:{}", run.id),
+                kind: "run_failed".to_string(),
+                severity: "warning".to_string(),
+                notify: true,
+                title: run.title.clone(),
+                subtitle: code,
+                timestamp: run
+                    .finished_at
+                    .clone()
+                    .unwrap_or_else(|| run.created_at.clone()),
+                project_id: run.project_id.clone(),
+                project_name,
+                run_id: Some(run.id.clone()),
+                pr_number: run.pr_number,
+                pr_url: None,
+                task_id: None,
+                snoozed_until: None,
+                dismissed: false,
+            });
+        } else if run.status == "running" {
+            if let Some(ref raw) = run.jev_health {
+                if let Ok(h) = serde_json::from_str::<RunHealth>(raw) {
+                    if h.level >= 1 {
+                        items.push(AttentionItem {
+                            key: format!("run:unhealthy:{}:{}", run.id, h.label),
+                            kind: "run_unhealthy".to_string(),
+                            severity: if h.level >= 2 { "urgent" } else { "warning" }.to_string(),
+                            notify: true,
+                            title: run.title.clone(),
+                            subtitle: format!(
+                                "Run appears {} ({:.0}% confidence)",
+                                h.label,
+                                h.confidence * 100.0
+                            ),
+                            timestamp: h.checked_at,
+                            project_id: run.project_id.clone(),
+                            project_name,
+                            run_id: Some(run.id.clone()),
+                            pr_number: run.pr_number,
+                            pr_url: None,
+                            task_id: None,
+                            snoozed_until: None,
+                            dismissed: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Active coordinator runs with issues marked `needs_you`.
+    let coord_runs = tokio::task::spawn_blocking(coordinator_monitor::list_coordinator_runs)
+        .await
+        .unwrap_or_default();
+    for cr in coord_runs {
+        if !cr.is_live {
+            continue;
+        }
+        for issue in cr.issues {
+            if issue.needs_you {
+                let title_text = issue
+                    .title
+                    .as_deref()
+                    .map(|t| format!("#{} {}", issue.number, t))
+                    .unwrap_or_else(|| format!("Issue #{}", issue.number));
+                let subtitle = issue
+                    .needs_you_reason
+                    .clone()
+                    .or(issue.last_message.clone())
+                    .map(|s| clip(&s, 140))
+                    .unwrap_or_else(|| "Coordinator issue needs your input".to_string());
+                let ts = issue
+                    .waiting_since
+                    .and_then(|s| DateTime::from_timestamp(s, 0))
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_else(|| Utc::now().to_rfc3339());
+                items.push(AttentionItem {
+                    key: format!("coord:stall:{}:{}:{}", cr.repo_dir, cr.id, issue.number),
+                    kind: "coordinator_stall".to_string(),
+                    severity: "urgent".to_string(),
+                    notify: true,
+                    title: format!("Coordinator · {title_text}"),
+                    subtitle,
+                    timestamp: ts,
+                    project_id: None,
+                    project_name: cr.repo.clone().or_else(|| Some(cr.repo_dir.clone())),
+                    run_id: None,
+                    pr_number: issue.pr,
+                    pr_url: None,
+                    task_id: None,
+                    snoozed_until: None,
+                    dismissed: false,
+                });
+            }
+        }
+    }
+
+    items
+}
+
+fn pr_checks_failed(rollup: Option<&Value>) -> bool {
+    let Some(Value::Array(arr)) = rollup else {
+        return false;
+    };
+    arr.iter().any(|c| {
+        let concl = c
+            .get("conclusion")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_uppercase();
+        let state = c
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_uppercase();
+        matches!(
+            concl.as_str(),
+            "FAILURE" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+        ) || matches!(state.as_str(), "FAILURE" | "ERROR")
+    })
+}
+
+async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem> {
+    let mut items = Vec::new();
+
+    // 1. Blocked / needs-me tsk tasks.
+    if let Ok(tasks) = tsk::list_tasks_filtered("open", None, None).await {
+        for t in tasks {
+            let status = t
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase();
+            let needs_me = t
+                .get("needs_me")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || status == "blocked";
+            if !needs_me {
+                continue;
+            }
+            let id = t
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if id.is_empty() {
+                continue;
+            }
+            let title = t
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Blocked task")
+                .to_string();
+            let project = t
+                .get("project")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string());
+            let reason = t
+                .get("blocked_reason")
+                .or_else(|| t.get("waiting_on"))
+                .and_then(Value::as_str)
+                .map(|s| clip(s, 120))
+                .unwrap_or_else(|| format!("Status: {status}"));
+            let ts = t
+                .get("updated_at")
+                .or_else(|| t.get("created_at"))
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| Utc::now().to_rfc3339());
+
+            items.push(AttentionItem {
+                key: format!("tsk:blocked:{id}"),
+                kind: "tsk_blocked".to_string(),
+                severity: "warning".to_string(),
+                notify: false,
+                title: format!("{id} · {title}"),
+                subtitle: reason,
+                timestamp: ts,
+                project_id: None,
+                project_name: project,
+                run_id: None,
+                pr_number: None,
+                pr_url: None,
+                task_id: Some(id),
+                snoozed_until: None,
+                dismissed: false,
+            });
+        }
+    }
+
+    // 2. Open PRs on pinned projects (or first 5 repos if none pinned) with failing CI or review needed.
+    let mut target_projects: Vec<&ProjectRecord> = projects
+        .iter()
+        .filter(|p| p.pinned > 0 && p.github_repo.as_deref().is_some_and(|r| !r.is_empty()))
+        .collect();
+    if target_projects.is_empty() {
+        target_projects = projects
+            .iter()
+            .filter(|p| p.github_repo.as_deref().is_some_and(|r| !r.is_empty()))
+            .take(5)
+            .collect();
+    }
+
+    let mut handles = Vec::new();
+    for p in target_projects.into_iter().take(8) {
+        let proj_id = p.id.clone();
+        let proj_name = p.name.clone();
+        let repo = p.github_repo.clone().unwrap_or_default();
+        handles.push(tokio::spawn(async move {
+            let prs = github::list_prs(&repo, "open").await.unwrap_or_default();
+            (proj_id, proj_name, prs)
+        }));
+    }
+
+    for h in handles {
+        let Ok((proj_id, proj_name, prs)) = h.await else {
+            continue;
+        };
+        for pr in prs {
+            if pr.is_draft {
+                continue;
+            }
+            if pr_checks_failed(pr.status_check_rollup.as_ref()) {
+                items.push(AttentionItem {
+                    key: format!("pr:failing:{}:{}", proj_id, pr.number),
+                    kind: "pr_failing_ci".to_string(),
+                    severity: "warning".to_string(),
+                    notify: false,
+                    title: format!("PR #{} · {}", pr.number, pr.title),
+                    subtitle: format!("CI checks failing on {}", pr.head_ref_name),
+                    timestamp: pr.updated_at.clone(),
+                    project_id: Some(proj_id.clone()),
+                    project_name: Some(proj_name.clone()),
+                    run_id: None,
+                    pr_number: Some(pr.number),
+                    pr_url: Some(pr.url.clone()),
+                    task_id: None,
+                    snoozed_until: None,
+                    dismissed: false,
+                });
+            } else if matches!(
+                pr.review_decision.as_deref(),
+                Some("REVIEW_REQUIRED") | Some("CHANGES_REQUESTED")
+            ) {
+                let sub = if pr.review_decision.as_deref() == Some("CHANGES_REQUESTED") {
+                    "Changes requested"
+                } else {
+                    "Review requested"
+                };
+                items.push(AttentionItem {
+                    key: format!("pr:review:{}:{}", proj_id, pr.number),
+                    kind: "pr_needs_review".to_string(),
+                    severity: "info".to_string(),
+                    notify: false,
+                    title: format!("PR #{} · {}", pr.number, pr.title),
+                    subtitle: format!("{sub} on {}", pr.head_ref_name),
+                    timestamp: pr.updated_at.clone(),
+                    project_id: Some(proj_id.clone()),
+                    project_name: Some(proj_name.clone()),
+                    run_id: None,
+                    pr_number: Some(pr.number),
+                    pr_url: Some(pr.url.clone()),
+                    task_id: None,
+                    snoozed_until: None,
+                    dismissed: false,
+                });
+            }
+        }
+    }
+
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn dismiss_snooze_and_restore_roundtrip() {
+        let tmp = TempDir::new().unwrap();
+        let pool = crate::db::init_pool(&tmp.path().join("att.db")).await.unwrap();
+
+        dismiss_item(&pool, "run:waiting:1").await.unwrap();
+        let st = load_states(&pool).await.unwrap();
+        assert!(st.get("run:waiting:1").unwrap().dismissed_at.is_some());
+
+        let until = snooze_item(&pool, "run:waiting:1", 60).await.unwrap();
+        assert!(!until.is_empty());
+        let st = load_states(&pool).await.unwrap();
+        assert!(st.get("run:waiting:1").unwrap().dismissed_at.is_none());
+        assert!(st.get("run:waiting:1").unwrap().snoozed_until.is_some());
+
+        restore_item(&pool, "run:waiting:1").await.unwrap();
+        let st = load_states(&pool).await.unwrap();
+        assert!(!st.contains_key("run:waiting:1"));
+    }
+}

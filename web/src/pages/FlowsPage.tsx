@@ -20,6 +20,7 @@ import { api } from "../api";
 import type { Engine, FlowContext, GitHubIssue, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 import { FLOWS, INPUTS, PLAYBOOK_VERSION, fillArgs, placeholders, type Flow, type FlowStep } from "../flows";
 import SearchableSelect, { type SearchableOption } from "../components/SearchableSelect";
+import { VoiceTextarea } from "../components/DictationControls";
 
 interface FlowsPageProps {
   projects: ProjectRecord[];
@@ -332,18 +333,20 @@ export function FlowsPage({ projects, selectedProjectId, onSelectProjectId, skil
     switch (spec.kind) {
       case "text":
         field = (
-          <div className="relative">
-            <textarea
+          <div className="space-y-1">
+            <VoiceTextarea
               value={value}
-              onChange={(e) => setValue(name, e.target.value)}
+              onValueChange={(next) => setValue(name, next)}
               placeholder={spec.hint}
               rows={Math.min(10, Math.max(3, value.split("\n").length + 1))}
               className="w-full resize-y rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs leading-relaxed text-zinc-100 outline-none focus:border-indigo-500"
             />
             {value && (
-              <button onClick={() => setValue(name, "")} className="absolute right-2 top-1.5 text-[10px] text-zinc-500 hover:text-zinc-300">
-                clear
-              </button>
+              <div className="flex justify-end">
+                <button onClick={() => setValue(name, "")} className="text-[10px] text-zinc-500 hover:text-zinc-300">
+                  clear
+                </button>
+              </div>
             )}
           </div>
         );

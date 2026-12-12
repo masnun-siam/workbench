@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
+import { VoiceTextarea } from "../components/DictationControls";
 import { useFollow } from "../lib/useFollow";
 import { onTaskDraft, takeTaskDraft } from "../lib/taskDraft";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -327,9 +328,9 @@ function TaskDetail({
         {/* Reply box: block answer or review feedback */}
         {(block || review) && (
           <div className="space-y-1.5">
-            <textarea
+            <VoiceTextarea
               value={reply}
-              onChange={(e) => setReply(e.target.value)}
+              onValueChange={setReply}
               rows={2}
               placeholder={block ? "Answer the question…" : "Feedback for the agent…"}
               className="w-full min-h-10 md:min-h-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-500"
@@ -719,11 +720,11 @@ export function TasksPage({ projects, selectedProjectId, onSelectProjectId, defa
                 placeholder="Task title"
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-indigo-500"
               />
-              <textarea
+              <VoiceTextarea
                 value={newNotes}
-                onChange={(e) => {
+                onValueChange={(next) => {
                   touched.current.notes = true;
-                  setNewNotes(e.target.value);
+                  setNewNotes(next);
                 }}
                 rows={2}
                 placeholder="Notes (optional)"

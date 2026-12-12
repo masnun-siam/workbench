@@ -142,6 +142,7 @@ impl SlackService {
 
     /// Sends a Slack message strictly once (never auto-retries) using request_id idempotency.
     /// Allows an explicit retry if a previous attempt with the same request_id failed.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_once(
         &self,
         pool: &SqlitePool,
@@ -150,7 +151,9 @@ impl SlackService {
         recipient_id: String,
         recipient_label: String,
         body: String,
+        thread_ts: Option<String>,
     ) -> anyhow::Result<SlackSendLogRecord> {
+        let thread = thread_ts.clone();
         self.send_once_with(
             pool,
             request_id,
@@ -158,12 +161,14 @@ impl SlackService {
             recipient_id,
             recipient_label,
             body,
-            |rid, msg_body| async move { execute_slackcli_send(&rid, &msg_body).await },
+            thread_ts,
+            |rid, msg_body| async move { execute_slackcli_send(&rid, &msg_body, thread.as_deref()).await },
         )
         .await
     }
 
-    pub async fn send_once_with<F, Fut>(
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_once_with<F, Fut, O>(
         &self,
         pool: &SqlitePool,
         request_id: Option<String>,
@@ -171,11 +176,13 @@ impl SlackService {
         recipient_id: String,
         recipient_label: String,
         body: String,
+        thread_ts: Option<String>,
         sender: F,
     ) -> anyhow::Result<SlackSendLogRecord>
     where
         F: FnOnce(String, String) -> Fut,
-        Fut: std::future::Future<Output = (String, Option<String>, Option<String>)>,
+        Fut: std::future::Future<Output = O>,
+        O: Into<SendOutcome>,
     {
         let existing_id = if let Some(ref req_id) = request_id {
             if let Some(existing) = sqlx::query_as::<_, SlackSendLogRecord>(
@@ -196,13 +203,15 @@ impl SlackService {
             None
         };
 
-        let (status, permalink, error_text) = sender(recipient_id.clone(), body.clone()).await;
+        let SendOutcome { status, permalink, error_text, channel_id, ts } =
+            sender(recipient_id.clone(), body.clone()).await.into();
         let now = Utc::now().to_rfc3339();
 
         let id = if let Some(prev_id) = existing_id {
             sqlx::query(
                 "UPDATE slack_send_log
-                 SET template_id = ?, recipient_id = ?, recipient_label = ?, body = ?, permalink = ?, status = ?, error_text = ?, sent_at = ?
+                 SET template_id = ?, recipient_id = ?, recipient_label = ?, body = ?, permalink = ?, status = ?, error_text = ?, sent_at = ?,
+                     channel_id = ?, ts = ?, thread_ts = ?
                  WHERE id = ?",
             )
             .bind(&template_id)
@@ -213,6 +222,9 @@ impl SlackService {
             .bind(&status)
             .bind(&error_text)
             .bind(&now)
+            .bind(&channel_id)
+            .bind(&ts)
+            .bind(&thread_ts)
             .bind(&prev_id)
             .execute(pool)
             .await?;
@@ -220,8 +232,8 @@ impl SlackService {
         } else {
             let new_id = Uuid::new_v4().to_string();
             sqlx::query(
-                "INSERT INTO slack_send_log (id, request_id, template_id, recipient_id, recipient_label, body, permalink, status, error_text, sent_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO slack_send_log (id, request_id, template_id, recipient_id, recipient_label, body, permalink, status, error_text, sent_at, channel_id, ts, thread_ts)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&new_id)
             .bind(&request_id)
@@ -233,6 +245,9 @@ impl SlackService {
             .bind(&status)
             .bind(&error_text)
             .bind(&now)
+            .bind(&channel_id)
+            .bind(&ts)
+            .bind(&thread_ts)
             .execute(pool)
             .await?;
             new_id
@@ -249,46 +264,196 @@ impl SlackService {
             status,
             error_text,
             sent_at: now,
+            channel_id,
+            ts,
+            thread_ts,
+        })
+    }
+
+    /// Recent messages of a channel/DM, or one thread when `thread_ts` is set (oldest first).
+    pub async fn read_conversation(
+        &self,
+        channel: &str,
+        thread_ts: Option<&str>,
+        limit: u32,
+    ) -> anyhow::Result<SlackConversation> {
+        let limit = limit.clamp(1, 200).to_string();
+        let mut args = vec!["conversations", "read", channel, "--limit", &limit, "--json"];
+        if let Some(t) = thread_ts.filter(|t| !t.trim().is_empty()) {
+            args.push("--thread-ts");
+            args.push(t);
+        }
+        let val = run_slackcli_json(&args).await?;
+        Ok(parse_conversation(channel, &val))
+    }
+
+    /// Adds an emoji reaction (name without colons) to one message.
+    pub async fn react(&self, channel: &str, ts: &str, emoji: &str) -> anyhow::Result<()> {
+        let emoji = emoji.trim().trim_matches(':');
+        if emoji.is_empty() {
+            anyhow::bail!("emoji is required");
+        }
+        run_slackcli_json(&[
+            "messages", "react", "--channel-id", channel, "--timestamp", ts, "--emoji", emoji, "--json",
+        ])
+        .await
+        .map(|_| ())
+        .or_else(|e| {
+            // Some slackcli versions print nothing on success; only a non-zero exit is a failure.
+            if e.to_string().contains("did not return JSON") { Ok(()) } else { Err(e) }
         })
     }
 }
 
-async fn execute_slackcli_send(
-    recipient_id: &str,
-    body: &str,
-) -> (String, Option<String>, Option<String>) {
+/// What one delivery attempt produced.
+#[derive(Debug, Clone, Default)]
+pub struct SendOutcome {
+    pub status: String,
+    pub permalink: Option<String>,
+    pub error_text: Option<String>,
+    pub channel_id: Option<String>,
+    pub ts: Option<String>,
+}
+
+impl From<(String, Option<String>, Option<String>)> for SendOutcome {
+    fn from((status, permalink, error_text): (String, Option<String>, Option<String>)) -> Self {
+        Self { status, permalink, error_text, ..Default::default() }
+    }
+}
+
+impl SendOutcome {
+    fn failed(err: impl ToString) -> Self {
+        Self { status: "failed".into(), error_text: Some(err.to_string()), ..Default::default() }
+    }
+}
+
+/// A body is Block Kit when it is a JSON array of blocks, or an object with a `blocks` array
+/// (optionally with a `text` notification fallback). Returns (blocks JSON, fallback text).
+pub fn parse_block_kit(body: &str) -> Option<(String, String)> {
+    let t = body.trim();
+    if !(t.starts_with('[') || t.starts_with('{')) {
+        return None;
+    }
+    let val: Value = serde_json::from_str(t).ok()?;
+    let (blocks, text) = match &val {
+        Value::Array(_) => (val.clone(), None),
+        Value::Object(o) => (
+            o.get("blocks").filter(|b| b.is_array())?.clone(),
+            o.get("text").and_then(Value::as_str).map(str::to_string),
+        ),
+        _ => return None,
+    };
+    let arr = blocks.as_array()?;
+    if arr.is_empty() || !arr.iter().all(|b| b.get("type").and_then(Value::as_str).is_some()) {
+        return None;
+    }
+    let fallback = text.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        let mut parts = Vec::new();
+        collect_block_text(&blocks, &mut parts);
+        let joined = parts.join("\n");
+        let clipped: String = joined.chars().take(300).collect();
+        if clipped.trim().is_empty() { "New message".to_string() } else { clipped }
+    });
+    Some((blocks.to_string(), fallback))
+}
+
+fn collect_block_text(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(o) => {
+            if let Some(Value::String(s)) = o.get("text") {
+                out.push(s.clone());
+            }
+            for (k, child) in o {
+                if k != "text" || !child.is_string() {
+                    collect_block_text(child, out);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|c| collect_block_text(c, out)),
+        _ => {}
+    }
+}
+
+/// Slack ts from a permalink's `p1712345678123456` segment, and the channel id before it.
+fn coords_from_permalink(permalink: &str) -> (Option<String>, Option<String>) {
+    let mut segs = permalink.trim_end_matches('/').rsplit('/');
+    let last = segs.next().unwrap_or("");
+    let last = last.split('?').next().unwrap_or(last);
+    let chan = segs.next().map(str::to_string);
+    let ts = last.strip_prefix('p').filter(|d| d.len() > 6 && d.chars().all(|c| c.is_ascii_digit())).map(|d| {
+        let (a, b) = d.split_at(d.len() - 6);
+        format!("{a}.{b}")
+    });
+    (chan.filter(|_| ts.is_some()), ts)
+}
+
+async fn execute_slackcli_send(recipient_id: &str, body: &str, thread_ts: Option<&str>) -> SendOutcome {
+    let blocks = parse_block_kit(body);
+    let text = blocks.as_ref().map(|(_, fb)| fb.as_str()).unwrap_or(body);
+
     let mut tmp = match NamedTempFile::new() {
         Ok(t) => t,
-        Err(e) => return ("failed".to_string(), None, Some(e.to_string())),
+        Err(e) => return SendOutcome::failed(e),
     };
-    if let Err(e) = tmp.write_all(body.as_bytes()).and_then(|_| tmp.flush()) {
-        return ("failed".to_string(), None, Some(e.to_string()));
+    if let Err(e) = tmp.write_all(text.as_bytes()).and_then(|_| tmp.flush()) {
+        return SendOutcome::failed(e);
     }
     let tmp_path = tmp.path().to_string_lossy().to_string();
 
-    let output = Command::new("slackcli")
-        .args([
-            "messages",
-            "send",
-            "--recipient-id",
-            recipient_id,
-            "--message-file",
-            &tmp_path,
-            "--json",
-        ])
-        .output()
-        .await;
+    // Blocks go through a file too: large JSON on argv is fragile.
+    let mut blocks_tmp = None;
+    if let Some((json, _)) = &blocks {
+        let mut f = match NamedTempFile::new() {
+            Ok(t) => t,
+            Err(e) => return SendOutcome::failed(e),
+        };
+        if let Err(e) = f.write_all(json.as_bytes()).and_then(|_| f.flush()) {
+            return SendOutcome::failed(e);
+        }
+        blocks_tmp = Some(f);
+    }
+
+    let mut args: Vec<String> = vec![
+        "messages".into(),
+        "send".into(),
+        "--recipient-id".into(),
+        recipient_id.into(),
+        "--message-file".into(),
+        tmp_path,
+        "--json".into(),
+    ];
+    if let Some(f) = &blocks_tmp {
+        args.push("--blocks".into());
+        args.push(format!("@{}", f.path().to_string_lossy()));
+    }
+    if let Some(t) = thread_ts.filter(|t| !t.trim().is_empty()) {
+        args.push("--thread-ts".into());
+        args.push(t.trim().into());
+    }
+
+    let output = Command::new("slackcli").args(&args).output().await;
 
     match output {
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout);
-            let permalink = extract_json_block(&stdout).and_then(|v| {
-                v.get("permalink")
-                    .or_else(|| v.get("message").and_then(|m| m.get("permalink")))
-                    .and_then(|p| p.as_str())
-                    .map(|s| s.to_string())
-            });
-            ("sent".to_string(), permalink, None)
+            let v = extract_json_block(&stdout);
+            let field = |k: &str| {
+                v.as_ref().and_then(|v| {
+                    v.get(k)
+                        .or_else(|| v.get("message").and_then(|m| m.get(k)))
+                        .and_then(|p| p.as_str())
+                        .map(|s| s.to_string())
+                })
+            };
+            let permalink = field("permalink");
+            let (pl_chan, pl_ts) = permalink.as_deref().map(coords_from_permalink).unwrap_or((None, None));
+            SendOutcome {
+                status: "sent".into(),
+                channel_id: field("channel_id").or_else(|| field("channel")).or(pl_chan),
+                ts: field("ts").or(pl_ts),
+                permalink,
+                error_text: None,
+            }
         }
         Ok(out) => {
             let err = format!(
@@ -296,10 +461,178 @@ async fn execute_slackcli_send(
                 String::from_utf8_lossy(&out.stderr),
                 String::from_utf8_lossy(&out.stdout)
             );
-            ("failed".to_string(), None, Some(err.trim().to_string()))
+            SendOutcome::failed(err.trim())
         }
-        Err(err) => ("failed".to_string(), None, Some(err.to_string())),
+        Err(err) => SendOutcome::failed(err),
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlackReaction {
+    pub name: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlackMessage {
+    pub ts: String,
+    pub thread_ts: Option<String>,
+    pub user: Option<String>,
+    pub user_name: Option<String>,
+    pub text: String,
+    pub reply_count: u64,
+    pub reactions: Vec<SlackReaction>,
+    pub is_bot: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlackConversation {
+    pub channel_id: String,
+    pub has_more: bool,
+    pub messages: Vec<SlackMessage>,
+}
+
+/// Normalises `slackcli conversations read --json` output; resolves user names from its `users`.
+pub fn parse_conversation(channel: &str, val: &Value) -> SlackConversation {
+    let mut names = std::collections::HashMap::new();
+    if let Some(users) = val.get("users").and_then(Value::as_array) {
+        for u in users {
+            let Some(id) = u.get("id").and_then(Value::as_str) else { continue };
+            let p = u.get("profile");
+            let pick = |k: &str| {
+                p.and_then(|p| p.get(k))
+                    .or_else(|| u.get(k))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            };
+            if let Some(n) = pick("display_name").or_else(|| pick("real_name")).or_else(|| pick("name")) {
+                names.insert(id.to_string(), n);
+            }
+        }
+    }
+    let messages = val
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let ts = m.get("ts").and_then(Value::as_str)?.to_string();
+                    let user = m.get("user").and_then(Value::as_str).map(str::to_string);
+                    let user_name = user
+                        .as_ref()
+                        .and_then(|u| names.get(u).cloned())
+                        .or_else(|| m.get("user_name").and_then(Value::as_str).map(str::to_string))
+                        .or_else(|| m.get("username").and_then(Value::as_str).map(str::to_string));
+                    let reactions = m
+                        .get("reactions")
+                        .and_then(Value::as_array)
+                        .map(|rs| {
+                            rs.iter()
+                                .filter_map(|r| {
+                                    Some(SlackReaction {
+                                        name: r.get("name").and_then(Value::as_str)?.to_string(),
+                                        count: r.get("count").and_then(Value::as_u64).unwrap_or(1),
+                                    })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(SlackMessage {
+                        thread_ts: m.get("thread_ts").and_then(Value::as_str).map(str::to_string),
+                        user,
+                        user_name,
+                        text: m.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+                        reply_count: m.get("reply_count").and_then(Value::as_u64).unwrap_or(0),
+                        reactions,
+                        is_bot: m.get("bot_id").map(|b| !b.is_null()).unwrap_or(false),
+                        ts,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    SlackConversation {
+        channel_id: val
+            .get("channel_id")
+            .and_then(Value::as_str)
+            .unwrap_or(channel)
+            .to_string(),
+        has_more: val.get("has_more").and_then(Value::as_bool).unwrap_or(false),
+        messages,
+    }
+}
+
+/// Runs a template's AI skill headlessly (`claude -p`) and returns the drafted message text.
+/// Draft only: the run gets no MCP servers and Bash is limited to read-only `gh` calls, so the
+/// skill cannot post to Slack itself; the user still reviews and sends the result.
+pub async fn draft_with_skill(skill_command: &str, template_body: &str, context: &str, today: &str) -> anyhow::Result<String> {
+    let format_hint = if parse_block_kit(template_body).is_some() {
+        "The template is Slack Block Kit JSON. Return ONLY the filled Block Kit JSON (same shape), no code fences."
+    } else {
+        "Return ONLY the final Slack mrkdwn message text, no preamble and no code fences."
+    };
+    let prompt = format!(
+        "{skill_command} {context}\n\n\
+         ---\n\
+         DRAFT MODE (Workbench): Do NOT post, send or schedule anything to Slack or anywhere else. \
+         Gather what you need, then fill this message template and output it as your final answer. \
+         Today is {today}. Replace every {{{{placeholder}}}} in it. {format_hint}\n\n\
+         Template:\n{template_body}\n"
+    );
+    let allowed = "Read,Grep,Glob,WebFetch,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh api:*),Bash(git log:*)";
+    let disallowed = "Edit,Write,NotebookEdit,Bash(slackcli:*),Bash(curl:*)";
+    let run = Command::new("claude")
+        .args([
+            "-p",
+            &prompt,
+            "--output-format",
+            "json",
+            // dontAsk: anything not in --allowedTools is denied, whatever the user's default
+            // mode is (an inherited `auto` mode could otherwise approve other Bash commands).
+            "--permission-mode",
+            "dontAsk",
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+            "--allowedTools",
+            allowed,
+            "--disallowedTools",
+            disallowed,
+        ])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(300), run)
+        .await
+        .map_err(|_| anyhow::anyhow!("AI draft timed out after 5 minutes"))??;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let val = extract_json_block(&stdout);
+    if let Some(v) = &val {
+        if v.get("is_error").and_then(Value::as_bool) == Some(true) {
+            anyhow::bail!(
+                "AI draft failed: {}",
+                v.get("result").and_then(Value::as_str).unwrap_or("unknown error")
+            );
+        }
+        if let Some(r) = v.get("result").and_then(Value::as_str) {
+            return Ok(strip_code_fence(r));
+        }
+    }
+    anyhow::bail!(
+        "AI draft failed (exit {:?}): {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).trim().chars().take(800).collect::<String>()
+    )
+}
+
+fn strip_code_fence(s: &str) -> String {
+    let t = s.trim();
+    if let Some(rest) = t.strip_prefix("```") {
+        let rest = rest.split_once('\n').map(|(_, r)| r).unwrap_or("");
+        return rest.trim_end().trim_end_matches("```").trim().to_string();
+    }
+    t.to_string()
 }
 
 /// First JSON object in slackcli output; tolerates status lines before it and
@@ -626,6 +959,7 @@ mod tests {
                 "C123".to_string(),
                 "#test".to_string(),
                 "hello".to_string(),
+                None,
                 move |_, _| {
                     c1.fetch_add(1, Ordering::SeqCst);
                     async { ("sent".to_string(), Some("https://slack/p1".to_string()), None) }
@@ -645,6 +979,7 @@ mod tests {
                 "C123".to_string(),
                 "#test".to_string(),
                 "hello".to_string(),
+                None,
                 move |_, _| {
                     c2.fetch_add(1, Ordering::SeqCst);
                     async { ("sent".to_string(), None, None) }
@@ -666,6 +1001,7 @@ mod tests {
                 "C123".to_string(),
                 "#test".to_string(),
                 "retry body".to_string(),
+                None,
                 move |_, _| {
                     r1.fetch_add(1, Ordering::SeqCst);
                     async { ("failed".to_string(), None, Some("network error".to_string())) }
@@ -685,6 +1021,7 @@ mod tests {
                 "C123".to_string(),
                 "#test".to_string(),
                 "retry body".to_string(),
+                None,
                 move |_, _| {
                     r2.fetch_add(1, Ordering::SeqCst);
                     async { ("sent".to_string(), Some("https://slack/p2".to_string()), None) }
@@ -697,6 +1034,68 @@ mod tests {
         assert_eq!(retried.status, "sent");
         assert_eq!(retried.permalink.as_deref(), Some("https://slack/p2"));
         assert!(retried.error_text.is_none());
+    }
+
+    #[test]
+    fn block_kit_detection_and_fallback_text() {
+        assert!(parse_block_kit("Hello *world*").is_none());
+        assert!(parse_block_kit("[not json").is_none());
+        assert!(parse_block_kit("[]").is_none());
+        assert!(parse_block_kit(r#"[{"no_type":1}]"#).is_none());
+
+        let (blocks, fb) = parse_block_kit(
+            r#"[{"type":"header","text":{"type":"plain_text","text":"Standup"}},
+                {"type":"section","text":{"type":"mrkdwn","text":"*Today* ship it"}}]"#,
+        )
+        .unwrap();
+        assert!(blocks.starts_with('['));
+        assert_eq!(fb, "Standup\n*Today* ship it");
+
+        let (_, fb) = parse_block_kit(r#"{"text":"Release out","blocks":[{"type":"divider"}]}"#).unwrap();
+        assert_eq!(fb, "Release out");
+        let (_, fb) = parse_block_kit(r#"{"blocks":[{"type":"divider"}]}"#).unwrap();
+        assert_eq!(fb, "New message");
+    }
+
+    #[test]
+    fn permalink_coords() {
+        let (c, t) = coords_from_permalink("https://acme.slack.com/archives/C0123/p1712345678123456");
+        assert_eq!(c.as_deref(), Some("C0123"));
+        assert_eq!(t.as_deref(), Some("1712345678.123456"));
+        let (c, t) = coords_from_permalink("https://acme.slack.com/archives/C0123/p1712345678123456?thread_ts=1.2");
+        assert_eq!((c.as_deref(), t.as_deref()), (Some("C0123"), Some("1712345678.123456")));
+        assert_eq!(coords_from_permalink("https://slack/p1"), (None, None));
+    }
+
+    #[test]
+    fn parses_conversation_with_user_names_and_reactions() {
+        let val: Value = serde_json::from_str(
+            r#"{"channel_id":"C9","has_more":true,
+                "messages":[
+                  {"ts":"1.1","user":"U1","text":"hi","reply_count":2,"thread_ts":"1.1",
+                   "reactions":[{"name":"eyes","count":3,"users":["U2"]}]},
+                  {"ts":"1.2","bot_id":"B1","username":"deploybot","text":"done"},
+                  {"text":"no ts, dropped"}
+                ],
+                "users":[{"id":"U1","profile":{"display_name":"","real_name":"Ana"}}]}"#,
+        )
+        .unwrap();
+        let c = parse_conversation("general", &val);
+        assert_eq!(c.channel_id, "C9");
+        assert!(c.has_more);
+        assert_eq!(c.messages.len(), 2);
+        assert_eq!(c.messages[0].user_name.as_deref(), Some("Ana"));
+        assert_eq!(c.messages[0].reply_count, 2);
+        assert_eq!(c.messages[0].reactions[0].name, "eyes");
+        assert_eq!(c.messages[0].reactions[0].count, 3);
+        assert!(c.messages[1].is_bot);
+        assert_eq!(c.messages[1].user_name.as_deref(), Some("deploybot"));
+    }
+
+    #[test]
+    fn strips_code_fences_from_drafts() {
+        assert_eq!(strip_code_fence("```json\n[1]\n```"), "[1]");
+        assert_eq!(strip_code_fence("  plain  "), "plain");
     }
 }
 

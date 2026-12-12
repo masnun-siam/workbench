@@ -9,9 +9,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -49,6 +52,43 @@ data class HealthResponse(
 )
 
 @Serializable
+data class DictationSettings(
+    val provider: String = "deepgram",
+    val model: String = "nova-3",
+    @SerialName("base_url") val baseUrl: String = "",
+    val language: String = "en",
+    @SerialName("smart_format") val smartFormat: Boolean = true,
+    val keyterms: List<String> = emptyList()
+)
+
+@Serializable
+data class DictationKeyStatus(
+    val configured: Boolean = false,
+    val source: String = "none",
+    val hint: String = ""
+)
+
+@Serializable
+data class DictationStatusResponse(
+    val configured: Boolean = false,
+    val provider: String = "deepgram",
+    val model: String = "nova-3",
+    val mode: String = "streaming",
+    @SerialName("base_url") val baseUrl: String = "",
+    val language: String = "en",
+    @SerialName("smart_format") val smartFormat: Boolean = true,
+    val keyterms: List<String> = emptyList(),
+    val keys: Map<String, DictationKeyStatus> = emptyMap()
+)
+
+@Serializable
+data class DictationTestResponse(
+    val ok: Boolean = false,
+    val message: String? = null,
+    val error: String? = null
+)
+
+@Serializable
 data class WorkbenchSettings(
     @SerialName("workspace_roots") val workspaceRoots: List<String> = emptyList(),
     @SerialName("obsidian_vault_path") val obsidianVaultPath: String = "",
@@ -63,7 +103,8 @@ data class WorkbenchSettings(
     @SerialName("idle_nudge_enabled") val idleNudgeEnabled: Boolean = false,
     @SerialName("idle_nudge_minutes") val idleNudgeMinutes: Int = 15,
     @SerialName("idle_nudge_prompt") val idleNudgePrompt: String = "continue",
-    @SerialName("quick_notes_obsidian_inbox") val quickNotesObsidianInbox: String = "Inbox"
+    @SerialName("quick_notes_obsidian_inbox") val quickNotesObsidianInbox: String = "Inbox",
+    val dictation: DictationSettings = DictationSettings()
 )
 
 @Serializable
@@ -1324,6 +1365,48 @@ class WorkbenchApi(
             put("rows", rows)
         }.toString()
         return ws.send(frame)
+    }
+
+    // ---- Voice Dictation ----
+    suspend fun getDictationStatus(): DictationStatusResponse = get("/api/dictate/status")
+
+    suspend fun updateDictationSecret(provider: String, apiKey: String?): DictationStatusResponse {
+        val payload = buildJsonObject {
+            put("provider", provider)
+            if (apiKey != null) put("api_key", apiKey) else put("api_key", JsonNull)
+        }.toString()
+        val raw = rawRequest("PUT", "/api/dictate/secrets", payload)
+        return json.decodeFromString(raw)
+    }
+
+    suspend fun testDictation(
+        provider: String? = null,
+        model: String? = null,
+        baseUrl: String? = null,
+        language: String? = null,
+        smartFormat: Boolean? = null,
+        keyterms: List<String>? = null,
+        apiKey: String? = null
+    ): DictationTestResponse {
+        val payload = buildJsonObject {
+            provider?.let { put("provider", it) }
+            model?.let { put("model", it) }
+            baseUrl?.let { put("base_url", it) }
+            language?.let { put("language", it) }
+            smartFormat?.let { put("smart_format", it) }
+            keyterms?.let { terms -> put("keyterms", buildJsonArray { terms.forEach { add(it) } }) }
+            apiKey?.takeIf { it.isNotBlank() }?.let { put("api_key", it) }
+        }.toString()
+        return post("/api/dictate/test", payload)
+    }
+
+    fun openDictationWebSocket(listener: WebSocketListener): WebSocket {
+        val wsBase = cleanBase
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://")
+        val tokenQs = if (token.isNotBlank()) "?token=${enc(token)}" else ""
+        val req = Request.Builder().url("$wsBase/ws/dictate$tokenQs").build()
+        return client.newWebSocket(req, listener)
     }
 
     // ---- Frontdoor Ask Chat & MCP Confirmations ----

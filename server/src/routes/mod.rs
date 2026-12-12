@@ -1,3 +1,5 @@
+pub mod attention;
+pub mod dictation;
 pub mod frontdoor;
 pub mod jev;
 pub mod make;
@@ -6,8 +8,11 @@ pub mod ops;
 pub mod projects;
 pub mod prs;
 pub mod pty;
+pub mod pulse;
 pub mod quick_notes;
 pub mod runs;
+pub mod schedules;
+pub mod search;
 pub mod skills;
 pub mod slack;
 pub mod system;
@@ -31,9 +36,31 @@ use crate::state::AppState;
 pub fn build_router(state: AppState) -> Router {
     let api_and_ws = Router::new()
         .route("/api/ping", get(system::get_ping))
+        .route("/api/pulse", get(pulse::get_pulse))
+        .route("/api/pulse/refresh", post(pulse::refresh_pulse))
+        .route("/api/search", get(search::global_search))
+        .route(
+            "/api/schedules",
+            get(schedules::list_schedules).post(schedules::create_schedule),
+        )
+        .route(
+            "/api/schedules/{id}",
+            patch(schedules::update_schedule).delete(schedules::delete_schedule),
+        )
+        .route("/api/schedules/{id}/run-now", post(schedules::run_schedule_now))
+        .route("/api/attention", get(attention::get_attention))
+        .route("/api/attention/stream", get(attention::stream_attention))
+        .route("/api/attention/refresh", post(attention::refresh_attention))
+        .route("/api/attention/dismiss", post(attention::dismiss_attention))
+        .route("/api/attention/snooze", post(attention::snooze_attention))
+        .route("/api/attention/restore", post(attention::restore_attention))
         .route("/api/connection-info", get(system::get_connection_info))
         .route("/api/health", get(system::get_health))
         .route("/api/settings", get(system::get_settings).put(system::update_settings))
+        .route("/api/dictate/status", get(dictation::get_status))
+        .route("/api/dictate/secrets", put(dictation::update_secret))
+        .route("/api/dictate/test", post(dictation::test_connection))
+        .route("/ws/dictate", get(dictation::ws_dictate))
         .route("/api/jev/usage", get(system::jev_usage))
         .route("/api/jev/route", post(jev::route))
         .route("/api/skills/suggest", post(skills::suggest_skills))
@@ -170,7 +197,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/slack/templates/{id}",
             put(slack::update_template).delete(slack::delete_template),
         )
+        .route("/api/slack/templates/{id}/draft", post(slack::draft_template))
         .route("/api/slack/search", get(slack::search_slack))
+        .route("/api/slack/conversation", get(slack::read_conversation))
+        .route("/api/slack/react", post(slack::react_slack))
         .route("/api/slack/directory", get(slack::get_directory))
         .route("/api/slack/directory/refresh", post(slack::refresh_directory))
         .route("/api/slack/send", post(slack::send_slack))
@@ -188,6 +218,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/frontdoor/chats/{id}", delete(frontdoor::delete_chat))
         .route("/api/frontdoor/chats/{id}/messages", post(frontdoor::send_message))
         .route("/api/frontdoor/chats/{id}/cancel", post(frontdoor::cancel_chat))
+        .route("/api/frontdoor/hermes/status", get(frontdoor::hermes_status))
+        .route("/api/frontdoor/hermes/sync", post(frontdoor::hermes_sync))
+        .route("/api/frontdoor/hermes/keys", put(frontdoor::hermes_update_keys))
+        .route(
+            "/api/frontdoor/hermes/memory",
+            get(frontdoor::hermes_get_memory).delete(frontdoor::hermes_clear_memory),
+        )
         .route("/api/mcp/confirmations", get(frontdoor::list_confirmations))
         .route("/api/mcp/confirmations/{token}/approve", post(frontdoor::approve))
         .route("/api/mcp/confirmations/{token}/deny", post(frontdoor::deny))
@@ -315,6 +352,7 @@ mod tests {
             idle_nudge_minutes: 5,
             idle_nudge_prompt: crate::models::default_idle_nudge_prompt(),
             quick_notes_obsidian_inbox: crate::models::default_quick_notes_obsidian_inbox(),
+            dictation: crate::models::DictationSettings::default(),
         };
         db::save_settings(&pool, &iso_settings).await.unwrap();
 

@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS scheduled_routines (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'skill',
+  skill_id TEXT,
+  prompt TEXT NOT NULL DEFAULT '',
+  make_source TEXT,
+  make_target TEXT,
+  project_id TEXT,
+  engine TEXT NOT NULL DEFAULT 'claude',
+  permission_mode TEXT NOT NULL DEFAULT 'accept-edits',
+  schedule_preset TEXT NOT NULL DEFAULT 'weekdays',
+  cron_expr TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  last_run_at TEXT,
+  last_run_id TEXT,
+  last_status TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

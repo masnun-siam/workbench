@@ -63,7 +63,9 @@ impl PtyLaunch {
 pub fn resume_argv(engine: &str, session_id: &str, permission_mode: &str, prompt: Option<&str>) -> Vec<String> {
     use crate::services::adapters::{agy, claude};
     let mut argv: Vec<String> = if engine == "agy" {
-        vec!["agy".into(), "--conversation".into(), session_id.into(), "--mode".into(), agy::map_mode(permission_mode).into()]
+        let mut v: Vec<String> = vec!["agy".into(), "--conversation".into(), session_id.into()];
+        v.extend(agy::mode_args(permission_mode));
+        v
     } else {
         vec![
             "claude".into(),
@@ -87,7 +89,10 @@ pub fn resume_argv(engine: &str, session_id: &str, permission_mode: &str, prompt
 pub fn interactive_argv(engine: &str, prompt: &str, permission_mode: &str, session_id: Option<&str>) -> Vec<String> {
     use crate::services::adapters::{agy, claude};
     if engine == "agy" {
-        vec!["agy".into(), "--mode".into(), agy::map_mode(permission_mode).into(), "-i".into(), prompt.into()]
+        let mut v: Vec<String> = vec!["agy".into()];
+        v.extend(agy::mode_args(permission_mode));
+        v.extend(["-i".into(), prompt.into()]);
+        v
     } else {
         let mut argv: Vec<String> = vec![
             "claude".into(),
@@ -711,6 +716,18 @@ mod tests {
         assert_eq!(
             resume_argv("agy", "c-9", "auto", Some("next")),
             vec!["agy", "--conversation", "c-9", "--mode", "auto", "-i", "next"]
+        );
+        assert_eq!(
+            resume_argv("agy", "c-9", "bypass", None),
+            vec!["agy", "--conversation", "c-9", "--mode", "auto", "--dangerously-skip-permissions"]
+        );
+        assert_eq!(
+            interactive_argv("agy", "go", "bypass", None),
+            vec!["agy", "--mode", "auto", "--dangerously-skip-permissions", "-i", "go"]
+        );
+        assert_eq!(
+            interactive_argv("claude", "go", "bypass", None),
+            vec!["claude", "--permission-mode", "bypassPermissions", "go"]
         );
         assert_eq!(
             interactive_argv("claude", "/blubird:implement-issue 12", "auto", Some("u-1")),

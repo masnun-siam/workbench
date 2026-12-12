@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactElement } from "react";
+import { VoiceTextarea } from "../DictationControls";
 import {
   AlertCircle,
   CheckCircle2,
@@ -335,9 +336,9 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
             </div>
           ))}
           <div className="rounded-xl border border-zinc-800 p-2">
-            <textarea
+            <VoiceTextarea
               value={comment}
-              onChange={(e) => setComment(e.target.value)}
+              onValueChange={setComment}
               rows={3}
               placeholder="Leave a comment on the PR (posts immediately, not part of a review)…"
               className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"

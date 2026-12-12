@@ -84,6 +84,7 @@ import com.workbench.mobile.ui.Zinc500
 import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.launch
 
@@ -635,13 +636,12 @@ internal fun StartReleaseDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
                     label = { Text("Partial release / notes (optional)", fontSize = 11.sp) },
                     placeholder = { Text("e.g. skip billing", fontSize = 12.sp) },
                     singleLine = true,
-                    colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(

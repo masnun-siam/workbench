@@ -169,9 +169,9 @@ pub async fn create_run(
     let permission_mode = req
         .permission_mode
         .unwrap_or(settings.default_permission_mode);
-    if !matches!(permission_mode.as_str(), "accept-edits" | "auto" | "plan") {
+    if !crate::models::is_valid_permission_mode(&permission_mode) {
         return Err(AppError::BadRequest(format!(
-            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', or 'plan'"
+            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', 'plan', or 'bypass'"
         )));
     }
 
@@ -472,9 +472,9 @@ pub async fn dispatch_batch(
     let permission_mode = req
         .permission_mode
         .unwrap_or(settings.default_permission_mode);
-    if !matches!(permission_mode.as_str(), "accept-edits" | "auto" | "plan") {
+    if !crate::models::is_valid_permission_mode(&permission_mode) {
         return Err(AppError::BadRequest(format!(
-            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', or 'plan'"
+            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', 'plan', or 'bypass'"
         )));
     }
     let max_parallel = req.max_parallel.unwrap_or(settings.max_parallel).clamp(1, 8);

@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   Hand,
   LogOut,
+  Pin,
   Plus,
   Radio,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { PtyTerminal } from "../components/PtyTerminal";
+import { pinToDock } from "../lib/dockStore";
 import { RunDetailView } from "../components/RunDetailView";
 import { CoordinatorRunView } from "../components/CoordinatorRunView";
 import { CoordinatorRunControls, NewCoordinatorModal } from "../components/CoordinatorControls";
@@ -727,6 +729,20 @@ export function RunsPage({
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        const s = ptySessions.find((x) => x.id === activePtyId);
+                        pinToDock({
+                          kind: "pty",
+                          targetId: activePtyId,
+                          title: s?.name || activePtyId,
+                        });
+                      }}
+                      className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2.5 md:px-2 py-1 text-[11px] text-indigo-300 hover:bg-indigo-500/20"
+                      title="Pin this terminal to the persistent bottom dock"
+                    >
+                      <Pin className="h-3 w-3" /> Dock
+                    </button>
                     <button
                       onClick={handleInterruptPty}
                       className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 md:px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/20"

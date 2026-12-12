@@ -55,6 +55,9 @@ async fn main() -> anyhow::Result<()> {
     services::run_health::spawn_run_health_loop(pool.clone());
     services::auto_end::spawn_auto_end_loop(pool.clone(), state.runner.clone());
     services::idle_nudge::spawn_idle_nudge_loop(pool.clone(), state.runner.clone());
+    services::attention::spawn_attention_loop(state.clone());
+    services::scheduler::spawn_scheduler_loop(state.clone());
+    services::hermes::spawn_sync_loop(state.clone());
     queue::spawn_queue_scheduler(pool, state.runner.clone());
     queue::spawn_transcript_watcher(state.runner.clone());
     queue::spawn_proxy_reconciler(state.clone());
@@ -64,11 +67,13 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("Workbench daemon listening on http://{addr}");
 
-    // Run terminals live in hc and outlive the daemon; nothing to stop here.
+    // Run terminals live in hc and outlive the daemon; stop the supervised Hermes server cleanly.
+    let shutdown_hermes = state.hermes.clone();
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
             tracing::info!("Shutting down");
+            shutdown_hermes.stop().await;
         })
         .await?;
 

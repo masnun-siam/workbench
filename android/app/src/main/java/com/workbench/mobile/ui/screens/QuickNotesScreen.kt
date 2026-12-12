@@ -81,6 +81,7 @@ import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
 import com.workbench.mobile.ui.buildInlineMarkdown
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -104,7 +105,11 @@ private fun noteAccent(color: String): Color = when (color) {
 @Composable
 fun QuickNotesScreen(
     api: WorkbenchApi,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    pendingTitle: String? = null,
+    pendingBody: String? = null,
+    pendingOpenCreate: Boolean = false,
+    onConsumePending: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var view by remember { mutableStateOf("all") }
@@ -115,6 +120,18 @@ fun QuickNotesScreen(
 
     var editingNote by remember { mutableStateOf<QuickNote?>(null) }
     var showCreate by remember { mutableStateOf(false) }
+    var prefillTitle by remember { mutableStateOf("") }
+    var prefillBody by remember { mutableStateOf("") }
+
+    LaunchedEffect(pendingOpenCreate, pendingTitle, pendingBody) {
+        if (pendingOpenCreate || !pendingTitle.isNullOrBlank() || !pendingBody.isNullOrBlank()) {
+            prefillTitle = pendingTitle.orEmpty()
+            prefillBody = pendingBody.orEmpty()
+            editingNote = null
+            showCreate = true
+            onConsumePending()
+        }
+    }
 
     suspend fun fetchNotes() {
         loading = true
@@ -239,7 +256,14 @@ fun QuickNotesScreen(
     if (showCreate || editingNote != null) {
         NoteEditorDialog(
             initial = editingNote,
-            onDismiss = { showCreate = false; editingNote = null },
+            prefillTitle = if (editingNote == null) prefillTitle else "",
+            prefillBody = if (editingNote == null) prefillBody else "",
+            onDismiss = {
+                showCreate = false
+                editingNote = null
+                prefillTitle = ""
+                prefillBody = ""
+            },
             onSave = { title, body, color, pinned ->
                 scope.launch {
                     val target = editingNote
@@ -392,12 +416,14 @@ private fun QuickNoteCard(
 @Composable
 private fun NoteEditorDialog(
     initial: QuickNote?,
+    prefillTitle: String = "",
+    prefillBody: String = "",
     onDismiss: () -> Unit,
     onSave: (String, String, String, Boolean) -> Unit,
     onExportObsidian: (() -> Unit)?
 ) {
-    var title by remember(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
-    var body by remember(initial?.id) { mutableStateOf(initial?.body.orEmpty()) }
+    var title by remember(initial?.id, prefillTitle) { mutableStateOf(initial?.title ?: prefillTitle) }
+    var body by remember(initial?.id, prefillBody) { mutableStateOf(initial?.body ?: prefillBody) }
     var color by remember(initial?.id) { mutableStateOf(initial?.color ?: "none") }
     var pinned by remember(initial?.id) { mutableStateOf(initial?.pinned ?: false) }
 
@@ -447,22 +473,20 @@ private fun NoteEditorDialog(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     placeholder = { Text("Title (optional)", fontSize = 13.sp, color = Zinc500) },
                     singleLine = true,
-                    colors = wbTextFieldColors(),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
                     placeholder = { Text("Write note or - [ ] checklist…", fontSize = 13.sp, color = Zinc500) },
                     minLines = 5,
                     maxLines = 9,
-                    colors = wbTextFieldColors(),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 )

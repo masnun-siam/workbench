@@ -46,6 +46,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.workbench.mobile.api.DictationSettings
+import com.workbench.mobile.api.DictationStatusResponse
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -189,10 +193,9 @@ fun NotesMeetingsScreen(
             when {
                 loadingFile -> LoadingBox("Opening note…")
                 fileError != null -> Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(fileError!!) }
-                editMode -> OutlinedTextField(
+                editMode -> VoiceOutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    colors = wbTextFieldColors(),
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
                 )
                 else -> Column(
@@ -309,12 +312,11 @@ fun SlackScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
                     placeholder = { Text("Message text…", fontSize = 13.sp) },
                     minLines = 3,
-                    colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -442,12 +444,11 @@ fun SkillsScreen(
                     WbCard {
                         Text(detail.description, color = Zinc100, fontSize = 13.sp)
                         Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
+                        VoiceOutlinedTextField(
                             value = argsText,
                             onValueChange = { argsText = it },
                             placeholder = { Text(detail.argumentHint.ifBlank { "Arguments (optional)" }, fontSize = 12.sp) },
                             singleLine = true,
-                            colors = wbTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1269,6 +1270,7 @@ private fun VibexpDetailView(
 // ---- Settings ----
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun SettingsScreen(
     api: WorkbenchApi,
     onToast: (String) -> Unit
@@ -1276,6 +1278,12 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf<WorkbenchSettings?>(null) }
     var jev by remember { mutableStateOf<JevUsage?>(null) }
+    var dictationStatus by remember { mutableStateOf<DictationStatusResponse?>(null) }
+    var dictationKeyInput by remember { mutableStateOf("") }
+    var keytermsText by remember { mutableStateOf("") }
+    var savingKey by remember { mutableStateOf(false) }
+    var testingDictation by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -1284,9 +1292,14 @@ fun SettingsScreen(
         scope.launch {
             loading = true
             runCatching { api.getSettings() }
-                .onSuccess { settings = it; error = null }
+                .onSuccess {
+                    settings = it
+                    keytermsText = it.dictation.keyterms.joinToString(", ")
+                    error = null
+                }
                 .onFailure { error = it.message ?: "Failed to load settings" }
             jev = runCatching { api.jevUsage() }.getOrNull()
+            dictationStatus = runCatching { api.getDictationStatus() }.getOrNull()
             loading = false
         }
     }
@@ -1325,8 +1338,8 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("Permission Mode", color = Zinc400, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("accept-edits", "auto", "plan").forEach { pm ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("accept-edits", "auto", "plan", "bypass").forEach { pm ->
                         FilterChipPill(pm, s.defaultPermissionMode == pm) { settings = s.copy(defaultPermissionMode = pm) }
                     }
                 }
@@ -1350,11 +1363,200 @@ fun SettingsScreen(
             }
         }
         item {
+            SectionLabel("Voice Dictation")
+            val d = s.dictation
+            val keyInfo = dictationStatus?.keys?.get(d.provider)
+            WbCard {
+                Text("Provider", color = Zinc400, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChipPill("Deepgram", d.provider == "deepgram") {
+                        settings = s.copy(
+                            dictation = d.copy(
+                                provider = "deepgram",
+                                model = "nova-3",
+                                baseUrl = ""
+                            )
+                        )
+                        testResult = null
+                    }
+                    FilterChipPill("OpenAI-Compat", d.provider == "openai_compatible") {
+                        settings = s.copy(
+                            dictation = d.copy(
+                                provider = "openai_compatible",
+                                model = "gpt-4o-transcribe",
+                                baseUrl = "https://api.openai.com/v1"
+                            )
+                        )
+                        testResult = null
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = d.model,
+                    onValueChange = { settings = s.copy(dictation = d.copy(model = it)) },
+                    label = { Text("Model", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = d.language,
+                    onValueChange = { settings = s.copy(dictation = d.copy(language = it)) },
+                    label = { Text("Language (en, multi, or ISO)", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = d.baseUrl,
+                    onValueChange = { settings = s.copy(dictation = d.copy(baseUrl = it)) },
+                    label = { Text(if (d.provider == "deepgram") "Base URL (optional)" else "Base URL", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = keytermsText,
+                    onValueChange = { txt ->
+                        keytermsText = txt
+                        settings = s.copy(
+                            dictation = d.copy(
+                                keyterms = txt.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            )
+                        )
+                    },
+                    label = { Text("Keyterms (comma-separated)", fontSize = 11.sp) },
+                    singleLine = true,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Smart formatting", color = Zinc100, fontSize = 13.sp)
+                    Switch(
+                        checked = d.smartFormat,
+                        onCheckedChange = { settings = s.copy(dictation = d.copy(smartFormat = it)) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (keyInfo?.configured == true)
+                        "API Key: Configured (${keyInfo.source}: ${keyInfo.hint})"
+                    else
+                        "API Key: Not configured",
+                    color = if (keyInfo?.configured == true) Emerald400 else Amber400,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = dictationKeyInput,
+                    onValueChange = { dictationKeyInput = it },
+                    label = { Text("API Key (stored on server, 0600)", fontSize = 11.sp) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            savingKey = true
+                            testResult = null
+                            scope.launch {
+                                runCatching { api.updateDictationSecret(d.provider, dictationKeyInput.trim()) }
+                                    .onSuccess {
+                                        dictationStatus = it
+                                        dictationKeyInput = ""
+                                        onToast("API key saved")
+                                    }
+                                    .onFailure { onToast(it.message ?: "Failed to save key") }
+                                savingKey = false
+                            }
+                        },
+                        enabled = !savingKey && dictationKeyInput.isNotBlank()
+                    ) { Text("Save Key", fontSize = 12.sp) }
+                    if (keyInfo?.source == "config") {
+                        OutlinedButton(
+                            onClick = {
+                                savingKey = true
+                                scope.launch {
+                                    runCatching { api.updateDictationSecret(d.provider, null) }
+                                        .onSuccess {
+                                            dictationStatus = it
+                                            onToast("Stored API key cleared")
+                                        }
+                                        .onFailure { onToast(it.message ?: "Failed to clear key") }
+                                    savingKey = false
+                                }
+                            },
+                            enabled = !savingKey
+                        ) { Text("Clear", fontSize = 12.sp) }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            testingDictation = true
+                            testResult = null
+                            scope.launch {
+                                runCatching {
+                                    api.testDictation(
+                                        provider = d.provider,
+                                        model = d.model,
+                                        baseUrl = d.baseUrl,
+                                        language = d.language,
+                                        smartFormat = d.smartFormat,
+                                        keyterms = d.keyterms,
+                                        apiKey = dictationKeyInput.trim().ifBlank { null }
+                                    )
+                                }.onSuccess { res ->
+                                    testResult = if (res.ok) true to (res.message ?: "Connected")
+                                    else false to (res.error ?: "Connection failed")
+                                }.onFailure {
+                                    testResult = false to (it.message ?: "Test failed")
+                                }
+                                testingDictation = false
+                            }
+                        },
+                        enabled = !testingDictation
+                    ) { Text(if (testingDictation) "Testing…" else "Test", fontSize = 12.sp) }
+                }
+                testResult?.let { (ok, msg) ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        color = if (ok) Emerald400 else Rose400,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        item {
             Button(
                 onClick = {
                     saving = true
                     scope.launch {
-                        runCatching { api.updateSettings(s) }
+                        runCatching {
+                            val updated = api.updateSettings(s)
+                            if (dictationKeyInput.isNotBlank()) {
+                                dictationStatus = api.updateDictationSecret(
+                                    updated.dictation.provider,
+                                    dictationKeyInput.trim()
+                                )
+                                dictationKeyInput = ""
+                            } else {
+                                dictationStatus = runCatching { api.getDictationStatus() }.getOrNull()
+                            }
+                            updated
+                        }
                             .onSuccess { settings = it; onToast("Settings saved") }
                             .onFailure { onToast(it.message ?: "Save failed") }
                         saving = false

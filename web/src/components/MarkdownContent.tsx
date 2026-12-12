@@ -1,6 +1,8 @@
 import { isValidElement, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import { FileText } from "lucide-react";
 import { MermaidBlock } from "./MermaidBlock";
 
@@ -50,6 +52,8 @@ export function MarkdownContent({
     <div className="min-w-0 break-words text-zinc-200">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        // PR / issue bodies (e.g. Dependabot) embed raw HTML: parse it, then sanitize with GitHub's schema.
+        rehypePlugins={[rehypeRaw, rehypeSanitize]}
         components={{
           h1: ({ children }) => (
             <h1
@@ -195,6 +199,16 @@ export function MarkdownContent({
             <img src={src} alt={alt ?? ""} className="my-2 h-auto max-w-full rounded-lg" />
           ),
           hr: () => <hr className="my-4 border-zinc-800" />,
+          details: ({ children }) => (
+            <details className="my-2 rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2 [&[open]>summary]:mb-2">
+              {children}
+            </details>
+          ),
+          summary: ({ children }) => (
+            <summary className={`cursor-pointer font-medium text-zinc-200 ${compact ? "text-xs" : "text-sm"}`}>
+              {children}
+            </summary>
+          ),
         }}
       >
         {content}

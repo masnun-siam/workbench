@@ -57,6 +57,7 @@ import com.workbench.mobile.ui.StatusPill
 import com.workbench.mobile.ui.WbCard
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -195,13 +196,12 @@ fun HomeScreen(
         item {
             SectionLabel("Quick Launch")
             WbCard {
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
                     placeholder = { Text("Ask Claude or Agy to run a task…", fontSize = 13.sp) },
                     minLines = 2,
                     maxLines = 4,
-                    colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(10.dp))

@@ -3,15 +3,18 @@ import Select from "../components/Select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, MessageSquarePlus, Trash2 } from "lucide-react";
 import { api } from "../api";
-import type { FrontdoorModel, RunRecord } from "../types";
+import type { FrontdoorEngine, FrontdoorModel, RunRecord } from "../types";
 import { FrontdoorChat } from "../components/FrontdoorChat";
-import { ModelToggle } from "../components/FrontdoorModel";
+import { EngineToggle, ModelToggle } from "../components/FrontdoorModel";
 
 interface Props {
+  engine: FrontdoorEngine;
+  onEngine: (e: FrontdoorEngine) => void;
   model: FrontdoorModel;
   onModel: (m: FrontdoorModel) => void;
   getContext: () => Record<string, unknown>;
   onLink: (href: string) => boolean;
+  onOpenSettings?: () => void;
   isActive: boolean;
   /** Chat to open (set from the drawer's "open in Ask"). */
   openChatId: string | null;
@@ -24,7 +27,7 @@ function fmt(ts: string) {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-export function AskPage({ model, onModel, getContext, onLink, isActive, openChatId }: Props) {
+export function AskPage({ engine, onEngine, model, onModel, getContext, onLink, onOpenSettings, isActive, openChatId }: Props) {
   const [tab, setTab] = useState<AskTab>("history");
   return (
     <div className="flex h-full flex-col">
@@ -44,7 +47,7 @@ export function AskPage({ model, onModel, getContext, onLink, isActive, openChat
       </div>
       <div className="min-h-0 flex-1">
         {tab === "history" ? (
-          <HistoryTab model={model} onModel={onModel} getContext={getContext} onLink={onLink} isActive={isActive} openChatId={openChatId} />
+          <HistoryTab engine={engine} onEngine={onEngine} model={model} onModel={onModel} getContext={getContext} onLink={onLink} onOpenSettings={onOpenSettings} isActive={isActive} openChatId={openChatId} />
         ) : (
           <ActivityTab isActive={isActive} />
         )}
@@ -53,7 +56,7 @@ export function AskPage({ model, onModel, getContext, onLink, isActive, openChat
   );
 }
 
-function HistoryTab({ model, onModel, getContext, onLink, isActive, openChatId }: Props) {
+function HistoryTab({ engine, onEngine, model, onModel, getContext, onLink, onOpenSettings, isActive, openChatId }: Props) {
   const qc = useQueryClient();
   const [chatId, setChatId] = useState<string | null>(null);
   const [lastOpen, setLastOpen] = useState<string | null>(null);
@@ -96,7 +99,16 @@ function HistoryTab({ model, onModel, getContext, onLink, isActive, openChatId }
           <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">
             {chats.find((c) => c.id === chatId)?.title ?? (chatId ? "" : "New chat")}
           </span>
-          <ModelToggle model={model} onChange={onModel} />
+          <EngineToggle
+            engine={chatId ? (chats.find((c) => c.id === chatId)?.engine === "claude" ? "claude" : "hermes") : engine}
+            onChange={(e) => {
+              onEngine(e);
+              setChatId(null);
+            }}
+          />
+          {(chatId ? chats.find((c) => c.id === chatId)?.engine === "claude" : engine === "claude") && (
+            <ModelToggle model={model} onChange={onModel} />
+          )}
         </div>
         <div className="mx-auto min-h-0 w-full max-w-3xl flex-1">
           <FrontdoorChat
@@ -104,7 +116,13 @@ function HistoryTab({ model, onModel, getContext, onLink, isActive, openChatId }
             onChatCreated={(c) => setChatId(c.id)}
             getContext={getContext}
             onLink={onLink}
+            engine={engine}
             model={model}
+            onOpenSettings={onOpenSettings}
+            onSwitchEngine={(e) => {
+              onEngine(e);
+              setChatId(null);
+            }}
             autoFocus
           />
         </div>
@@ -143,6 +161,9 @@ function HistoryTab({ model, onModel, getContext, onLink, isActive, openChatId }
               <button onClick={() => open(c.id)} className="min-w-0 flex-1 px-3 py-3 text-left hover:bg-zinc-900 md:py-2.5">
                 <div className="truncate text-sm text-zinc-100 md:text-xs">{c.title || "(untitled)"}</div>
                 <div className="mt-0.5 flex items-center gap-2 text-[10px] text-zinc-500">
+                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono uppercase text-[9px] text-zinc-400">
+                    {c.engine === "claude" ? "claude" : "hermes"}
+                  </span>
                   <span>{fmt(c.created_at)}</span>
                   {(c.status === "running" || c.status === "queued") && (
                     <span className="inline-flex items-center gap-1 text-emerald-400">

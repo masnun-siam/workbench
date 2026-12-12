@@ -6,6 +6,7 @@ import {
   FileText,
   HelpCircle,
   Loader2,
+  Pin,
   RefreshCw,
   Send,
   Sparkles,
@@ -20,7 +21,9 @@ import { RunHealthBadge } from "./RunHealthBadge";
 import type { PendingQuestion, QuestionHint, RunEventRecord, RunRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { PtyTerminal } from "./PtyTerminal";
+import { pinToDock } from "../lib/dockStore";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
+import { VoiceTextarea } from "./DictationControls";
 
 // Raw protocol chatter that carries no value in the timeline.
 const NOISE_EVENT_TYPES = new Set([
@@ -618,6 +621,19 @@ export function RunDetailView({
             )
           )}
           <button
+            onClick={() =>
+              pinToDock({
+                kind: "run",
+                targetId: run.id,
+                title: run.title || `Run ${run.id.slice(0, 8)}`,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100"
+            title="Pin this run to the persistent bottom dock"
+          >
+            <Pin className="h-3.5 w-3.5" /> Dock
+          </button>
+          <button
             onClick={() => onOpenPty(run.repo_path)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs text-zinc-400 hover:bg-zinc-700"
             title="Open a plain shell in this run's folder"
@@ -831,11 +847,20 @@ export function RunDetailView({
         {error && (
           <div className="mb-2 text-xs text-rose-400">{error}</div>
         )}
-        <div className="flex gap-2">
-          <input
+        <div className="flex items-end gap-2">
+          <VoiceTextarea
             value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleReply(replyText)}
+            onValueChange={setReplyText}
+            rows={1}
+            autoGrow
+            maxAutoGrowHeight={140}
+            wrapperClassName="min-w-0 flex-1"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleReply(replyText);
+              }
+            }}
             disabled={!canReply || sendingReply}
             placeholder={
               inTerminal
@@ -846,12 +871,12 @@ export function RunDetailView({
                   ? "Waiting for current turn to finish..."
                   : "Session has no resumable session ID yet"
             }
-            className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500 disabled:opacity-50"
+            className="min-h-11 w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm leading-5 text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500 disabled:opacity-50"
           />
           <button
             disabled={!canReply || !replyText.trim() || sendingReply}
             onClick={() => handleReply(replyText)}
-            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             {sendingReply ? "Sending..." : inTerminal ? "Send" : "Resume"}

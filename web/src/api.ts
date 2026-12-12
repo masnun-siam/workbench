@@ -1,10 +1,17 @@
 import type {
+  AttentionSnapshot,
+  GlobalSearchResult,
+  PulseSnapshot,
+  ScheduledRoutine,
   EndDonePreviewItem,
   EndDoneResult,
   FlowContext,
   Confirmation,
   McpCall,
+  FrontdoorEngine,
   FrontdoorModel,
+  HermesMemory,
+  HermesStatus,
   CoordinatorRunSummary,
   CoordinatorProxyView,
   ProxyAttachment,
@@ -53,6 +60,7 @@ import type {
   SlackDirectory,
   SlackSearchResult,
   SlackSendLog,
+  SlackConversation,
   SlackTemplate,
   TskTask,
   VibexpStatus,
@@ -60,6 +68,8 @@ import type {
   VibexpScope,
   VibexpKind,
   WorkbenchSettings,
+  DictationProviderId,
+  DictationStatusResponse,
   QuickNote,
   QuickNoteColor,
   QuickNoteContext,
@@ -181,12 +191,31 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  getDictationStatus: () => req<DictationStatusResponse>("/api/dictate/status"),
+  updateDictationSecret: (provider: DictationProviderId, api_key: string | null) =>
+    req<DictationStatusResponse>("/api/dictate/secrets", {
+      method: "PUT",
+      body: JSON.stringify({ provider, api_key }),
+    }),
+  testDictation: (body?: {
+    provider?: DictationProviderId;
+    model?: string;
+    base_url?: string;
+    language?: string;
+    smart_format?: boolean;
+    keyterms?: string[];
+    api_key?: string;
+  }) =>
+    req<{ ok: boolean; message?: string; error?: string }>("/api/dictate/test", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
 
   frontdoorListChats: (limit = 100) =>
     req<RunRecord[]>(`/api/frontdoor/chats?limit=${limit}`),
-  frontdoorCreateChat: (body: { message: string; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
+  frontdoorCreateChat: (body: { message: string; engine?: FrontdoorEngine; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
     req<{ chat: RunRecord }>("/api/frontdoor/chats", { method: "POST", body: JSON.stringify(body) }),
-  frontdoorSend: (id: string, body: { message: string; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
+  frontdoorSend: (id: string, body: { message: string; engine?: FrontdoorEngine; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
     req<{ ok: boolean }>(`/api/frontdoor/chats/${encodeURIComponent(id)}/messages`, {
       method: "POST",
       body: JSON.stringify(body),
@@ -195,6 +224,12 @@ export const api = {
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   frontdoorDelete: (id: string) =>
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  hermesStatus: () => req<HermesStatus>("/api/frontdoor/hermes/status"),
+  hermesSync: () => req<HermesStatus>("/api/frontdoor/hermes/sync", { method: "POST" }),
+  hermesUpdateKeys: (body: { provider?: string; api_key?: string | null; hermes_bin?: string | null }) =>
+    req<HermesStatus>("/api/frontdoor/hermes/keys", { method: "PUT", body: JSON.stringify(body) }),
+  hermesGetMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory"),
+  hermesClearMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory", { method: "DELETE" }),
   mcpConfirmations: (chatId: string, status = "pending") =>
     req<Confirmation[]>(
       `/api/mcp/confirmations?chat_id=${encodeURIComponent(chatId)}&status=${encodeURIComponent(status)}`
@@ -550,12 +585,25 @@ export const api = {
     recipient_id: string;
     recipient_label?: string;
     body: string;
+    thread_ts?: string | null;
   }) =>
     req<SlackSendLog>("/api/slack/send", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   slackHistory: () => req<SlackSendLog[]>("/api/slack/history"),
+  readSlackConversation: (channel: string, threadTs?: string | null, limit = 30) => {
+    const sp = new URLSearchParams({ channel, limit: String(limit) });
+    if (threadTs) sp.set("thread_ts", threadTs);
+    return req<SlackConversation>(`/api/slack/conversation?${sp}`);
+  },
+  reactSlack: (body: { channel: string; ts: string; emoji: string }) =>
+    req<{ ok: boolean }>("/api/slack/react", { method: "POST", body: JSON.stringify(body) }),
+  draftSlackTemplate: (id: string, context: string) =>
+    req<{ body: string; skill: string }>(`/api/slack/templates/${encodeURIComponent(id)}/draft`, {
+      method: "POST",
+      body: JSON.stringify({ context }),
+    }),
 
   listNotesTree: (params: {
     source: "obsidian" | "meetings" | "project";
@@ -765,6 +813,103 @@ export const api = {
   cancelMakeJob: (id: string) =>
     req<{ cancelled: boolean }>(`/api/make/jobs/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
+    }),
+
+  // ---- Home Pulse ----
+  getPulse: (scope: "pinned" | "all" = "pinned") =>
+    req<PulseSnapshot>(`/api/pulse?scope=${scope}`),
+  refreshPulse: (scope: "pinned" | "all" = "pinned") =>
+    req<PulseSnapshot>(`/api/pulse/refresh?scope=${scope}`, { method: "POST" }),
+
+  // ---- Scheduled Routines ----
+  listSchedules: () => req<ScheduledRoutine[]>("/api/schedules"),
+  createSchedule: (body: {
+    name: string;
+    description?: string;
+    kind: "skill" | "prompt" | "make" | "slack";
+    skill_id?: string | null;
+    prompt?: string;
+    slack_template_id?: string | null;
+    slack_recipient_id?: string | null;
+    slack_recipient_label?: string | null;
+    make_source?: string | null;
+    make_target?: string | null;
+    project_id?: string | null;
+    engine?: Engine;
+    permission_mode?: PermissionMode;
+    schedule_preset?: string;
+    cron_expr: string;
+    enabled?: boolean;
+  }) =>
+    req<ScheduledRoutine>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateSchedule: (
+    id: string,
+    body: Partial<{
+      name: string;
+      description: string;
+      kind: "skill" | "prompt" | "make" | "slack";
+      skill_id: string;
+      slack_template_id: string;
+      slack_recipient_id: string;
+      slack_recipient_label: string;
+      prompt: string;
+      make_source: string;
+      make_target: string;
+      project_id: string | null;
+      engine: Engine;
+      permission_mode: PermissionMode;
+      schedule_preset: string;
+      cron_expr: string;
+      enabled: boolean;
+    }>
+  ) =>
+    req<ScheduledRoutine>(`/api/schedules/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteSchedule: (id: string) =>
+    req<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  runScheduleNow: (id: string) =>
+    req<{ ok: boolean; id: string; kind: string }>(
+      `/api/schedules/${encodeURIComponent(id)}/run-now`,
+      { method: "POST" }
+    ),
+
+  // ---- Global Search ----
+  globalSearch: (q: string, limit = 8) =>
+    req<GlobalSearchResult[]>(
+      `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`
+    ),
+
+  // ---- Attention Inbox ----
+  getAttention: (includeSnoozed = false) =>
+    req<AttentionSnapshot>(
+      `/api/attention${includeSnoozed ? "?include_snoozed=true" : ""}`
+    ),
+  refreshAttention: () =>
+    req<AttentionSnapshot>("/api/attention/refresh", { method: "POST" }),
+  dismissAttention: (key: string) =>
+    req<{ ok: boolean; snapshot: AttentionSnapshot }>("/api/attention/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ key }),
+    }),
+  snoozeAttention: (key: string, minutes: number) =>
+    req<{ ok: boolean; snoozed_until: string; snapshot: AttentionSnapshot }>(
+      "/api/attention/snooze",
+      {
+        method: "POST",
+        body: JSON.stringify({ key, minutes }),
+      }
+    ),
+  restoreAttention: (key: string) =>
+    req<{ ok: boolean; snapshot: AttentionSnapshot }>("/api/attention/restore", {
+      method: "POST",
+      body: JSON.stringify({ key }),
     }),
 
   // ---- Quick Notes ----

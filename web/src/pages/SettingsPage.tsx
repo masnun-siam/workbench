@@ -1,14 +1,28 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
-import { AlertCircle, CheckCircle2, Key, Plus, Save, Trash2, XCircle } from "lucide-react";
+import { HermesSettingsCard } from "../components/HermesSettingsCard";
+import { AlertCircle, CheckCircle2, Key, Loader2, Mic, Plus, Save, Trash2, XCircle } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "../api";
 import type {
+  DictationProviderId,
+  DictationSettings,
+  DictationStatusResponse,
   Engine,
   HealthResponse,
   JevUsage,
   PermissionMode,
   WorkbenchSettings,
 } from "../types";
+
+const DEFAULT_DICTATION: DictationSettings = {
+  provider: "deepgram",
+  model: "nova-3",
+  base_url: "",
+  language: "en",
+  smart_format: true,
+  keyterms: [],
+};
 
 interface SettingsPageProps {
   settings: WorkbenchSettings;
@@ -17,6 +31,7 @@ interface SettingsPageProps {
 }
 
 export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
+  const qc = useQueryClient();
   const [form, setForm] = useState<WorkbenchSettings>(settings);
   const [newRoot, setNewRoot] = useState("");
   const [token, setToken] = useState(getStoredToken());
@@ -28,15 +43,37 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     (settings.mcp_make_allowlist ?? []).join(", ")
   );
 
+  const dictation: DictationSettings = form.dictation ?? DEFAULT_DICTATION;
+  const [keytermsText, setKeytermsText] = useState(
+    (settings.dictation?.keyterms ?? []).join(", ")
+  );
+  const [dictationStatus, setDictationStatus] = useState<DictationStatusResponse | null>(null);
+  const [dictationApiKeyInput, setDictationApiKeyInput] = useState("");
+  const [savingDictationKey, setSavingDictationKey] = useState(false);
+  const [testingDictation, setTestingDictation] = useState(false);
+  const [dictationTestMsg, setDictationTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
   const [jevUsage, setJevUsage] = useState<JevUsage | null>(null);
   useEffect(() => {
     api.jevUsage().then(setJevUsage).catch(() => setJevUsage(null));
+    api.getDictationStatus().then(setDictationStatus).catch(() => setDictationStatus(null));
   }, []);
 
   useEffect(() => {
     setForm(settings);
     setMakeAllowlistText((settings.mcp_make_allowlist ?? []).join(", "));
+    setKeytermsText((settings.dictation?.keyterms ?? []).join(", "));
   }, [settings]);
+
+  const setDictation = (patch: Partial<DictationSettings>) => {
+    setForm((f) => ({
+      ...f,
+      dictation: {
+        ...(f.dictation ?? DEFAULT_DICTATION),
+        ...patch,
+      },
+    }));
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -45,12 +82,72 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     try {
       setStoredToken(token);
       await api.updateSettings(form);
+      if (dictationApiKeyInput.trim()) {
+        const nextStatus = await api.updateDictationSecret(
+          dictation.provider,
+          dictationApiKeyInput.trim()
+        );
+        setDictationStatus(nextStatus);
+        setDictationApiKeyInput("");
+      } else {
+        api.getDictationStatus().then(setDictationStatus).catch(() => {});
+      }
+      qc.invalidateQueries({ queryKey: ["dictation-status"] });
       onSaved();
       setSavedMsg("Settings saved");
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : "Failed to save settings");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveDictationKey = async (apiKey: string | null) => {
+    setSavingDictationKey(true);
+    setDictationTestMsg(null);
+    try {
+      const nextStatus = await api.updateDictationSecret(dictation.provider, apiKey);
+      setDictationStatus(nextStatus);
+      setDictationApiKeyInput("");
+      qc.invalidateQueries({ queryKey: ["dictation-status"] });
+      setDictationTestMsg({
+        ok: true,
+        text: apiKey ? "API key saved to ~/.workbench/config.toml (0600)" : "Stored API key cleared",
+      });
+    } catch (e) {
+      setDictationTestMsg({
+        ok: false,
+        text: e instanceof Error ? e.message : "Failed to update API key",
+      });
+    } finally {
+      setSavingDictationKey(false);
+    }
+  };
+
+  const handleTestDictation = async () => {
+    setTestingDictation(true);
+    setDictationTestMsg(null);
+    try {
+      const res = await api.testDictation({
+        provider: dictation.provider,
+        model: dictation.model,
+        base_url: dictation.base_url,
+        language: dictation.language,
+        smart_format: dictation.smart_format,
+        keyterms: dictation.keyterms,
+        api_key: dictationApiKeyInput.trim() || undefined,
+      });
+      setDictationTestMsg({
+        ok: res.ok,
+        text: res.ok ? res.message || "Connection succeeded" : res.error || "Connection failed",
+      });
+    } catch (e) {
+      setDictationTestMsg({
+        ok: false,
+        text: e instanceof Error ? e.message : "Test failed",
+      });
+    } finally {
+      setTestingDictation(false);
     }
   };
 
@@ -129,6 +226,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               <option value="accept-edits">Accept Edits</option>
               <option value="auto">Auto</option>
               <option value="plan">Plan (Read-only)</option>
+              <option value="bypass">Bypass (YOLO)</option>
             </Select>
           </div>
           <div>
@@ -244,6 +342,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           </div>
         </div>
       </div>
+
+      {/* Front-door Hermes */}
+      <HermesSettingsCard />
 
       {/* MCP front door */}
       <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5 space-y-2">
@@ -363,6 +464,188 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
             )}
           </div>
         )}
+      </div>
+
+      {/* Voice Dictation */}
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            <Mic className="h-3.5 w-3.5" /> Voice Dictation
+          </h2>
+          {dictationStatus && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                dictationStatus.configured
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-amber-500/15 text-amber-300"
+              }`}
+            >
+              {dictationStatus.configured
+                ? `Ready · ${dictationStatus.mode}`
+                : "API key required"}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label className="block text-xs text-zinc-400">Provider</label>
+            <Select
+              value={dictation.provider}
+              onChange={(e) => {
+                const nextProv = e.target.value as DictationProviderId;
+                const defaultModel = nextProv === "deepgram" ? "nova-3" : "gpt-4o-transcribe";
+                const defaultBase = nextProv === "deepgram" ? "" : "https://api.openai.com/v1";
+                setDictation({
+                  provider: nextProv,
+                  model: defaultModel,
+                  base_url: defaultBase,
+                });
+                setDictationTestMsg(null);
+              }}
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-zinc-100 sm:py-2"
+            >
+              <option value="deepgram">Deepgram (Live Streaming)</option>
+              <option value="openai_compatible">OpenAI-Compatible (OpenAI / Groq / Local Whisper)</option>
+            </Select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400">Model</label>
+            <input
+              type="text"
+              value={dictation.model}
+              onChange={(e) => setDictation({ model: e.target.value })}
+              placeholder={dictation.provider === "deepgram" ? "nova-3" : "gpt-4o-transcribe"}
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 sm:py-2"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400">Language</label>
+            <input
+              type="text"
+              value={dictation.language}
+              onChange={(e) => setDictation({ language: e.target.value })}
+              placeholder="en (or multi)"
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 sm:py-2"
+            />
+            <p className="mt-1 text-[10px] text-zinc-500">
+              Use <code className="text-zinc-400">en</code>, <code className="text-zinc-400">multi</code> (code-switching), or ISO code.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs text-zinc-400">
+              Base URL {dictation.provider === "deepgram" ? "(optional)" : "(OpenAI / Groq / local server)"}
+            </label>
+            <input
+              type="text"
+              value={dictation.base_url}
+              onChange={(e) => setDictation({ base_url: e.target.value })}
+              placeholder={
+                dictation.provider === "deepgram"
+                  ? "wss://api.deepgram.com/v1/listen"
+                  : "https://api.openai.com/v1"
+              }
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 sm:py-2"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-400">Keyterms / Vocabulary Hints (comma-separated)</label>
+            <input
+              type="text"
+              value={keytermsText}
+              onChange={(e) => {
+                const txt = e.target.value;
+                setKeytermsText(txt);
+                setDictation({
+                  keyterms: txt.split(",").map((t) => t.trim()).filter(Boolean),
+                });
+              }}
+              placeholder="Workbench, Frontdoor, Tailscale, VibeXP"
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 sm:py-2"
+            />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-zinc-300">
+          <input
+            type="checkbox"
+            checked={dictation.smart_format}
+            onChange={(e) => setDictation({ smart_format: e.target.checked })}
+          />
+          Smart formatting (punctuation, capitalization, numbers)
+        </label>
+
+        <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-zinc-300">
+              {dictation.provider === "deepgram" ? "Deepgram API Key" : "Provider API Key"}
+            </span>
+            {dictationStatus?.keys?.[dictation.provider]?.configured ? (
+              <span className="font-mono text-[11px] text-emerald-400">
+                Configured ({dictationStatus.keys[dictation.provider].source}: {dictationStatus.keys[dictation.provider].hint})
+              </span>
+            ) : (
+              <span className="text-[11px] text-zinc-500">
+                Not set (or set {dictation.provider === "deepgram" ? "DEEPGRAM_API_KEY" : "OPENAI_API_KEY"} env)
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              value={dictationApiKeyInput}
+              onChange={(e) => setDictationApiKeyInput(e.target.value)}
+              placeholder={
+                dictationStatus?.keys?.[dictation.provider]?.configured
+                  ? "Enter new key to replace stored key…"
+                  : "Paste API key…"
+              }
+              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600"
+            />
+            <button
+              type="button"
+              onClick={() => handleSaveDictationKey(dictationApiKeyInput.trim())}
+              disabled={savingDictationKey || !dictationApiKeyInput.trim()}
+              className="rounded-lg bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+            >
+              Save Key
+            </button>
+            {dictationStatus?.keys?.[dictation.provider]?.source === "config" && (
+              <button
+                type="button"
+                onClick={() => handleSaveDictationKey(null)}
+                disabled={savingDictationKey}
+                className="rounded-lg border border-zinc-800 px-2.5 py-2 text-xs text-zinc-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+              >
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleTestDictation}
+              disabled={testingDictation}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-40"
+            >
+              {testingDictation && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Test connection
+            </button>
+          </div>
+          {dictationTestMsg && (
+            <p
+              className={`text-[11px] ${
+                dictationTestMsg.ok ? "text-emerald-400" : "text-rose-400"
+              }`}
+            >
+              {dictationTestMsg.text}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Tailscale / Remote Auth */}

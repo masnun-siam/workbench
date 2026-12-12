@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertCircle,
+  Bell,
   Bot,
   Brain,
   CheckSquare,
@@ -27,9 +28,26 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
-import { ApiError, api, bootstrapTokenFromUrl, setStoredToken } from "./api";
+import { ApiError, api, bootstrapTokenFromUrl, setStoredToken, withAuthQuery } from "./api";
+import { AttentionDrawer } from "./components/AttentionDrawer";
 import { FrontdoorDrawer } from "./components/FrontdoorDrawer";
-import { loadModel } from "./components/FrontdoorModel";
+import { MiniDock } from "./components/MiniDock";
+import {
+  loadDockCollapsed,
+  loadDockHeight,
+  loadDockTabs,
+  onDockPin,
+  saveDockCollapsed,
+  saveDockHeight,
+  saveDockTabs,
+  type DockTab,
+} from "./lib/dockStore";
+import {
+  dispatchAlertNotification,
+  loadNotificationPrefs,
+  updateAppBadges,
+} from "./lib/notifications";
+import { loadEngine, loadModel } from "./components/FrontdoorModel";
 import { getPageContext } from "./lib/pageContext";
 import { parseDeepLink } from "./lib/deepLink";
 import { CommandPalette } from "./components/CommandPalette";
@@ -45,7 +63,7 @@ import {
   type OpenQuickCaptureDetail,
 } from "./lib/quickNoteDraft";
 import { useInstallPrompt } from "./lib/pwa";
-import type { Engine, FrontdoorModel, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
+import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
 import { loadStoredProjectId, storeProjectId } from "./lib/useFollow";
 
 const CommandCenterPage = lazy(() => import("./pages/CommandCenterPage").then((m) => ({ default: m.CommandCenterPage })));
@@ -113,6 +131,19 @@ export default function App() {
     return new URLSearchParams(window.location.search).get("run") || null;
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [dockTabs, setDockTabs] = useState<DockTab[]>(loadDockTabs);
+  const [activeDockTabId, setActiveDockTabId] = useState<string | null>(() => loadDockTabs()[0]?.id ?? null);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(loadDockCollapsed);
+  const [dockHeight, setDockHeight] = useState<number>(loadDockHeight);
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  const [attentionSnapshot, setAttentionSnapshot] = useState<AttentionSnapshot>({
+    items: [],
+    active_count: 0,
+    passive_count: 0,
+    total_count: 0,
+    snoozed_count: 0,
+    updated_at: "",
+  });
   const [chatOpen, setChatOpen] = useState(false);
   const [chatId, setChatIdState] = useState<string | null>(() => {
     try {
@@ -130,6 +161,7 @@ export default function App() {
       // ignore
     }
   };
+  const [chatEngine, setChatEngine] = useState<FrontdoorEngine>(loadEngine);
   const [chatModel, setChatModel] = useState<FrontdoorModel>(loadModel);
   const [askOpenChatId, setAskOpenChatId] = useState<string | null>(null);
   const [modalSkill, setModalSkill] = useState<SkillSummary | null>(null);
@@ -209,6 +241,17 @@ export default function App() {
       return next;
     });
   }, [tab]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const target = (ev as CustomEvent<string>).detail as TabId;
+      if (target && TAB_IDS.includes(target)) {
+        setTab(target);
+      }
+    };
+    window.addEventListener("workbench:open-tab", handler);
+    return () => window.removeEventListener("workbench:open-tab", handler);
+  }, []);
 
   // Mirror tab + selected run/note into the URL so browser back/forward works.
   useEffect(() => {
@@ -290,6 +333,24 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [chatOpen]);
 
+  // Listen for dock pin events from Runs / PTY / Attention
+  useEffect(() => {
+    return onDockPin((newTab) => {
+      setDockTabs((prev) => {
+        const exists = prev.some((t) => t.id === newTab.id);
+        const next = exists
+          ? prev.map((t) => (t.id === newTab.id ? newTab : t))
+          : [...prev, newTab];
+        saveDockTabs(next);
+        return next;
+      });
+      setActiveDockTabId(newTab.id);
+      setDockCollapsed(false);
+      saveDockCollapsed(false);
+      showGlobalToast(`Pinned "${newTab.title}" to bottom dock`);
+    });
+  }, []);
+
   // Listen for global openQuickCapture() and sendToFrontdoorAI() events
   useEffect(() => {
     const offCapture = onQuickCapture((detail) => {
@@ -333,6 +394,41 @@ export default function App() {
       window.history.replaceState({}, "", `${window.location.pathname}${next ? `?${next}` : ""}`);
     }
   }, []);
+
+  // Live Attention Inbox SSE stream + desktop/badge notifications
+  useEffect(() => {
+    if (isUnauthorized) return;
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(withAuthQuery("/api/attention/stream"));
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as AttentionStreamEvent;
+          if (msg.type === "snapshot") {
+            setAttentionSnapshot(msg.snapshot);
+            updateAppBadges(msg.snapshot.active_count);
+          } else if (msg.type === "alert") {
+            const prefs = loadNotificationPrefs();
+            dispatchAlertNotification(msg.item, prefs, () => {
+              if (msg.item.run_id) {
+                setSelectedRunId(msg.item.run_id);
+                setTab("runs");
+              } else {
+                setAttentionOpen(true);
+              }
+            });
+          }
+        } catch {
+          // ignore malformed event
+        }
+      };
+    } catch {
+      // ignore SSE setup errors
+    }
+    return () => {
+      es?.close();
+    };
+  }, [isUnauthorized]);
 
   // Flush any offline-queued quick notes on mount and whenever connection returns
   useEffect(() => {
@@ -601,6 +697,22 @@ export default function App() {
               <Bot className="h-5 w-5" />
             </button>
             <button
+              onClick={() => setAttentionOpen(true)}
+              className="relative flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
+              aria-label="Needs Attention"
+            >
+              <Bell className="h-5 w-5" />
+              {attentionSnapshot.total_count > 0 && (
+                <span
+                  className={`absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
+                    attentionSnapshot.active_count > 0 ? "bg-amber-500" : "bg-indigo-500"
+                  }`}
+                >
+                  {attentionSnapshot.total_count}
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => setPaletteOpen(true)}
               className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
               aria-label="Search commands"
@@ -637,6 +749,27 @@ export default function App() {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            <button
+              onClick={() => setAttentionOpen(true)}
+              className={`relative hidden h-6 w-6 items-center justify-center rounded-md border md:inline-flex ${
+                attentionSnapshot.active_count > 0
+                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300 hover:border-amber-400"
+                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+              }`}
+              title={`Needs Attention (${attentionSnapshot.total_count})`}
+              aria-label="Needs Attention"
+            >
+              <Bell className="h-3 w-3" />
+              {attentionSnapshot.total_count > 0 && (
+                <span
+                  className={`absolute -top-1.5 -right-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9px] font-bold text-white ${
+                    attentionSnapshot.active_count > 0 ? "bg-amber-500" : "bg-indigo-500"
+                  }`}
+                >
+                  {attentionSnapshot.total_count}
+                </span>
+              )}
+            </button>
             <button
               onClick={() => setPaletteOpen(true)}
               className="hidden h-6 w-6 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 md:inline-flex"
@@ -789,7 +922,8 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main Content Area + Persistent Mini Dock */}
+      <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-zinc-950">
       <main className="flex-1 min-h-0 overflow-hidden bg-zinc-950">
         <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading…</div>}>
         {visitedTabs.has("home") && (
@@ -972,10 +1106,13 @@ export default function App() {
         {visitedTabs.has("ask") && (
           <div className={tab === "ask" ? "h-full overflow-hidden" : "hidden"}>
             <AskPage
+              engine={chatEngine}
+              onEngine={setChatEngine}
               model={chatModel}
               onModel={setChatModel}
               getContext={getChatContext}
               onLink={handleDeepLink}
+              onOpenSettings={() => setTab("settings")}
               isActive={tab === "ask"}
               openChatId={askOpenChatId}
             />
@@ -1073,6 +1210,44 @@ export default function App() {
         )}
         </Suspense>
       </main>
+      <MiniDock
+        tabs={dockTabs}
+        activeTabId={activeDockTabId}
+        collapsed={dockCollapsed}
+        height={dockHeight}
+        runs={runs}
+        onSelectTab={setActiveDockTabId}
+        onCloseTab={(id) => {
+          setDockTabs((prev) => {
+            const next = prev.filter((t) => t.id !== id);
+            saveDockTabs(next);
+            if (activeDockTabId === id) {
+              setActiveDockTabId(next[0]?.id ?? null);
+            }
+            return next;
+          });
+        }}
+        onToggleCollapsed={() => {
+          setDockCollapsed((v) => {
+            saveDockCollapsed(!v);
+            return !v;
+          });
+        }}
+        onResizeHeight={(h) => {
+          setDockHeight(h);
+          saveDockHeight(h);
+        }}
+        onPopOutRun={(runId) => {
+          setSelectedRunId(runId);
+          setTab("runs");
+        }}
+        onPopOutPty={(ptyId) => {
+          setFocusPty({ id: ptyId, nonce: Date.now() });
+          setTab("runs");
+        }}
+        onToast={showGlobalToast}
+      />
+      </div>
 
       {/* Mobile Bottom Tab Bar */}
       <nav
@@ -1139,6 +1314,27 @@ export default function App() {
           setSlackModal({ open: true, template: tpl })
         }
         onSelectProject={setSelectedProjectId}
+        onOpenRun={(runId) => {
+          setSelectedRunId(runId);
+          setTab("runs");
+        }}
+        onOpenQuickNote={(noteId) => {
+          setSelectedQuickNoteId(noteId);
+          setTab("quick-notes");
+        }}
+        onOpenObsidianNote={(filePath) => {
+          setOpenMarkdownTarget({ path: filePath, nonce: Date.now() });
+          setTab("notes");
+        }}
+        onOpenPr={(projectId, prNumber) => {
+          setSelectedProjectId(projectId);
+          setTab("pr-review");
+          window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}?tab=pr-review&project=${encodeURIComponent(projectId)}&pr=${prNumber}`
+          );
+        }}
       />
 
       <FrontdoorDrawer
@@ -1146,6 +1342,8 @@ export default function App() {
         onClose={() => setChatOpen(false)}
         chatId={chatId}
         onChatId={setChatId}
+        engine={chatEngine}
+        onEngine={setChatEngine}
         model={chatModel}
         onModel={setChatModel}
         getContext={getChatContext}
@@ -1154,6 +1352,10 @@ export default function App() {
           setAskOpenChatId(chatId);
           setChatOpen(false);
           setTab("ask");
+        }}
+        onOpenSettings={() => {
+          setChatOpen(false);
+          setTab("settings");
         }}
       />
 
@@ -1199,6 +1401,32 @@ export default function App() {
           if (noteId) setSelectedQuickNoteId(noteId);
           setTab("quick-notes");
         }}
+        onToast={showGlobalToast}
+      />
+
+      <AttentionDrawer
+        open={attentionOpen}
+        onClose={() => setAttentionOpen(false)}
+        snapshot={attentionSnapshot}
+        onSnapshotChange={(snap) => {
+          setAttentionSnapshot(snap);
+          updateAppBadges(snap.active_count);
+        }}
+        onOpenRun={(runId) => {
+          setSelectedRunId(runId);
+          setTab("runs");
+        }}
+        onOpenPr={(projectId, prNumber) => {
+          setSelectedProjectId(projectId);
+          setTab("pr-review");
+          window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}?tab=pr-review&project=${encodeURIComponent(projectId)}&pr=${prNumber}`
+          );
+        }}
+        onOpenTasks={() => setTab("tasks")}
+        onOpenRunsTab={() => setTab("runs")}
         onToast={showGlobalToast}
       />
 

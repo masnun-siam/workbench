@@ -178,7 +178,7 @@ export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, open
               <div>
                 <div className="mb-1 text-[10px] uppercase tracking-wide text-zinc-500">Permission mode</div>
                 <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1">
-                  {(["accept-edits", "auto", "plan"] as PermissionMode[]).map((m) => (
+                  {(["accept-edits", "auto", "plan", "bypass"] as PermissionMode[]).map((m) => (
                     <button key={m} className={seg(opts.permission_mode === m)} onClick={() => setOpts({ ...opts, permission_mode: m })}>
                       {m}
                     </button>

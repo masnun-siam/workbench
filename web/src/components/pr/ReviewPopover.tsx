@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Send } from "lucide-react";
+import { VoiceTextarea } from "../DictationControls";
 
 export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
@@ -76,11 +77,11 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
       {open && (
         <div className="absolute right-0 z-30 mt-1 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[70vh] max-sm:overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 shadow-2xl">
           <div className="mb-2 text-xs font-semibold text-zinc-100">Finish your review</div>
-          <textarea
+          <VoiceTextarea
             autoFocus
             rows={4}
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onValueChange={setBody}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit) submit();
             }}

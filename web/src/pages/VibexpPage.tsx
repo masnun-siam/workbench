@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Select from "../components/Select";
+import { VoiceTextarea } from "../components/DictationControls";
 import { useFollow } from "../lib/useFollow";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -370,10 +371,10 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
           </button>
           {dupeOpen && (
             <div className="mt-2 space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
-              <textarea
+              <VoiceTextarea
                 rows={3}
                 value={dupeText}
-                onChange={(e) => setDupeText(e.target.value)}
+                onValueChange={setDupeText}
                 placeholder="Paste a fact, rule or decision to see whether the knowledge base already covers it…"
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
               />

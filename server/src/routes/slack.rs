@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     error::{AppError, AppResult},
     models::{SlackSendLogRecord, SlackTemplateRecord},
-    services::slack::{jev_checks, SlackSearchResult, SlackService},
+    services::slack::{self as slack_svc, jev_checks, SlackConversation, SlackSearchResult, SlackService},
     state::AppState,
 };
 
@@ -36,6 +36,8 @@ pub struct SendSlackReq {
     pub recipient_id: String,
     pub recipient_label: Option<String>,
     pub body: String,
+    /// Reply in this thread (parent message ts) instead of posting to the channel.
+    pub thread_ts: Option<String>,
 }
 
 pub async fn list_templates(
@@ -214,6 +216,7 @@ pub async fn send_slack(
             req.recipient_id,
             label,
             req.body,
+            req.thread_ts.filter(|t| !t.trim().is_empty()),
         )
         .await?;
 
@@ -260,4 +263,92 @@ pub async fn precheck_slack(
         None => serde_json::json!({ "available": false, "flags": [] }),
     };
     Ok(Json(out))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConversationQuery {
+    pub channel: String,
+    pub thread_ts: Option<String>,
+    pub limit: Option<u32>,
+}
+
+/// Recent messages of a channel / DM, or one thread when `thread_ts` is given.
+pub async fn read_conversation(
+    State(state): State<AppState>,
+    Query(q): Query<ConversationQuery>,
+) -> AppResult<Json<SlackConversation>> {
+    if q.channel.trim().is_empty() {
+        return Err(AppError::BadRequest("channel is required".to_string()));
+    }
+    let conv = state
+        .slack
+        .read_conversation(q.channel.trim(), q.thread_ts.as_deref(), q.limit.unwrap_or(30))
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(conv))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReactReq {
+    pub channel: String,
+    pub ts: String,
+    pub emoji: String,
+}
+
+pub async fn react_slack(
+    State(state): State<AppState>,
+    Json(req): Json<ReactReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    if req.channel.trim().is_empty() || req.ts.trim().is_empty() || req.emoji.trim().is_empty() {
+        return Err(AppError::BadRequest("channel, ts and emoji are required".to_string()));
+    }
+    state
+        .slack
+        .react(req.channel.trim(), req.ts.trim(), &req.emoji)
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DraftReq {
+    /// What the skill should draft from: a PR/issue URL, notes, etc.
+    #[serde(default)]
+    pub context: String,
+}
+
+/// Resolves a template's `ai_skill_id` to a skill command ("/release-note" style).
+pub fn resolve_skill_command(state: &AppState, skill_id: &str) -> String {
+    let id = skill_id.trim();
+    state
+        .get_skills()
+        .into_iter()
+        .find(|s| s.id == id || s.command == id || format!("/{}", s.id) == id)
+        .map(|s| s.command)
+        .unwrap_or_else(|| if id.starts_with('/') { id.to_string() } else { format!("/{id}") })
+}
+
+/// Drafts a template's message with its AI skill. Returns the text for review; sends nothing.
+pub async fn draft_template(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<DraftReq>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let tpl: SlackTemplateRecord = sqlx::query_as("SELECT * FROM slack_templates WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Slack template not found".to_string()))?;
+    let skill = tpl
+        .ai_skill_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| AppError::BadRequest("This template has no AI skill".to_string()))?;
+    let command = resolve_skill_command(&state, skill);
+    let context = body.map(|Json(b)| b.context).unwrap_or_default();
+    let today = chrono::Local::now().format("%-d %B %Y").to_string();
+    let text = slack_svc::draft_with_skill(&command, &tpl.body_template, context.trim(), &today)
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(serde_json::json!({ "body": text, "skill": command })))
 }

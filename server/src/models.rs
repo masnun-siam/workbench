@@ -126,6 +126,11 @@ pub struct SlackSendLogRecord {
     pub status: String,
     pub error_text: Option<String>,
     pub sent_at: String,
+    /// Delivered message coordinates (for thread replies / reactions).
+    pub channel_id: Option<String>,
+    pub ts: Option<String>,
+    /// Set when this send was a reply in a thread.
+    pub thread_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -149,7 +154,7 @@ pub struct WorkbenchSettings {
     pub obsidian_vault_path: String,
     pub meeting_manager_folder: String,
     pub default_engine: String,          // "claude" | "agy"
-    pub default_permission_mode: String, // "accept-edits" | "auto" | "plan"
+    pub default_permission_mode: String, // "accept-edits" | "auto" | "plan" | "bypass"
     pub max_parallel: i64,
     /// Make targets the MCP `make_run` tool may start without a confirmation.
     #[serde(default = "default_mcp_make_allowlist")]
@@ -174,6 +179,56 @@ pub struct WorkbenchSettings {
     /// Relative folder inside the Obsidian vault where Quick Notes are exported (default "Inbox").
     #[serde(default = "default_quick_notes_obsidian_inbox")]
     pub quick_notes_obsidian_inbox: String,
+    /// Voice dictation settings (provider, model, language, smart formatting, keyterms).
+    #[serde(default)]
+    pub dictation: DictationSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DictationSettings {
+    /// Active dictation provider: "deepgram" | "openai_compatible"
+    #[serde(default = "default_dictation_provider")]
+    pub provider: String,
+    /// Model identifier (e.g. "nova-3" for Deepgram, "gpt-4o-transcribe" / "whisper-1" for OpenAI-compatible).
+    #[serde(default = "default_dictation_model")]
+    pub model: String,
+    /// Optional custom base URL (e.g. "https://api.openai.com/v1", "https://api.groq.com/openai/v1", "http://127.0.0.1:8080/v1").
+    #[serde(default)]
+    pub base_url: String,
+    /// Language code ("en", "multi", or ISO-639-1 like "bn", "es").
+    #[serde(default = "default_dictation_language")]
+    pub language: String,
+    /// Enable smart formatting (punctuation, capitalization, numbers).
+    #[serde(default = "default_true")]
+    pub smart_format: bool,
+    /// Optional domain-specific keyterms / vocabulary hints.
+    #[serde(default)]
+    pub keyterms: Vec<String>,
+}
+
+pub fn default_dictation_provider() -> String {
+    "deepgram".to_string()
+}
+
+pub fn default_dictation_model() -> String {
+    "nova-3".to_string()
+}
+
+pub fn default_dictation_language() -> String {
+    "en".to_string()
+}
+
+impl Default for DictationSettings {
+    fn default() -> Self {
+        Self {
+            provider: default_dictation_provider(),
+            model: default_dictation_model(),
+            base_url: String::new(),
+            language: default_dictation_language(),
+            smart_format: true,
+            keyterms: Vec::new(),
+        }
+    }
 }
 
 pub fn default_quick_notes_obsidian_inbox() -> String {
@@ -303,6 +358,7 @@ impl Default for WorkbenchSettings {
             idle_nudge_minutes: default_idle_nudge_minutes(),
             idle_nudge_prompt: default_idle_nudge_prompt(),
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
+            dictation: DictationSettings::default(),
         }
     }
 }
@@ -449,4 +505,11 @@ pub struct QuickNoteAssetRecord {
     pub size_bytes: i64,
     pub disk_name: String,
     pub created_at: String,
+}
+
+/// Permission modes a run may use. `bypass` skips every permission prompt (yolo).
+pub const PERMISSION_MODES: &[&str] = &["accept-edits", "auto", "plan", "bypass"];
+
+pub fn is_valid_permission_mode(mode: &str) -> bool {
+    PERMISSION_MODES.contains(&mode)
 }

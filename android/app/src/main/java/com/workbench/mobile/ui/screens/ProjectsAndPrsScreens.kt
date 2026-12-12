@@ -96,6 +96,7 @@ import com.workbench.mobile.ui.Zinc700
 import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -1160,12 +1161,11 @@ fun PrReviewScreen(
                 item {
                     SectionLabel("Post Comment")
                     WbCard {
-                        OutlinedTextField(
+                        VoiceOutlinedTextField(
                             value = commentText,
                             onValueChange = { commentText = it },
                             placeholder = { Text("Write a PR comment…", fontSize = 12.sp) },
                             minLines = 2,
-                            colors = wbTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))

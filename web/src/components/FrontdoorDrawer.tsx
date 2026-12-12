@@ -2,8 +2,8 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, History, MessageSquarePlus, X } from "lucide-react";
 import { api } from "../api";
-import type { FrontdoorModel, RunRecord } from "../types";
-import { ModelToggle } from "./FrontdoorModel";
+import type { FrontdoorEngine, FrontdoorModel, RunRecord } from "../types";
+import { EngineToggle, ModelToggle } from "./FrontdoorModel";
 import { FrontdoorChatSwitcher } from "./FrontdoorChatSwitcher";
 
 // The chat pulls in the markdown stack (react-markdown, remark-gfm, micromark);
@@ -15,11 +15,14 @@ interface Props {
   onClose: () => void;
   chatId: string | null;
   onChatId: (id: string | null) => void;
+  engine: FrontdoorEngine;
+  onEngine: (e: FrontdoorEngine) => void;
   model: FrontdoorModel;
   onModel: (m: FrontdoorModel) => void;
   getContext: () => Record<string, unknown>;
   onLink: (href: string) => boolean;
   onOpenInAsk: () => void;
+  onOpenSettings?: () => void;
 }
 
 function isEditable(t: EventTarget | null) {
@@ -31,7 +34,7 @@ function isEditable(t: EventTarget | null) {
 /** Drawer-only shortcuts, listed for hints. */
 const HINT = "⇧⌘O new · ⌘J history · ⌘[ ⌘] prev/next · / focus";
 
-export function FrontdoorDrawer({ open, onClose, chatId, onChatId, model, onModel, getContext, onLink, onOpenInAsk }: Props) {
+export function FrontdoorDrawer({ open, onClose, chatId, onChatId, engine, onEngine, model, onModel, getContext, onLink, onOpenInAsk, onOpenSettings }: Props) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   // Bumped to pull focus back into the chat input.
   const [focusTick, setFocusTick] = useState(0);
@@ -128,9 +131,18 @@ export function FrontdoorDrawer({ open, onClose, chatId, onChatId, model, onMode
           open ? "translate-x-0" : "invisible translate-x-full"
         }`}
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-3 py-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-2">
           <span className="text-sm font-semibold text-zinc-100">Ask</span>
-          <ModelToggle model={model} onChange={onModel} />
+          <EngineToggle
+            engine={chatId ? (chats.find((c) => c.id === chatId)?.engine === "claude" ? "claude" : "hermes") : engine}
+            onChange={(e) => {
+              onEngine(e);
+              go(null);
+            }}
+          />
+          {(chatId ? chats.find((c) => c.id === chatId)?.engine === "claude" : engine === "claude") && (
+            <ModelToggle model={model} onChange={onModel} />
+          )}
           <div className="ml-auto flex items-center gap-0.5">
             <button
               onClick={() => go(null)}
@@ -178,7 +190,13 @@ export function FrontdoorDrawer({ open, onClose, chatId, onChatId, model, onMode
                 onChatCreated={(c: RunRecord) => onChatId(c.id)}
                 getContext={getContext}
                 onLink={onLink}
+                engine={engine}
                 model={model}
+                onOpenSettings={onOpenSettings}
+                onSwitchEngine={(e) => {
+                  onEngine(e);
+                  go(null);
+                }}
                 autoFocus
                 focusTick={focusTick}
                 hint={HINT}

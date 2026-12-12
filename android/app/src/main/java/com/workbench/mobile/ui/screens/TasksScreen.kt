@@ -91,6 +91,7 @@ import com.workbench.mobile.ui.Zinc700
 import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -411,22 +412,20 @@ private fun NewTaskDialog(
                     ErrorBanner(submitError!!)
                 }
 
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = title,
                     onValueChange = { title = it; submitError = null },
                     placeholder = { Text("Task title", fontSize = 14.sp) },
                     singleLine = true,
-                    colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
                     placeholder = { Text("Notes (optional)", fontSize = 13.sp) },
                     minLines = 3,
                     maxLines = 6,
-                    colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -971,12 +970,11 @@ private fun TaskDetailView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
+                        VoiceOutlinedTextField(
                             value = newStep,
                             onValueChange = { newStep = it },
                             placeholder = { Text("Add step…", fontSize = 12.sp) },
                             singleLine = true,
-                            colors = wbTextFieldColors(),
                             modifier = Modifier.weight(1f)
                         )
                         Button(
@@ -999,7 +997,7 @@ private fun TaskDetailView(
             item {
                 SectionLabel("Reply")
                 WbCard {
-                    OutlinedTextField(
+                    VoiceOutlinedTextField(
                         value = reply,
                         onValueChange = { reply = it },
                         placeholder = {
@@ -1011,7 +1009,6 @@ private fun TaskDetailView(
                             )
                         },
                         minLines = 2,
-                        colors = wbTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(6.dp))

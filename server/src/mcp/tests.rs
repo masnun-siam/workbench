@@ -29,6 +29,7 @@ async fn app() -> (TempDir, AppState) {
             idle_nudge_minutes: 5,
             idle_nudge_prompt: crate::models::default_idle_nudge_prompt(),
             quick_notes_obsidian_inbox: crate::models::default_quick_notes_obsidian_inbox(),
+            dictation: crate::models::DictationSettings::default(),
         },
     )
     .await
@@ -215,6 +216,22 @@ async fn run_start_bypass_or_auto_is_outward() {
 }
 
 #[tokio::test]
+async fn run_start_without_mode_uses_settings_default() {
+    let (tmp, st) = app().await;
+    let mut s = db::get_settings(&st.pool).await.unwrap();
+    for (default, needs_confirm) in [("plan", false), ("auto", true), ("bypass", true)] {
+        s.default_permission_mode = default.into();
+        db::save_settings(&st.pool, &s).await.unwrap();
+        let a = super::exec::prepare(&st, "run_start", json!({ "prompt": "x" })).await.unwrap();
+        assert_eq!(a["permission_mode"], json!(default));
+        let tier = effective_tier(&st, "run_start", &a).await.unwrap();
+        assert_eq!(tier == Tier::Outward, needs_confirm, "{default}");
+    }
+    let a = json!({ "prompt": "do it", "repo_path": tmp.path().to_string_lossy() });
+    assert!(matches!(pipeline::invoke(&st, "external", "run_start", a).await, Outcome::Needs { .. }));
+}
+
+#[tokio::test]
 async fn read_tool_runs_and_is_audited_and_unknown_tool_errors() {
     let (_t, st) = app().await;
     let o = pipeline::invoke(&st, "external", "projects_list", json!({})).await;
@@ -289,6 +306,42 @@ fn fill_template_fills_vars_and_date_and_reports_missing() {
     assert_eq!(out, "11 December 2026: Shipped X (3)");
     let err = super::exec::fill_template("{{pr_url}} and {{who}}", vars, "d").unwrap_err();
     assert!(err.contains("pr_url") && err.contains("who"), "{err}");
+}
+
+#[test]
+fn fill_template_escapes_values_inside_block_kit_json() {
+    let vars = json!({ "summary": "Fixed \"login\"\nand more" });
+    let tpl = r#"[{"type":"section","text":{"type":"mrkdwn","text":"*{{date}}* {{summary}}"}}]"#;
+    let out = super::exec::fill_template(tpl, vars.as_object().unwrap(), "11 December 2026").unwrap();
+    let parsed: Value = serde_json::from_str(&out).expect("still valid JSON");
+    assert_eq!(parsed[0]["text"]["text"], "*11 December 2026* Fixed \"login\"\nand more");
+}
+
+#[tokio::test]
+async fn standup_template_is_seeded() {
+    let (_t, st) = app().await;
+    match pipeline::invoke(&st, "external", "slack_templates_list", json!({ "id": "tpl-standup" })).await {
+        Outcome::Ok(v) => {
+            let body = v["body_template"].as_str().unwrap();
+            for p in ["{{date}}", "{{yesterday}}", "{{today}}", "{{blockers}}"] {
+                assert!(body.contains(p), "missing {p}");
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn slack_react_and_thread_reply_need_confirmation() {
+    let (_t, st) = app().await;
+    match pipeline::invoke(&st, "external", "slack_react", json!({ "channel": "C1", "ts": "1.2", "emoji": ":eyes:" })).await {
+        Outcome::Needs { summary, .. } => assert!(summary.contains(":eyes:"), "{summary}"),
+        other => panic!("{other:?}"),
+    }
+    match pipeline::invoke(&st, "external", "slack_send", json!({ "recipient_id": "C1", "body": "on it", "thread_ts": "1.2" })).await {
+        Outcome::Needs { summary, .. } => assert!(summary.contains("thread reply"), "{summary}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[tokio::test]
