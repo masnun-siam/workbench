@@ -978,7 +978,7 @@ pub fn extract_closing_issue_numbers(text: &str) -> Vec<i64> {
         // Check keyword boundary
         let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         if prev_ok {
-            if let Some(kw) = keywords.iter().find(|k| lower[i..].starts_with(*k)) {
+            if let Some(kw) = keywords.iter().find(|k| bytes[i..].starts_with(k.as_bytes())) {
                 let mut j = i + kw.len();
                 let next_ok = j < len && !bytes[j].is_ascii_alphanumeric();
                 if next_ok {
@@ -1039,6 +1039,12 @@ pub async fn close_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extract_closing_issue_numbers_handles_multibyte_chars() {
+        let text = "feat: export 🤖 closes #12\nGenerated with 🤖 — fixes: #34 ✅";
+        assert_eq!(extract_closing_issue_numbers(text), vec![12, 34]);
+    }
 
     #[test]
     fn normalizes_merge_methods() {

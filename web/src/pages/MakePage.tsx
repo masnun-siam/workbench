@@ -262,7 +262,7 @@ export function MakePage() {
                   key={t.name}
                   onClick={() => run(t)}
                   disabled={starting !== null}
-                  className={`group flex min-h-14 items-start gap-3 rounded-xl border bg-zinc-900/60 p-3 text-left transition-colors hover:bg-zinc-900 disabled:opacity-60 ${
+                  className={`group flex min-h-14 min-w-0 items-start gap-3 rounded-xl border bg-zinc-900/60 p-3 text-left transition-colors hover:bg-zinc-900 disabled:opacity-60 ${
                     risky ? "border-amber-500/30 hover:border-amber-500/50" : "border-zinc-800 hover:border-zinc-700"
                   }`}
                 >
@@ -279,7 +279,7 @@ export function MakePage() {
                       <Play className="h-3.5 w-3.5" />
                     )}
                   </span>
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="block font-mono text-xs font-semibold text-zinc-100">
                       make {t.name}
                       {LONG_RUNNING.has(t.name) && (
@@ -288,7 +288,7 @@ export function MakePage() {
                         </span>
                       )}
                     </span>
-                    <span className="mt-0.5 block text-[11px] leading-snug text-zinc-400">
+                    <span className="mt-0.5 block text-[11px] leading-snug text-zinc-400 [overflow-wrap:anywhere]">
                       {t.description || "No description"}
                     </span>
                   </span>

@@ -122,12 +122,17 @@ export function QuickNotesPage({
     toastTimer.current = window.setTimeout(() => setToast(null), undo ? 6000 : 3200);
   };
 
+  // Parent → page: deep links and browser back/forward.
   useEffect(() => {
-    if (selectedNoteId && selectedNoteId !== activeId) {
-      setActiveId(selectedNoteId);
-      setMobileDetailOpen(true);
-    }
+    if (selectedNoteId === undefined || selectedNoteId === activeId) return;
+    setActiveId(selectedNoteId);
+    setMobileDetailOpen(Boolean(selectedNoteId));
   }, [selectedNoteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Page → parent: report every selection change so it lands in the URL/history.
+  useEffect(() => {
+    if (activeId !== (selectedNoteId ?? null)) onSelectNoteId?.(activeId);
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: meta } = useQuery({
     queryKey: ["quick-notes-meta"],

@@ -108,7 +108,10 @@ export default function App() {
     storeProjectId(id);
   };
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("run") || null;
+  });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatId, setChatIdState] = useState<string | null>(() => {
@@ -206,6 +209,41 @@ export default function App() {
       return next;
     });
   }, [tab]);
+
+  // Mirror tab + selected run/note into the URL so browser back/forward works.
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const prev = { tab: sp.get("tab"), run: sp.get("run"), note: sp.get("note") };
+    const next = { tab, run: selectedRunId, note: selectedQuickNoteId };
+    if (prev.tab === next.tab && prev.run === next.run && prev.note === next.note) return;
+    sp.set("tab", tab);
+    for (const k of ["run", "note"] as const) {
+      if (next[k]) sp.set(k, next[k]!);
+      else sp.delete(k);
+    }
+    const url = `${window.location.pathname}?${sp.toString()}${window.location.hash}`;
+    // Replace (not push) for first load and for automatic selections that fill
+    // an empty slot on the same tab (e.g. Quick Notes auto-selecting note #1).
+    const autoFill =
+      prev.tab === next.tab &&
+      ((!prev.note && next.note && prev.run === next.run) ||
+        (!prev.run && next.run && prev.note === next.note));
+    const firstLoad = !prev.tab && tab === "home";
+    if (firstLoad || autoFill) window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+  }, [tab, selectedRunId, selectedQuickNoteId]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const t = sp.get("tab") as TabId | null;
+      setTab(t && TAB_IDS.includes(t) ? t : "home");
+      setSelectedRunId(sp.get("run") || null);
+      setSelectedQuickNoteId(sp.get("note") || null);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   useEffect(() => {
     // Fall back when nothing is stored or the stored project was removed.
