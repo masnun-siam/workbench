@@ -322,6 +322,7 @@ pub async fn update_settings(
     }
 
     db::save_settings(&state.pool, &payload).await?;
+    state.vault_rag.wake();
     state.runner.queue_notify.notify_one();
     Ok(Json(payload))
 }

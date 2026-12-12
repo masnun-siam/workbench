@@ -122,13 +122,21 @@ import kotlinx.serialization.json.jsonPrimitive
 fun NotesMeetingsScreen(
     api: WorkbenchApi,
     selectedProjectId: String?,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    initialOpenPath: String? = null,
+    onConsumeInitialPath: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var source by remember { mutableStateOf("obsidian") }
     var search by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<NoteEntry>>(emptyList()) }
     var openPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialOpenPath) {
+        if (initialOpenPath != null) {
+            openPath = initialOpenPath
+            onConsumeInitialPath()
+        }
+    }
     var content by remember { mutableStateOf("") }
     var loadingFile by remember { mutableStateOf(false) }
     var fileError by remember { mutableStateOf<String?>(null) }

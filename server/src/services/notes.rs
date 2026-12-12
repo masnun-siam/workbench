@@ -139,13 +139,10 @@ pub fn read_note_target(target: &NoteTarget) -> anyhow::Result<String> {
     }
 }
 
-fn should_skip(entry: &DirEntry) -> bool {
-    if !entry.file_type().is_dir() {
-        return false;
-    }
-    let name = entry.file_name().to_string_lossy();
+/// Directory names the vault/project walkers never descend into.
+pub fn is_skipped_dir_name(name: &str) -> bool {
     matches!(
-        name.as_ref(),
+        name,
         ".git"
             | ".obsidian"
             | ".trash"
@@ -156,6 +153,13 @@ fn should_skip(entry: &DirEntry) -> bool {
             | ".next"
             | ".venv"
     )
+}
+
+pub fn should_skip(entry: &DirEntry) -> bool {
+    if !entry.file_type().is_dir() {
+        return false;
+    }
+    is_skipped_dir_name(&entry.file_name().to_string_lossy())
 }
 
 pub fn allowed_roots(settings: &WorkbenchSettings, project_paths: &[String]) -> Vec<PathBuf> {

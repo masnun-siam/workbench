@@ -104,7 +104,12 @@ data class WorkbenchSettings(
     @SerialName("idle_nudge_minutes") val idleNudgeMinutes: Int = 15,
     @SerialName("idle_nudge_prompt") val idleNudgePrompt: String = "continue",
     @SerialName("quick_notes_obsidian_inbox") val quickNotesObsidianInbox: String = "Inbox",
-    val dictation: DictationSettings = DictationSettings()
+    val dictation: DictationSettings = DictationSettings(),
+    @SerialName("vault_rag_enabled") val vaultRagEnabled: Boolean = true,
+    @SerialName("vault_rag_model") val vaultRagModel: String = "embeddinggemma",
+    @SerialName("vault_rag_ollama_url") val vaultRagOllamaUrl: String = "http://127.0.0.1:11434",
+    @SerialName("vault_rag_exclude") val vaultRagExclude: List<String> = emptyList(),
+    @SerialName("vault_rag_hermes") val vaultRagHermes: Boolean = false
 )
 
 @Serializable

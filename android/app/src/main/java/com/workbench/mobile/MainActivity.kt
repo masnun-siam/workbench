@@ -154,6 +154,8 @@ import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
 import com.workbench.mobile.ui.wbTextFieldColors
+import com.workbench.mobile.ui.LocalMarkdownLinkHandler
+import com.workbench.mobile.ui.noteDeepLinkPath
 import com.workbench.mobile.ui.screens.AskScreen
 import com.workbench.mobile.ui.screens.FlowsScreen
 import com.workbench.mobile.ui.screens.HomeScreen
@@ -352,6 +354,7 @@ private fun WorkbenchNativeApp(
     var pendingDeleteProfile by remember { mutableStateOf<ServerProfile?>(null) }
 
     var currentTab by remember { mutableStateOf(WbTab.HOME) }
+    var pendingNotePath by remember { mutableStateOf<String?>(null) }
     var selectedProjectId by remember { mutableStateOf<String?>(null) }
     var openRunId by remember { mutableStateOf<String?>(null) }
     var openRunsSubTab by remember { mutableStateOf<String?>(null) }
@@ -843,7 +846,18 @@ private fun WorkbenchNativeApp(
                                 },
                                 onToast = ::showToast
                             )
-                            WbTab.ASK -> AskScreen(api = api, onToast = ::showToast)
+                            WbTab.ASK -> CompositionLocalProvider(
+                                LocalMarkdownLinkHandler provides { url ->
+                                    val path = noteDeepLinkPath(url)
+                                    if (path != null) {
+                                        pendingNotePath = path
+                                        currentTab = WbTab.NOTES
+                                        true
+                                    } else false
+                                }
+                            ) {
+                                AskScreen(api = api, onToast = ::showToast)
+                            }
                             WbTab.QUICK_NOTES -> QuickNotesScreen(
                                 api = api,
                                 onToast = ::showToast,
@@ -885,6 +899,8 @@ private fun WorkbenchNativeApp(
                             WbTab.NOTES -> NotesMeetingsScreen(
                                 api = api,
                                 selectedProjectId = selectedProjectId,
+                                initialOpenPath = pendingNotePath,
+                                onConsumeInitialPath = { pendingNotePath = null },
                                 onToast = ::showToast
                             )
                             WbTab.SLACK -> SlackScreen(api = api, onToast = ::showToast)

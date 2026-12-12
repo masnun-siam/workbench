@@ -28,4 +28,5 @@ pub mod skills;
 pub mod slack;
 pub mod transcript;
 pub mod tsk;
+pub mod vault_rag;
 pub mod vibexp;

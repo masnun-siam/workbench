@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -266,7 +269,10 @@ private fun isTableSeparator(line: String): Boolean {
 }
 
 private fun splitTableRow(line: String): List<String> =
-    line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+    line.trim().removePrefix("|").removeSuffix("|")
+        .replace("\\|", "\u0000")
+        .split("|")
+        .map { it.replace("\u0000", "|").trim() }
 
 private val INLINE_TOKEN_REGEX = Regex(
     """(`[^`\n]+`)|(\[[^\]\n]+\]\([^)\n]+\))|(https?://[^\s<>\[\](),"']+)|(\*\*[^*\n]+\*\*)|((?<![\w])__[^_\n]+__(?![\w]))|(~~[^~\n]+~~)|(\*[^*\n]+\*)|((?<![\w])_[^_\n]+_(?![\w]))"""
@@ -353,6 +359,20 @@ fun buildInlineMarkdown(text: String, baseColor: Color = Zinc100): AnnotatedStri
     }
 }
 
+/**
+ * Lets a screen intercept link taps before they become an ACTION_VIEW intent. Return true when the
+ * link was handled (e.g. an in-app `/?tab=notes&path=...` deep link from the Ask chat).
+ */
+val LocalMarkdownLinkHandler = compositionLocalOf<((String) -> Boolean)?> { null }
+
+/** The absolute note path of a `/?tab=notes&path=<abs path>` deep link, or null for other links. */
+fun noteDeepLinkPath(url: String): String? {
+    if (!url.startsWith("/?") && !url.startsWith("?")) return null
+    val uri = Uri.parse(url)
+    if (uri.getQueryParameter("tab") != "notes") return null
+    return uri.getQueryParameter("path")?.takeIf { it.isNotBlank() }
+}
+
 @Suppress("DEPRECATION")
 @Composable
 private fun InlineMarkdownText(
@@ -364,6 +384,7 @@ private fun InlineMarkdownText(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val linkHandler = LocalMarkdownLinkHandler.current
     val annotated = remember(text, color) { buildInlineMarkdown(text, color) }
     ClickableText(
         text = annotated,
@@ -377,6 +398,7 @@ private fun InlineMarkdownText(
         onClick = { offset ->
             annotated.getStringAnnotations(tag = "URL", start = offset, end = offset)
                 .firstOrNull()?.let { ann ->
+                    if (linkHandler?.invoke(ann.item) == true) return@let
                     runCatching {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ann.item)).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -386,6 +408,91 @@ private fun InlineMarkdownText(
                 }
         }
     )
+}
+
+/**
+ * Renders a pipe table as a real grid: every column is as wide as its widest cell (capped so long
+ * cells wrap), every row as tall as its tallest cell, with 1px grid lines. Scrolls sideways when
+ * the table is wider than the screen.
+ */
+@Composable
+private fun MarkdownTable(block: MdBlock.Table, color: Color) {
+    val colCount = maxOf(block.headers.size, block.rows.maxOfOrNull { it.size } ?: 0)
+    if (colCount == 0) return
+    val allRows = listOf(block.headers) + block.rows
+    val gridLine = Zinc800
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, gridLine, RoundedCornerShape(8.dp))
+            .horizontalScroll(rememberScrollState())
+    ) {
+        Layout(
+            modifier = Modifier.background(gridLine),
+            content = {
+                allRows.forEachIndexed { r, row ->
+                    for (c in 0 until colCount) {
+                        val header = r == 0
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    when {
+                                        header -> Zinc900
+                                        r % 2 == 0 -> Color(0xFF101013)
+                                        else -> Zinc950
+                                    }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            InlineMarkdownText(
+                                text = row.getOrElse(c) { "" },
+                                color = if (header) Zinc100 else color,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        ) { measurables, _ ->
+            val gap = 1
+            val maxCol = 260.dp.roundToPx()
+            val minCol = 32.dp.roundToPx()
+            val rowCount = allRows.size
+            val colWidths = IntArray(colCount) { c ->
+                var w = minCol
+                for (r in 0 until rowCount) {
+                    w = maxOf(w, measurables[r * colCount + c].maxIntrinsicWidth(Int.MAX_VALUE))
+                }
+                w.coerceAtMost(maxCol)
+            }
+            val rowHeights = IntArray(rowCount) { r ->
+                var h = 0
+                for (c in 0 until colCount) {
+                    h = maxOf(h, measurables[r * colCount + c].minIntrinsicHeight(colWidths[c]))
+                }
+                h
+            }
+            val placeables = measurables.mapIndexed { i, m ->
+                m.measure(Constraints.fixed(colWidths[i % colCount], rowHeights[i / colCount]))
+            }
+            val width = colWidths.sum() + gap * (colCount - 1)
+            val height = rowHeights.sum() + gap * (rowCount - 1)
+            layout(width, height) {
+                var y = 0
+                for (r in 0 until rowCount) {
+                    var x = 0
+                    for (c in 0 until colCount) {
+                        placeables[r * colCount + c].place(x, y)
+                        x += colWidths[c] + gap
+                    }
+                    y += rowHeights[r] + gap
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -509,41 +616,7 @@ fun MarkdownText(
                 }
 
                 is MdBlock.Table -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Zinc950)
-                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                            .horizontalScroll(rememberScrollState())
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            block.headers.forEach { h ->
-                                Text(
-                                    text = h,
-                                    color = Zinc100,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = Zinc800)
-                        block.rows.forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { cell ->
-                                    Text(
-                                        text = cell,
-                                        color = Zinc200,
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    MarkdownTable(block = block, color = color)
                 }
 
                 is MdBlock.Details -> {

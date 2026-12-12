@@ -182,6 +182,29 @@ pub struct WorkbenchSettings {
     /// Voice dictation settings (provider, model, language, smart formatting, keyterms).
     #[serde(default)]
     pub dictation: DictationSettings,
+    /// Vault RAG: index the Obsidian vault for the front door's `notes_search` tool.
+    #[serde(default = "default_true")]
+    pub vault_rag_enabled: bool,
+    /// Ollama embedding model; changing it re-embeds the whole vault.
+    #[serde(default = "default_vault_rag_model")]
+    pub vault_rag_model: String,
+    #[serde(default = "default_vault_rag_ollama_url")]
+    pub vault_rag_ollama_url: String,
+    /// Vault-relative folders left out of the index (on top of the built-in skip list).
+    #[serde(default)]
+    pub vault_rag_exclude: Vec<String>,
+    /// Let the Hermes front door (free cloud models) see `notes_search`. Off by default: note
+    /// excerpts would leave the machine.
+    #[serde(default)]
+    pub vault_rag_hermes: bool,
+}
+
+pub fn default_vault_rag_model() -> String {
+    "embeddinggemma".to_string()
+}
+
+pub fn default_vault_rag_ollama_url() -> String {
+    "http://127.0.0.1:11434".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,6 +382,11 @@ impl Default for WorkbenchSettings {
             idle_nudge_prompt: default_idle_nudge_prompt(),
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
             dictation: DictationSettings::default(),
+            vault_rag_enabled: true,
+            vault_rag_model: default_vault_rag_model(),
+            vault_rag_ollama_url: default_vault_rag_ollama_url(),
+            vault_rag_exclude: Vec::new(),
+            vault_rag_hermes: false,
         }
     }
 }

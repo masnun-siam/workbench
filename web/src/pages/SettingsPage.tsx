@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
+import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
 import { AlertCircle, CheckCircle2, Key, Loader2, Mic, Plus, Save, Trash2, XCircle } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "../api";
 import type {
@@ -342,6 +343,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           </div>
         </div>
       </div>
+
+      {/* Vault search */}
+      <VaultRagSettingsCard form={form} setForm={setForm} />
 
       {/* Front-door Hermes */}
       <HermesSettingsCard />

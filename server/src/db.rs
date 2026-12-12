@@ -96,6 +96,7 @@ mod tests {
             idle_nudge_prompt: crate::models::default_idle_nudge_prompt(),
             quick_notes_obsidian_inbox: crate::models::default_quick_notes_obsidian_inbox(),
             dictation: crate::models::DictationSettings::default(),
+            ..Default::default()
         };
         save_settings(&pool, &custom).await.unwrap();
 

@@ -512,6 +512,7 @@ export default function App() {
     if (dl.project && projects.some((p) => p.id === dl.project)) setSelectedProjectId(dl.project);
     if (dl.run) setSelectedRunId(dl.run);
     if (dl.note) setSelectedQuickNoteId(dl.note);
+    if (dl.tab === "notes" && dl.path) setOpenMarkdownTarget({ path: dl.path, nonce: Date.now() });
     setTab(dl.tab as TabId);
     setChatOpen(false);
     setMobileNavOpen(false);

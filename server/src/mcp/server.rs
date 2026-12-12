@@ -33,11 +33,25 @@ impl WorkbenchMcp {
     pub fn new(state: AppState) -> Self {
         Self { state }
     }
+
+    async fn vault_rag_hermes(&self) -> bool {
+        crate::db::get_settings(&self.state.pool).await.map(|s| s.vault_rag_hermes).unwrap_or(false)
+    }
 }
 
-fn tools(allowed: Option<&[&str]>) -> Vec<Tool> {
+/// Tool that returns excerpts of the owner's private notes; hidden from Hermes unless opted in.
+pub const VAULT_RAG_TOOL: &str = "notes_search";
+
+/// True when `name` must be hidden from/refused for this client: the Hermes front door (free
+/// cloud models) only gets the vault search when `vault_rag_hermes` is on.
+fn hidden_for_client(name: &str, is_hermes: bool, vault_rag_hermes: bool) -> bool {
+    is_hermes && !vault_rag_hermes && name == VAULT_RAG_TOOL
+}
+
+fn tools(allowed: Option<&[&str]>, hide_vault_rag: bool) -> Vec<Tool> {
     catalog::catalog()
         .iter()
+        .filter(|t| !(hide_vault_rag && t.name == VAULT_RAG_TOOL))
         .filter(|t| match allowed {
             Some(list) => list.contains(&t.name),
             None => true,
@@ -78,7 +92,8 @@ impl ServerHandler for WorkbenchMcp {
         } else {
             None
         };
-        Ok(ListToolsResult::with_all_items(tools(allowed.as_deref())))
+        let hide = hidden_for_client(VAULT_RAG_TOOL, is_hermes, self.vault_rag_hermes().await);
+        Ok(ListToolsResult::with_all_items(tools(allowed.as_deref(), hide)))
     }
 
     async fn call_tool(
@@ -97,6 +112,12 @@ impl ServerHandler for WorkbenchMcp {
                     return Ok(CallToolResult::error(vec![block]).into());
                 }
             }
+        }
+        if hidden_for_client(&request.name, is_hermes, self.vault_rag_hermes().await) {
+            let block = ContentBlock::text(
+                serde_json::json!({ "error": format!("tool '{}' is not available to this client", request.name) }).to_string(),
+            );
+            return Ok(CallToolResult::error(vec![block]).into());
         }
         let client = if is_hermes {
             match self.state.frontdoor.active_hermes_chat_id() {
@@ -125,4 +146,27 @@ pub fn service(state: AppState) -> StreamableHttpService<WorkbenchMcp, LocalSess
         config = config.disable_allowed_hosts();
     }
     StreamableHttpService::new(move || Ok(WorkbenchMcp::new(state.clone())), Arc::new(LocalSessionManager::default()), config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(ts: &[Tool]) -> Vec<String> {
+        ts.iter().map(|t| t.name.to_string()).collect()
+    }
+
+    #[test]
+    fn hermes_does_not_see_notes_search_unless_opted_in() {
+        assert!(hidden_for_client("notes_search", true, false));
+        assert!(!hidden_for_client("notes_search", true, true));
+        assert!(!hidden_for_client("notes_search", false, false), "Claude engine / other clients keep it");
+        assert!(!hidden_for_client("notes_find", true, false));
+
+        assert!(names(&tools(None, false)).contains(&"notes_search".to_string()));
+        assert!(!names(&tools(None, true)).contains(&"notes_search".to_string()));
+        assert!(names(&tools(None, true)).contains(&"notes_find".to_string()));
+        // An allow-list that names it still cannot resurrect it while hidden.
+        assert!(!names(&tools(Some(&["notes_search", "notes_find"]), true)).contains(&"notes_search".to_string()));
+    }
 }

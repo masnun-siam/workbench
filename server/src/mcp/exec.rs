@@ -152,6 +152,10 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "run_get" => run_get(state, args).await?,
         "make_list" => make_list(state, args).await?,
         "notes_find" => notes_find(state, args).await?,
+        "notes_search" => {
+            let p: crate::services::vault_rag::SearchParams = de(args)?;
+            serde_json::to_value(crate::services::vault_rag::search(state, p).await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+        }
         "notes_comments" => js(notes::list_comments(State(state.clone()), Query(de(args)?)).await)?,
         "slack_read" => match req_str(args, "mode")?.as_str() {
             "search" => js(slack::search_slack(State(state.clone()), Query(de(args)?)).await)?,

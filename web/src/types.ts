@@ -37,6 +37,39 @@ export interface WorkbenchSettings {
   quick_notes_obsidian_inbox?: string;
   /** Voice dictation configuration (provider, model, language, smart_format, keyterms). */
   dictation?: DictationSettings;
+  /** Vault RAG (front-door `notes_search`): index the Obsidian vault with local Ollama embeddings. */
+  vault_rag_enabled?: boolean;
+  vault_rag_model?: string;
+  vault_rag_ollama_url?: string;
+  /** Vault-relative folders left out of the index. */
+  vault_rag_exclude?: string[];
+  /** Let the Hermes front door see `notes_search` (its models run in the cloud). */
+  vault_rag_hermes?: boolean;
+}
+
+export interface VaultRagLastRun {
+  finished_at: string;
+  duration_ms: number;
+  files_indexed: number;
+  files_removed: number;
+  chunks_embedded: number;
+  error?: string | null;
+}
+
+export interface VaultRagStatus {
+  enabled: boolean;
+  vault_path: string;
+  model: string;
+  ollama_url: string;
+  notes: number;
+  chunks: number;
+  chunks_with_vectors: number;
+  chunks_without_vectors: number;
+  syncing: boolean;
+  last_run?: VaultRagLastRun | null;
+  last_error?: string | null;
+  ollama_reachable: boolean;
+  model_available: boolean;
 }
 
 export type DictationProviderId = "deepgram" | "openai_compatible";

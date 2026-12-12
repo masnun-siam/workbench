@@ -29,6 +29,7 @@ Link items to Workbench pages with deep links of the form /?tab=<page>&run=<id>&
 Some tools are outward (they act on GitHub, Slack, settings, coordinators or make targets). Calling one returns needs_confirmation with a summary: \
 stop, state that summary to the user and tell them to press Approve in the chat. Never retry the call with a token yourself and never try to approve it. \
 For code-level work (editing code, running tests in a repo) use run_start instead of doing it yourself. \
+For questions about the user's own decisions, ideas, people or past work, call notes_search (when it is available) before answering and cite the notes you used as deep links (each result has a `link`). \
 The first line of a user message may be a [context] block describing the page the user is looking at; use it to resolve words like \"this PR\".";
 
 /// Appended to the system prompt when the jev MCP server is wired in.
@@ -139,7 +140,7 @@ pub const TOOL_GROUPS: &[(&str, &str, &[&str])] = &[
     ("github", "GitHub issues and pull requests: listing, reading, CI checks, reviews, comments, merging, re-running CI, updating branches", &["issues_list", "issue_get", "prs_list", "pr_get", "pr_rerun_failed", "pr_act"]),
     ("runs", "agent runs / terminal sessions: listing, inspecting, replying to or cancelling a run", &["runs_list", "run_get", "run_control"]),
     ("coordination", "coordinators and bulk dispatch: running many issues at once, pausing/resuming coordinators, dispatching tasks or note revisions", &["coordinator_status", "coordinator_control", "dispatch"]),
-    ("notes", "quick notes scratchpad, Obsidian files, meeting notes and their review comments", &["notes_find", "notes_comments", "notes_write", "meetings_list", "quick_notes_find", "quick_notes_write"]),
+    ("notes", "quick notes scratchpad, Obsidian files, searching the Obsidian vault by meaning or keyword (what did I decide / my notes on / remind me), meeting notes and their review comments", &["notes_find", "notes_search", "notes_comments", "notes_write", "meetings_list", "quick_notes_find", "quick_notes_write"]),
     ("slack", "Slack: finding channels or people, reading a channel or thread, sent-message history, message templates, sending a message or thread reply, reacting", &["slack_read", "slack_templates_list", "slack_templates_write", "slack_send", "slack_react"]),
     ("tasks", "tsk tasks: listing, creating, editing, status, steps and checks", &["tasks_list", "tasks_update"]),
     ("vibexp", "VibeXP team knowledge base: memories, blueprints, artifacts, feed", &["vibexp_find"]),

@@ -31,6 +31,8 @@ export interface DeepLink {
   project?: string;
   pr?: string;
   note?: string;
+  /** Absolute note path for `?tab=notes&path=<abs path>`. */
+  path?: string;
 }
 
 /**
@@ -57,6 +59,7 @@ export function parseDeepLink(href: string | undefined): DeepLink | null {
       project: q.get("project") ?? undefined,
       pr: q.get("pr") ?? undefined,
       note: q.get("note") ?? undefined,
+      path: q.get("path") ?? undefined,
     };
   }
   const path = (url.hash.startsWith("#/") ? url.hash.slice(1) : url.pathname)

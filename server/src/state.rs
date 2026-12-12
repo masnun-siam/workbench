@@ -7,7 +7,7 @@ use crate::{
     models::SkillInfo,
     services::{
         attention::AttentionHub, frontdoor::FrontdoorManager, hermes::HermesManager,
-        pty::PtyManager, runner::RunManager, skills, slack::SlackService,
+        pty::PtyManager, runner::RunManager, skills, slack::SlackService, vault_rag::VaultRag,
     },
 };
 
@@ -21,6 +21,7 @@ pub struct AppState {
     pub frontdoor: Arc<FrontdoorManager>,
     pub hermes: Arc<HermesManager>,
     pub attention: Arc<AttentionHub>,
+    pub vault_rag: Arc<VaultRag>,
     pub skills_cache: Arc<RwLock<Vec<SkillInfo>>>,
 }
 
@@ -40,6 +41,7 @@ impl AppState {
             frontdoor: FrontdoorManager::new(),
             hermes: HermesManager::new(),
             attention: AttentionHub::new(),
+            vault_rag: VaultRag::new(),
             skills_cache: Arc::new(RwLock::new(initial_skills)),
         }
     }

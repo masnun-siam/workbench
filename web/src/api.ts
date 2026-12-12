@@ -67,6 +67,7 @@ import type {
   VibexpList,
   VibexpScope,
   VibexpKind,
+  VaultRagStatus,
   WorkbenchSettings,
   DictationProviderId,
   DictationStatusResponse,
@@ -186,6 +187,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ...body, project: body.project || undefined }),
     }),
+  vaultRagStatus: () => req<VaultRagStatus>("/api/vault-rag/status"),
+  vaultRagReindex: () => req<{ ok: boolean }>("/api/vault-rag/reindex", { method: "POST" }),
   updateSettings: (body: WorkbenchSettings) =>
     req<WorkbenchSettings>("/api/settings", {
       method: "PUT",

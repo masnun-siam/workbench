@@ -16,6 +16,7 @@ pub mod search;
 pub mod skills;
 pub mod slack;
 pub mod system;
+pub mod vault_rag;
 
 use axum::{
     extract::{DefaultBodyLimit, Request, State},
@@ -109,6 +110,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/notes/comments", get(notes::list_comments).post(notes::create_comment))
         .route("/api/notes/comments/{id}", patch(notes::update_comment).delete(notes::delete_comment))
         .route("/api/notes/comments/dispatch", post(notes::dispatch_comments))
+        .route("/api/vault-rag/search", get(vault_rag::search))
+        .route("/api/vault-rag/status", get(vault_rag::status))
+        .route("/api/vault-rag/reindex", post(vault_rag::reindex))
         .route("/api/meetings", get(notes::list_meetings))
         .route("/api/meetings/insights", get(notes::meeting_insights))
         .route(
@@ -353,6 +357,7 @@ mod tests {
             idle_nudge_prompt: crate::models::default_idle_nudge_prompt(),
             quick_notes_obsidian_inbox: crate::models::default_quick_notes_obsidian_inbox(),
             dictation: crate::models::DictationSettings::default(),
+            ..Default::default()
         };
         db::save_settings(&pool, &iso_settings).await.unwrap();
 

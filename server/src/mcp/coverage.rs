@@ -41,6 +41,7 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
     ("PATCH /api/notes/comments/{id}", "notes_write"),
     ("DELETE /api/notes/comments/{id}", "notes_write"),
     ("POST /api/notes/comments/dispatch", "dispatch"),
+    ("GET /api/vault-rag/search", "notes_search"),
     ("GET /api/meetings", "meetings_list"),
     ("GET /api/quick-notes", "quick_notes_find"),
     ("GET /api/quick-notes/meta", "quick_notes_find"),
@@ -184,6 +185,8 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("PATCH /api/schedules/{id}", "UI-only scheduled routine update/toggle"),
     ("DELETE /api/schedules/{id}", "UI-only scheduled routine deletion"),
     ("POST /api/schedules/{id}/run-now", "UI-only manual trigger for scheduled routine"),
+    ("GET /api/vault-rag/status", "UI-only vault index status for Settings"),
+    ("POST /api/vault-rag/reindex", "UI-only: forces a full vault re-chunk and re-embed"),
     ("GET /api/pulse", "UI-only cross-project Home Pulse snapshot"),
     ("POST /api/pulse/refresh", "UI-only Home Pulse manual cache refresh"),
 ];
