@@ -7,17 +7,24 @@ import {
   Key,
   Loader2,
   RefreshCw,
+  Save,
+  Sparkles,
   Trash2,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { HermesMemory, HermesStatus } from "../types";
+import type { HermesMemory, HermesSkillEntry, HermesStatus } from "../types";
 
 export function HermesSettingsCard() {
   const qc = useQueryClient();
   const [status, setStatus] = useState<HermesStatus | null>(null);
   const [memory, setMemory] = useState<HermesMemory | null>(null);
+  const [soulDraft, setSoulDraft] = useState("");
+  const [userDraft, setUserDraft] = useState("");
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [skills, setSkills] = useState<HermesSkillEntry[]>([]);
   const [showMemory, setShowMemory] = useState(false);
+  const [savingMem, setSavingMem] = useState(false);
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [binOverride, setBinOverride] = useState("");
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
@@ -41,10 +48,35 @@ export function HermesSettingsCard() {
 
   const loadMemory = async () => {
     try {
-      const m = await api.hermesGetMemory();
+      const [m, sk] = await Promise.all([api.hermesGetMemory(), api.hermesListSkills()]);
       setMemory(m);
+      setSoulDraft(m.soul_md);
+      setUserDraft(m.user_md);
+      setMemoryDraft(m.memory_md);
+      setSkills(sk);
     } catch {
       // ignore
+    }
+  };
+
+  const handleSaveMemory = async () => {
+    setSavingMem(true);
+    setMsg(null);
+    try {
+      const m = await api.hermesUpdateMemory({
+        soul_md: soulDraft,
+        user_md: userDraft,
+        memory_md: memoryDraft,
+      });
+      setMemory(m);
+      setSoulDraft(m.soul_md);
+      setUserDraft(m.user_md);
+      setMemoryDraft(m.memory_md);
+      setMsg({ ok: true, text: "Saved SOUL.md, USER.md & MEMORY.md (applies on next new chat)" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to save Hermes memory" });
+    } finally {
+      setSavingMem(false);
     }
   };
 
@@ -106,6 +138,8 @@ export function HermesSettingsCard() {
     try {
       const m = await api.hermesClearMemory();
       setMemory(m);
+      setUserDraft(m.user_md);
+      setMemoryDraft(m.memory_md);
       setMsg({ ok: true, text: "Cleared Hermes persistent memory" });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to clear memory" });
@@ -296,8 +330,8 @@ export function HermesSettingsCard() {
         )}
       </div>
 
-      {/* Persistent Memory */}
-      <div className="border-t border-zinc-800 pt-3 space-y-2">
+      {/* Persistent Memory, SOUL & Skills */}
+      <div className="border-t border-zinc-800 pt-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={() => {
@@ -308,29 +342,87 @@ export function HermesSettingsCard() {
             className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-zinc-100"
           >
             <Brain className="h-3.5 w-3.5 text-indigo-400" />
-            {showMemory ? "Hide Hermes Persistent Memory" : "View Hermes Persistent Memory"}
+            {showMemory ? "Hide Identity, Memory & Skills" : "Edit Identity (SOUL.md), Memory & Skills"}
           </button>
-          <button
-            onClick={handleClearMemory}
-            disabled={clearingMem}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
-          >
-            <Trash2 className="h-3 w-3" /> Clear memory
-          </button>
+          <div className="flex items-center gap-1.5">
+            {showMemory && memory && (
+              <button
+                onClick={handleSaveMemory}
+                disabled={savingMem}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                {savingMem ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                Save files
+              </button>
+            )}
+            <button
+              onClick={handleClearMemory}
+              disabled={clearingMem}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
+            >
+              <Trash2 className="h-3 w-3" /> Clear memory
+            </button>
+          </div>
         </div>
         {showMemory && memory && (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="space-y-3">
             <div>
-              <div className="mb-1 font-mono text-[10px] text-zinc-500">MEMORY.md</div>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10px] text-zinc-400">
-                {memory.memory_md || "(empty)"}
-              </pre>
+              <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                <span>SOUL.md (injected every turn — keep lean)</span>
+                <span>{soulDraft.length} chars</span>
+              </div>
+              <textarea
+                value={soulDraft}
+                onChange={(e) => setSoulDraft(e.target.value)}
+                rows={5}
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-indigo-500"
+              />
             </div>
-            <div>
-              <div className="mb-1 font-mono text-[10px] text-zinc-500">USER.md</div>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10px] text-zinc-400">
-                {memory.user_md || "(empty)"}
-              </pre>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                  <span>USER.md</span>
+                  <span>{userDraft.length} chars</span>
+                </div>
+                <textarea
+                  value={userDraft}
+                  onChange={(e) => setUserDraft(e.target.value)}
+                  rows={6}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                  <span>MEMORY.md (durable facts only)</span>
+                  <span>{memoryDraft.length} chars</span>
+                </div>
+                <textarea
+                  value={memoryDraft}
+                  onChange={(e) => setMemoryDraft(e.target.value)}
+                  rows={6}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                <Sparkles className="h-3 w-3 text-emerald-400" />
+                Loaded Hermes Skills ({skills.length})
+              </div>
+              {skills.length === 0 ? (
+                <p className="text-[11px] text-zinc-500">No skills found in ~/.workbench/hermes/skills/</p>
+              ) : (
+                <div className="divide-y divide-zinc-800/60 rounded-lg border border-zinc-800 bg-zinc-950/60">
+                  {skills.map((sk) => (
+                    <div key={sk.path} className="flex items-start gap-2 px-2.5 py-1.5 text-[11px]">
+                      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {sk.name}
+                      </span>
+                      <span className="min-w-0 flex-1 text-zinc-400">{sk.description || sk.category}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

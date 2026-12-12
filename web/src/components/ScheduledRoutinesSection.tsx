@@ -34,7 +34,7 @@ interface ScheduledRoutinesSectionProps {
 }
 
 export type Preset = "daily" | "weekdays" | "weekly" | "monthly" | "cron";
-type Kind = "skill" | "prompt" | "make";
+type Kind = "skill" | "prompt" | "frontdoor" | "make";
 
 export const DAY_PILLS = [
   { value: "1", short: "Mon", full: "Mondays" },
@@ -159,6 +159,13 @@ function kindMeta(kind: Kind) {
       badgeCls: "border-sky-500/30 bg-sky-500/10 text-sky-300",
     };
   }
+  if (kind === "frontdoor") {
+    return {
+      label: "Front-door",
+      icon: MessageSquare,
+      badgeCls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+    };
+  }
   return {
     label: "Make",
     icon: Hammer,
@@ -203,7 +210,7 @@ export function ScheduledRoutinesSection({
   const [makeSource, setMakeSource] = useState("workbench");
   const [makeTarget, setMakeTarget] = useState("");
   const [projectId, setProjectId] = useState("");
-  const [engine, setEngine] = useState<Engine>(defaultEngine);
+  const [engine, setEngine] = useState<Engine | "hermes">(defaultEngine);
   const [perm, setPerm] = useState<PermissionMode>(defaultPermissionMode);
   const [preset, setPreset] = useState<Preset>("weekdays");
   const [time, setTime] = useState("18:30");
@@ -338,6 +345,8 @@ export function ScheduledRoutinesSection({
       await qc.invalidateQueries({ queryKey: ["runs"] });
       if (res.kind === "make") {
         onNavigate("make");
+      } else if (res.kind === "frontdoor") {
+        onNavigate("ask");
       } else if (res.id) {
         onSelectRun(res.id);
       }
@@ -370,7 +379,7 @@ export function ScheduledRoutinesSection({
       setFormErr("Skill ID is required");
       return;
     }
-    if (kind === "prompt" && !prompt.trim()) {
+    if ((kind === "prompt" || kind === "frontdoor") && !prompt.trim()) {
       setFormErr("Prompt is required");
       return;
     }
@@ -551,7 +560,7 @@ export function ScheduledRoutinesSection({
                       <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-zinc-400">
                         {s.description}
                       </p>
-                    ) : s.kind === "prompt" && s.prompt ? (
+                    ) : (s.kind === "prompt" || s.kind === "frontdoor") && s.prompt ? (
                       <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-zinc-500">
                         {s.prompt}
                       </p>
@@ -573,7 +582,7 @@ export function ScheduledRoutinesSection({
                     )}
                     {s.kind !== "make" && (
                       <span className="rounded-md border border-zinc-800/80 bg-zinc-950/50 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-500">
-                        {s.engine === "agy" ? "AGY" : "Claude"}
+                        {s.engine === "hermes" ? "Hermes" : s.engine === "agy" ? "AGY" : "Claude"}
                       </span>
                     )}
                   </div>
@@ -745,8 +754,8 @@ export function ScheduledRoutinesSection({
               <div className="space-y-3 rounded-xl border border-zinc-800/80 bg-zinc-950/40 p-3.5">
                 <div className="space-y-1.5">
                   <span className="text-xs font-medium text-zinc-300">Action Type</span>
-                  <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
-                    {(["skill", "prompt", "make"] as const).map((k) => {
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-1 sm:grid-cols-4">
+                    {(["skill", "prompt", "frontdoor", "make"] as const).map((k) => {
                       const m = kindMeta(k);
                       const Icon = m.icon;
                       const active = kind === k;
@@ -754,7 +763,11 @@ export function ScheduledRoutinesSection({
                         <button
                           key={k}
                           type="button"
-                          onClick={() => setKind(k)}
+                          onClick={() => {
+                            setKind(k);
+                            if (k === "frontdoor") setEngine("hermes");
+                            else if (engine === "hermes") setEngine(defaultEngine);
+                          }}
                           className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
                             active
                               ? "bg-indigo-600 text-white shadow-xs"
@@ -804,7 +817,7 @@ export function ScheduledRoutinesSection({
                     <VoiceTextarea
                       value={prompt}
                       onValueChange={setPrompt}
-                      rows={kind === "prompt" ? 3 : 2}
+                      rows={kind === "prompt" || kind === "frontdoor" ? 3 : 2}
                       autoGrow
                       maxAutoGrowHeight={160}
                       placeholder={
@@ -863,11 +876,20 @@ export function ScheduledRoutinesSection({
                         <span className="block text-[11px] text-zinc-400">Engine</span>
                         <Select
                           value={engine}
-                          onChange={(e) => setEngine(e.target.value as Engine)}
+                          onChange={(e) => setEngine(e.target.value as Engine | "hermes")}
                           className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
                         >
-                          <option value="claude">Claude Code</option>
-                          <option value="agy">Antigravity</option>
+                          {kind === "frontdoor" ? (
+                            <>
+                              <option value="hermes">Hermes (Free)</option>
+                              <option value="claude">Claude</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="claude">Claude Code</option>
+                              <option value="agy">Antigravity</option>
+                            </>
+                          )}
                         </Select>
                       </div>
                       <div className="space-y-1">

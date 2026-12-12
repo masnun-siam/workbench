@@ -227,8 +227,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/frontdoor/hermes/keys", put(frontdoor::hermes_update_keys))
         .route(
             "/api/frontdoor/hermes/memory",
-            get(frontdoor::hermes_get_memory).delete(frontdoor::hermes_clear_memory),
+            get(frontdoor::hermes_get_memory)
+                .put(frontdoor::hermes_update_memory)
+                .delete(frontdoor::hermes_clear_memory),
         )
+        .route("/api/frontdoor/hermes/skills", get(frontdoor::hermes_list_skills))
         .route("/api/mcp/confirmations", get(frontdoor::list_confirmations))
         .route("/api/mcp/confirmations/{token}/approve", post(frontdoor::approve))
         .route("/api/mcp/confirmations/{token}/deny", post(frontdoor::deny))

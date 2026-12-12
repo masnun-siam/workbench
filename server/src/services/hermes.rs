@@ -53,7 +53,7 @@ pub const DISABLED_TOOLSETS: &[&str] = &[
 ];
 
 /// Toolsets explicitly enabled for the `api_server` platform.
-pub const API_SERVER_TOOLSETS: &[&str] = &["memory", "skills", "web", "mcp"];
+pub const API_SERVER_TOOLSETS: &[&str] = &["memory", "skills", "web", "mcp", "session_search"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChainEntry {
@@ -96,8 +96,18 @@ pub struct HermesStatus {
 pub struct HermesMemory {
     pub memory_md: String,
     pub user_md: String,
+    pub soul_md: String,
     pub memory_path: String,
     pub user_path: String,
+    pub soul_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HermesSkillEntry {
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub path: String,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -485,6 +495,23 @@ pub fn render_config_yaml(
         serde_yaml::Value::Mapping(platform_toolsets),
     );
 
+    // Context compression: keep multi-turn free-model chats lean and coherent.
+    let mut compression = serde_yaml::Mapping::new();
+    compression.insert("enabled".into(), serde_yaml::Value::Bool(true));
+    compression.insert(
+        "threshold".into(),
+        serde_yaml::Value::Number(serde_yaml::Number::from(0.50)),
+    );
+    compression.insert(
+        "target_ratio".into(),
+        serde_yaml::Value::Number(serde_yaml::Number::from(0.20)),
+    );
+    compression.insert("protect_last_n".into(), serde_yaml::Value::Number(20.into()));
+    root.insert(
+        "compression".into(),
+        serde_yaml::Value::Mapping(compression),
+    );
+
     // Workbench MCP server (streamable HTTP)
     let mut headers = serde_yaml::Mapping::new();
     headers.insert("X-Workbench-Client".into(), "frontdoor:hermes".into());
@@ -849,12 +876,110 @@ fn resolve_memory_paths(home: &Path) -> (PathBuf, PathBuf) {
 pub fn read_memory(state: &AppState) -> HermesMemory {
     let home = hermes_home(state);
     let (mem_path, user_path) = resolve_memory_paths(&home);
+    let soul_path = home.join("SOUL.md");
     HermesMemory {
         memory_md: std::fs::read_to_string(&mem_path).unwrap_or_default(),
         user_md: std::fs::read_to_string(&user_path).unwrap_or_default(),
+        soul_md: std::fs::read_to_string(&soul_path).unwrap_or_default(),
         memory_path: mem_path.to_string_lossy().to_string(),
         user_path: user_path.to_string_lossy().to_string(),
+        soul_path: soul_path.to_string_lossy().to_string(),
     }
+}
+
+pub fn write_memory(
+    state: &AppState,
+    memory_md: Option<&str>,
+    user_md: Option<&str>,
+    soul_md: Option<&str>,
+) -> AppResult<HermesMemory> {
+    let home = hermes_home(state);
+    let (mem_path, user_path) = resolve_memory_paths(&home);
+    let soul_path = home.join("SOUL.md");
+    if let Some(m) = memory_md {
+        write_secret_file(&mem_path, m).map_err(AppError::Internal)?;
+    }
+    if let Some(u) = user_md {
+        write_secret_file(&user_path, u).map_err(AppError::Internal)?;
+    }
+    if let Some(s) = soul_md {
+        write_secret_file(&soul_path, s).map_err(AppError::Internal)?;
+    }
+    Ok(read_memory(state))
+}
+
+pub fn list_skills(state: &AppState) -> Vec<HermesSkillEntry> {
+    let skills_root = hermes_home(state).join("skills");
+    let mut out = Vec::new();
+    collect_skills_recursive(&skills_root, &skills_root, &mut out);
+    out.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.name.cmp(&b.name)));
+    out
+}
+
+fn collect_skills_recursive(root: &Path, dir: &Path, out: &mut Vec<HermesSkillEntry>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let skill_file = path.join("SKILL.md");
+            if skill_file.is_file() {
+                if let Some(item) = parse_skill_md(root, &skill_file) {
+                    out.push(item);
+                }
+            } else {
+                collect_skills_recursive(root, &path, out);
+            }
+        }
+    }
+}
+
+fn parse_skill_md(root: &Path, file: &Path) -> Option<HermesSkillEntry> {
+    let raw = std::fs::read_to_string(file).ok()?;
+    let rel = file.strip_prefix(root).ok()?;
+    let comps: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
+    let fallback_name = comps
+        .iter()
+        .rev()
+        .nth(1)
+        .cloned()
+        .unwrap_or_else(|| "skill".to_string());
+    let category = if comps.len() >= 3 {
+        comps[0].clone()
+    } else {
+        "general".to_string()
+    };
+
+    let mut name = fallback_name;
+    let mut description = String::new();
+    if let Some(rest) = raw.strip_prefix("---") {
+        if let Some((fm, _)) = rest.split_once("\n---") {
+            for line in fm.lines() {
+                let line = line.trim();
+                if let Some(v) = line.strip_prefix("name:") {
+                    let v = v.trim().trim_matches('"').trim_matches('\'');
+                    if !v.is_empty() {
+                        name = v.to_string();
+                    }
+                } else if let Some(v) = line.strip_prefix("description:") {
+                    let v = v.trim().trim_matches('"').trim_matches('\'');
+                    if !v.is_empty() {
+                        description = v.to_string();
+                    }
+                }
+            }
+        }
+    }
+    Some(HermesSkillEntry {
+        name,
+        category,
+        description,
+        path: file.to_string_lossy().to_string(),
+    })
 }
 
 pub fn clear_memory(state: &AppState) -> AppResult<HermesMemory> {
@@ -1045,6 +1170,9 @@ mod tests {
         assert!(yaml.contains("disabled_toolsets:"));
         assert!(yaml.contains("- terminal"));
         assert!(yaml.contains("- file"));
+        assert!(yaml.contains("- session_search"));
+        assert!(yaml.contains("compression:"));
+        assert!(yaml.contains("protect_last_n: 20"));
         assert!(yaml.contains("X-Workbench-Client: frontdoor:hermes"));
         assert!(yaml.contains("Authorization: Bearer wb_tok"));
     }

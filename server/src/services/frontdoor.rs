@@ -30,6 +30,7 @@ Some tools are outward (they act on GitHub, Slack, settings, coordinators or mak
 stop, state that summary to the user and tell them to press Approve in the chat. Never retry the call with a token yourself and never try to approve it. \
 For code-level work (editing code, running tests in a repo) use run_start instead of doing it yourself. \
 For questions about the user's own decisions, ideas, people or past work, call notes_search (when it is available) before answering and cite the notes you used as deep links (each result has a `link`). \
+When a matching Hermes skill exists (e.g. morning-brief, pr-triage, task-capture, slack-catchup), follow its recipe instead of improvising; use session_search when recalling earlier front-door chats. \
 The first line of a user message may be a [context] block describing the page the user is looking at; use it to resolve words like \"this PR\".";
 
 /// Appended to the system prompt when the jev MCP server is wired in.

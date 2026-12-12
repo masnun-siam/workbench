@@ -104,6 +104,9 @@ pub async fn create_schedule(
     if req.kind == "slack" && blank(&req.slack_template_id) && blank(&req.slack_recipient_id) {
         return Err(AppError::BadRequest("A Slack schedule without a template needs a recipient".to_string()));
     }
+    if req.kind == "frontdoor" && req.prompt.trim().is_empty() {
+        return Err(AppError::BadRequest("A front-door schedule needs a prompt".to_string()));
+    }
     let opt = |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
 
     let id = Uuid::new_v4().to_string();

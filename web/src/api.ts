@@ -11,6 +11,7 @@ import type {
   FrontdoorEngine,
   FrontdoorModel,
   HermesMemory,
+  HermesSkillEntry,
   HermesStatus,
   CoordinatorRunSummary,
   CoordinatorProxyView,
@@ -232,7 +233,10 @@ export const api = {
   hermesUpdateKeys: (body: { provider?: string; api_key?: string | null; hermes_bin?: string | null }) =>
     req<HermesStatus>("/api/frontdoor/hermes/keys", { method: "PUT", body: JSON.stringify(body) }),
   hermesGetMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory"),
+  hermesUpdateMemory: (body: { memory_md?: string; user_md?: string; soul_md?: string }) =>
+    req<HermesMemory>("/api/frontdoor/hermes/memory", { method: "PUT", body: JSON.stringify(body) }),
   hermesClearMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory", { method: "DELETE" }),
+  hermesListSkills: () => req<HermesSkillEntry[]>("/api/frontdoor/hermes/skills"),
   mcpConfirmations: (chatId: string, status = "pending") =>
     req<Confirmation[]>(
       `/api/mcp/confirmations?chat_id=${encodeURIComponent(chatId)}&status=${encodeURIComponent(status)}`
@@ -436,7 +440,7 @@ export const api = {
     skill_id?: string;
     title?: string;
     prompt: string;
-    engine?: Engine;
+    engine?: Engine | "hermes";
     permission_mode?: PermissionMode;
     issue_number?: number;
     github_repo?: string;
@@ -678,7 +682,7 @@ export const api = {
     }),
   dispatchDocComments: (body: {
     file_path: string;
-    engine?: Engine;
+    engine?: Engine | "hermes";
     permission_mode?: PermissionMode;
     extra_instructions?: string;
     target_run_id?: string;
@@ -829,7 +833,7 @@ export const api = {
   createSchedule: (body: {
     name: string;
     description?: string;
-    kind: "skill" | "prompt" | "make" | "slack";
+    kind: "skill" | "prompt" | "frontdoor" | "make" | "slack";
     skill_id?: string | null;
     prompt?: string;
     slack_template_id?: string | null;
@@ -838,7 +842,7 @@ export const api = {
     make_source?: string | null;
     make_target?: string | null;
     project_id?: string | null;
-    engine?: Engine;
+    engine?: Engine | "hermes";
     permission_mode?: PermissionMode;
     schedule_preset?: string;
     cron_expr: string;
@@ -853,7 +857,7 @@ export const api = {
     body: Partial<{
       name: string;
       description: string;
-      kind: "skill" | "prompt" | "make" | "slack";
+      kind: "skill" | "prompt" | "frontdoor" | "make" | "slack";
       skill_id: string;
       slack_template_id: string;
       slack_recipient_id: string;
@@ -862,7 +866,7 @@ export const api = {
       make_source: string;
       make_target: string;
       project_id: string | null;
-      engine: Engine;
+      engine: Engine | "hermes";
       permission_mode: PermissionMode;
       schedule_preset: string;
       cron_expr: string;

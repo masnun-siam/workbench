@@ -178,7 +178,30 @@ pub async fn hermes_get_memory(State(state): State<AppState>) -> AppResult<Json<
     Ok(Json(hermes::read_memory(&state)))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateHermesMemoryReq {
+    pub memory_md: Option<String>,
+    pub user_md: Option<String>,
+    pub soul_md: Option<String>,
+}
+
+pub async fn hermes_update_memory(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateHermesMemoryReq>,
+) -> AppResult<Json<hermes::HermesMemory>> {
+    Ok(Json(hermes::write_memory(
+        &state,
+        req.memory_md.as_deref(),
+        req.user_md.as_deref(),
+        req.soul_md.as_deref(),
+    )?))
+}
+
 pub async fn hermes_clear_memory(State(state): State<AppState>) -> AppResult<Json<hermes::HermesMemory>> {
     Ok(Json(hermes::clear_memory(&state)?))
+}
+
+pub async fn hermes_list_skills(State(state): State<AppState>) -> AppResult<Json<Vec<hermes::HermesSkillEntry>>> {
+    Ok(Json(hermes::list_skills(&state)))
 }
 

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     models::{ProjectRecord, RunRecord, SlackTemplateRecord},
-    services::{make, slack},
+    services::{frontdoor, make, slack},
     state::AppState,
 };
 
@@ -25,7 +25,7 @@ pub struct ScheduledRoutine {
     pub id: String,
     pub name: String,
     pub description: String,
-    /// `skill` | `prompt` | `make` | `slack`
+    /// `skill` | `prompt` | `make` | `slack` | `frontdoor`
     pub kind: String,
     pub skill_id: Option<String>,
     pub prompt: String,
@@ -242,6 +242,23 @@ pub async fn ensure_seeded(pool: &SqlitePool) -> anyhow::Result<()> {
         .execute(pool)
         .await?;
     }
+
+    // Seed built-in Hermes front-door morning brief (disabled by default until toggled on).
+    sqlx::query(
+        "INSERT OR IGNORE INTO scheduled_routines
+         (id, name, description, kind, skill_id, prompt, project_id, engine, permission_mode,
+          schedule_preset, cron_expr, enabled, builtin, created_at, updated_at)
+         VALUES ('builtin:morning-brief', 'Morning Brief (Front-door)',
+                 'Daily Hermes front-door triage across open PRs, active runs, and tsk tasks.',
+                 'frontdoor', NULL,
+                 'Run my morning-brief: summarize open PRs, active or stuck runs, and today''s tsk tasks with Workbench deep links.',
+                 NULL, 'hermes', 'accept-edits', 'weekdays', '0 9 * * 1-5', 0, 1, ?, ?)",
+    )
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 
@@ -268,6 +285,9 @@ pub async fn execute_schedule(
 ) -> anyhow::Result<String> {
     if sched.kind == "slack" {
         return execute_slack_schedule(state, sched).await;
+    }
+    if sched.kind == "frontdoor" {
+        return execute_frontdoor_schedule(state, sched, check_overlap).await;
     }
     if check_overlap && sched.kind != "make" && is_previous_run_active(&state.pool, sched.last_run_id.as_deref()).await {
         tracing::info!(schedule = %sched.id, "Skipping scheduled routine: previous run still active");
@@ -403,6 +423,46 @@ pub async fn execute_schedule(
     .await?;
 
     Ok(saved.id)
+}
+
+/// kind=frontdoor: opens a new front-door chat (Hermes by default) and runs `prompt`.
+async fn execute_frontdoor_schedule(
+    state: &AppState,
+    sched: &ScheduledRoutine,
+    check_overlap: bool,
+) -> anyhow::Result<String> {
+    if check_overlap && is_previous_run_active(&state.pool, sched.last_run_id.as_deref()).await {
+        tracing::info!(schedule = %sched.id, "Skipping scheduled front-door routine: previous chat still active");
+        return Ok("skipped_overlap".to_string());
+    }
+    let prompt = sched.prompt.trim();
+    if prompt.is_empty() {
+        bail!("Front-door schedule requires a non-empty prompt");
+    }
+    let engine = match sched.engine.trim() {
+        "claude" => "claude",
+        _ => "hermes",
+    };
+    let chat = frontdoor::create_chat(state, prompt, Some(engine), None, None)
+        .await
+        .map_err(|e| anyhow!("Front-door chat failed: {e}"))?;
+    let title = format!("[Scheduled] {}", sched.name);
+    let _ = sqlx::query("UPDATE runs SET title = ? WHERE id = ?")
+        .bind(&title)
+        .bind(&chat.id)
+        .execute(&state.pool)
+        .await;
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE scheduled_routines SET last_run_at = ?, last_run_id = ?, last_status = 'started', updated_at = ? WHERE id = ?",
+    )
+    .bind(&now)
+    .bind(&chat.id)
+    .bind(&now)
+    .bind(&sched.id)
+    .execute(&state.pool)
+    .await?;
+    Ok(chat.id)
 }
 
 /// kind=slack: build the body (template + {{date}}, AI-drafted when the template has a skill,

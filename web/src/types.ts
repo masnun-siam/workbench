@@ -993,8 +993,17 @@ export interface HermesStatus {
 export interface HermesMemory {
   memory_md: string;
   user_md: string;
+  soul_md: string;
   memory_path: string;
   user_path: string;
+  soul_path: string;
+}
+
+export interface HermesSkillEntry {
+  name: string;
+  category: string;
+  description: string;
+  path: string;
 }
 
 export interface IssueReadiness {
@@ -1320,7 +1329,7 @@ export interface ScheduledRoutine {
   id: string;
   name: string;
   description: string;
-  kind: "skill" | "prompt" | "make" | "slack";
+  kind: "skill" | "prompt" | "make" | "slack" | "frontdoor";
   skill_id?: string | null;
   prompt: string;
   slack_template_id?: string | null;
@@ -1329,7 +1338,7 @@ export interface ScheduledRoutine {
   make_source?: string | null;
   make_target?: string | null;
   project_id?: string | null;
-  engine: Engine;
+  engine: Engine | "hermes";
   permission_mode: PermissionMode;
   schedule_preset: "daily" | "weekdays" | "weekly" | "monthly" | "cron";
   cron_expr: string;

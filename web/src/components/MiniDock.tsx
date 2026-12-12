@@ -1,18 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AlertCircle,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Loader2,
   Send,
+  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
 import { api, withAuthQuery } from "../api";
 import { PtyTerminal } from "./PtyTerminal";
+import {
+  buildDisplayItems,
+  EventRow,
+  getCurrentActivity,
+  NOISE_EVENT_TYPES,
+  ToolGroup,
+} from "./RunTranscript";
 import { StatusBadge } from "./StatusBadge";
 import type { DockTab } from "../lib/dockStore";
-import type { RunEventRecord, RunRecord } from "../types";
+import type { PendingQuestion, RunEventRecord, RunRecord } from "../types";
+
+type DockRunView = "pretty" | "raw";
 
 interface MiniDockProps {
   tabs: DockTab[];
@@ -29,54 +41,54 @@ interface MiniDockProps {
   onToast: (msg: string) => void;
 }
 
-function summarizeEvent(ev: RunEventRecord): { role: string; text: string } | null {
-  try {
-    const p = JSON.parse(ev.payload_json) as Record<string, unknown>;
-    if (ev.event_type === "assistant" && typeof p.text === "string" && p.text.trim()) {
-      return { role: "assistant", text: p.text.trim() };
-    }
-    if ((ev.event_type === "user_reply" || ev.event_type === "user_prompt") && typeof p.text === "string") {
-      return { role: "user", text: p.text.trim() };
-    }
-    if (ev.event_type === "tool_use" && Array.isArray(p.tools)) {
-      const names = p.tools
-        .map((t) => (typeof (t as { name?: string }).name === "string" ? (t as { name: string }).name : "tool"))
-        .join(", ");
-      return { role: "tool", text: `Tools: ${names}` };
-    }
-    if (ev.event_type === "error" && typeof p.message === "string") {
-      return { role: "error", text: p.message };
-    }
-    if (ev.event_type === "system" && typeof p.message === "string") {
-      return { role: "system", text: p.message };
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
 function MiniRunBody({
   runId,
   run,
+  view,
+  onSwitchToRaw,
   onToast,
 }: {
   runId: string;
   run?: RunRecord;
+  view: DockRunView;
+  onSwitchToRaw: () => void;
   onToast: (msg: string) => void;
 }) {
+  const [runDetail, setRunDetail] = useState<RunRecord | null>(run ?? null);
   const [events, setEvents] = useState<RunEventRecord[]>([]);
-  const [status, setStatus] = useState<string>(run?.status || "running");
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
+  const [multiPicks, setMultiPicks] = useState<number[]>([]);
+  const seenSeqRef = useRef<Set<number>>(new Set());
+  const pendingRef = useRef<RunEventRecord[]>([]);
+  const flushTimerRef = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (run?.status) setStatus(run.status);
-  }, [run?.status]);
+    if (run) {
+      setRunDetail((prev) => (prev ? { ...prev, ...run } : run));
+    }
+  }, [run]);
 
   useEffect(() => {
+    let cancelled = false;
+    seenSeqRef.current = new Set();
+    pendingRef.current = [];
+    if (flushTimerRef.current !== null) {
+      window.clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
     setEvents([]);
+
+    api
+      .getRun(runId)
+      .then((r) => {
+        if (!cancelled) setRunDetail(r);
+      })
+      .catch(() => {
+        // fallback to prop run if transient error
+      });
+
     const es = new EventSource(withAuthQuery(`/api/runs/${encodeURIComponent(runId)}/stream`));
     es.onmessage = (ev) => {
       try {
@@ -84,37 +96,107 @@ function MiniRunBody({
           kind?: string;
           event?: RunEventRecord;
           status?: string;
+          activity?: string | null;
+          pending_question?: PendingQuestion | null;
         };
         if (msg.kind === "event" && msg.event) {
-          setEvents((prev) => {
-            if (prev.some((e) => e.seq === msg.event!.seq)) return prev;
-            return [...prev, msg.event!].slice(-60);
-          });
+          const rec = msg.event;
+          if (NOISE_EVENT_TYPES.has(rec.event_type)) return;
+          if (seenSeqRef.current.has(rec.seq)) return;
+          seenSeqRef.current.add(rec.seq);
+          pendingRef.current.push(rec);
+          if (flushTimerRef.current === null) {
+            flushTimerRef.current = window.setTimeout(() => {
+              flushTimerRef.current = null;
+              if (cancelled) return;
+              const batch = pendingRef.current;
+              pendingRef.current = [];
+              if (batch.length === 0) return;
+              setEvents((prev) => [...prev, ...batch]);
+            }, 120);
+          }
+        } else if (msg.kind === "activity") {
+          setRunDetail((prev) => (prev ? { ...prev, activity: msg.activity ?? null } : prev));
         } else if (msg.kind === "status" && msg.status) {
-          setStatus(msg.status);
+          setRunDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: msg.status as RunRecord["status"],
+                  pending_question_json: msg.pending_question
+                    ? JSON.stringify(msg.pending_question)
+                    : prev.pending_question_json,
+                }
+              : prev
+          );
+          api
+            .getRun(runId)
+            .then((r) => {
+              if (!cancelled) setRunDetail(r);
+            })
+            .catch(() => {});
         }
       } catch {
         // ignore
       }
     };
-    return () => es.close();
+    return () => {
+      cancelled = true;
+      es.close();
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+    };
   }, [runId]);
 
+  const effectiveRun = runDetail ?? run ?? null;
+  const status = effectiveRun?.status ?? "running";
+  const inTerminal =
+    Boolean(effectiveRun?.pty_session_id) &&
+    (status === "interactive" || status === "handed_off");
+  const showTerminal = inTerminal && view === "raw";
+
+  const pendingQuestion = useMemo<PendingQuestion | null>(() => {
+    if (!effectiveRun?.pending_question_json) return null;
+    try {
+      return JSON.parse(effectiveRun.pending_question_json) as PendingQuestion;
+    } catch {
+      return null;
+    }
+  }, [effectiveRun?.pending_question_json]);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [events.length]);
+    setMultiPicks([]);
+  }, [pendingQuestion?.question, pendingQuestion?.current]);
 
-  const rows = events
-    .map((e) => ({ seq: e.seq, parsed: summarizeEvent(e) }))
-    .filter((x): x is { seq: number; parsed: { role: string; text: string } } => x.parsed !== null)
-    .slice(-24);
+  const displayItems = useMemo(() => buildDisplayItems(events), [events]);
+  const currentActivity = useMemo(() => getCurrentActivity(displayItems), [displayItems]);
 
-  const handleSend = async () => {
-    if (!reply.trim() || sending) return;
+  const activity = effectiveRun?.activity ?? "";
+  const agentWorking =
+    status === "running" ||
+    (inTerminal && activity !== "done" && activity !== "idle" && activity !== "blocked");
+  const terminalNeedsYou = inTerminal && activity === "blocked" && !pendingQuestion;
+  const canReply =
+    inTerminal ||
+    status === "waiting_for_input" ||
+    (Boolean(effectiveRun?.provider_session_id) && status !== "running" && status !== "queued");
+
+  useEffect(() => {
+    if (!showTerminal) {
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [displayItems.length, currentActivity, showTerminal]);
+
+  const handleSend = async (textToSend?: string, optionIndices?: number[]) => {
+    const text = (textToSend ?? reply).trim();
+    if ((!text && !optionIndices?.length) || sending) return;
     setSending(true);
     try {
-      await api.replyRun(runId, reply.trim());
-      setReply("");
+      const updated = await api.replyRun(runId, text, optionIndices);
+      setRunDetail(updated);
+      if (textToSend === undefined) setReply("");
       onToast("Reply sent");
     } catch (e) {
       onToast(e instanceof Error ? e.message : "Failed to send reply");
@@ -123,37 +205,120 @@ function MiniRunBody({
     }
   };
 
+  if (showTerminal && effectiveRun?.pty_session_id) {
+    return (
+      <div className="h-full w-full p-1">
+        <PtyTerminal key={effectiveRun.pty_session_id} sessionId={effectiveRun.pty_session_id} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5 font-mono text-[11px]">
-        {rows.length === 0 ? (
-          <div className="text-zinc-500">Listening to run stream…</div>
-        ) : (
-          rows.map((r) => (
-            <div key={r.seq} className="leading-relaxed">
-              <span
-                className={`mr-2 rounded px-1 py-0.5 text-[10px] uppercase ${
-                  r.parsed.role === "assistant"
-                    ? "bg-indigo-500/15 text-indigo-300"
-                    : r.parsed.role === "user"
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : r.parsed.role === "error"
-                        ? "bg-rose-500/15 text-rose-300"
-                        : "bg-zinc-800 text-zinc-400"
-                }`}
-              >
-                {r.parsed.role}
-              </span>
-              <span className="text-zinc-200 whitespace-pre-wrap break-words">
-                {r.parsed.text.slice(0, 400)}
-              </span>
+      {/* Compact Pending Question Banner */}
+      {pendingQuestion && (status === "waiting_for_input" || inTerminal) && (
+        <div className="mx-2.5 mt-2 max-h-36 shrink-0 overflow-y-auto rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                Waiting for input ({pendingQuestion.source})
+              </div>
+              <p className="mt-0.5 text-xs text-zinc-100">{pendingQuestion.question}</p>
+              {pendingQuestion.options.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {pendingQuestion.options.map((opt, idx) => {
+                    const multi = Boolean(pendingQuestion.multi_select && inTerminal);
+                    const picked = multi && multiPicks.includes(idx);
+                    return (
+                      <button
+                        key={`${idx}-${opt.label}`}
+                        disabled={sending}
+                        title={opt.description?.trim() || undefined}
+                        onClick={() =>
+                          multi
+                            ? setMultiPicks((p) =>
+                                p.includes(idx) ? p.filter((i) => i !== idx) : [...p, idx]
+                              )
+                            : void handleSend(opt.label, inTerminal ? [idx] : undefined)
+                        }
+                        className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                          picked
+                            ? "border-amber-300 bg-amber-500/30 text-amber-50"
+                            : "border-amber-400/30 bg-zinc-900/90 text-amber-200 hover:bg-amber-500/20"
+                        }`}
+                      >
+                        {picked ? "✓ " : ""}
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                  {pendingQuestion.multi_select && inTerminal && (
+                    <button
+                      disabled={sending || multiPicks.length === 0}
+                      onClick={() =>
+                        void handleSend(
+                          multiPicks.map((i) => pendingQuestion.options[i]?.label ?? "").join(", "),
+                          [...multiPicks].sort((a, b) => a - b)
+                        )
+                      }
+                      className="rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-          ))
+          </div>
+        </div>
+      )}
+
+      {/* Rich Pretty Transcript */}
+      <div className="flex-1 min-w-0 overflow-y-auto px-3 py-2.5 space-y-2">
+        {displayItems.length === 0 ? (
+          <div className="flex items-center gap-2 text-xs text-zinc-500">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Listening to run stream…
+          </div>
+        ) : (
+          displayItems.map((item) =>
+            item.kind === "tools" ? (
+              <ToolGroup key={item.key} tools={item.tools} />
+            ) : (
+              <EventRow key={item.key} event={item.ev} />
+            )
+          )
+        )}
+
+        {agentWorking && (
+          <div className="flex items-center gap-2 px-1 text-xs text-emerald-300">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            <span className="truncate">
+              {currentActivity ? `Running ${currentActivity}` : "Working…"}
+            </span>
+          </div>
+        )}
+
+        {terminalNeedsYou && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              The terminal is waiting for you (a permission prompt or menu).
+            </span>
+            <button
+              onClick={onSwitchToRaw}
+              className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
+            >
+              Open Raw
+            </button>
+          </div>
         )}
         <div ref={endRef} />
       </div>
 
-      {(status === "waiting_for_input" || status === "running") && (
+      {/* Reply Bar */}
+      {canReply && (
         <div className="flex shrink-0 items-center gap-2 border-t border-zinc-800 bg-zinc-900/60 px-3 py-1.5">
           <input
             type="text"
@@ -168,7 +333,9 @@ function MiniRunBody({
             placeholder={
               status === "waiting_for_input"
                 ? "Run is waiting for input — reply here…"
-                : "Send message to run…"
+                : inTerminal
+                  ? "Message the agent (typed into its terminal)…"
+                  : "Send a message to resume this session…"
             }
             className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
           />
@@ -177,7 +344,7 @@ function MiniRunBody({
             disabled={sending || !reply.trim()}
             className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
           >
-            <Send className="h-3 w-3" /> Send
+            <Send className="h-3 w-3" /> {inTerminal || status === "waiting_for_input" ? "Send" : "Resume"}
           </button>
         </div>
       )}
@@ -200,6 +367,7 @@ export function MiniDock({
   onToast,
 }: MiniDockProps) {
   const dragRef = useRef<{ startY: number; startH: number } | null>(null);
+  const [runViews, setRunViews] = useState<Record<string, DockRunView>>({});
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -224,6 +392,10 @@ export function MiniDock({
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeRun =
     activeTab.kind === "run" ? runs.find((r) => r.id === activeTab.targetId) : undefined;
+  const activeInTerminal =
+    Boolean(activeRun?.pty_session_id) &&
+    (activeRun?.status === "interactive" || activeRun?.status === "handed_off");
+  const activeRunView: DockRunView = runViews[activeTab.targetId] ?? "pretty";
 
   return (
     <div
@@ -247,6 +419,10 @@ export function MiniDock({
           {tabs.map((t) => {
             const isActive = t.id === activeTab.id;
             const runObj = t.kind === "run" ? runs.find((r) => r.id === t.targetId) : undefined;
+            const needsAttention =
+              runObj?.status === "waiting_for_input" ||
+              Boolean(runObj?.pending_question_json) ||
+              runObj?.activity === "blocked";
             return (
               <div
                 key={t.id}
@@ -266,7 +442,7 @@ export function MiniDock({
                   <Terminal className="h-3 w-3 shrink-0 text-emerald-400" />
                 )}
                 <span className="truncate">{t.title}</span>
-                {runObj?.status === "waiting_for_input" && (
+                {needsAttention && (
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
                 )}
                 <button
@@ -284,8 +460,45 @@ export function MiniDock({
           })}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {activeRun && <StatusBadge status={activeRun.status} />}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {activeTab.kind === "run" && activeInTerminal && !collapsed && (
+            <div
+              className="inline-flex overflow-hidden rounded border border-zinc-700 text-[11px]"
+              role="radiogroup"
+              aria-label="Docked run view"
+            >
+              {(["pretty", "raw"] as DockRunView[]).map((v) => (
+                <button
+                  key={v}
+                  role="radio"
+                  aria-checked={activeRunView === v}
+                  onClick={() =>
+                    setRunViews((prev) => ({ ...prev, [activeTab.targetId]: v }))
+                  }
+                  title={v === "pretty" ? "Rendered conversation" : "Live terminal"}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 ${
+                    activeRunView === v
+                      ? "bg-indigo-600 text-white"
+                      : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                  }`}
+                >
+                  {v === "pretty" ? (
+                    <Sparkles className="h-2.5 w-2.5" />
+                  ) : (
+                    <Terminal className="h-2.5 w-2.5" />
+                  )}
+                  {v === "pretty" ? "Pretty" : "Raw"}
+                </button>
+              ))}
+            </div>
+          )}
+          {activeRun && (
+            <StatusBadge
+              status={activeRun.status}
+              activity={activeRun.activity}
+              hasPendingQuestion={Boolean(activeRun.pending_question_json)}
+            />
+          )}
           <button
             onClick={() => {
               if (activeTab.kind === "run") onPopOutRun(activeTab.targetId);
@@ -310,7 +523,16 @@ export function MiniDock({
       {!collapsed && (
         <div className="min-h-0 flex-1 overflow-hidden">
           {activeTab.kind === "run" ? (
-            <MiniRunBody key={activeTab.targetId} runId={activeTab.targetId} run={activeRun} onToast={onToast} />
+            <MiniRunBody
+              key={activeTab.targetId}
+              runId={activeTab.targetId}
+              run={activeRun}
+              view={activeRunView}
+              onSwitchToRaw={() =>
+                setRunViews((prev) => ({ ...prev, [activeTab.targetId]: "raw" }))
+              }
+              onToast={onToast}
+            />
           ) : (
             <div className="h-full w-full p-1">
               <PtyTerminal key={activeTab.targetId} sessionId={activeTab.targetId} />

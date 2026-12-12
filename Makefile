@@ -194,20 +194,25 @@ test:
 	@cd "$(CURDIR)/server" && cargo test
 	@cd "$(CURDIR)/web" && npm run build
 
+# A stale JAVA_HOME (e.g. inherited by the Workbench daemon) is ignored unless it holds a java binary.
+ANDROID_JAVA_HOME := $(shell if [ -x "$$JAVA_HOME/bin/java" ]; then echo "$$JAVA_HOME"; else echo "/Applications/Android Studio.app/Contents/jbr/Contents/Home"; fi)
+# The same phone can show up twice over wireless adb; install to ANDROID_SERIAL or the first device.
+ADB_SERIAL = $(or $(ANDROID_SERIAL),$(shell adb devices 2>/dev/null | awk 'NR>1 && $$2=="device" {print $$1; exit}'))
+
 android-build:
-	@JAVA_HOME="$${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" \
+	@JAVA_HOME="$(ANDROID_JAVA_HOME)" \
 	ANDROID_HOME="$${ANDROID_HOME:-$(HOME)/Library/Android/sdk}" \
 	bash -c 'cd "$(CURDIR)/android" && ./gradlew assembleDebug'
 	@echo "APK: $(CURDIR)/android/app/build/outputs/apk/debug/app-debug.apk"
 
 android-install: android-build
-	@adb install -r "$(CURDIR)/android/app/build/outputs/apk/debug/app-debug.apk"
+	@adb $(if $(ADB_SERIAL),-s "$(ADB_SERIAL)") install -r "$(CURDIR)/android/app/build/outputs/apk/debug/app-debug.apk"
 
 android-release:
-	@JAVA_HOME="$${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" \
+	@JAVA_HOME="$(ANDROID_JAVA_HOME)" \
 	ANDROID_HOME="$${ANDROID_HOME:-$(HOME)/Library/Android/sdk}" \
 	bash -c 'cd "$(CURDIR)/android" && ./gradlew assembleRelease'
 	@echo "APK: $(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
 
 android-install-release: android-release
-	@adb install -r "$(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
+	@adb $(if $(ADB_SERIAL),-s "$(ADB_SERIAL)") install -r "$(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"

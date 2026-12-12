@@ -282,8 +282,8 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     if (autoFocus) inputRef.current?.focus();
   }, [autoFocus, chatId, focusTick]);
 
-  const send = async () => {
-    const message = input.trim();
+  const send = async (overrideMessage?: string) => {
+    const message = (overrideMessage ?? input).trim();
     if (!message || busy) return;
     setSending(true);
     setError("");
@@ -374,10 +374,58 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           </div>
         )}
         {!chatId && items.length === 0 && (
-          <div className="mt-10 space-y-2 text-center text-xs text-zinc-500">
-            <p className="text-sm font-medium text-zinc-300">Ask Workbench</p>
-            <p>Query projects, PRs, runs, notes and tasks, or have the agent act on them.</p>
-            <p>Risky actions always wait for your Approve.</p>
+          <div className="mt-8 space-y-4 text-center text-xs text-zinc-500">
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-zinc-300">Ask Workbench</p>
+              <p>Query projects, PRs, runs, notes and tasks, or have the agent act on them.</p>
+              <p>Risky actions always wait for your Approve.</p>
+            </div>
+            <div className="mx-auto flex max-w-md flex-wrap justify-center gap-1.5">
+              {[
+                {
+                  label: "Morning brief",
+                  prompt: "Run my morning-brief: summarize open PRs, active or stuck runs, and today's tsk tasks.",
+                  submit: true,
+                },
+                {
+                  label: "PRs needing me",
+                  prompt: "Triage my open PRs: check CI failures, unresolved review comments, and what's ready to merge.",
+                  submit: true,
+                },
+                {
+                  label: "What's blocked?",
+                  prompt: "What runs are waiting for input, failed, or blocked across my projects and tasks?",
+                  submit: true,
+                },
+                {
+                  label: "Slack catchup",
+                  prompt: "Catch me up on recent Slack activity and anything that needs my reply.",
+                  submit: true,
+                },
+                {
+                  label: "Capture task…",
+                  prompt: "Add a task: ",
+                  submit: false,
+                },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (chip.submit) {
+                      void send(chip.prompt);
+                    } else {
+                      setInput(chip.prompt);
+                      inputRef.current?.focus();
+                    }
+                  }}
+                  className="rounded-full border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-40"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {items.map((it) => {
