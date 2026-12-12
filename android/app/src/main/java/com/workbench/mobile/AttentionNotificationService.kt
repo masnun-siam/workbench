@@ -171,6 +171,7 @@ class AttentionNotificationService : Service() {
     private fun buildStatusNotification(text: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ACTION, ACTION_OPEN_ATTENTION)
         }
         val pi = PendingIntent.getActivity(
             this,
@@ -199,7 +200,7 @@ class AttentionNotificationService : Service() {
             if (!runId.isNullOrBlank()) {
                 putExtra(EXTRA_OPEN_RUN_ID, runId)
             } else {
-                putExtra(EXTRA_ACTION, ACTION_OPEN_RUNS)
+                putExtra(EXTRA_ACTION, ACTION_OPEN_ATTENTION)
             }
         }
         val notifId = key.hashCode() and 0x7fffffff
@@ -230,6 +231,7 @@ class AttentionNotificationService : Service() {
         const val EXTRA_OPEN_RUN_ID = "extra_open_run_id"
         const val EXTRA_ACTION = "extra_action"
         const val ACTION_OPEN_RUNS = "open_runs"
+        const val ACTION_OPEN_ATTENTION = "open_attention"
         const val ACTION_VOICE_NOTE = "voice_note"
         const val ACTION_NEW_NOTE = "new_note"
 

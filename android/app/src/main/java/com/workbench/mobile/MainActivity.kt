@@ -157,6 +157,15 @@ import com.workbench.mobile.ui.wbTextFieldColors
 import com.workbench.mobile.ui.LocalMarkdownLinkHandler
 import com.workbench.mobile.ui.noteDeepLinkPath
 import com.workbench.mobile.ui.screens.AskScreen
+import com.workbench.mobile.ui.screens.AttentionScreen
+import com.workbench.mobile.ui.screens.SchedulesScreen
+import com.workbench.mobile.api.AttentionSnapshot
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.runtime.mutableIntStateOf
 import com.workbench.mobile.ui.screens.FlowsScreen
 import com.workbench.mobile.ui.screens.HomeScreen
 import com.workbench.mobile.ui.screens.MakeScreen
@@ -176,6 +185,7 @@ import kotlinx.coroutines.launch
 
 enum class WbTab(val title: String, val shortLabel: String, val icon: ImageVector) {
     HOME("Command Center", "Home", Icons.Default.Home),
+    ATTENTION("Needs Attention", "Inbox", Icons.Default.NotificationsActive),
     RUNS("Runs & Terminal", "Runs", Icons.Default.PlayCircleOutline),
     ASK("Ask", "Ask", Icons.Default.Hub),
     QUICK_NOTES("Quick Notes", "Notes", Icons.AutoMirrored.Filled.StickyNote2),
@@ -188,6 +198,7 @@ enum class WbTab(val title: String, val shortLabel: String, val icon: ImageVecto
     SKILLS("Skills Catalog", "Skills", Icons.Default.AutoAwesome),
     VIBEXP("VibeXP", "VibeXP", Icons.Default.Psychology),
     MAKE("Make", "Make", Icons.Default.Build),
+    SCHEDULES("Scheduled Routines", "Schedules", Icons.Default.Schedule),
     SETTINGS("Settings", "Settings", Icons.Default.Settings)
 }
 
@@ -246,6 +257,8 @@ class MainActivity : ComponentActivity() {
                     )
                 } else if (action == AttentionNotificationService.ACTION_OPEN_RUNS) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.RUNS)
+                } else if (action == AttentionNotificationService.ACTION_OPEN_ATTENTION) {
+                    pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ATTENTION)
                 } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE ||
                     action == AttentionNotificationService.ACTION_NEW_NOTE
                 ) {
@@ -622,6 +635,16 @@ private fun WorkbenchNativeApp(
                 }
             }
 
+            var attentionCount by remember(api.baseUrl) {
+                mutableIntStateOf(api.peekCache<AttentionSnapshot>("/api/attention")?.totalCount ?: 0)
+            }
+            LaunchedEffect(api.baseUrl) {
+                while (true) {
+                    runCatching { api.getAttention() }.onSuccess { attentionCount = it.totalCount }
+                    delay(30_000)
+                }
+            }
+
             val activeProject = remember(globalProjects, selectedProjectId) {
                 globalProjects.firstOrNull { it.id == selectedProjectId }
             }
@@ -756,6 +779,24 @@ private fun WorkbenchNativeApp(
                                 )
                             },
                             actions = {
+                                IconButton(onClick = { currentTab = WbTab.ATTENTION }) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (attentionCount > 0) {
+                                                Badge(containerColor = Rose400, contentColor = Color.White) {
+                                                    Text(if (attentionCount > 99) "99+" else attentionCount.toString(), fontSize = 9.sp)
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.NotificationsNone,
+                                            contentDescription = "Needs attention",
+                                            tint = if (currentTab == WbTab.ATTENTION) Indigo400 else Zinc400,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .padding(end = 6.dp)
@@ -844,6 +885,19 @@ private fun WorkbenchNativeApp(
                                     openRunsSubTab = null
                                     openPtyId = null
                                 },
+                                onToast = ::showToast
+                            )
+                            WbTab.ATTENTION -> AttentionScreen(
+                                api = api,
+                                onOpenRun = { rid -> openRunId = rid; currentTab = WbTab.RUNS },
+                                onOpenRunsTab = { openRunsSubTab = "coordinators"; currentTab = WbTab.RUNS },
+                                onOpenPr = { pid -> selectGlobalProject(pid); currentTab = WbTab.PR_REVIEW },
+                                onOpenTasks = { currentTab = WbTab.TASKS },
+                                onToast = ::showToast
+                            )
+                            WbTab.SCHEDULES -> SchedulesScreen(
+                                api = api,
+                                onOpenRun = { rid -> openRunId = rid; currentTab = WbTab.RUNS },
                                 onToast = ::showToast
                             )
                             WbTab.ASK -> CompositionLocalProvider(

@@ -37,11 +37,16 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -283,7 +288,7 @@ fun RunsScreen(
         }
 
         when (subTab) {
-            "runs" -> RunsListTab(api, onSelectRun = { selectedRunId = it })
+            "runs" -> RunsListTab(api, onSelectRun = { selectedRunId = it }, onToast = onToast)
             "coordinators" -> CoordinatorsListTab(
                 api = api,
                 onSelectCoord = { coord -> selectedCoord = coord },
@@ -302,11 +307,15 @@ fun RunsScreen(
 @Composable
 private fun RunsListTab(
     api: WorkbenchApi,
-    onSelectRun: (String) -> Unit
+    onSelectRun: (String) -> Unit,
+    onToast: (String) -> Unit
 ) {
+    var showEndDone by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf("all") }
     var search by remember { mutableStateOf("") }
+    val prefs = LocalContext.current.getSharedPreferences("workbench_mobile_prefs", Context.MODE_PRIVATE)
+    var showFinished by remember { mutableStateOf(prefs.getBoolean("runs_show_finished", false)) }
     var runs by remember(api.baseUrl) { mutableStateOf(api.peekCache<List<RunRecord>>("/api/runs").orEmpty()) }
     var loading by remember(api.baseUrl) { mutableStateOf(runs.isEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -333,9 +342,14 @@ private fun RunsListTab(
     val activeCount = remember(sortedRuns) { sortedRuns.count { runPriorityRank(it).second == "active" } }
     val failedCount = remember(sortedRuns) { sortedRuns.count { runPriorityRank(it).second == "failed" } }
 
-    val filtered = remember(sortedRuns, filter, search) {
+    val doneCount = remember(sortedRuns) { sortedRuns.count { runPriorityRank(it).second == "done" } }
+    val allCount = sortedRuns.size - if (showFinished) 0 else doneCount + failedCount
+
+    val filtered = remember(sortedRuns, filter, search, showFinished) {
         sortedRuns.filter { r ->
             val group = runPriorityRank(r).second
+            // Completed/cancelled/failed runs stay hidden unless toggled on (or their own chip is picked).
+            if ((group == "done" || group == "failed") && !showFinished && filter != group) return@filter false
             val matchesFilter = when (filter) {
                 "attention" -> group == "attention"
                 "active" -> group == "active" || group == "queued"
@@ -376,6 +390,20 @@ private fun RunsListTab(
                     colors = wbTextFieldColors(),
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = {
+                    showFinished = !showFinished
+                    prefs.edit().putBoolean("runs_show_finished", showFinished).apply()
+                }) {
+                    Icon(
+                        if (showFinished) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        contentDescription = if (showFinished) "Hide finished sessions" else "Show finished sessions",
+                        tint = if (showFinished) Zinc100 else Zinc400,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = { showEndDone = true }) {
+                    Icon(Icons.Default.DoneAll, contentDescription = "End finished sessions", tint = Zinc400, modifier = Modifier.size(20.dp))
+                }
                 IconButton(onClick = { scope.launch { fetchRuns() } }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(20.dp))
                 }
@@ -389,7 +417,7 @@ private fun RunsListTab(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChipPill("All (${sortedRuns.size})", filter == "all") { filter = "all" }
+                FilterChipPill("All ($allCount)", filter == "all") { filter = "all" }
                 FilterChipPill(
                     if (attentionCount > 0) "Needs you ($attentionCount)" else "Needs you",
                     filter == "attention"
@@ -401,7 +429,7 @@ private fun RunsListTab(
                 if (failedCount > 0) {
                     FilterChipPill("Failed ($failedCount)", filter == "failed") { filter = "failed" }
                 }
-                FilterChipPill("Done", filter == "done") { filter = "done" }
+                FilterChipPill(if (doneCount > 0) "Done ($doneCount)" else "Done", filter == "done") { filter = "done" }
             }
         }
 
@@ -415,6 +443,18 @@ private fun RunsListTab(
                 SessionListCard(run = run, onClick = { onSelectRun(run.id) })
             }
         }
+    }
+
+    if (showEndDone) {
+        EndDoneDialog(
+            api = api,
+            onDismiss = { showEndDone = false },
+            onEnded = {
+                showEndDone = false
+                scope.launch { fetchRuns() }
+            },
+            onToast = onToast
+        )
     }
 }
 

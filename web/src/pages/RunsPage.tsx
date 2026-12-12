@@ -6,6 +6,8 @@ import {
   Activity,
   AlertCircle,
   ChevronLeft,
+  Eye,
+  EyeOff,
   Hand,
   LogOut,
   Pin,
@@ -89,6 +91,14 @@ export function RunsPage({
 }: RunsPageProps) {
   const [subTab, setSubTab] = useState<"runs" | "coordinator" | "pty">("runs");
   const [runFilter, setRunFilter] = useState<RunFilter>("all");
+  const [showFinished, setShowFinished] = useState(
+    () => localStorage.getItem("workbench.runs.showFinished") === "1"
+  );
+  const toggleShowFinished = () =>
+    setShowFinished((v) => {
+      localStorage.setItem("workbench.runs.showFinished", v ? "0" : "1");
+      return !v;
+    });
   const [mobileRunsPane, setMobileRunsPane] = useState<"list" | "detail">("list");
   const [mobileCoordPane, setMobileCoordPane] = useState<"list" | "detail">("list");
   const [mobilePtyPane, setMobilePtyPane] = useState<"pool" | "terminal">("pool");
@@ -241,9 +251,14 @@ export function RunsPage({
     .sort((a, b) => a.rank - b.rank || b.run.created_at.localeCompare(a.run.created_at));
   const filterCounts = prioritizedRuns.reduce<Record<string, number>>(
     (acc, p) => ({ ...acc, [p.group]: (acc[p.group] ?? 0) + 1 }),
-    { all: runs.length }
+    {}
   );
+  const isFinished = (group: string) => group === "done" || group === "failed";
+  filterCounts.all =
+    runs.length - (showFinished ? 0 : (filterCounts.done ?? 0) + (filterCounts.failed ?? 0));
+  // Completed/cancelled/failed runs are hidden unless toggled on (or their own filter is picked).
   const visibleRuns = prioritizedRuns
+    .filter((p) => showFinished || !isFinished(p.group) || runFilter === p.group)
     .filter((p) => runFilter === "all" || p.group === runFilter)
     .map((p) => p.run);
 
@@ -326,6 +341,16 @@ export function RunsPage({
                   </span>
                 </button>
               ))}
+              <button
+                onClick={toggleShowFinished}
+                className={`inline-flex min-h-8 md:min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium ${
+                  showFinished ? "text-zinc-300 hover:bg-zinc-900" : "text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
+                }`}
+                title={showFinished ? "Hide completed/cancelled/failed runs" : "Show completed/cancelled/failed runs"}
+              >
+                {showFinished ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                Finished
+              </button>
               {endableCount > 0 && (
                 <button
                   onClick={() => setShowEndDone(true)}

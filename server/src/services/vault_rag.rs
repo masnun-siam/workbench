@@ -38,7 +38,7 @@ const SNIPPET_CHARS: usize = 600;
 const DEFAULT_K: usize = 8;
 const MAX_K: usize = 25;
 /// A semantic-only hit needs at least this cosine similarity to count as relevant.
-const COSINE_MIN: f32 = 0.40;
+const COSINE_MIN: f32 = 0.32;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const DEBOUNCE: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_secs(60);

@@ -113,6 +113,82 @@ data class WorkbenchSettings(
 )
 
 @Serializable
+data class AttentionItem(
+    val key: String = "",
+    val kind: String = "",
+    val severity: String = "info",
+    val notify: Boolean = false,
+    val title: String = "",
+    val subtitle: String = "",
+    val timestamp: String = "",
+    @SerialName("project_id") val projectId: String? = null,
+    @SerialName("project_name") val projectName: String? = null,
+    @SerialName("run_id") val runId: String? = null,
+    @SerialName("pr_number") val prNumber: Int? = null,
+    @SerialName("pr_url") val prUrl: String? = null,
+    @SerialName("task_id") val taskId: String? = null,
+    @SerialName("snoozed_until") val snoozedUntil: String? = null,
+    val dismissed: Boolean = false
+)
+
+@Serializable
+data class AttentionSnapshot(
+    val items: List<AttentionItem> = emptyList(),
+    @SerialName("active_count") val activeCount: Int = 0,
+    @SerialName("passive_count") val passiveCount: Int = 0,
+    @SerialName("total_count") val totalCount: Int = 0,
+    @SerialName("snoozed_count") val snoozedCount: Int = 0,
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class AttentionActionResponse(
+    val ok: Boolean = false,
+    val snapshot: AttentionSnapshot = AttentionSnapshot()
+)
+
+@Serializable
+data class EndDonePreviewItem(
+    @SerialName("run_id") val runId: String = "",
+    val title: String = "",
+    val done: Boolean = false,
+    val confidence: Double = 0.0,
+    val reason: String = ""
+)
+
+@Serializable
+data class EndDonePreviewResponse(val runs: List<EndDonePreviewItem> = emptyList())
+
+@Serializable
+data class EndDoneResult(
+    @SerialName("run_id") val runId: String = "",
+    val ended: Boolean = false,
+    val message: String = ""
+)
+
+@Serializable
+data class EndDoneResponse(val ended: Int = 0, val results: List<EndDoneResult> = emptyList())
+
+@Serializable
+data class ScheduledRoutine(
+    val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val kind: String = "prompt",
+    @SerialName("skill_id") val skillId: String? = null,
+    @SerialName("slack_recipient_label") val slackRecipientLabel: String? = null,
+    @SerialName("make_target") val makeTarget: String? = null,
+    @SerialName("schedule_preset") val schedulePreset: String = "cron",
+    @SerialName("cron_expr") val cronExpr: String = "",
+    val enabled: Int = 0,
+    val builtin: Int = 0,
+    @SerialName("last_run_at") val lastRunAt: String? = null,
+    @SerialName("last_run_id") val lastRunId: String? = null,
+    @SerialName("last_status") val lastStatus: String? = null,
+    @SerialName("next_run_at") val nextRunAt: String? = null
+)
+
+@Serializable
 data class JevUsage(
     val enabled: Boolean = false,
     val available: Boolean = false,
@@ -1594,6 +1670,34 @@ class WorkbenchApi(
     suspend fun makeJobs(): List<MakeJob> = get("/api/make/jobs")
     suspend fun makeJob(id: String): MakeJob = get("/api/make/jobs/${enc(id)}")
     suspend fun cancelMakeJob(id: String) { rawRequest("POST", "/api/make/jobs/${enc(id)}/cancel", "{}") }
+
+    // ---- Attention Inbox ----
+    suspend fun getAttention(includeSnoozed: Boolean = false): AttentionSnapshot =
+        get(if (includeSnoozed) "/api/attention?include_snoozed=true" else "/api/attention")
+    suspend fun refreshAttention(): AttentionSnapshot = post("/api/attention/refresh")
+    suspend fun dismissAttention(key: String): AttentionActionResponse =
+        post("/api/attention/dismiss", buildJsonObject { put("key", key) }.toString())
+    suspend fun snoozeAttention(key: String, minutes: Int): AttentionActionResponse =
+        post("/api/attention/snooze", buildJsonObject { put("key", key); put("minutes", minutes) }.toString())
+    suspend fun restoreAttention(key: String): AttentionActionResponse =
+        post("/api/attention/restore", buildJsonObject { put("key", key) }.toString())
+
+    // ---- End done sessions ----
+    suspend fun endDonePreview(): EndDonePreviewResponse = post("/api/runs/end-done/preview")
+    suspend fun endDone(runs: List<Pair<String, String>>): EndDoneResponse {
+        val payload = buildJsonObject {
+            put("runs", buildJsonArray {
+                runs.forEach { (id, reason) -> add(buildJsonObject { put("id", id); put("reason", reason) }) }
+            })
+        }.toString()
+        return post("/api/runs/end-done", payload)
+    }
+
+    // ---- Scheduled Routines ----
+    suspend fun listSchedules(): List<ScheduledRoutine> = get("/api/schedules")
+    suspend fun setScheduleEnabled(id: String, enabled: Boolean): ScheduledRoutine =
+        patch("/api/schedules/${enc(id)}", buildJsonObject { put("enabled", enabled) }.toString())
+    suspend fun runScheduleNow(id: String) { rawRequest("POST", "/api/schedules/${enc(id)}/run-now", "{}") }
 
     // ---- VibeXP ----
     suspend fun vibexpStatus(): VibexpStatus = get("/api/vibexp/status")

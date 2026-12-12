@@ -402,6 +402,8 @@ async fn collect_fast_items(
          WHERE mode != 'frontdoor'
            AND (
              status = 'waiting_for_input'
+             OR (status IN ('interactive', 'handed_off')
+                 AND (activity = 'blocked' OR pending_question_json IS NOT NULL))
              OR (status = 'failed' AND COALESCE(finished_at, created_at) >= ?)
              OR (status = 'running' AND jev_health IS NOT NULL)
            )
@@ -420,7 +422,10 @@ async fn collect_fast_items(
             .and_then(|id| proj_names.get(id))
             .cloned();
 
-        if run.status == "waiting_for_input" {
+        // Terminal runs never enter `waiting_for_input`; the UI badges them "Needs you"
+        // when the session reports `blocked` or a question is pending.
+        let terminal_needs_you = matches!(run.status.as_str(), "interactive" | "handed_off");
+        if run.status == "waiting_for_input" || terminal_needs_you {
             let subtitle = extract_question_preview(run.pending_question_json.as_deref());
             items.push(AttentionItem {
                 key: format!("run:waiting:{}", run.id),
@@ -745,5 +750,43 @@ mod tests {
         restore_item(&pool, "run:waiting:1").await.unwrap();
         let st = load_states(&pool).await.unwrap();
         assert!(!st.contains_key("run:waiting:1"));
+    }
+
+    async fn insert_terminal_run(pool: &SqlitePool, id: &str, status: &str, activity: Option<&str>, pending: Option<&str>) {
+        sqlx::query(
+            "INSERT INTO runs (id, repo_path, title, prompt, engine, mode, status, activity, pending_question_json, created_at)
+             VALUES (?, '/tmp/r', 'Fix login', 'p', 'claude', 'interactive', ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(status)
+        .bind(activity)
+        .bind(pending)
+        .bind(Utc::now().to_rfc3339())
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A terminal run the UI badges "Needs you" (activity `blocked`, or a pending question)
+    /// must surface as an urgent, notifying attention item.
+    #[tokio::test]
+    async fn terminal_run_that_needs_you_is_an_attention_item() {
+        let tmp = TempDir::new().unwrap();
+        let pool = crate::db::init_pool(&tmp.path().join("att.db")).await.unwrap();
+        insert_terminal_run(&pool, "blocked-run", "interactive", Some("blocked"), None).await;
+        insert_terminal_run(&pool, "asked-run", "handed_off", Some("working"), Some(r#"{"question":"Which db?"}"#)).await;
+        insert_terminal_run(&pool, "busy-run", "interactive", Some("working"), None).await;
+
+        let items = collect_fast_items(&pool, &HashMap::new()).await;
+        let waiting: Vec<_> = items
+            .iter()
+            .filter(|i| i.kind == "run_waiting" && i.notify)
+            .filter_map(|i| i.run_id.clone())
+            .collect();
+        assert!(waiting.contains(&"blocked-run".to_string()), "blocked terminal run missing: {waiting:?}");
+        assert!(waiting.contains(&"asked-run".to_string()), "pending-question run missing: {waiting:?}");
+        assert!(!waiting.contains(&"busy-run".to_string()), "working run must not alert: {waiting:?}");
+        let asked = items.iter().find(|i| i.run_id.as_deref() == Some("asked-run")).unwrap();
+        assert_eq!(asked.subtitle, "Which db?");
     }
 }
