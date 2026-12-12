@@ -251,6 +251,8 @@ private fun WorkbenchNativeApp(
     var currentTab by remember { mutableStateOf(WbTab.HOME) }
     var selectedProjectId by remember { mutableStateOf<String?>(null) }
     var openRunId by remember { mutableStateOf<String?>(null) }
+    var openRunsSubTab by remember { mutableStateOf<String?>(null) }
+    var openPtyId by remember { mutableStateOf<String?>(null) }
 
     var probeJob by remember { mutableStateOf<Job?>(null) }
     var networkDebounceJob by remember { mutableStateOf<Job?>(null) }
@@ -706,6 +708,12 @@ private fun WorkbenchNativeApp(
                                 api = api,
                                 initialRunId = openRunId,
                                 onClearInitialRun = { openRunId = null },
+                                initialSubTab = openRunsSubTab,
+                                initialPtyId = openPtyId,
+                                onClearInitialSubTarget = {
+                                    openRunsSubTab = null
+                                    openPtyId = null
+                                },
                                 onToast = ::showToast
                             )
                             WbTab.ASK -> AskScreen(api = api, onToast = ::showToast)
@@ -720,6 +728,9 @@ private fun WorkbenchNativeApp(
                                 selectedProjectId = selectedProjectId,
                                 onSelectProject = { selectGlobalProject(it) },
                                 onOpenRun = { rid -> openRunId = rid; currentTab = WbTab.RUNS },
+                                onOpenCoordinator = { openRunsSubTab = "coordinators"; currentTab = WbTab.RUNS },
+                                onOpenPrReview = { currentTab = WbTab.PR_REVIEW },
+                                onOpenPty = { pid -> openPtyId = pid; openRunsSubTab = "terminal"; currentTab = WbTab.RUNS },
                                 onToast = ::showToast
                             )
                             WbTab.PR_REVIEW -> PrReviewScreen(

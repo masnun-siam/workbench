@@ -49,6 +49,12 @@ pub fn build_router(state: AppState) -> Router {
             patch(projects::update_project).delete(projects::delete_project),
         )
         .route("/api/projects/{id}/git-status", get(projects::project_git_status))
+        .route("/api/projects/{id}/summary", get(projects::project_summary))
+        .route("/api/projects/{id}/epics", get(projects::project_epics))
+        .route("/api/projects/{id}/git/action", post(projects::project_git_action))
+        .route("/api/projects/{id}/cleanup-config", put(projects::update_project_cleanup_config))
+        .route("/api/projects/{id}/cleanup/preview", get(projects::project_cleanup_preview))
+        .route("/api/projects/{id}/cleanup/run", post(projects::project_cleanup_run))
         .route("/api/projects/{id}/issues", get(projects::project_issues))
         .route("/api/projects/{id}/issues/readiness", get(projects::project_issues_readiness))
         .route("/api/projects/{id}/issues/{number}", get(prs::get_issue_detail))

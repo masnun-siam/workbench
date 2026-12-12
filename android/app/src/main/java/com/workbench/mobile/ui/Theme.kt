@@ -38,8 +38,8 @@ val WorkbenchDarkColors = darkColorScheme(
 
 fun statusColor(status: String): Color = when (status.lowercase()) {
     "running", "started", "interactive", "working", "in_progress" -> Indigo400
-    "waiting_for_input", "blocked", "review", "queued", "pending" -> Amber400
-    "completed", "done", "succeeded", "open", "approved", "passed", "sent", "clean", "mergeable" -> Emerald400
-    "failed", "cancelled", "error", "changes_requested", "conflicting", "dirty" -> Rose400
+    "waiting_for_input", "blocked", "review", "queued", "pending", "expected" -> Amber400
+    "completed", "done", "success", "succeeded", "open", "approved", "passed", "sent", "clean", "mergeable" -> Emerald400
+    "failed", "failure", "cancelled", "timed_out", "action_required", "startup_failure", "error", "changes_requested", "conflicting", "dirty" -> Rose400
     else -> Zinc400
 }

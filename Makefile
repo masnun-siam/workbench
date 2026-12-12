@@ -13,7 +13,7 @@ TS_HTTPS ?= 1
 TS_HTTPS_PORT ?= 443
 
 .DEFAULT_GOAL := help
-.PHONY: help up down restart status logs url build rebuild dev test https-up https-down android-build android-install
+.PHONY: help up down restart status logs url build rebuild dev test https-up https-down android-build android-install android-release android-install-release
 
 help:
 	@echo "Workbench Commands (make <target>)"
@@ -30,6 +30,8 @@ help:
 	@echo "  rebuild   Build, then restart the daemon on the new binary"
 	@echo "  android-build   Build the Android companion APK (android/app/build/outputs/apk/debug/app-debug.apk)"
 	@echo "  android-install Build and install the Android APK via adb"
+	@echo "  android-release Build the minified release APK (android/app/build/outputs/apk/release/app-release.apk)"
+	@echo "  android-install-release Build and install the release APK via adb"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
 	@echo "  test      Run Rust unit tests and frontend build check"
 
@@ -200,3 +202,12 @@ android-build:
 
 android-install: android-build
 	@adb install -r "$(CURDIR)/android/app/build/outputs/apk/debug/app-debug.apk"
+
+android-release:
+	@JAVA_HOME="$${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" \
+	ANDROID_HOME="$${ANDROID_HOME:-$(HOME)/Library/Android/sdk}" \
+	bash -c 'cd "$(CURDIR)/android" && ./gradlew assembleRelease'
+	@echo "APK: $(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
+
+android-install-release: android-release
+	@adb install -r "$(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"

@@ -24,12 +24,14 @@ import type {
   Engine,
   GitHubIssue,
   PermissionMode,
+  ProjectEpicSummary,
   ProjectRecord,
   SkillSummary,
 } from "../types";
 import SearchableSelect from "../components/SearchableSelect";
 import { nextStepFor } from "../lib/issueFlow";
 import { IssueDetailDrawer } from "../components/IssueDetailDrawer";
+import { ProjectSummaryPanel } from "../components/ProjectSummaryPanel";
 
 interface ProjectsIssuesPageProps {
   projects: ProjectRecord[];
@@ -41,6 +43,10 @@ interface ProjectsIssuesPageProps {
   defaultMaxParallel: number;
   onProjectsChanged: () => void;
   onBatchDispatched: (firstRunId?: string) => void;
+  onOpenCoordinator?: () => void;
+  onOpenPrReview?: () => void;
+  onOpenPty?: (ptyId: string) => void;
+  onOpenRun?: (runId: string) => void;
 }
 
 function extractProductRepoSlugs(reposJson?: string | null): string[] {
@@ -89,8 +95,14 @@ export function ProjectsIssuesPage({
   defaultMaxParallel,
   onProjectsChanged,
   onBatchDispatched,
+  onOpenCoordinator,
+  onOpenPrReview,
+  onOpenPty,
+  onOpenRun,
 }: ProjectsIssuesPageProps) {
   const [mobilePane, setMobilePane] = useState<"projects" | "issues">("projects");
+  const [rightTab, setRightTab] = useState<"summary" | "issues">("summary");
+  const [epicFilter, setEpicFilter] = useState<ProjectEpicSummary | null>(null);
   const [scanning, setScanning] = useState(false);
   const [actionError, setActionError] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -167,6 +179,8 @@ export function ProjectsIssuesPage({
     setRenaming(false);
     setConfirmDeleteId(null);
     setDetailIssue(null);
+    setEpicFilter(null);
+    setRightTab("summary");
   }, [selectedProject?.id]);
 
   const { data: gitStatus } = useQuery({
@@ -209,15 +223,24 @@ export function ProjectsIssuesPage({
   });
 
   const filteredIssues = useMemo(() => {
+    let base = issues;
+    if (epicFilter) {
+      const childSet = new Set(epicFilter.child_numbers);
+      base = base.filter(
+        (i) =>
+          childSet.has(i.number) &&
+          i.github_repo.toLowerCase() === epicFilter.github_repo.toLowerCase()
+      );
+    }
     const q = issueSearch.trim().toLowerCase();
-    if (!q) return issues;
-    return issues.filter(
+    if (!q) return base;
+    return base.filter(
       (i) =>
         String(i.number).includes(q) ||
         i.title.toLowerCase().includes(q) ||
-        i.github_repo.toLowerCase().includes(q)
+        i.github_repo.toLowerCase()
     );
-  }, [issues, issueSearch]);
+  }, [issues, issueSearch, epicFilter]);
 
   const handleScan = async () => {
     setScanning(true);
@@ -627,8 +650,85 @@ export function ProjectsIssuesPage({
               </div>
             </div>
 
+            {/* Right-pane 2-tab switcher: Summary | Issues */}
+            <div className="flex items-center gap-1 border-b border-zinc-800 bg-zinc-950/60 px-3 sm:px-6 pt-2">
+              <button
+                onClick={() => setRightTab("summary")}
+                className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+                  rightTab === "summary"
+                    ? "border-indigo-500 text-zinc-100"
+                    : "border-transparent text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                Summary
+              </button>
+              <button
+                onClick={() => setRightTab("issues")}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+                  rightTab === "issues"
+                    ? "border-indigo-500 text-zinc-100"
+                    : "border-transparent text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                Issues
+                {hasRemoteRepo && (
+                  <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                    {filteredIssues.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {rightTab === "summary" ? (
+              <ProjectSummaryPanel
+                project={selectedProject}
+                projects={projects}
+                defaultEngine={defaultEngine}
+                defaultPermissionMode={defaultPermissionMode}
+                onSelectEpic={(epic) => {
+                  setEpicFilter(epic);
+                  setIssueState("all");
+                  if (productRepos.includes(epic.github_repo)) {
+                    setRepoFilter(epic.github_repo);
+                  }
+                  setRightTab("issues");
+                }}
+                onOpenEpicDetail={(epic) => {
+                  setDetailIssue({
+                    number: epic.number,
+                    title: epic.title,
+                    state: "OPEN",
+                    url: epic.url,
+                    body: null,
+                    updatedAt: epic.updated_at,
+                    labels: epic.labels.map((name) => ({ name })),
+                    assignees: [],
+                    github_repo: epic.github_repo,
+                    coordinator_claimed: false,
+                  });
+                }}
+                onOpenCoordinator={() => onOpenCoordinator?.()}
+                onOpenPrReview={() => onOpenPrReview?.()}
+                onOpenRun={(runId) => (onOpenRun ? onOpenRun(runId) : onBatchDispatched(runId))}
+                onOpenPty={(ptyId) => onOpenPty?.(ptyId)}
+              />
+            ) : (
+              <>
             {/* Filters */}
             <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/70 bg-zinc-950/40 px-3 sm:px-6 py-2.5">
+              {epicFilter && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200">
+                  <Layers className="h-3 w-3 text-indigo-400" />
+                  Epic #{epicFilter.number}: {epicFilter.title}
+                  <button
+                    onClick={() => setEpicFilter(null)}
+                    className="ml-0.5 rounded-full p-0.5 hover:bg-indigo-500/30"
+                    title="Clear epic filter"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
               <div className="relative min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-sm">
                 <Search className="absolute left-2.5 top-3 md:top-2 h-3.5 w-3.5 text-zinc-500" />
                 <input
@@ -817,6 +917,8 @@ export function ProjectsIssuesPage({
                 </div>
               )}
             </div>
+              </>
+            )}
           </>
         ) : (
           <div className="flex h-full items-center justify-center p-6 text-xs text-zinc-500">

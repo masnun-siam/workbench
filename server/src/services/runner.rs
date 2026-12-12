@@ -388,10 +388,14 @@ impl RunManager {
         let steps = transcript::agy_steps_after(path, cursor).await?;
         let mut events = Vec::new();
         let mut new_cursor = cursor;
-        for step in &steps {
+        for (i, step) in steps.iter().enumerate() {
             // Stop at the first non-terminal step (pending=1, running=2, generating=8, waiting=9)
             // so we never advance the cursor past a half-written step or lose tool calls/output.
-            if !transcript::agy_step_is_terminal(step.status) {
+            // A non-terminal step that agy has already moved past (a later step is terminal) is
+            // settled though: otherwise one odd status (e.g. 6) stalls ingestion for good.
+            if !transcript::agy_step_is_terminal(step.status)
+                && !transcript::agy_step_superseded(&steps[i + 1..])
+            {
                 break;
             }
             new_cursor = step.idx;

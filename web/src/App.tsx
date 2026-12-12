@@ -396,6 +396,7 @@ export default function App() {
     settings?.default_permission_mode || "auto";
 
   const [focusPty, setFocusPty] = useState<{ id: string; nonce: number } | null>(null);
+  const [focusCoordinatorNonce, setFocusCoordinatorNonce] = useState<number>(0);
   const [openMarkdownTarget, setOpenMarkdownTarget] = useState<OpenMarkdownTarget | null>(null);
 
   const launchRun = async (params: {
@@ -801,6 +802,20 @@ export default function App() {
                 if (firstId) setSelectedRunId(firstId);
                 setTab("runs");
               }}
+              onOpenCoordinator={() => {
+                setFocusCoordinatorNonce((n) => n + 1);
+                setTab("runs");
+              }}
+              onOpenPrReview={() => setTab("pr-review")}
+              onOpenPty={(ptyId) => {
+                setFocusPty({ id: ptyId, nonce: Date.now() });
+                setTab("runs");
+              }}
+              onOpenRun={(runId) => {
+                qc.invalidateQueries({ queryKey: ["runs"] });
+                setSelectedRunId(runId);
+                setTab("runs");
+              }}
             />
           </div>
         )}
@@ -816,6 +831,7 @@ export default function App() {
               onSelectRunId={setSelectedRunId}
               onRunsChanged={() => qc.invalidateQueries({ queryKey: ["runs"] })}
               focusPty={focusPty}
+              focusCoordinatorNonce={focusCoordinatorNonce}
               onOpenMarkdownFile={(target) => {
                 setOpenMarkdownTarget({ ...target, nonce: Date.now() });
                 setTab("notes");

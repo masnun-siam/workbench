@@ -62,6 +62,8 @@ interface RunsPageProps {
   onRunsChanged: () => void;
   /** Ask the page to show this terminal (from Tasks, Coordinator, ...). */
   focusPty?: { id: string; nonce: number } | null;
+  /** Ask the page to switch to the Coordinator sub-tab (from Project Summary, ...). */
+  focusCoordinatorNonce?: number;
   /** Open a markdown file referenced in a run inside the Notes preview. */
   onOpenMarkdownFile?: (target: {
     path: string;
@@ -80,6 +82,7 @@ export function RunsPage({
   onSelectRunId,
   onRunsChanged,
   focusPty,
+  focusCoordinatorNonce,
   onOpenMarkdownFile,
 }: RunsPageProps) {
   const [subTab, setSubTab] = useState<"runs" | "coordinator" | "pty">("runs");
@@ -104,6 +107,13 @@ export function RunsPage({
       setMobilePtyPane("terminal");
     }
   }, [focusPty]);
+
+  useEffect(() => {
+    if (focusCoordinatorNonce) {
+      setSubTab("coordinator");
+      setMobileCoordPane("list");
+    }
+  }, [focusCoordinatorNonce]);
 
   useEffect(() => {
     if (selectedRunId) {

@@ -336,59 +336,81 @@ pub async fn submit_pr_review(
         "comments": api_comments,
     });
 
-    let mut child = Command::new("gh")
-        .args([
-            "api",
-            "--method",
-            "POST",
-            &format!("repos/{github_repo}/pulls/{pr_number}/reviews"),
-            "--input",
-            "-",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    gh_api(
+        "POST",
+        &format!("repos/{github_repo}/pulls/{pr_number}/reviews"),
+        Some(payload),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("Failed to submit PR review: {e}"))
+}
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(payload.to_string().as_bytes()).await?;
+/// Extract the redirect target URL from a failed `gh api` 301/302/307/308 response.
+/// GitHub returns HTTP 307 with `{"message":"Moved Permanently","url":"https://api.github.com/repositories/..."}`
+/// when a repository has been renamed or transferred, and `gh api --input -` cannot replay stdin across redirects.
+fn extract_redirect_url(stderr: &str, stdout: &str) -> Option<String> {
+    let is_redirect = stderr.contains("HTTP 301")
+        || stderr.contains("HTTP 302")
+        || stderr.contains("HTTP 307")
+        || stderr.contains("HTTP 308");
+    if !is_redirect {
+        return None;
     }
-
-    let out = child.wait_with_output().await?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        anyhow::bail!("Failed to submit PR review: {stderr}");
+    let val: Value = serde_json::from_str(stdout.trim()).ok()?;
+    let url = val.get("url").and_then(Value::as_str)?.trim();
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Some(url.to_string())
+    } else {
+        None
     }
-
-    let val: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "ok": true }));
-    Ok(val)
 }
 
 /// Run `gh api` with an optional JSON body on stdin and return the parsed JSON (or `{ok:true}`).
+/// Follows GitHub 301/302/307/308 repo-rename/transfer redirects (up to 3 hops), because
+/// `gh api --input -` cannot replay a streamed stdin body across redirects on its own.
 async fn gh_api(method: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
-    let mut args: Vec<String> = vec!["api".into(), "--method".into(), method.into(), path.into()];
-    if body.is_some() {
-        args.push("--input".into());
-        args.push("-".into());
-    }
-    let mut child = Command::new("gh")
-        .args(&args)
-        .stdin(if body.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(b) = body {
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(b.to_string().as_bytes()).await?;
+    let mut current_path = path.to_string();
+    let payload_bytes = body.as_ref().map(|b| b.to_string().into_bytes());
+
+    for hop in 0..=3 {
+        let mut args: Vec<String> = vec![
+            "api".into(),
+            "--method".into(),
+            method.into(),
+            current_path.clone(),
+        ];
+        if payload_bytes.is_some() {
+            args.push("--input".into());
+            args.push("-".into());
         }
-    }
-    let out = child.wait_with_output().await?;
-    if !out.status.success() {
+        let mut child = Command::new("gh")
+            .args(&args)
+            .stdin(if payload_bytes.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(bytes) = &payload_bytes {
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(bytes).await?;
+            }
+        }
+        let out = child.wait_with_output().await?;
+        if out.status.success() {
+            return Ok(serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "ok": true })));
+        }
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        anyhow::bail!("gh api {method} {path} failed: {} {}", stderr.trim(), stdout.trim());
+        if hop < 3 {
+            if let Some(next_url) = extract_redirect_url(&stderr, &stdout) {
+                if next_url != current_path {
+                    current_path = next_url;
+                    continue;
+                }
+            }
+        }
+        anyhow::bail!("gh api {method} {current_path} failed: {} {}", stderr.trim(), stdout.trim());
     }
-    Ok(serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "ok": true })))
+    unreachable!()
 }
 
 /// The authenticated GitHub user (`gh api user`).
@@ -428,10 +450,12 @@ pub async fn merge_pr(
     if delete_branch {
         let pr = gh_api("GET", &format!("repos/{github_repo}/pulls/{pr_number}"), None).await?;
         let head_repo = pr.pointer("/head/repo/full_name").and_then(Value::as_str);
+        let base_repo = pr.pointer("/base/repo/full_name").and_then(Value::as_str);
         let head_ref = pr.pointer("/head/ref").and_then(Value::as_str);
+        let target_repo = base_repo.unwrap_or(github_repo);
         match (head_repo, head_ref) {
-            (Some(hr), Some(r)) if hr.eq_ignore_ascii_case(github_repo) => {
-                match gh_api("DELETE", &format!("repos/{github_repo}/git/refs/heads/{r}"), None).await {
+            (Some(hr), Some(r)) if hr.eq_ignore_ascii_case(target_repo) => {
+                match gh_api("DELETE", &format!("repos/{target_repo}/git/refs/heads/{r}"), None).await {
                     Ok(_) => branch_deleted = true,
                     Err(e) => branch_error = Some(e.to_string()),
                 }
@@ -677,6 +701,341 @@ fn parse_hunk_header(line: &str) -> (i64, i64) {
     (old_start, new_start)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectEpicSummary {
+    pub number: i64,
+    pub title: String,
+    pub url: String,
+    pub github_repo: String,
+    pub updated_at: String,
+    pub labels: Vec<String>,
+    pub total_children: i64,
+    pub completed_children: i64,
+    pub open_children: i64,
+    pub child_numbers: Vec<i64>,
+    pub source: String, // "sub_issues" | "prd_label"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergedPrInfo {
+    pub number: i64,
+    pub title: String,
+    pub head_ref_name: String,
+    pub base_ref_name: String,
+    pub merged_at: String,
+    pub closing_issue_numbers: Vec<i64>,
+}
+
+pub async fn list_open_epics(github_repo: &str) -> anyhow::Result<Vec<ProjectEpicSummary>> {
+    let mut parts = github_repo.splitn(2, '/');
+    let owner = parts.next().unwrap_or("").trim();
+    let name = parts.next().unwrap_or("").trim();
+    if owner.is_empty() || name.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let query = r#"
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 50, states: [OPEN], labels: ["epic"], orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        url
+        updatedAt
+        labels(first: 20) { nodes { name } }
+        subIssuesSummary { total completed }
+        subIssues(first: 100) { nodes { number state } }
+      }
+    }
+  }
+}
+"#;
+
+    let out = Command::new("gh")
+        .args([
+            "api",
+            "graphql",
+            "-H",
+            "GraphQL-Features: sub_issues",
+            "-f",
+            &format!("query={query}"),
+            "-F",
+            &format!("owner={owner}"),
+            "-F",
+            &format!("name={name}"),
+        ])
+        .output()
+        .await?;
+
+    let mut epics: Vec<ProjectEpicSummary> = Vec::new();
+    let mut graphql_ok = false;
+
+    if out.status.success() {
+        if let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) {
+            if let Some(nodes) = val.pointer("/data/repository/issues/nodes").and_then(|v| v.as_array()) {
+                graphql_ok = true;
+                for n in nodes {
+                    let number = n.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if number == 0 {
+                        continue;
+                    }
+                    let title = n.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let url = n.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let updated_at = n.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let labels: Vec<String> = n
+                        .pointer("/labels/nodes")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.get("name").and_then(|s| s.as_str()).map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    let total = n
+                        .pointer("/subIssuesSummary/total")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let completed = n
+                        .pointer("/subIssuesSummary/completed")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let child_numbers: Vec<i64> = n
+                        .pointer("/subIssues/nodes")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.get("number").and_then(|num| num.as_i64()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    epics.push(ProjectEpicSummary {
+                        number,
+                        title,
+                        url,
+                        github_repo: github_repo.to_string(),
+                        updated_at,
+                        labels,
+                        total_children: total,
+                        completed_children: completed,
+                        open_children: (total - completed).max(0),
+                        child_numbers,
+                        source: "sub_issues".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    if !graphql_ok {
+        // Fallback to gh issue list when GraphQL sub-issues schema is unavailable
+        let raw_epics = list_issues(github_repo, "open", Some("epic"), None, 50).await?;
+        for e in raw_epics {
+            let labels: Vec<String> = e
+                .labels
+                .iter()
+                .filter_map(|l| l.get("name").and_then(|v| v.as_str()).map(str::to_string))
+                .collect();
+            epics.push(ProjectEpicSummary {
+                number: e.number,
+                title: e.title,
+                url: e.url,
+                github_repo: github_repo.to_string(),
+                updated_at: e.updated_at,
+                labels,
+                total_children: 0,
+                completed_children: 0,
+                open_children: 0,
+                child_numbers: Vec::new(),
+                source: "prd_label".to_string(),
+            });
+        }
+    }
+
+    // Fallback to prd-* label matching for epics with 0 native sub-issues
+    for epic in &mut epics {
+        if epic.total_children > 0 {
+            continue;
+        }
+        let Some(prd_label) = epic
+            .labels
+            .iter()
+            .find(|l| l.to_ascii_lowercase().starts_with("prd-"))
+            .cloned()
+        else {
+            continue;
+        };
+        if let Ok(siblings) = list_issues(github_repo, "all", Some(&prd_label), None, 100).await {
+            let mut total = 0i64;
+            let mut completed = 0i64;
+            let mut nums = Vec::new();
+            for s in siblings {
+                if s.number == epic.number {
+                    continue;
+                }
+                let is_epic = s.labels.iter().any(|l| {
+                    l.get("name")
+                        .and_then(|v| v.as_str())
+                        .map(|n| n.eq_ignore_ascii_case("epic"))
+                        .unwrap_or(false)
+                });
+                if is_epic {
+                    continue;
+                }
+                total += 1;
+                if s.state.eq_ignore_ascii_case("closed") {
+                    completed += 1;
+                }
+                nums.push(s.number);
+            }
+            if total > 0 {
+                epic.total_children = total;
+                epic.completed_children = completed;
+                epic.open_children = (total - completed).max(0);
+                epic.child_numbers = nums;
+                epic.source = "prd_label".to_string();
+            }
+        }
+    }
+
+    Ok(epics)
+}
+
+pub async fn list_recent_merged_prs(github_repo: &str, limit: u32) -> anyhow::Result<Vec<MergedPrInfo>> {
+    let out = Command::new("gh")
+        .args([
+            "pr",
+            "list",
+            "--repo",
+            github_repo,
+            "--state",
+            "merged",
+            "--limit",
+            &limit.to_string(),
+            "--json",
+            "number,title,headRefName,baseRefName,mergedAt,body,closingIssuesReferences",
+        ])
+        .output()
+        .await?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!("gh pr list (merged) failed: {}", stderr.trim());
+    }
+
+    let raw: Vec<Value> = serde_json::from_slice(&out.stdout)?;
+    let mut out_prs = Vec::with_capacity(raw.len());
+    for item in raw {
+        let number = item.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
+        if number == 0 {
+            continue;
+        }
+        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let head_ref_name = item.get("headRefName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let base_ref_name = item.get("baseRefName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let merged_at = item.get("mergedAt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let body = item.get("body").and_then(|v| v.as_str()).unwrap_or("");
+
+        let mut issues: Vec<i64> = Vec::new();
+        if let Some(arr) = item.get("closingIssuesReferences").and_then(|v| v.as_array()) {
+            for r in arr {
+                if let Some(num) = r.get("number").and_then(|v| v.as_i64()) {
+                    if !issues.contains(&num) {
+                        issues.push(num);
+                    }
+                }
+            }
+        }
+        for num in extract_closing_issue_numbers(&format!("{title}\n{body}")) {
+            if !issues.contains(&num) {
+                issues.push(num);
+            }
+        }
+
+        out_prs.push(MergedPrInfo {
+            number,
+            title,
+            head_ref_name,
+            base_ref_name,
+            merged_at,
+            closing_issue_numbers: issues,
+        });
+    }
+    Ok(out_prs)
+}
+
+pub fn extract_closing_issue_numbers(text: &str) -> Vec<i64> {
+    let mut found = Vec::new();
+    let lower = text.to_ascii_lowercase();
+    let keywords = [
+        "closes", "closed", "close", "fixes", "fixed", "fix", "resolves", "resolved", "resolve",
+    ];
+    let bytes = lower.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        // Check keyword boundary
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if prev_ok {
+            if let Some(kw) = keywords.iter().find(|k| lower[i..].starts_with(*k)) {
+                let mut j = i + kw.len();
+                let next_ok = j < len && !bytes[j].is_ascii_alphanumeric();
+                if next_ok {
+                    // Skip optional ':' and whitespace
+                    while j < len && (bytes[j] == b':' || bytes[j].is_ascii_whitespace()) {
+                        j += 1;
+                    }
+                    if j < len && bytes[j] == b'#' {
+                        j += 1;
+                        let start = j;
+                        while j < len && bytes[j].is_ascii_digit() {
+                            j += 1;
+                        }
+                        if j > start {
+                            if let Ok(num) = lower[start..j].parse::<i64>() {
+                                if num > 0 && !found.contains(&num) {
+                                    found.push(num);
+                                }
+                            }
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+pub async fn close_issue(
+    github_repo: &str,
+    number: i64,
+    comment: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut cmd = Command::new("gh");
+    cmd.args([
+        "issue",
+        "close",
+        &number.to_string(),
+        "--repo",
+        github_repo,
+        "--reason",
+        "completed",
+    ]);
+    if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
+        cmd.args(["--comment", c]);
+    }
+    let out = cmd.output().await?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!("gh issue close #{number} failed: {}", stderr.trim());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,6 +1046,18 @@ mod tests {
         assert_eq!(normalize_merge_method("merge"), Some("merge"));
         assert_eq!(normalize_merge_method("REBASE"), Some("rebase"));
         assert_eq!(normalize_merge_method("ff"), None);
+    }
+
+    #[test]
+    fn extracts_redirect_url_from_307_response() {
+        let stderr = "gh: HTTP 307\n";
+        let stdout = r#"{"message":"Moved Permanently","url":"https://api.github.com/repositories/1479363893/pulls/345/merge","documentation_url":"https://docs.github.com/rest/guides/best-practices-for-using-the-rest-api#follow-redirects"}"#;
+        assert_eq!(
+            extract_redirect_url(stderr, stdout).as_deref(),
+            Some("https://api.github.com/repositories/1479363893/pulls/345/merge")
+        );
+        assert_eq!(extract_redirect_url("gh: HTTP 404\n", stdout), None);
+        assert_eq!(extract_redirect_url("gh: HTTP 307\n", "not json"), None);
     }
 
     #[test]

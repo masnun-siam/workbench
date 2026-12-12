@@ -145,6 +145,12 @@ pub fn agy_step_is_terminal(status: i64) -> bool {
     matches!(status, 3 | 4 | 5 | 7)
 }
 
+/// True when a later step has reached a final state: agy moved on, so an earlier step that is
+/// still non-terminal (an unknown status, or one left pending) will not change any more.
+pub fn agy_step_superseded(later: &[AgyStep]) -> bool {
+    later.iter().any(|s| agy_step_is_terminal(s.status))
+}
+
 pub struct AgyStep {
     pub idx: i64,
     pub step_type: i64,
@@ -581,6 +587,10 @@ mod tests {
         assert!(agy_step_is_terminal(7));  // error
         assert!(!agy_step_is_terminal(8)); // generating
         assert!(!agy_step_is_terminal(9)); // waiting for approval
+        let st = |status| AgyStep { idx: 0, step_type: 15, status, payload: vec![] };
+        assert!(agy_step_superseded(&[st(1), st(3)]));
+        assert!(!agy_step_superseded(&[st(8)]));
+        assert!(!agy_step_superseded(&[]));
     }
 
     #[test]

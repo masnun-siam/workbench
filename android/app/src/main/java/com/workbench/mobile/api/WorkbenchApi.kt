@@ -90,9 +90,164 @@ data class ProjectRecord(
 )
 
 @Serializable
+data class WorktreeEntry(
+    val path: String = "",
+    val head: String? = null,
+    val branch: String? = null
+)
+
+@Serializable
 data class GitStatusInfo(
     val branch: String = "",
-    @SerialName("dirty_count") val dirtyCount: Int = 0
+    @SerialName("dirty_count") val dirtyCount: Int = 0,
+    val worktrees: List<WorktreeEntry> = emptyList()
+)
+
+@Serializable
+data class ProjectCleanupConfig(
+    @SerialName("allow_library_cleanup") val allowLibraryCleanup: Boolean = false,
+    @SerialName("clean_node") val cleanNode: Boolean = true,
+    @SerialName("clean_flutter") val cleanFlutter: Boolean = true,
+    @SerialName("clean_rust") val cleanRust: Boolean = true,
+    @SerialName("clean_gradle") val cleanGradle: Boolean = true,
+    @SerialName("clean_php") val cleanPhp: Boolean = true,
+    @SerialName("clean_python") val cleanPython: Boolean = true
+)
+
+@Serializable
+data class ReleaseReadiness(
+    @SerialName("head_branch") val headBranch: String = "staging",
+    @SerialName("base_branch") val baseBranch: String = "master",
+    val ahead: Int = 0,
+    val behind: Int = 0
+)
+
+@Serializable
+data class RepoSummaryInfo(
+    val name: String = "",
+    val role: String? = null,
+    @SerialName("github_repo") val githubRepo: String? = null,
+    val path: String = "",
+    val exists: Boolean = true,
+    @SerialName("is_docs_repo") val isDocsRepo: Boolean = false,
+    val git: GitStatusInfo? = null,
+    val branches: List<String> = emptyList(),
+    @SerialName("release_readiness") val releaseReadiness: ReleaseReadiness? = null
+)
+
+@Serializable
+data class ProjectSummaryResponse(
+    @SerialName("project_id") val projectId: String = "",
+    val repos: List<RepoSummaryInfo> = emptyList(),
+    val coordinators: List<CoordinatorRunSummary> = emptyList(),
+    @SerialName("active_runs") val activeRuns: List<RunRecord> = emptyList(),
+    @SerialName("active_pty_sessions") val activePtySessions: List<PtySessionInfo> = emptyList(),
+    @SerialName("cleanup_config") val cleanupConfig: ProjectCleanupConfig = ProjectCleanupConfig()
+)
+
+@Serializable
+data class ProjectEpicSummary(
+    val number: Int = 0,
+    val title: String = "",
+    val url: String = "",
+    @SerialName("github_repo") val githubRepo: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+    val labels: List<String> = emptyList(),
+    @SerialName("total_children") val totalChildren: Int = 0,
+    @SerialName("completed_children") val completedChildren: Int = 0,
+    @SerialName("open_children") val openChildren: Int = 0,
+    @SerialName("child_numbers") val childNumbers: List<Int> = emptyList(),
+    val source: String = "sub_issues"
+)
+
+@Serializable
+data class ProjectGitActionResult(
+    val ok: Boolean = true,
+    val action: String = "",
+    @SerialName("repo_path") val repoPath: String = "",
+    val output: String = "",
+    val git: GitStatusInfo? = null,
+    val branches: List<String> = emptyList(),
+    @SerialName("release_readiness") val releaseReadiness: ReleaseReadiness? = null
+)
+
+@Serializable
+data class CleanupWorktreeCandidate(
+    @SerialName("repo_path") val repoPath: String = "",
+    @SerialName("repo_name") val repoName: String = "",
+    @SerialName("worktree_path") val worktreePath: String = "",
+    val branch: String? = null,
+    val reason: String = "",
+    @SerialName("pr_number") val prNumber: Int? = null,
+    @SerialName("dirty_count") val dirtyCount: Int = 0,
+    @SerialName("coordinator_active") val coordinatorActive: Boolean = false,
+    @SerialName("safe_to_remove") val safeToRemove: Boolean = true,
+    @SerialName("size_bytes") val sizeBytes: Long = 0L
+)
+
+@Serializable
+data class CleanupIssueCandidate(
+    @SerialName("github_repo") val githubRepo: String = "",
+    @SerialName("issue_number") val issueNumber: Int = 0,
+    @SerialName("issue_title") val issueTitle: String = "",
+    @SerialName("pr_number") val prNumber: Int = 0,
+    @SerialName("pr_title") val prTitle: String = "",
+    @SerialName("pr_base_branch") val prBaseBranch: String = "",
+    @SerialName("pr_merged_at") val prMergedAt: String = ""
+)
+
+@Serializable
+data class CleanupCacheCandidate(
+    val id: String = "",
+    @SerialName("repo_path") val repoPath: String = "",
+    @SerialName("repo_name") val repoName: String = "",
+    val ecosystem: String = "",
+    val label: String = "",
+    val paths: List<String> = emptyList(),
+    @SerialName("use_flutter_clean") val useFlutterClean: Boolean = false,
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    @SerialName("allowed_by_config") val allowedByConfig: Boolean = false
+)
+
+@Serializable
+data class CleanupPreviewResponse(
+    @SerialName("project_id") val projectId: String = "",
+    val config: ProjectCleanupConfig = ProjectCleanupConfig(),
+    val worktrees: List<CleanupWorktreeCandidate> = emptyList(),
+    val issues: List<CleanupIssueCandidate> = emptyList(),
+    val caches: List<CleanupCacheCandidate> = emptyList(),
+    @SerialName("total_reclaimable_bytes") val totalReclaimableBytes: Long = 0L
+)
+
+@Serializable
+data class CleanupWorktreeTarget(
+    @SerialName("repo_path") val repoPath: String,
+    @SerialName("worktree_path") val worktreePath: String,
+    val branch: String? = null,
+    val force: Boolean = false
+)
+
+@Serializable
+data class CleanupIssueTarget(
+    @SerialName("github_repo") val githubRepo: String,
+    @SerialName("issue_number") val issueNumber: Int,
+    @SerialName("pr_number") val prNumber: Int? = null
+)
+
+@Serializable
+data class CleanupRunReq(
+    val worktrees: List<CleanupWorktreeTarget> = emptyList(),
+    val issues: List<CleanupIssueTarget> = emptyList(),
+    @SerialName("cache_ids") val cacheIds: List<String> = emptyList()
+)
+
+@Serializable
+data class CleanupRunResult(
+    @SerialName("removed_worktrees") val removedWorktrees: List<String> = emptyList(),
+    @SerialName("closed_issues") val closedIssues: List<String> = emptyList(),
+    @SerialName("cleaned_caches") val cleanedCaches: List<String> = emptyList(),
+    @SerialName("reclaimed_bytes") val reclaimedBytes: Long = 0L,
+    val errors: List<String> = emptyList()
 )
 
 @Serializable
@@ -607,7 +762,8 @@ data class PtySessionInfo(
     val state: String = "",
     val status: String? = null,
     @SerialName("where_label") val whereLabel: String? = null,
-    @SerialName("created_at") val createdAt: String = ""
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("run_id") val runId: String? = null
 )
 
 @Serializable
@@ -931,6 +1087,27 @@ class WorkbenchApi(
     suspend fun listProjects(): List<ProjectRecord> = get("/api/projects")
     suspend fun scanProjects(): List<ProjectRecord> = post("/api/projects/scan", "{}")
     suspend fun projectGitStatus(id: String): GitStatusInfo = get("/api/projects/${enc(id)}/git-status")
+    suspend fun projectSummary(id: String): ProjectSummaryResponse = get("/api/projects/${enc(id)}/summary")
+    suspend fun projectEpics(id: String): List<ProjectEpicSummary> = get("/api/projects/${enc(id)}/epics")
+    suspend fun projectGitAction(
+        id: String,
+        action: String,
+        repoPath: String? = null,
+        branch: String? = null
+    ): ProjectGitActionResult {
+        val payload = buildJsonObject {
+            put("action", action)
+            if (!repoPath.isNullOrBlank()) put("repo_path", repoPath)
+            if (!branch.isNullOrBlank()) put("branch", branch)
+        }.toString()
+        return post("/api/projects/${enc(id)}/git/action", payload)
+    }
+    suspend fun updateProjectCleanupConfig(id: String, cfg: ProjectCleanupConfig): ProjectCleanupConfig =
+        put("/api/projects/${enc(id)}/cleanup-config", json.encodeToString(ProjectCleanupConfig.serializer(), cfg))
+    suspend fun projectCleanupPreview(id: String): CleanupPreviewResponse =
+        get("/api/projects/${enc(id)}/cleanup/preview")
+    suspend fun projectCleanupRun(id: String, req: CleanupRunReq): CleanupRunResult =
+        post("/api/projects/${enc(id)}/cleanup/run", json.encodeToString(CleanupRunReq.serializer(), req))
     suspend fun projectIssues(id: String, state: String = "open"): List<GitHubIssue> =
         get("/api/projects/${enc(id)}/issues?state=${enc(state)}")
     suspend fun issueDetail(id: String, number: Int, repo: String? = null): GitHubIssueDetail {
@@ -1005,6 +1182,7 @@ class WorkbenchApi(
     suspend fun createRun(
         prompt: String,
         projectId: String? = null,
+        repoPath: String? = null,
         skillId: String? = null,
         title: String? = null,
         engine: String = "claude",
@@ -1015,6 +1193,7 @@ class WorkbenchApi(
         val payload = buildJsonObject {
             put("prompt", prompt)
             if (!projectId.isNullOrBlank()) put("project_id", projectId)
+            if (!repoPath.isNullOrBlank()) put("repo_path", repoPath)
             if (!skillId.isNullOrBlank()) put("skill_id", skillId)
             if (!title.isNullOrBlank()) put("title", title)
             put("engine", engine)

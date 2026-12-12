@@ -1005,3 +1005,132 @@ export interface ConnectionInfo {
   token?: string;
   routes: ConnectionRoute[];
 }
+
+export interface ProjectCleanupConfig {
+  allow_library_cleanup: boolean;
+  clean_node: boolean;
+  clean_flutter: boolean;
+  clean_rust: boolean;
+  clean_gradle: boolean;
+  clean_php: boolean;
+  clean_python: boolean;
+}
+
+export interface ReleaseReadiness {
+  head_branch: string;
+  base_branch: string;
+  ahead: number;
+  behind: number;
+}
+
+export interface RepoSummaryInfo {
+  name: string;
+  role?: string | null;
+  github_repo?: string | null;
+  path: string;
+  exists: boolean;
+  is_docs_repo: boolean;
+  git?: GitStatusInfo | null;
+  branches: string[];
+  release_readiness?: ReleaseReadiness | null;
+}
+
+export interface ProjectSummaryResponse {
+  project_id: string;
+  repos: RepoSummaryInfo[];
+  coordinators: CoordinatorRunSummary[];
+  active_runs: RunRecord[];
+  active_pty_sessions: PtySessionInfo[];
+  cleanup_config: ProjectCleanupConfig;
+}
+
+export interface ProjectEpicSummary {
+  number: number;
+  title: string;
+  url: string;
+  github_repo: string;
+  updated_at: string;
+  labels: string[];
+  total_children: number;
+  completed_children: number;
+  open_children: number;
+  child_numbers: number[];
+  source: "sub_issues" | "prd_label" | string;
+}
+
+export interface ProjectGitActionResult {
+  ok: boolean;
+  action: string;
+  repo_path: string;
+  output: string;
+  git?: GitStatusInfo | null;
+  branches: string[];
+  release_readiness?: ReleaseReadiness | null;
+}
+
+export interface CleanupWorktreeCandidate {
+  repo_path: string;
+  repo_name: string;
+  worktree_path: string;
+  branch?: string | null;
+  reason: "git_merged" | "pr_merged" | string;
+  pr_number?: number | null;
+  dirty_count: number;
+  coordinator_active: boolean;
+  safe_to_remove: boolean;
+  size_bytes: number;
+}
+
+export interface CleanupIssueCandidate {
+  github_repo: string;
+  issue_number: number;
+  issue_title: string;
+  pr_number: number;
+  pr_title: string;
+  pr_base_branch: string;
+  pr_merged_at: string;
+}
+
+export interface CleanupCacheCandidate {
+  id: string;
+  repo_path: string;
+  repo_name: string;
+  ecosystem: "node" | "flutter" | "rust" | "gradle" | "php" | "python" | string;
+  label: string;
+  paths: string[];
+  use_flutter_clean: boolean;
+  size_bytes: number;
+  allowed_by_config: boolean;
+}
+
+export interface CleanupPreviewResponse {
+  project_id: string;
+  config: ProjectCleanupConfig;
+  worktrees: CleanupWorktreeCandidate[];
+  issues: CleanupIssueCandidate[];
+  caches: CleanupCacheCandidate[];
+  total_reclaimable_bytes: number;
+}
+
+export interface CleanupRunReq {
+  worktrees: {
+    repo_path: string;
+    worktree_path: string;
+    branch?: string | null;
+    force?: boolean;
+  }[];
+  issues: {
+    github_repo: string;
+    issue_number: number;
+    pr_number?: number | null;
+  }[];
+  cache_ids: string[];
+}
+
+export interface CleanupRunResult {
+  removed_worktrees: string[];
+  closed_issues: string[];
+  cleaned_caches: string[];
+  reclaimed_bytes: number;
+  errors: string[];
+}

@@ -17,6 +17,8 @@ pub struct ProjectRecord {
     pub vibexp_team_id: Option<String>,
     #[sqlx(default)]
     pub vibexp_project_id: Option<String>,
+    #[sqlx(default)]
+    pub cleanup_config_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

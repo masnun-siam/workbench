@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,11 +51,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workbench.mobile.api.FlowContext
@@ -62,8 +67,12 @@ import com.workbench.mobile.api.GitHubIssue
 import com.workbench.mobile.api.GitHubIssueDetail
 import com.workbench.mobile.api.GitHubPr
 import com.workbench.mobile.api.GitStatusInfo
+import com.workbench.mobile.api.LabelInfo
 import com.workbench.mobile.api.PrDetailResponse
+import com.workbench.mobile.api.ProjectEpicSummary
 import com.workbench.mobile.api.ProjectRecord
+import com.workbench.mobile.api.ProjectSummaryResponse
+import com.workbench.mobile.api.RepoSummaryInfo
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.ui.Amber400
 import com.workbench.mobile.ui.Emerald400
@@ -98,15 +107,34 @@ fun ProjectsScreen(
     selectedProjectId: String?,
     onSelectProject: (String?) -> Unit,
     onOpenRun: (String) -> Unit,
+    onOpenCoordinator: () -> Unit = {},
+    onOpenPrReview: () -> Unit = {},
+    onOpenPty: (String) -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var projects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
-    var gitStatus by remember { mutableStateOf<GitStatusInfo?>(null) }
+    var subTab by remember { mutableStateOf("summary") } // "summary" | "issues"
+    var summary by remember { mutableStateOf<ProjectSummaryResponse?>(null) }
+    var summaryLoading by remember { mutableStateOf(false) }
+    var epics by remember { mutableStateOf<List<ProjectEpicSummary>>(emptyList()) }
+    var epicsLoading by remember { mutableStateOf(false) }
+    var epicsError by remember { mutableStateOf<String?>(null) }
+    var openPrs by remember { mutableStateOf<List<GitHubPr>>(emptyList()) }
+    var prsLoading by remember { mutableStateOf(false) }
+
     var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
+    var issueState by remember { mutableStateOf("open") }
+    var epicFilter by remember { mutableStateOf<ProjectEpicSummary?>(null) }
     var selectedIssue by remember { mutableStateOf<GitHubIssue?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    var gitBusyKey by remember { mutableStateOf<String?>(null) }
+    var branchPickerRepo by remember { mutableStateOf<RepoSummaryInfo?>(null) }
+    var releaseRepoPath by remember { mutableStateOf<String?>(null) }
+    var showReleaseDialog by remember { mutableStateOf(false) }
+    var showCleanupDialog by remember { mutableStateOf(false) }
 
     fun loadProjects() {
         scope.launch {
@@ -126,20 +154,64 @@ fun ProjectsScreen(
 
     var refreshTick by remember { mutableStateOf(0) }
 
+    LaunchedEffect(selectedProjectId) {
+        subTab = "summary"
+        epicFilter = null
+        issueState = "open"
+        selectedIssue = null
+    }
+
+    // Fast local summary
     LaunchedEffect(api.baseUrl, selectedProjectId, refreshTick) {
+        val pid = selectedProjectId ?: return@LaunchedEffect
+        summaryLoading = true
+        runCatching { api.projectSummary(pid) }
+            .onSuccess { summary = it }
+            .onFailure { onToast("Summary failed: ${it.message}") }
+        summaryLoading = false
+    }
+
+    // Parallel GitHub Epics
+    LaunchedEffect(api.baseUrl, selectedProjectId, refreshTick) {
+        val pid = selectedProjectId ?: return@LaunchedEffect
+        epicsLoading = true
+        epicsError = null
+        runCatching { api.projectEpics(pid) }
+            .onSuccess { epics = it }
+            .onFailure { epicsError = it.message; epics = emptyList() }
+        epicsLoading = false
+    }
+
+    // Parallel GitHub Open PRs
+    LaunchedEffect(api.baseUrl, selectedProjectId, refreshTick) {
+        val pid = selectedProjectId ?: return@LaunchedEffect
+        prsLoading = true
+        runCatching { api.projectPrs(pid, "open") }
+            .onSuccess { openPrs = it }
+            .onFailure { openPrs = emptyList() }
+        prsLoading = false
+    }
+
+    // Issues list
+    LaunchedEffect(api.baseUrl, selectedProjectId, issueState, refreshTick) {
         val pid = selectedProjectId ?: run {
             loading = false
             return@LaunchedEffect
         }
         loading = true
-        gitStatus = null
         issues = emptyList()
         runCatching {
-            gitStatus = runCatching { api.projectGitStatus(pid) }.getOrNull()
-            issues = api.projectIssues(pid)
+            issues = api.projectIssues(pid, issueState)
             error = null
         }.onFailure { error = it.message }
         loading = false
+    }
+
+    val selectedProject = projects.firstOrNull { it.id == selectedProjectId } ?: projects.firstOrNull()
+    val filteredIssues = remember(issues, epicFilter) {
+        val ef = epicFilter ?: return@remember issues
+        val childSet = ef.childNumbers.toSet()
+        issues.filter { it.number in childSet && it.githubRepo.equals(ef.githubRepo, ignoreCase = true) }
     }
 
     val currentIssue = selectedIssue
@@ -153,6 +225,56 @@ fun ProjectsScreen(
             onToast = onToast
         )
         return
+    }
+
+    branchPickerRepo?.let { repo ->
+        val pid = selectedProjectId
+        if (pid != null) {
+            BranchPickerDialog(
+                repo = repo,
+                onDismiss = { branchPickerRepo = null },
+                onSelectBranch = { branch ->
+                    branchPickerRepo = null
+                    gitBusyKey = "${repo.path}:checkout"
+                    scope.launch {
+                        runCatching { api.projectGitAction(pid, "checkout", repo.path, branch) }
+                            .onSuccess {
+                                onToast(it.output.ifBlank { "Switched to $branch" })
+                                refreshTick++
+                            }
+                            .onFailure { onToast("Checkout failed: ${it.message}") }
+                        gitBusyKey = null
+                    }
+                }
+            )
+        }
+    }
+
+    if (showReleaseDialog && selectedProject != null) {
+        val codeRepos = summary?.repos?.filter { !it.isDocsRepo && it.exists }.orEmpty()
+            .ifEmpty { summary?.repos?.filter { it.exists }.orEmpty() }
+        StartReleaseDialog(
+            api = api,
+            project = selectedProject,
+            repos = codeRepos,
+            initialRepoPath = releaseRepoPath,
+            onDismiss = { showReleaseDialog = false },
+            onLaunched = { runId ->
+                showReleaseDialog = false
+                onOpenRun(runId)
+            },
+            onToast = onToast
+        )
+    }
+
+    if (showCleanupDialog && selectedProject != null) {
+        ProjectCleanupDialog(
+            api = api,
+            project = selectedProject,
+            onDismiss = { showCleanupDialog = false },
+            onCleaned = { refreshTick++ },
+            onToast = onToast
+        )
     }
 
     LazyColumn(
@@ -185,50 +307,125 @@ fun ProjectsScreen(
             }
         }
 
-        gitStatus?.let { gs ->
+        // 2-tab segmented switcher: Summary | Issues
+        if (selectedProject != null) {
             item {
-                WbCard {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Branch: ${gs.branch}",
-                            color = Zinc100,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatusPill(
-                            text = if (gs.dirtyCount == 0) "clean" else "${gs.dirtyCount} dirty",
-                            color = if (gs.dirtyCount == 0) Emerald400 else Amber400
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChipPill("Summary", subTab == "summary") { subTab = "summary" }
+                    FilterChipPill("Issues (${filteredIssues.size})", subTab == "issues") { subTab = "issues" }
                 }
             }
         }
 
-        if (error != null) item { ErrorBanner(error!!) }
-        if (loading) item { LoadingBox("Loading issues…") }
-        else if (issues.isEmpty()) item { EmptyBox("No open issues") }
-        else {
-            item { SectionLabel("Open Issues (${issues.size})") }
-            items(issues, key = { "${it.githubRepo}-${it.number}" }) { issue ->
-                WbCard(onClick = { selectedIssue = issue }) {
-                    Text("#${issue.number} · ${issue.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = buildList {
-                            add(issue.githubRepo)
-                            issue.labels.mapNotNull { it.name }.take(3).forEach { add("#$it") }
-                        }.joinToString(" · "),
-                        color = Zinc400,
-                        fontSize = 11.sp
+        if (selectedProject != null && subTab == "summary") {
+            projectSummaryItems(
+                project = selectedProject,
+                summary = summary,
+                summaryLoading = summaryLoading,
+                epics = epics,
+                epicsLoading = epicsLoading,
+                epicsError = epicsError,
+                openPrs = openPrs,
+                prsLoading = prsLoading,
+                gitBusyKey = gitBusyKey,
+                onStartRelease = { rp ->
+                    releaseRepoPath = rp
+                    showReleaseDialog = true
+                },
+                onOpenCleanup = { showCleanupDialog = true },
+                onRefresh = { refreshTick++ },
+                onSelectEpic = { epic ->
+                    epicFilter = epic
+                    issueState = "all"
+                    subTab = "issues"
+                },
+                onOpenEpicDetail = { epic ->
+                    selectedIssue = GitHubIssue(
+                        number = epic.number,
+                        title = epic.title,
+                        state = "OPEN",
+                        url = epic.url,
+                        updatedAt = epic.updatedAt,
+                        labels = epic.labels.map { LabelInfo(name = it) },
+                        githubRepo = epic.githubRepo
                     )
+                },
+                onOpenPrReview = onOpenPrReview,
+                onOpenCoordinator = onOpenCoordinator,
+                onPauseCoordinator = { repoDir, id ->
+                    scope.launch {
+                        runCatching { api.pauseCoordinatorRun(repoDir, id) }
+                            .onSuccess { onToast("Coordinator paused"); refreshTick++ }
+                            .onFailure { onToast("Pause failed: ${it.message}") }
+                    }
+                },
+                onResumeCoordinator = { repoDir, id ->
+                    scope.launch {
+                        runCatching { api.resumeCoordinatorRun(repoDir, id) }
+                            .onSuccess { onToast("Coordinator resumed"); refreshTick++ }
+                            .onFailure { onToast("Resume failed: ${it.message}") }
+                    }
+                },
+                onOpenRun = onOpenRun,
+                onOpenPty = onOpenPty,
+                onGitAction = { repo, action, branch ->
+                    val pid = selectedProjectId ?: return@projectSummaryItems
+                    gitBusyKey = "${repo.path}:$action"
+                    scope.launch {
+                        runCatching { api.projectGitAction(pid, action, repo.path, branch) }
+                            .onSuccess {
+                                onToast(it.output.ifBlank { "${repo.name}: $action ok" })
+                                refreshTick++
+                            }
+                            .onFailure { onToast("${repo.name}: ${it.message}") }
+                        gitBusyKey = null
+                    }
+                },
+                onOpenBranchPicker = { repo -> branchPickerRepo = repo },
+                onOpenRepoTerminal = { repo ->
+                    gitBusyKey = "${repo.path}:terminal"
+                    scope.launch {
+                        runCatching { api.createPtySession(command = "shell", cwd = repo.path, name = repo.name) }
+                            .onSuccess { pty -> onOpenPty(pty.id) }
+                            .onFailure { onToast("Terminal failed: ${it.message}") }
+                        gitBusyKey = null
+                    }
+                }
+            )
+        } else {
+            epicFilter?.let { ef ->
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill("Epic #${ef.number}: ${ef.title}", Indigo400)
+                        TextButton(onClick = { epicFilter = null; issueState = "open" }) {
+                            Text("Clear", color = Zinc400, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            if (error != null) item { ErrorBanner(error!!) }
+            if (loading) item { LoadingBox("Loading issues…") }
+            else if (filteredIssues.isEmpty()) item { EmptyBox("No matching issues") }
+            else {
+                item { SectionLabel("Issues (${filteredIssues.size})") }
+                items(filteredIssues, key = { "${it.githubRepo}-${it.number}" }) { issue ->
+                    WbCard(onClick = { selectedIssue = issue }) {
+                        Text("#${issue.number} · ${issue.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = buildList {
+                                add(issue.githubRepo)
+                                if (issue.state.equals("closed", ignoreCase = true)) add("closed")
+                                issue.labels.mapNotNull { it.name }.take(3).forEach { add("#$it") }
+                            }.joinToString(" · "),
+                            color = Zinc400,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
         }
@@ -574,27 +771,71 @@ fun PrReviewScreen(
 
     val curPr = selectedPr
     if (curPr != null && selectedProjectId != null) {
+        val context = LocalContext.current
+        var prDetailRefreshTick by remember { mutableStateOf(0) }
+        var actionBusy by remember { mutableStateOf(false) }
+        var checksExpanded by remember(curPr.number) { mutableStateOf<Boolean?>(null) }
+        var expandedFiles by remember(curPr.number) { mutableStateOf<Set<String>>(emptySet()) }
+
         BackHandler { selectedPr = null; prDetail = null }
-        LaunchedEffect(api.baseUrl, selectedProjectId, curPr.githubRepo, curPr.number) {
+        LaunchedEffect(api.baseUrl, selectedProjectId, curPr.githubRepo, curPr.number, prDetailRefreshTick) {
             prDetailLoading = true
             prDetailError = null
             runCatching { api.projectPrDetail(selectedProjectId, curPr.number, curPr.githubRepo) }
-                .onSuccess { prDetail = it }
+                .onSuccess { d ->
+                    prDetail = d
+                    if (checksExpanded == null) {
+                        val hasIssue = d.detail.statusCheckRollup.orEmpty().any { ch ->
+                            val st = (ch.conclusion ?: ch.state ?: ch.status ?: "").lowercase()
+                            st !in setOf("success", "skipped", "neutral")
+                        }
+                        checksExpanded = hasIssue
+                    }
+                    if (expandedFiles.isEmpty() && d.diffFiles.size <= 3) {
+                        expandedFiles = d.diffFiles.map { it.newPath.ifBlank { it.oldPath } }.toSet()
+                    }
+                }
                 .onFailure { prDetailError = it.message ?: "Failed to load PR detail" }
             prDetailLoading = false
         }
 
+        val prUrl = curPr.url
+        val prTitle = prDetail?.detail?.title?.takeIf { it.isNotBlank() } ?: curPr.title
+
         Column(modifier = Modifier.fillMaxSize()) {
+            // Compact top bar
             Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { selectedPr = null; prDetail = null }) {
+                IconButton(onClick = { selectedPr = null; prDetail = null }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("#${curPr.number} ${curPr.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${curPr.headRefName} → ${curPr.baseRefName}", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    text = "${curPr.githubRepo.substringAfterLast('/')}#${curPr.number}",
+                    color = Zinc400,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+                IconButton(onClick = { prDetailRefreshTick++ }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400, modifier = Modifier.size(18.dp))
+                }
+                if (prUrl.isNotBlank()) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(prUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub", tint = Zinc400, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 
@@ -602,52 +843,133 @@ fun PrReviewScreen(
                 modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Full PR Title + branch + stats
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = prTitle,
+                            color = Zinc100,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 22.sp
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (curPr.isDraft) StatusPill("draft", Zinc400)
+                            curPr.reviewDecision?.takeIf { it.isNotBlank() }?.let { rd ->
+                                StatusPill(rd.lowercase())
+                            }
+                            Text(
+                                text = "${curPr.headRefName} → ${curPr.baseRefName}",
+                                color = Zinc400,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            curPr.author?.login?.let { login ->
+                                Text("by $login", color = Zinc500, fontSize = 11.sp)
+                            }
+                            val adds = prDetail?.detail?.additions ?: curPr.additions
+                            val dels = prDetail?.detail?.deletions ?: curPr.deletions
+                            if (adds != null || dels != null) {
+                                Text("+${adds ?: 0}", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                Text("-${dels ?: 0}", color = Rose400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                            }
+                            prDetail?.diffFiles?.size?.let { n ->
+                                Text("$n file${if (n == 1) "" else "s"}", color = Zinc500, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                // Compact action bar
                 item {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Button(
+                            enabled = !actionBusy,
                             onClick = {
+                                actionBusy = true
                                 scope.launch {
                                     runCatching { api.submitPrReview(selectedProjectId, curPr.number, curPr.githubRepo, "APPROVE", "") }
-                                        .onSuccess { onToast("PR approved") }
+                                        .onSuccess { onToast("PR approved"); prDetailRefreshTick++ }
                                         .onFailure { onToast(it.message ?: "Approve failed") }
+                                    actionBusy = false
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950)
-                        ) { Text("Approve", fontSize = 12.sp) }
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950),
+                            modifier = Modifier.height(34.dp)
+                        ) { Text("Approve", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                         Button(
+                            enabled = !actionBusy,
                             onClick = { confirmMerge = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                        ) { Text("Squash Merge", fontSize = 12.sp) }
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
+                            modifier = Modifier.height(34.dp)
+                        ) { Text("Squash Merge", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                         if (curPr.isDraft) {
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    runCatching { api.setPrReady(selectedProjectId, curPr.number, curPr.githubRepo, true) }
-                                        .onSuccess { onToast("Marked ready") }
-                                        .onFailure { onToast(it.message ?: "Failed") }
+                            OutlinedButton(
+                                enabled = !actionBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp),
+                                onClick = {
+                                    actionBusy = true
+                                    scope.launch {
+                                        runCatching { api.setPrReady(selectedProjectId, curPr.number, curPr.githubRepo, true) }
+                                            .onSuccess { onToast("Marked ready"); prDetailRefreshTick++ }
+                                            .onFailure { onToast(it.message ?: "Failed") }
+                                        actionBusy = false
+                                    }
                                 }
-                            }) { Text("Mark Ready", fontSize = 12.sp) }
+                            ) { Text("Mark Ready", fontSize = 12.sp) }
                         }
 
-                        OutlinedButton(onClick = {
-                            scope.launch {
-                                runCatching { api.updatePrBranch(selectedProjectId, curPr.number, curPr.githubRepo) }
-                                    .onSuccess { onToast("Branch updated") }
-                                    .onFailure { onToast(it.message ?: "Update failed") }
+                        OutlinedButton(
+                            enabled = !actionBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp),
+                            onClick = {
+                                actionBusy = true
+                                scope.launch {
+                                    runCatching { api.updatePrBranch(selectedProjectId, curPr.number, curPr.githubRepo) }
+                                        .onSuccess { onToast("Branch updated"); prDetailRefreshTick++ }
+                                        .onFailure { onToast(it.message ?: "Update failed") }
+                                    actionBusy = false
+                                }
                             }
-                        }) { Text("Update Branch", fontSize = 12.sp) }
+                        ) { Text("Update Branch", fontSize = 12.sp) }
 
-                        OutlinedButton(onClick = {
-                            scope.launch {
-                                runCatching { api.rerunFailedChecks(selectedProjectId, curPr.number, curPr.githubRepo) }
-                                    .onSuccess { onToast("Rerunning failed checks") }
-                                    .onFailure { onToast(it.message ?: "Rerun failed") }
+                        OutlinedButton(
+                            enabled = !actionBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp),
+                            onClick = {
+                                actionBusy = true
+                                scope.launch {
+                                    runCatching { api.rerunFailedChecks(selectedProjectId, curPr.number, curPr.githubRepo) }
+                                        .onSuccess { onToast("Rerunning failed checks"); prDetailRefreshTick++ }
+                                        .onFailure { onToast(it.message ?: "Rerun failed") }
+                                    actionBusy = false
+                                }
                             }
-                        }) { Text("Rerun CI", fontSize = 12.sp) }
+                        ) { Text("Rerun CI", fontSize = 12.sp) }
                     }
                 }
 
@@ -667,32 +989,168 @@ fun PrReviewScreen(
                         }
                     }
 
+                    // Compact collapsible CI Checks card
                     val checks = detail.detail.statusCheckRollup.orEmpty()
                     if (checks.isNotEmpty()) {
-                        item { SectionLabel("CI Checks (${checks.size})") }
-                        items(checks.take(12)) { ch ->
-                            WbCard {
-                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text(ch.name ?: ch.context ?: "check", color = Zinc100, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                    StatusPill(ch.conclusion ?: ch.state ?: ch.status ?: "pending")
+                        item {
+                            val passed = checks.count { (it.conclusion ?: it.state ?: "").equals("success", true) }
+                            val failed = checks.count {
+                                (it.conclusion ?: it.state ?: "").lowercase() in setOf("failure", "failed", "timed_out", "action_required", "cancelled", "error")
+                            }
+                            val skipped = checks.count { (it.conclusion ?: it.state ?: "").lowercase() in setOf("skipped", "neutral") }
+                            val pending = (checks.size - passed - failed - skipped).coerceAtLeast(0)
+                            val summaryColor = when {
+                                failed > 0 -> Rose400
+                                pending > 0 -> Amber400
+                                passed > 0 -> Emerald400
+                                else -> Zinc400
+                            }
+                            val summaryText = buildList {
+                                if (failed > 0) add("$failed failed")
+                                if (pending > 0) add("$pending running")
+                                if (passed > 0) add("$passed passed")
+                                if (skipped > 0) add("$skipped skipped")
+                            }.joinToString(" · ")
+                            val isExpanded = checksExpanded == true
+
+                            WbCard(
+                                borderColor = if (failed > 0) Rose400.copy(alpha = 0.5f) else Zinc800,
+                                onClick = { checksExpanded = !isExpanded }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "CI Checks (${checks.size})",
+                                        color = Zinc100,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        StatusPill(summaryText.ifBlank { "checks" }, color = summaryColor)
+                                        Text(
+                                            text = if (isExpanded) "▾" else "▸",
+                                            color = Zinc400,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                                if (isExpanded) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    HorizontalDivider(color = Zinc800)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        checks.forEach { ch ->
+                                            val rawStatus = ch.conclusion?.takeIf { it.isNotBlank() }
+                                                ?: ch.state?.takeIf { it.isNotBlank() }
+                                                ?: ch.status?.takeIf { it.isNotBlank() }
+                                                ?: "pending"
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = ch.name ?: ch.context ?: "check",
+                                                    color = Zinc200,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                StatusPill(rawStatus.lowercase())
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
+                    // Collapsible color-coded Changed Files diff cards
                     if (detail.diffFiles.isNotEmpty()) {
                         item { SectionLabel("Changed Files (${detail.diffFiles.size})") }
-                        items(detail.diffFiles.take(20)) { f ->
-                            WbCard {
-                                Text(f.newPath.ifBlank { f.oldPath }, color = Zinc100, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                                Text("+${f.additions} / -${f.deletions}", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                                val preview = f.hunks.firstOrNull()?.lines?.take(12)?.joinToString("\n") { l ->
-                                    val prefix = when (l.kind) { "add" -> "+"; "del" -> "-"; else -> " " }
-                                    "$prefix${l.content}"
+                        items(detail.diffFiles, key = { it.newPath.ifBlank { it.oldPath } }) { f ->
+                            val path = f.newPath.ifBlank { f.oldPath }
+                            val isFileOpen = path in expandedFiles
+                            WbCard(onClick = {
+                                expandedFiles = if (isFileOpen) expandedFiles - path else expandedFiles + path
+                            }) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = path,
+                                        color = Zinc100,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("+${f.additions}", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                        Text("-${f.deletions}", color = Rose400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                        Text(if (isFileOpen) "▾" else "▸", color = Zinc400, fontSize = 12.sp)
+                                    }
                                 }
-                                if (!preview.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    MonoBlock(preview)
+                                if (isFileOpen && f.hunks.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    val coloredDiff = remember(f) {
+                                        buildAnnotatedString {
+                                            f.hunks.forEachIndexed { hIdx, hunk ->
+                                                if (hIdx > 0) append("\n")
+                                                if (hunk.header.isNotBlank()) {
+                                                    withStyle(SpanStyle(color = Indigo400)) {
+                                                        append("${hunk.header}\n")
+                                                    }
+                                                }
+                                                hunk.lines.take(80).forEachIndexed { lIdx, l ->
+                                                    val prefix = when (l.kind) { "add" -> "+"; "del" -> "-"; else -> " " }
+                                                    val lineColor = when (l.kind) {
+                                                        "add" -> Emerald400
+                                                        "del" -> Rose400
+                                                        else -> Zinc400
+                                                    }
+                                                    val lineBg = when (l.kind) {
+                                                        "add" -> Emerald400.copy(alpha = 0.08f)
+                                                        "del" -> Rose400.copy(alpha = 0.08f)
+                                                        else -> Color.Unspecified
+                                                    }
+                                                    withStyle(SpanStyle(color = lineColor, background = lineBg)) {
+                                                        append("$prefix${l.content}")
+                                                    }
+                                                    if (lIdx < hunk.lines.take(80).lastIndex) append("\n")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Zinc950)
+                                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = coloredDiff,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            lineHeight = 15.sp,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -715,11 +1173,12 @@ fun PrReviewScreen(
                             onClick = {
                                 scope.launch {
                                     runCatching { api.postPrComment(selectedProjectId, curPr.number, curPr.githubRepo, commentText.trim()) }
-                                        .onSuccess { commentText = ""; onToast("Comment posted") }
+                                        .onSuccess { commentText = ""; onToast("Comment posted"); prDetailRefreshTick++ }
                                         .onFailure { onToast(it.message ?: "Failed") }
                                 }
                             },
                             enabled = commentText.isNotBlank(),
+                            shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
                         ) { Text("Comment", fontSize = 12.sp) }
                     }

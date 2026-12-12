@@ -11,11 +11,15 @@ use uuid::Uuid;
 use crate::{
     db,
     error::{AppError, AppResult},
-    models::{PinnedActionRecord, ProjectRecord},
+    models::{PinnedActionRecord, ProjectRecord, RunRecord},
     services::{
         coordinator_monitor,
-        github::{self, GitHubIssue, GitHubPr},
+        github::{self, GitHubIssue, GitHubPr, ProjectEpicSummary},
         issue_readiness,
+        project_summary::{
+            self, CleanupPreviewResponse, CleanupRunReq, CleanupRunResult, ProjectCleanupConfig,
+            ProjectGitActionResult, ProjectSummaryResponse,
+        },
         projects::{self, FlowContext, GitStatusInfo},
     },
     state::AppState,
@@ -445,6 +449,199 @@ pub async fn create_pinned_action(
     Ok(Json(saved))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ProjectGitActionReq {
+    pub repo_path: Option<String>,
+    pub action: String, // "fetch" | "pull" | "checkout" | "prune_worktrees"
+    pub branch: Option<String>,
+}
+
+pub async fn project_summary(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<ProjectSummaryResponse>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let resolved = project_summary::resolve_project_repos(&proj);
+    let repo_paths: Vec<String> = resolved.iter().map(|r| r.path.clone()).collect();
+
+    let repo_futs = resolved
+        .iter()
+        .cloned()
+        .map(project_summary::build_repo_summary);
+    let coord_fut = tokio::task::spawn_blocking(coordinator_monitor::list_coordinator_runs);
+    let runs_fut = sqlx::query_as::<_, RunRecord>(
+        "SELECT * FROM runs
+         WHERE status IN ('running', 'queued', 'waiting_input', 'interactive')
+         ORDER BY created_at DESC LIMIT 40",
+    )
+    .fetch_all(&state.pool);
+    let pty_fut = state.pty.list_sessions();
+
+    let (repos, coord_res, all_active_runs, all_ptys) =
+        tokio::join!(futures::future::join_all(repo_futs), coord_fut, runs_fut, pty_fut);
+
+    let mut coordinators = project_summary::filter_project_coordinators(
+        coord_res.unwrap_or_default(),
+        &resolved,
+    );
+    coordinator_monitor::annotate_sessions(&state.pty, &mut coordinators).await;
+    coordinator_monitor::annotate_needs_you(&state.pool, &mut coordinators).await;
+
+    let active_runs: Vec<RunRecord> = all_active_runs
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            r.project_id.as_deref() == Some(proj.id.as_str())
+                || repo_paths
+                    .iter()
+                    .any(|rp| r.repo_path == *rp || r.repo_path.starts_with(&format!("{rp}/")))
+        })
+        .collect();
+
+    let run_pty_ids: std::collections::HashSet<String> = active_runs
+        .iter()
+        .filter_map(|r| r.pty_session_id.clone())
+        .collect();
+
+    let active_pty_sessions = all_ptys
+        .into_iter()
+        .filter(|p| {
+            run_pty_ids.contains(&p.id)
+                || repo_paths
+                    .iter()
+                    .any(|rp| p.cwd == *rp || p.cwd.starts_with(&format!("{rp}/")))
+        })
+        .collect();
+
+    let cleanup_config = ProjectCleanupConfig::from_json(proj.cleanup_config_json.as_deref());
+
+    Ok(Json(ProjectSummaryResponse {
+        project_id: proj.id,
+        repos,
+        coordinators,
+        active_runs,
+        active_pty_sessions,
+        cleanup_config,
+    }))
+}
+
+pub async fn project_epics(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<Vec<ProjectEpicSummary>>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let repos_to_query = collect_project_repos(&proj, None);
+    if repos_to_query.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+
+    let futs = repos_to_query
+        .into_iter()
+        .take(6)
+        .map(|repo| async move { github::list_open_epics(&repo).await });
+
+    let results = futures::future::join_all(futs).await;
+    let mut epics = Vec::new();
+    let mut first_err = None;
+    for res in results {
+        match res {
+            Ok(items) => epics.extend(items),
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    if epics.is_empty() {
+        if let Some(e) = first_err {
+            return Err(AppError::BadGateway(e.to_string()));
+        }
+    }
+    epics.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(Json(epics))
+}
+
+pub async fn project_git_action(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ProjectGitActionReq>,
+) -> AppResult<Json<ProjectGitActionResult>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let repo_path = project_summary::validate_repo_path(&proj, req.repo_path.as_deref())
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+
+    let res = project_summary::run_git_action(&repo_path, &req.action, req.branch.as_deref())
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    Ok(Json(res))
+}
+
+pub async fn update_project_cleanup_config(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(cfg): Json<ProjectCleanupConfig>,
+) -> AppResult<Json<ProjectCleanupConfig>> {
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Project not found".to_string()));
+    }
+    let json = serde_json::to_string(&cfg).map_err(|e| AppError::Internal(e.into()))?;
+    sqlx::query("UPDATE projects SET cleanup_config_json = ? WHERE id = ?")
+        .bind(&json)
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(cfg))
+}
+
+pub async fn project_cleanup_preview(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<CleanupPreviewResponse>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let preview = project_summary::preview_cleanup(&proj).await;
+    Ok(Json(preview))
+}
+
+pub async fn project_cleanup_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CleanupRunReq>,
+) -> AppResult<Json<CleanupRunResult>> {
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+
+    let res = project_summary::run_cleanup(&proj, req).await;
+    Ok(Json(res))
+}
+
 pub async fn delete_pinned_action(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -475,6 +672,7 @@ mod tests {
             created_at: "2026-12-09T00:00:00Z".to_string(),
             vibexp_team_id: None,
             vibexp_project_id: None,
+            cleanup_config_json: None,
         }
     }
 

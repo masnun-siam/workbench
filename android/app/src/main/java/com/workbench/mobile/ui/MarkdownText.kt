@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,11 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -44,6 +49,7 @@ private sealed class MdBlock {
     data class Quote(val text: String) : MdBlock()
     data class Bullet(val indent: Int, val marker: String, val text: String) : MdBlock()
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock()
+    data class Details(val summary: String, val body: String) : MdBlock()
     data object Divider : MdBlock()
     data class Paragraph(val text: String) : MdBlock()
 }
@@ -55,8 +61,83 @@ private val MD_OL_REGEX = Regex("^(\\s*)(\\d+\\.)\\s+(.*)$")
 private val MD_UL_PREFIX_REGEX = Regex("^\\s*[-*+]\\s+")
 private val MD_OL_PREFIX_REGEX = Regex("^\\s*\\d+\\.\\s+")
 
+private val HTML_COMMENT_REGEX = Regex("<!--[\\s\\S]*?-->")
+private val HTML_DETAILS_REGEX = Regex("<details[^>]*>\\s*(?:<summary[^>]*>([\\s\\S]*?)</summary>)?([\\s\\S]*?)</details>", RegexOption.IGNORE_CASE)
+private val HTML_ANCHOR_REGEX = Regex("<a\\s+[^>]*href=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>", RegexOption.IGNORE_CASE)
+private val HTML_STRONG_REGEX = Regex("<(?:strong|b)>([\\s\\S]*?)</(?:strong|b)>", RegexOption.IGNORE_CASE)
+private val HTML_EM_REGEX = Regex("<(?:em|i)>([\\s\\S]*?)</(?:em|i)>", RegexOption.IGNORE_CASE)
+private val HTML_CODE_REGEX = Regex("<code>([\\s\\S]*?)</code>", RegexOption.IGNORE_CASE)
+private val HTML_DEL_REGEX = Regex("<(?:del|s)>([\\s\\S]*?)</(?:del|s)>", RegexOption.IGNORE_CASE)
+private val HTML_BR_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+private val HTML_HR_REGEX = Regex("<hr\\s*/?>", RegexOption.IGNORE_CASE)
+private val HTML_HEADING_REGEX = Regex("<h([1-6])[^>]*>([\\s\\S]*?)</h\\1>", RegexOption.IGNORE_CASE)
+private val HTML_LI_OPEN_REGEX = Regex("<li[^>]*>\\s*", RegexOption.IGNORE_CASE)
+private val HTML_WRAPPER_TAG_REGEX = Regex("</?(?:p|ul|ol|li|blockquote|div|span|table|thead|tbody|tr|th|td|sup|sub|picture|source|img|kbd|summary|details)[^>]*>", RegexOption.IGNORE_CASE)
+private val HTML_WHITESPACE_REGEX = Regex("\\s+")
+private val HTML_BULLET_NL_REGEX = Regex("- \\n+")
+private val HTML_MULTI_NL_REGEX = Regex("\\n{3,}")
+
+private fun decodeHtmlEntities(s: String): String = s
+    .replace("&amp;", "&")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&quot;", "\"")
+    .replace("&#39;", "'")
+    .replace("&apos;", "'")
+    .replace("&nbsp;", " ")
+
+private fun normalizeInlineHtml(raw: String): String {
+    if (!raw.contains('<')) return raw
+    var s = HTML_COMMENT_REGEX.replace(raw, "")
+    s = HTML_ANCHOR_REGEX.replace(s) { m ->
+        val url = m.groupValues[1].trim()
+        val label = HTML_WRAPPER_TAG_REGEX.replace(m.groupValues[2], "").replace(HTML_WHITESPACE_REGEX, " ").trim()
+        "[$label]($url)"
+    }
+    s = HTML_STRONG_REGEX.replace(s) { "**${it.groupValues[1].trim()}**" }
+    s = HTML_EM_REGEX.replace(s) { "*${it.groupValues[1].trim()}*" }
+    s = HTML_CODE_REGEX.replace(s) { "`${it.groupValues[1].trim()}`" }
+    s = HTML_DEL_REGEX.replace(s) { "~~${it.groupValues[1].trim()}~~" }
+    s = HTML_HEADING_REGEX.replace(s) { m ->
+        val lvl = m.groupValues[1].toIntOrNull()?.coerceIn(1, 6) ?: 3
+        "\n${"#".repeat(lvl)} ${m.groupValues[2].trim()}\n"
+    }
+    s = HTML_BR_REGEX.replace(s, "\n")
+    s = HTML_HR_REGEX.replace(s, "\n---\n")
+    s = HTML_LI_OPEN_REGEX.replace(s, "\n- ")
+    s = HTML_WRAPPER_TAG_REGEX.replace(s, "\n")
+    s = decodeHtmlEntities(s)
+    s = HTML_BULLET_NL_REGEX.replace(s, "- ")
+    s = HTML_MULTI_NL_REGEX.replace(s, "\n\n")
+    return s.trim()
+}
+
 private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
-    val lines = raw.replace("\r\n", "\n").lines()
+    val normalizedRaw = raw.replace("\r\n", "\n")
+    if (normalizedRaw.contains("<details", ignoreCase = true) && !normalizedRaw.trimStart().startsWith("```")) {
+        val result = mutableListOf<MdBlock>()
+        var cursor = 0
+        for (m in HTML_DETAILS_REGEX.findAll(normalizedRaw)) {
+            if (m.range.first > cursor) {
+                result.addAll(parseMarkdownBlocksPlain(normalizedRaw.substring(cursor, m.range.first)))
+            }
+            val summaryRaw = m.groupValues[1].ifBlank { "Details" }
+            val summaryClean = normalizeInlineHtml(summaryRaw).replace("\n", " ").trim().ifBlank { "Details" }
+            val bodyClean = normalizeInlineHtml(m.groupValues[2])
+            result.add(MdBlock.Details(summaryClean, bodyClean))
+            cursor = m.range.last + 1
+        }
+        if (cursor < normalizedRaw.length) {
+            result.addAll(parseMarkdownBlocksPlain(normalizedRaw.substring(cursor)))
+        }
+        if (result.isNotEmpty()) return result
+    }
+    return parseMarkdownBlocksPlain(normalizedRaw)
+}
+
+private fun parseMarkdownBlocksPlain(raw: String): List<MdBlock> {
+    val prepared = if (raw.contains('<') && !raw.contains("```")) normalizeInlineHtml(raw) else raw
+    val lines = prepared.lines()
     val blocks = mutableListOf<MdBlock>()
     var i = 0
     while (i < lines.size) {
@@ -461,6 +542,50 @@ fun MarkdownText(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                is MdBlock.Details -> {
+                    var expanded by remember(block.summary) { mutableStateOf(false) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Zinc950)
+                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expanded = !expanded },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (expanded) "▾" else "▸",
+                                color = Indigo400,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = block.summary,
+                                color = Zinc100,
+                                fontSize = fontSize,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (expanded && block.body.isNotBlank()) {
+                            HorizontalDivider(color = Zinc800)
+                            MarkdownText(
+                                markdown = block.body,
+                                color = color,
+                                fontSize = fontSize,
+                                lineHeight = lineHeight
+                            )
                         }
                     }
                 }

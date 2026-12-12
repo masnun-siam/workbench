@@ -37,6 +37,13 @@ import type {
   PinnedAction,
   PrDetailResponse,
   ProjectRecord,
+  ProjectCleanupConfig,
+  ProjectEpicSummary,
+  ProjectGitActionResult,
+  ProjectSummaryResponse,
+  CleanupPreviewResponse,
+  CleanupRunReq,
+  CleanupRunResult,
   PtySessionInfo,
   RunEventRecord,
   RunRecord,
@@ -226,6 +233,34 @@ export const api = {
     }),
   projectGitStatus: (id: string) =>
     req<GitStatusInfo>(`/api/projects/${encodeURIComponent(id)}/git-status`),
+  projectSummary: (id: string) =>
+    req<ProjectSummaryResponse>(`/api/projects/${encodeURIComponent(id)}/summary`),
+  projectEpics: (id: string) =>
+    req<ProjectEpicSummary[]>(`/api/projects/${encodeURIComponent(id)}/epics`),
+  projectGitAction: (
+    id: string,
+    body: {
+      repo_path?: string;
+      action: "fetch" | "pull" | "checkout" | "prune_worktrees";
+      branch?: string;
+    }
+  ) =>
+    req<ProjectGitActionResult>(`/api/projects/${encodeURIComponent(id)}/git/action`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateProjectCleanupConfig: (id: string, cfg: ProjectCleanupConfig) =>
+    req<ProjectCleanupConfig>(`/api/projects/${encodeURIComponent(id)}/cleanup-config`, {
+      method: "PUT",
+      body: JSON.stringify(cfg),
+    }),
+  projectCleanupPreview: (id: string) =>
+    req<CleanupPreviewResponse>(`/api/projects/${encodeURIComponent(id)}/cleanup/preview`),
+  projectCleanupRun: (id: string, body: CleanupRunReq) =>
+    req<CleanupRunResult>(`/api/projects/${encodeURIComponent(id)}/cleanup/run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   projectIssues: (
     id: string,
     params?: { state?: string; label?: string; search?: string; repo?: string }

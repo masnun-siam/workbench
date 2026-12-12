@@ -12,6 +12,7 @@ pub mod jev;
 pub mod make;
 pub mod notes;
 pub mod pr_jev;
+pub mod project_summary;
 pub mod projects;
 pub mod pty;
 pub mod question_hint;

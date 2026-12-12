@@ -181,6 +181,9 @@ fun RunsScreen(
     api: WorkbenchApi,
     initialRunId: String?,
     onClearInitialRun: () -> Unit,
+    initialSubTab: String? = null,
+    initialPtyId: String? = null,
+    onClearInitialSubTarget: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     var subTab by remember { mutableStateOf("runs") } // runs | coordinators | terminal
@@ -194,6 +197,20 @@ fun RunsScreen(
             selectedCoord = null
             subTab = "runs"
             onClearInitialRun()
+        }
+    }
+
+    LaunchedEffect(initialSubTab, initialPtyId) {
+        if (initialSubTab != null || initialPtyId != null) {
+            selectedRunId = null
+            selectedCoord = null
+            if (initialPtyId != null) {
+                focusPtyId = initialPtyId
+                subTab = "terminal"
+            } else if (initialSubTab != null) {
+                subTab = initialSubTab
+            }
+            onClearInitialSubTarget()
         }
     }
 
