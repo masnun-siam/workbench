@@ -37,10 +37,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   const current = queue[0];
   // Answers one confirmation once: a second Cancel in the same tick must not drop the next one.
-  const answered = useRef(new Set<number>());
+  const answeredId = useRef<number | null>(null);
   const done = (ok: boolean) => {
-    if (answered.current.has(current.id)) return;
-    answered.current.add(current.id);
+    if (answeredId.current === current.id) return;
+    answeredId.current = current.id;
     const { id, resolve } = current;
     setQueue((q) => q.filter((p) => p.id !== id));
     resolve(ok);
