@@ -250,6 +250,39 @@ fn folder_was_removed(path: &Path) -> bool {
 
 /// All projects for the list view, after pruning removed folders; on an empty table,
 /// seeds it from the workspace roots.
+/// A project's primary GitHub repository in comparable form: trimmed,
+/// without a trailing `.git` or `/`, lower-cased. `None` when there is none.
+pub fn normalize_repo(s: &str) -> Option<String> {
+    let t = s.trim().trim_end_matches('/');
+    let t = t.strip_suffix(".git").unwrap_or(t).trim_end_matches('/');
+    (!t.is_empty()).then(|| t.to_lowercase())
+}
+
+/// `duplicate_of` per project id (epic #1 D5/D7): projects sharing a primary
+/// repository form a group ordered by `created_at` (ties by id); every member
+/// points to the earliest, and the earliest points to the next-earliest.
+pub fn duplicate_map(projects: &[ProjectRecord]) -> std::collections::HashMap<String, String> {
+    let mut groups: std::collections::HashMap<String, Vec<&ProjectRecord>> = std::collections::HashMap::new();
+    for p in projects {
+        if let Some(key) = p.github_repo.as_deref().and_then(normalize_repo) {
+            groups.entry(key).or_default().push(p);
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for mut members in groups.into_values() {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+        let earliest = members[0].id.clone();
+        out.insert(earliest.clone(), members[1].id.clone());
+        for m in &members[1..] {
+            out.insert(m.id.clone(), earliest.clone());
+        }
+    }
+    out
+}
+
 pub async fn list_projects(pool: &SqlitePool) -> anyhow::Result<Vec<ProjectRecord>> {
     prune_removed_projects(pool).await?;
     let rows: Vec<ProjectRecord> =
@@ -650,5 +683,50 @@ mod tests {
         let api = multi.map.iter().find(|e| e.name == "api").unwrap();
         assert!(api.exists && api.abs_path.ends_with("/api"));
         assert!(!multi.map.iter().find(|e| e.name == "web").unwrap().exists);
+    }
+
+    #[test]
+    fn normalize_repo_compares_case_and_git_suffix_insensitively() {
+        assert_eq!(normalize_repo("Org/Repo").as_deref(), Some("org/repo"));
+        assert_eq!(normalize_repo(" org/repo.git ").as_deref(), Some("org/repo"));
+        assert_eq!(normalize_repo("org/repo/").as_deref(), Some("org/repo"));
+        assert_eq!(normalize_repo("  "), None);
+    }
+
+    #[test]
+    fn duplicate_map_points_members_to_earliest_and_earliest_to_next() {
+        let p = |id: &str, repo: Option<&str>, created: &str| ProjectRecord {
+            id: id.into(),
+            name: id.into(),
+            path: format!("/tmp/{id}"),
+            kind: "repo".into(),
+            github_repo: repo.map(str::to_string),
+            parent_product_id: None,
+            repos_json: None,
+            discovered_auto: 0,
+            pinned: 0,
+            created_at: created.into(),
+            vibexp_team_id: None,
+            vibexp_project_id: None,
+            cleanup_config_json: None,
+        };
+        let list = vec![
+            p("c", Some("org/repo"), "2026-03-01"),
+            p("a", Some("Org/Repo"), "2026-01-01"),
+            p("b2", Some("org/repo.git"), "2026-02-01"),
+            p("b1", Some("org/repo.git"), "2026-02-01"),
+            p("x", None, "2026-01-01"),
+            p("y", Some(""), "2026-01-01"),
+            p("z", Some(""), "2026-01-02"),
+            p("solo", Some("org/solo"), "2026-01-01"),
+        ];
+        let m = duplicate_map(&list);
+        assert_eq!(m.get("a").map(String::as_str), Some("b1"), "ties broken by id");
+        assert_eq!(m.get("b1").map(String::as_str), Some("a"));
+        assert_eq!(m.get("b2").map(String::as_str), Some("a"));
+        assert_eq!(m.get("c").map(String::as_str), Some("a"));
+        for none in ["x", "y", "z", "solo"] {
+            assert!(!m.contains_key(none), "{none}");
+        }
     }
 }

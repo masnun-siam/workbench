@@ -43,6 +43,12 @@ async fn main() -> anyhow::Result<()> {
     let pool = db::init_pool(&cfg.db_path).await?;
     let state = AppState::new(cfg.clone(), pool.clone());
 
+    // FR-18: scrub the auth token from Make job logs left from before masking.
+    if let Some(token) = cfg.bearer_token.clone() {
+        let state_dir = services::make::state_dir_for(&cfg.db_path);
+        tokio::task::spawn_blocking(move || services::make::sweep_logs(&state_dir, &token));
+    }
+
     {
         let pool = pool.clone();
         tokio::spawn(async move {

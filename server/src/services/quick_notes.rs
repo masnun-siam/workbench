@@ -782,6 +782,35 @@ pub async fn purge_note(state: &AppState, id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Permanently deletes a note only while it is blank and untouched (epic #1
+/// D3): trimmed-empty body, title `""` or `"Untitled note"`, and never
+/// updated since it was created. One guarded statement, so a racing edit
+/// either lands first (409) or finds the note gone. 404 when it does not exist.
+pub async fn purge_note_if_blank(state: &AppState, id: &str) -> AppResult<()> {
+    let res = sqlx::query(
+        "DELETE FROM quick_notes
+         WHERE id = ? AND TRIM(body, char(32, 9, 10, 13)) = ''
+           AND (TRIM(title, char(32, 9, 10, 13)) = '' OR title = 'Untitled note')
+           AND updated_at = created_at",
+    )
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
+    if res.rows_affected() == 0 {
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM quick_notes WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+        return Err(match exists {
+            Some(_) => AppError::Conflict("note not blank".into()),
+            None => AppError::NotFound(format!("Quick note '{id}' not found")),
+        });
+    }
+    let _ = delete_fts(&state.pool, id).await;
+    let _ = gc_orphan_assets(state).await;
+    Ok(())
+}
+
 pub async fn empty_trash(state: &AppState) -> AppResult<usize> {
     let ids: Vec<(String,)> =
         sqlx::query_as("SELECT id FROM quick_notes WHERE trashed_at IS NOT NULL")

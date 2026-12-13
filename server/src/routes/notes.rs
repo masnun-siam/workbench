@@ -26,7 +26,16 @@ pub struct NotesTreeQuery {
     pub project_id: Option<String>,
     pub q: Option<String>,
     pub limit: Option<usize>,
+    /// Limit to this folder (relative to the source root).
+    pub folder: Option<String>,
+    /// `content`: answer `q` from the vault index (Obsidian only).
+    pub scope: Option<String>,
+    /// `true`: return `{entries, folders, mode}` instead of a bare array (epic #1 D1).
+    pub envelope: Option<bool>,
 }
+
+/// Most results a content search returns.
+const CONTENT_SEARCH_MAX: usize = 50;
 
 #[derive(Debug, Deserialize)]
 pub struct FilePathQuery {
@@ -105,10 +114,25 @@ async fn load_allowed_roots(state: &AppState) -> AppResult<(crate::models::Workb
 pub async fn list_notes_tree(
     State(state): State<AppState>,
     Query(q): Query<NotesTreeQuery>,
-) -> AppResult<Json<Vec<NoteEntry>>> {
+) -> AppResult<Json<Value>> {
     let settings = db::get_settings(&state.pool).await?;
     let source = q.source.as_deref().unwrap_or("obsidian");
     let limit = q.limit.unwrap_or(200).clamp(1, 500);
+    let envelope = q.envelope.unwrap_or(false);
+    let content = match q.scope.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("files") => false,
+        Some("content") => true,
+        Some(other) => return Err(AppError::BadRequest(format!("unknown scope '{other}'"))),
+    };
+
+    let is_obsidian = !matches!(source, "meetings" | "project");
+    if content && !is_obsidian {
+        return Err(AppError::BadRequest("scope=content is only available for the Obsidian source".into()));
+    }
+
+    if let Some(f) = q.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        notes::check_subfolder_syntax(f).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    }
 
     let root = match source {
         "meetings" => PathBuf::from(&settings.meeting_manager_folder),
@@ -126,19 +150,127 @@ pub async fn list_notes_tree(
         }
         _ => PathBuf::from(&settings.obsidian_vault_path),
     };
+    let wrap = |entries: Vec<NoteEntry>, folders: Vec<String>, mode: &str| -> AppResult<Json<Value>> {
+        if envelope {
+            Ok(Json(json!({ "entries": entries, "folders": folders, "mode": mode })))
+        } else {
+            Ok(Json(serde_json::to_value(entries).map_err(anyhow::Error::from)?))
+        }
+    };
 
-    if root.as_os_str().is_empty() || !root.is_dir() {
-        return Ok(Json(Vec::new()));
+    if content {
+        return content_search(&state, &settings, &q, envelope).await;
     }
 
+    if root.as_os_str().is_empty() || !root.is_dir() {
+        return wrap(Vec::new(), Vec::new(), "files");
+    }
+
+    let folder = match q.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => Some(notes::resolve_subfolder(&root, f).map_err(|e| AppError::BadRequest(e.to_string()))?),
+        None => None,
+    };
+
     let query_str = q.q.clone();
-    let entries = tokio::task::spawn_blocking(move || {
-        notes::list_markdown_files(&root, query_str.as_deref(), limit)
+    let (entries, folders) = tokio::task::spawn_blocking(move || {
+        let entries = notes::list_markdown_files_in(&root, folder.as_deref(), query_str.as_deref(), limit);
+        let folders = if envelope { notes::top_level_folders(&root) } else { Vec::new() };
+        (entries, folders)
     })
     .await
     .map_err(|e| anyhow::anyhow!("spawn_blocking failed: {e}"))?;
 
-    Ok(Json(entries))
+    wrap(entries, folders, "files")
+}
+
+/// `scope=content`: notes matching `q` from the vault index, best first, one
+/// entry per note, dot-folder notes left out. 409 when the index is off or empty.
+async fn content_search(
+    state: &AppState,
+    settings: &crate::models::WorkbenchSettings,
+    q: &NotesTreeQuery,
+    envelope: bool,
+) -> AppResult<Json<Value>> {
+    use crate::services::vault_rag;
+
+    let unavailable = || AppError::Conflict("vault index unavailable".into());
+    let root = PathBuf::from(settings.obsidian_vault_path.trim());
+    if !settings.vault_rag_enabled || settings.obsidian_vault_path.trim().is_empty() || !root.is_dir() {
+        return Err(unavailable());
+    }
+    if vault_rag::indexed_note_count(state).await? == 0 {
+        return Err(unavailable());
+    }
+    let folder_rel = match q.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => {
+            notes::resolve_subfolder(&root, f).map_err(|e| AppError::BadRequest(e.to_string()))?;
+            Some(f.trim_matches('/').to_string())
+        }
+        None => None,
+    };
+    let query = q.q.as_deref().map(str::trim).unwrap_or("").to_string();
+    let folders = if envelope { notes::top_level_folders(&root) } else { Vec::new() };
+    if query.is_empty() {
+        return Ok(Json(if envelope {
+            json!({ "entries": [], "folders": folders, "mode": "files" })
+        } else {
+            json!([])
+        }));
+    }
+    let limit = q.limit.unwrap_or(CONTENT_SEARCH_MAX).clamp(1, CONTENT_SEARCH_MAX);
+    let resp = vault_rag::search_capped(
+        state,
+        vault_rag::SearchParams { query, k: Some(limit), folder: folder_rel, tag: None, since: None },
+        CONTENT_SEARCH_MAX,
+        true,
+    )
+    .await?;
+    let mode = content_mode(resp.mode);
+    let entries: Vec<NoteEntry> = resp.results.into_iter().map(|h| hit_to_entry(&root, h)).collect();
+    Ok(Json(if envelope {
+        json!({ "entries": entries, "folders": folders, "mode": mode })
+    } else {
+        serde_json::to_value(entries).map_err(anyhow::Error::from)?
+    }))
+}
+
+/// Envelope `mode` for a vault search mode: `hybrid` is `semantic`, `fts` is `keyword`.
+pub fn content_mode(search_mode: &str) -> &'static str {
+    if search_mode == "hybrid" {
+        "semantic"
+    } else {
+        "keyword"
+    }
+}
+
+fn hit_to_entry(root: &std::path::Path, h: crate::services::vault_rag::Hit) -> NoteEntry {
+    let path = std::path::Path::new(&h.path);
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let rel_path = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
+    let folder = std::path::Path::new(&rel_path)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let meta = std::fs::metadata(path).ok();
+    let modified_at = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .map(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339())
+        .unwrap_or_default();
+    let (meeting_date, meeting_time, meeting_title) = notes::parse_meeting_filename(&name);
+    NoteEntry {
+        path: h.path.clone(),
+        rel_path,
+        name,
+        folder,
+        modified_at,
+        size_bytes: meta.map(|m| m.len()).unwrap_or(0),
+        meeting_date,
+        meeting_time,
+        meeting_title,
+        preview: h.snippet,
+        title: notes::read_preview_and_title(path).1,
+    }
 }
 
 pub async fn list_meetings(

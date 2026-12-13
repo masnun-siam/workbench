@@ -83,7 +83,7 @@ Launch and monitor headless or interactive PTY sessions (`Claude Code`, `Codex`,
 
 ### Detached Make Runner
 
-Lists every declared target in Workbench's own `Makefile` and every registered project's `Makefile`. Jobs run detached and stream logs to `~/.workbench/make-jobs/`, so even `make restart` or `make rebuild` from the UI survives the daemon restarting and reconnects automatically.
+Lists every declared target in Workbench's own `Makefile` and every registered project's `Makefile`. Jobs run detached and stream logs to `~/.workbench/make-jobs/`, so even `make restart` or `make rebuild` from the UI survives the daemon restarting and reconnects automatically. When the daemon runs with an auth token, job output never shows it: every occurrence (raw or URL-encoded) is replaced by `••••••` plus its last 4 characters, and finished job logs are rewritten without it.
 
 <img src="docs/screenshots/make-runner.png" alt="Detached Make runner" width="100%" />
 

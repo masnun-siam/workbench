@@ -158,6 +158,144 @@ pub fn jobs_dir(state_dir: &Path) -> PathBuf {
     state_dir.join("make-jobs")
 }
 
+/// The daemon's state dir: the parent of the database (`~/.workbench` by default).
+pub fn state_dir_for(db_path: &Path) -> PathBuf {
+    db_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// What a token is replaced with (FR-18): `••••••` + its last 4 characters,
+/// or `••••••` alone for a token shorter than 16 characters.
+fn token_mask(token: &str) -> String {
+    let n = token.chars().count();
+    if n < 16 {
+        return "••••••".to_string();
+    }
+    let last4: String = token.chars().skip(n - 4).collect();
+    format!("••••••{last4}")
+}
+
+/// `encodeURIComponent`-style percent-encoding (space as `%20`).
+fn uri_component_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The forms a token can appear in: raw and URL-encoded (form and component
+/// style), longest first so a longer form is never half-replaced by a shorter one.
+fn token_variants(token: &str) -> Vec<String> {
+    let mut v = vec![
+        token.to_string(),
+        url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>(),
+        uri_component_encode(token),
+    ];
+    v.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    v.dedup();
+    v
+}
+
+/// Replaces every occurrence of `token` (raw or URL-encoded) in `bytes`.
+/// Bytes that are not part of a match are copied unchanged. Empty token: no-op.
+pub fn mask_token_bytes(bytes: &[u8], token: &str) -> Vec<u8> {
+    if token.is_empty() {
+        return bytes.to_vec();
+    }
+    let variants = token_variants(token);
+    let mask = token_mask(token);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    'outer: while i < bytes.len() {
+        for v in &variants {
+            if bytes[i..].starts_with(v.as_bytes()) {
+                out.extend_from_slice(mask.as_bytes());
+                i += v.len();
+                continue 'outer;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Text form of [`mask_token_bytes`].
+pub fn mask_token(text: &str, token: &str) -> String {
+    if token.is_empty() {
+        return text.to_string();
+    }
+    String::from_utf8(mask_token_bytes(text.as_bytes(), token)).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// Rewrites a finished job's `output.log` without the token: a masked copy is
+/// written next to it (mode 0600) and renamed over the original, so the log is
+/// never half-written. Does nothing when the log has no token (idempotent).
+pub fn scrub_log(job_dir: &Path, token: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    if token.is_empty() {
+        return Ok(());
+    }
+    let log = job_dir.join("output.log");
+    let raw = match std::fs::read(&log) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let masked = mask_token_bytes(&raw, token);
+    if masked == raw {
+        return Ok(());
+    }
+    let tmp = job_dir.join("output.log.tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let res = (|| -> anyhow::Result<()> {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(&masked)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &log)?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// One-time startup sweep: scrubs the logs of finished jobs left from before
+/// masking existed. Jobs without an exit code (running or lost) are skipped.
+pub fn sweep_logs(state_dir: &Path, token: &str) {
+    if token.is_empty() {
+        return;
+    }
+    let dir = jobs_dir(state_dir);
+    let Ok(rd) = std::fs::read_dir(&dir) else { return };
+    let mut ids: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    for id in ids.into_iter().take(MAX_JOBS_KEPT) {
+        let job_dir = dir.join(&id);
+        if !job_dir.join("exit_code").is_file() {
+            continue;
+        }
+        if let Err(e) = scrub_log(&job_dir, token) {
+            tracing::warn!("make job {id}: could not scrub the token from its log: {e:#}");
+        }
+    }
+}
+
 /// Start `make -C <dir> <target>` detached. `target` must be one of the Makefile's targets.
 pub async fn start_job(
     state_dir: &Path,
@@ -227,7 +365,14 @@ fn pid_alive(pid: i32) -> bool {
     pid > 0 && unsafe { libc::kill(pid, 0) } == 0
 }
 
-pub fn load_job(state_dir: &Path, id: &str, with_output: bool) -> anyhow::Result<Option<JobView>> {
+/// Loads a job. With `token`, the returned output never contains it, and a
+/// finished job's log is rewritten without it (failures are logged, never fatal).
+pub fn load_job(
+    state_dir: &Path,
+    id: &str,
+    with_output: bool,
+    token: Option<&str>,
+) -> anyhow::Result<Option<JobView>> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Ok(None);
     }
@@ -254,8 +399,25 @@ pub fn load_job(state_dir: &Path, id: &str, with_output: bool) -> anyhow::Result
     }
     .to_string();
 
+    let token = token.filter(|t| !t.is_empty());
     let (output, output_truncated) = if with_output {
-        let (text, truncated) = read_tail(&job_dir.join("output.log"))?;
+        if let (Some(t), Some(_)) = (token, exit_code) {
+            if let Err(e) = scrub_log(&job_dir, t) {
+                tracing::warn!("make job {id}: could not scrub the token from its log: {e:#}");
+            }
+        }
+        let (mut text, truncated) = read_tail(&job_dir.join("output.log"))?;
+        if let Some(t) = token {
+            if truncated {
+                // The tail may start inside a token; a token has no newline, so
+                // dropping the first partial line drops any fragment of it.
+                text = match text.find('\n') {
+                    Some(nl) => text[nl + 1..].to_string(),
+                    None => String::new(),
+                };
+            }
+            text = mask_token(&text, t);
+        }
         (Some(text), Some(truncated))
     } else {
         (None, None)
@@ -287,12 +449,12 @@ pub fn list_jobs(state_dir: &Path, limit: usize) -> Vec<JobView> {
     ids.sort_unstable_by(|a, b| b.cmp(a));
     ids.into_iter()
         .take(limit)
-        .filter_map(|id| load_job(state_dir, &id, false).ok().flatten())
+        .filter_map(|id| load_job(state_dir, &id, false, None).ok().flatten())
         .collect()
 }
 
 pub fn cancel_job(state_dir: &Path, id: &str) -> anyhow::Result<bool> {
-    let Some(job) = load_job(state_dir, id, false)? else { bail!("job not found") };
+    let Some(job) = load_job(state_dir, id, false, None)? else { bail!("job not found") };
     if job.status != "running" {
         return Ok(false);
     }
@@ -317,6 +479,50 @@ fn prune_jobs(state_dir: &Path) {
     ids.sort_unstable();
     for id in &ids[..ids.len() - MAX_JOBS_KEPT] {
         let _ = std::fs::remove_dir_all(dir.join(id));
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::*;
+
+    const TOK: &str = "wb_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
+
+    #[test]
+    fn masks_raw_and_encoded_forms() {
+        assert_eq!(mask_token(&format!("url ?token={TOK} x"), TOK), "url ?token=••••••abcd x");
+        let special = "wb_tok+a/b=1%2 xyz0123";
+        let form: String = url::form_urlencoded::byte_serialize(special.as_bytes()).collect();
+        let comp = uri_component_encode(special);
+        assert_ne!(form, comp);
+        let out = mask_token(&format!("{special}|{form}|{comp}"), special);
+        assert_eq!(out, "••••••0123|••••••0123|••••••0123");
+        assert!(!out.contains("wb_tok"));
+    }
+
+    #[test]
+    fn short_token_masked_without_suffix() {
+        assert_eq!(mask_token("a wb_explicit_tok b", "wb_explicit_tok"), "a •••••• b");
+    }
+
+    #[test]
+    fn repeated_adjacent_and_empty_cases() {
+        assert_eq!(mask_token(&format!("{TOK}{TOK}\n{TOK}"), TOK), "••••••abcd••••••abcd\n••••••abcd");
+        assert_eq!(mask_token("nothing here", TOK), "nothing here");
+        assert_eq!(mask_token(TOK, ""), TOK);
+        assert_eq!(mask_token("", TOK), "");
+    }
+
+    #[test]
+    fn non_utf8_bytes_are_kept() {
+        let mut raw = vec![0xff, 0xfe, b' '];
+        raw.extend_from_slice(TOK.as_bytes());
+        raw.push(0x80);
+        let out = mask_token_bytes(&raw, TOK);
+        let mut want = vec![0xff, 0xfe, b' '];
+        want.extend_from_slice("••••••abcd".as_bytes());
+        want.push(0x80);
+        assert_eq!(out, want);
     }
 }
 

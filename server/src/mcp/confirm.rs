@@ -319,11 +319,25 @@ pub async fn list(pool: &SqlitePool, chat_id: Option<&str>, status: Option<&str>
     Ok(q.fetch_all(pool).await?.into_iter().map(Into::into).collect())
 }
 
+/// Stored `mcp_calls.status` for a `status` filter value (epic #1 D4):
+/// `ok`, `error`, `denied`, `needs_confirmation`, and `pending` as an alias
+/// of `needs_confirmation`. `None` for anything else.
+pub fn call_status_filter(value: &str) -> Option<&'static str> {
+    match value {
+        "ok" => Some("ok"),
+        "error" => Some("error"),
+        "denied" => Some("denied"),
+        "needs_confirmation" | "pending" => Some("needs_confirmation"),
+        _ => None,
+    }
+}
+
 pub async fn list_calls(
     pool: &SqlitePool,
     limit: i64,
     client: Option<&str>,
     chat_id: Option<&str>,
+    status: Option<&str>,
 ) -> sqlx::Result<Vec<McpCall>> {
     let mut sql = String::from("SELECT * FROM mcp_calls WHERE 1=1");
     if client.is_some() {
@@ -332,6 +346,9 @@ pub async fn list_calls(
     if chat_id.is_some() {
         sql.push_str(" AND chat_id = ?");
     }
+    if status.is_some() {
+        sql.push_str(" AND status = ?");
+    }
     sql.push_str(" ORDER BY created_at DESC LIMIT ?");
     let mut q = sqlx::query_as::<_, CallRow>(&sql);
     if let Some(c) = client {
@@ -339,6 +356,9 @@ pub async fn list_calls(
     }
     if let Some(c) = chat_id {
         q = q.bind(c);
+    }
+    if let Some(s) = status {
+        q = q.bind(s);
     }
     Ok(q.bind(limit.clamp(1, 500)).fetch_all(pool).await?.into_iter().map(Into::into).collect())
 }

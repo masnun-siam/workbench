@@ -744,7 +744,7 @@ async fn sync_inner(state: &AppState, force: bool) -> AppResult<SyncReport> {
 }
 
 /// Incremental scan of the vault (mtime, then content hash), then embeds whatever lacks a vector.
-async fn sync_vault(state: &AppState, force: bool) {
+pub(crate) async fn sync_vault(state: &AppState, force: bool) {
     let rag = &state.vault_rag;
     let _guard = rag.sync_lock.lock().await;
     rag.syncing.store(true, Ordering::SeqCst);
@@ -936,14 +936,29 @@ struct Filter {
     folder: Option<PathBuf>,
     tag: Option<String>,
     since: Option<String>,
+    /// Vault root: drop notes inside a dot-folder below it (epic #1 D6).
+    skip_dot_under: Option<PathBuf>,
+}
+
+/// True when `path`, taken relative to `root`, sits inside a dot-folder.
+pub fn in_dot_folder(root: &Path, path: &Path) -> bool {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    rel.parent()
+        .map(|p| p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
+        .unwrap_or(false)
 }
 
 impl Filter {
     fn any(&self) -> bool {
-        self.folder.is_some() || self.tag.is_some() || self.since.is_some()
+        self.folder.is_some() || self.tag.is_some() || self.since.is_some() || self.skip_dot_under.is_some()
     }
 
     fn matches(&self, path: &str, tags: &[String], date: &str) -> bool {
+        if let Some(root) = &self.skip_dot_under {
+            if in_dot_folder(root, Path::new(path)) {
+                return false;
+            }
+        }
         if let Some(f) = &self.folder {
             if !Path::new(path).starts_with(f) {
                 return false;
@@ -981,7 +996,7 @@ fn build_filter(root: &Path, p: &SearchParams) -> AppResult<Filter> {
         Some(s) => return Err(AppError::BadRequest(format!("'since' must be YYYY-MM-DD, got '{s}'"))),
         None => None,
     };
-    Ok(Filter { folder, tag, since })
+    Ok(Filter { folder, tag, since, skip_dot_under: None })
 }
 
 #[derive(sqlx::FromRow)]
@@ -1033,6 +1048,22 @@ struct ChunkRow {
 }
 
 pub async fn search(state: &AppState, p: SearchParams) -> AppResult<SearchResponse> {
+    search_capped(state, p, MAX_K, false).await
+}
+
+/// Number of notes in the index (cheap: no Ollama call, unlike [`status`]).
+pub async fn indexed_note_count(state: &AppState) -> AppResult<i64> {
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM vault_files").fetch_one(&state.pool).await?)
+}
+
+/// [`search`] with its own cap on `k` and, with `skip_dot_dirs`, notes inside
+/// dot-folders of the vault dropped before ranking.
+pub async fn search_capped(
+    state: &AppState,
+    p: SearchParams,
+    max_k: usize,
+    skip_dot_dirs: bool,
+) -> AppResult<SearchResponse> {
     let settings = db::get_settings(&state.pool).await?;
     if !settings.vault_rag_enabled {
         return Err(AppError::BadRequest("vault search is disabled (vault_rag_enabled is off)".into()));
@@ -1045,8 +1076,11 @@ pub async fn search(state: &AppState, p: SearchParams) -> AppResult<SearchRespon
     if query.is_empty() {
         return Err(AppError::BadRequest("'query' is required".into()));
     }
-    let k = p.k.unwrap_or(DEFAULT_K).clamp(1, MAX_K);
-    let filter = build_filter(&root, &p)?;
+    let k = p.k.unwrap_or(DEFAULT_K).clamp(1, max_k.max(1));
+    let mut filter = build_filter(&root, &p)?;
+    if skip_dot_dirs {
+        filter.skip_dot_under = Some(root.clone());
+    }
     let terms = fts_terms(&query);
     let fts_limit = if filter.any() { 1000 } else { 100 };
 
