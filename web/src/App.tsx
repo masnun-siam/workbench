@@ -65,6 +65,11 @@ import {
 import { useInstallPrompt } from "./lib/pwa";
 import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
 import { loadStoredProjectId, storeProjectId } from "./lib/useFollow";
+import { ToastProvider, useToast } from "./lib/toast";
+import { ConfirmProvider } from "./lib/confirm";
+import { OPEN_RUN_EVENT, type OpenRunDetail } from "./lib/agentLaunch";
+// Keeps the theme in step with the OS and other tabs while the app runs (FR-5).
+import "./lib/theme";
 
 const CommandCenterPage = lazy(() => import("./pages/CommandCenterPage").then((m) => ({ default: m.CommandCenterPage })));
 const NotesMeetingsPage = lazy(() => import("./pages/NotesMeetingsPage").then((m) => ({ default: m.NotesMeetingsPage })));
@@ -109,7 +114,18 @@ function initialTab(): TabId {
   return t && TAB_IDS.includes(t) ? t : "home";
 }
 
+/** App-wide providers (#5): one toast queue and one confirmation dialog. */
 export default function App() {
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <AppShell />
+      </ConfirmProvider>
+    </ToastProvider>
+  );
+}
+
+function AppShell() {
   bootstrapTokenFromUrl();
   const qc = useQueryClient();
   const [tab, setTab] = useState<TabId>(initialTab);
@@ -175,11 +191,8 @@ export default function App() {
     if (typeof window === "undefined") return null;
     return new URLSearchParams(window.location.search).get("note") || null;
   });
-  const [globalToast, setGlobalToast] = useState<string | null>(null);
-  const showGlobalToast = (msg: string) => {
-    setGlobalToast(msg);
-    window.setTimeout(() => setGlobalToast((cur) => (cur === msg ? null : cur)), 3200);
-  };
+  const toast = useToast();
+  const showGlobalToast = (msg: string) => toast.info(msg);
 
   const { data: health, error: healthError } = useQuery({
     queryKey: ["health"],
@@ -252,6 +265,19 @@ export default function App() {
     window.addEventListener("workbench:open-tab", handler);
     return () => window.removeEventListener("workbench:open-tab", handler);
   }, []);
+
+  // "Open run" in the Started toast (lib/agentLaunch.tsx).
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const runId = (ev as CustomEvent<OpenRunDetail>).detail?.id;
+      if (!runId) return;
+      qc.invalidateQueries({ queryKey: ["runs"] });
+      setSelectedRunId(runId);
+      setTab("runs");
+    };
+    window.addEventListener(OPEN_RUN_EVENT, handler);
+    return () => window.removeEventListener(OPEN_RUN_EVENT, handler);
+  }, [qc]);
 
   // Mirror tab + selected run/note into the URL so browser back/forward works.
   useEffect(() => {
@@ -1436,11 +1462,6 @@ export default function App() {
         onClose={() => setConnectMobileOpen(false)}
       />
 
-      {globalToast && (
-        <div className="fixed right-4 bottom-20 md:bottom-5 z-50 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-100 shadow-2xl">
-          {globalToast}
-        </div>
-      )}
     </div>
   );
 }

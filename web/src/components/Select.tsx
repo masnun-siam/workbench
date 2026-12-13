@@ -28,6 +28,8 @@ interface Opt {
   value: string;
   label: string;
   disabled?: boolean;
+  /** From `<option data-hint="…">`: one line shown under the label in the list. */
+  hint?: string;
 }
 
 /** Plain text of an <option>'s children: `{a} — {b}` becomes "a — b". */
@@ -47,7 +49,9 @@ function textOf(node: ReactNode): string {
 
 function collect(children: ReactNode, out: Opt[] = []): Opt[] {
   Children.forEach(children, (c) => {
-    if (!isValidElement<{ value?: string | number; children?: ReactNode; disabled?: boolean }>(c))
+    if (
+      !isValidElement<{ value?: string | number; children?: ReactNode; disabled?: boolean; "data-hint"?: string }>(c)
+    )
       return;
     if (c.type === "option") {
       const label = textOf(c.props.children);
@@ -55,6 +59,7 @@ function collect(children: ReactNode, out: Opt[] = []): Opt[] {
         value: String(c.props.value ?? label),
         label,
         disabled: c.props.disabled,
+        hint: c.props["data-hint"],
       });
     } else {
       collect(c.props.children, out);
@@ -328,9 +333,16 @@ export default function Select({
                         o.disabled ? "cursor-not-allowed opacity-40" : ""
                       }`}
                     >
-                      <span className={`min-w-0 flex-1 truncate ${isSel ? "font-medium" : ""}`}>
-                        {o.label}
-                      </span>
+                      {o.hint ? (
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className={`truncate ${isSel ? "font-medium" : ""}`}>{o.label}</span>
+                          <span className="whitespace-normal text-zinc-400">{o.hint}</span>
+                        </span>
+                      ) : (
+                        <span className={`min-w-0 flex-1 truncate ${isSel ? "font-medium" : ""}`}>
+                          {o.label}
+                        </span>
+                      )}
                       <Check
                         className={`h-3.5 w-3.5 shrink-0 text-indigo-400 ${isSel ? "" : "invisible"}`}
                       />
