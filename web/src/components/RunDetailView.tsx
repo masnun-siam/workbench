@@ -1,16 +1,25 @@
+// @ui-tokens
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowDown,
   Code2,
   Loader2,
+  MoreHorizontal,
   Pin,
-  RefreshCw,
   Send,
   Sparkles,
   Square,
   Terminal as TerminalIcon,
 } from "lucide-react";
-import { api, withAuthQuery } from "../api";
+import { api, ApiError, withAuthQuery } from "../api";
+import { useConfirm } from "../lib/confirm";
+import { useMediaQuery } from "../lib/useMediaQuery";
+import { DetailNotFound } from "./ui/ListDetail";
+import { ErrorState } from "./ui/ListState";
+import { Menu } from "./ui/Menu";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { Tooltip } from "./ui/Tooltip";
 import { RunHealthBadge } from "./RunHealthBadge";
 import type { PendingQuestion, QuestionHint, RunEventRecord, RunRecord, SkillSummary } from "../types";
 import { PtyTerminal } from "./PtyTerminal";
@@ -22,6 +31,7 @@ import {
   EventRow,
   getCurrentActivity,
   NOISE_EVENT_TYPES,
+  sortEventsBySeq,
   ToolGroup,
 } from "./RunTranscript";
 
@@ -49,7 +59,12 @@ interface RunDetailViewProps {
     runId: string;
     runTitle: string;
   }) => void;
+  /** Leave a run that does not exist (stale URL id): back to the list. */
+  onBackToList?: () => void;
 }
+
+/** Within this many px of the bottom the transcript follows new events. */
+const FOLLOW_PX = 80;
 
 export function RunDetailView({
   runId,
@@ -57,7 +72,13 @@ export function RunDetailView({
   onAttachPty,
   onRunUpdated,
   onOpenMarkdownFile,
+  onBackToList,
 }: RunDetailViewProps) {
+  const confirm = useConfirm();
+  const wide = useMediaQuery("(min-width: 1024px)");
+  // The id the current load belongs to: a late answer for the previous run is dropped.
+  const runIdRef = useRef(runId);
+  runIdRef.current = runId;
   // Pretty (rendered transcript) or Raw (the live terminal); remembered per run.
   const [view, setViewState] = useState<RunView>(() => loadRunView(runId));
   useEffect(() => setViewState(loadRunView(runId)), [runId]);
@@ -73,6 +94,7 @@ export function RunDetailView({
   const [termError, setTermError] = useState("");
   const [run, setRun] = useState<RunRecord | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [notFound, setNotFound] = useState(false);
   const [streamWarning, setStreamWarning] = useState("");
   const [events, setEvents] = useState<RunEventRecord[]>([]);
   const [showRaw, setShowRaw] = useState(false);
@@ -84,18 +106,24 @@ export function RunDetailView({
   const composedReply = composeSkillPrompt(replySkill, replyText);
   const [sendingReply, setSendingReply] = useState(false);
   const [error, setError] = useState("");
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const followRef = useRef(true);
+  const [behind, setBehind] = useState(false);
 
   const fetchRunDetails = useCallback(() => {
     setLoadError("");
+    setNotFound(false);
     return api
       .getRun(runId)
       .then((r) => {
+        if (runIdRef.current !== runId) return null;
         setRun(r);
         return r;
       })
       .catch((e) => {
-        setLoadError(e instanceof Error ? e.message : "Failed to load run");
+        if (runIdRef.current !== runId) return null;
+        if (e instanceof ApiError && e.status === 404) setNotFound(true);
+        else setLoadError(e instanceof Error ? e.message : "Failed to load run");
         return null;
       });
   }, [runId]);
@@ -112,7 +140,10 @@ export function RunDetailView({
     setEvents([]);
     setError("");
     setLoadError("");
+    setNotFound(false);
     setStreamWarning("");
+    followRef.current = true;
+    setBehind(false);
 
     api
       .getRun(runId)
@@ -120,9 +151,9 @@ export function RunDetailView({
         if (!cancelled) setRun(r);
       })
       .catch((e) => {
-        if (!cancelled) {
-          setLoadError(e instanceof Error ? e.message : "Failed to load run");
-        }
+        if (cancelled) return;
+        if (e instanceof ApiError && e.status === 404) setNotFound(true);
+        else setLoadError(e instanceof Error ? e.message : "Failed to load run");
       });
 
     const es = new EventSource(
@@ -154,7 +185,7 @@ export function RunDetailView({
               const batch = pendingRef.current;
               pendingRef.current = [];
               if (batch.length === 0) return;
-              setEvents((prev) => [...prev, ...batch]);
+              setEvents((prev) => sortEventsBySeq([...prev, ...batch]));
             }, 120);
           }
         } else if (data.kind === "activity") {
@@ -240,9 +271,31 @@ export function RunDetailView({
     [displayItems]
   );
 
+  const scrollToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    followRef.current = true;
+    setBehind(false);
+  };
+
+  // Follow new events only while the reader is at the bottom; otherwise offer "Jump to latest".
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (followRef.current) {
+      const el = scrollRef.current;
+      el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    } else {
+      setBehind(true);
+    }
   }, [displayItems.length]);
+
+  const onTimelineScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
+    followRef.current = near;
+    if (near) setBehind(false);
+  };
 
   const handleReply = async (textToSend: string, optionIndices?: number[]) => {
     if ((!textToSend.trim() && !optionIndices?.length) || sendingReply) return;
@@ -250,62 +303,50 @@ export function RunDetailView({
     setError("");
     try {
       const updated = await api.replyRun(runId, textToSend.trim(), optionIndices);
+      if (runIdRef.current !== runId) return;
       setRun(updated);
       setReplyText("");
       setReplySkill(null);
       onRunUpdated();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to send reply");
+      if (runIdRef.current === runId) setError(e instanceof Error ? e.message : "Failed to send reply");
     } finally {
       setSendingReply(false);
     }
   };
 
   const handleCancel = async () => {
-    if (
-      run?.pty_session_id &&
-      (run.status === "interactive" || run.status === "handed_off") &&
-      !window.confirm("End this session? Its terminal will be closed.")
-    ) {
-      return;
-    }
+    const inSession =
+      Boolean(run?.pty_session_id) && (run?.status === "interactive" || run?.status === "handed_off");
     setError("");
-    try {
-      await api.cancelRun(runId);
-      const updated = await api.getRun(runId);
-      setRun(updated);
-      onRunUpdated();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to cancel run");
-    }
+    await confirm({
+      title: inSession ? "End this session" : "Stop this run",
+      target: run?.title,
+      body: inSession ? "Its terminal will be closed." : "The run is cancelled and cannot be resumed from here.",
+      confirmLabel: inSession ? "End session" : "Stop run",
+      danger: true,
+      onConfirm: async () => {
+        await api.cancelRun(runId);
+        const updated = await api.getRun(runId);
+        if (runIdRef.current !== runId) return;
+        setRun(updated);
+        onRunUpdated();
+      },
+    });
   };
 
+  if (notFound) {
+    return <DetailNotFound what="Run" id={runId} onBack={onBackToList ?? (() => {})} />;
+  }
+
   if (loadError && !run) {
-    return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200 space-y-2">
-          <div className="flex items-center gap-2 font-semibold text-rose-300">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            Failed to load run
-          </div>
-          <p className="font-mono text-[11px] text-rose-200/80 break-words">
-            {loadError}
-          </p>
-          <button
-            onClick={fetchRunDetails}
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/20 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-500/30"
-          >
-            <RefreshCw className="h-3 w-3" /> Retry
-          </button>
-        </div>
-      </div>
-    );
+    return <ErrorState message={`Could not load this run. ${loadError}`} onRetry={() => void fetchRunDetails()} />;
   }
 
   if (!run) {
     return (
-      <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-        Loading run...
+      <div role="status" className="flex h-full items-center justify-center text-caption text-fg-muted">
+        Loading run…
       </div>
     );
   }
@@ -331,10 +372,11 @@ export function RunDetailView({
     setTermError("");
     try {
       const updated = await api.openRunTerminal(run.id);
+      if (runIdRef.current !== runId) return;
       setRun(updated);
       onRunUpdated();
     } catch (e) {
-      setTermError(e instanceof Error ? e.message : "Failed to open terminal");
+      if (runIdRef.current === runId) setTermError(e instanceof Error ? e.message : "Failed to open terminal");
     } finally {
       setOpeningTerm(false);
     }
@@ -345,142 +387,168 @@ export function RunDetailView({
     run.status === "failed" ||
     run.status === "cancelled";
 
+  const canStop = run.status === "running" || run.status === "queued" || inTerminal;
+  const actionBtn =
+    "hit-target inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-caption";
+  interface HeaderAction {
+    label: string;
+    title: string;
+    icon: React.ReactNode;
+    onSelect: () => void;
+    pressed?: boolean;
+    disabled?: boolean;
+  }
+  const actions: HeaderAction[] = [];
+  if (!showTerminal) {
+    actions.push({
+      label: "JSON",
+      title: "Show the stored events as JSON",
+      icon: <Code2 className="h-3.5 w-3.5" aria-hidden />,
+      pressed: showRaw,
+      onSelect: () => setShowRaw((v) => !v),
+    });
+  }
+  if (inTerminal) {
+    if (onAttachPty) {
+      actions.push({
+        label: "Terminal tab",
+        title: "Show in the Terminal tab",
+        icon: <TerminalIcon className="h-3.5 w-3.5" aria-hidden />,
+        onSelect: () => onAttachPty(run.pty_session_id!),
+      });
+    }
+  } else if (canOpenTerminal) {
+    actions.push({
+      label: openingTerm ? "Opening…" : run.provider_session_id ? "Continue in terminal" : "Open in terminal",
+      title: run.provider_session_id
+        ? `Continue this ${run.engine} session interactively (resume ${run.provider_session_id.slice(0, 8)})`
+        : "Start this run in a terminal",
+      icon: <TerminalIcon className="h-3.5 w-3.5" aria-hidden />,
+      disabled: openingTerm,
+      onSelect: handleOpenTerminal,
+    });
+  }
+  actions.push(
+    {
+      label: "Pin to dock",
+      title: "Pin this run to the persistent bottom dock",
+      icon: <Pin className="h-3.5 w-3.5" aria-hidden />,
+      onSelect: () => pinToDock({ kind: "run", targetId: run.id, title: run.title || `Run ${run.id.slice(0, 8)}` }),
+    },
+    {
+      label: "Open shell",
+      title: "Open a plain shell in this run's folder",
+      icon: <TerminalIcon className="h-3.5 w-3.5" aria-hidden />,
+      onSelect: () => onOpenPty(run.repo_path),
+    },
+  );
+  const menuItems = [
+    ...(inTerminal
+      ? [
+          {
+            label: view === "raw" ? "Show conversation" : "Show terminal",
+            icon: view === "raw" ? <Sparkles className="h-4 w-4" aria-hidden /> : <TerminalIcon className="h-4 w-4" aria-hidden />,
+            onSelect: () => setView(view === "raw" ? "pretty" : "raw"),
+          },
+        ]
+      : []),
+    ...actions.map((a) => ({ label: a.label, icon: a.icon, onSelect: a.onSelect, disabled: a.disabled })),
+  ];
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-zinc-800 px-3 sm:px-5 py-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <EngineBadge engine={run.engine} />
-            <StatusBadge status={run.status} activity={run.activity} hasPendingQuestion={Boolean(run.pending_question_json)} />
-            <RunHealthBadge run={run} />
-            {run.issue_number && (
-              <span className="font-mono text-xs text-zinc-400">
-                {run.github_repo}#{run.issue_number}
-              </span>
-            )}
-          </div>
-          <h2 className="mt-1 truncate text-sm font-semibold text-zinc-100">
-            {run.title}
-          </h2>
-          <div className="mt-0.5 flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-500">
-            <span className="max-w-full break-all md:truncate">{run.repo_path}</span>
-            {run.provider_session_id && (
-              <span>session: {run.provider_session_id.slice(0, 12)}…</span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
-          {inTerminal && (
-            <div
-              className="inline-flex overflow-hidden rounded-lg border border-zinc-700 text-xs"
-              role="radiogroup"
-              aria-label="Run view"
-            >
-              {(["pretty", "raw"] as RunView[]).map((v) => (
-                <button
-                  key={v}
-                  role="radio"
-                  aria-checked={view === v}
-                  onClick={() => setView(v)}
-                  title={v === "pretty" ? "Rendered conversation" : "The live terminal session"}
-                  className={`inline-flex min-h-10 items-center gap-1.5 md:min-h-0 px-2.5 py-1.5 ${view === v ? "bg-indigo-600 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
-                >
-                  {v === "pretty" ? <Sparkles className="h-3.5 w-3.5" /> : <TerminalIcon className="h-3.5 w-3.5" />}
-                  {v === "pretty" ? "Pretty" : "Raw"}
-                </button>
-              ))}
-            </div>
-          )}
-          {!showTerminal && (
-            <button
-              onClick={() => setShowRaw((v) => !v)}
-              title="Show the stored events as JSON"
-              className={`inline-flex items-center gap-1.5 rounded-lg border min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs ${
-                showRaw
-                  ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
-                  : "border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-              }`}
-            >
-              <Code2 className="h-3.5 w-3.5" /> JSON
-            </button>
-          )}
-          {inTerminal ? (
-            <>
-              {onAttachPty && (
-                <button
-                  onClick={() => onAttachPty(run.pty_session_id!)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700"
-                  title="Show in the Terminal tab"
-                >
-                  <TerminalIcon className="h-3.5 w-3.5" /> Terminal tab
-                </button>
+      {/* Header: one compact row below 1024px, secondary actions in "More" */}
+      <div className="sticky top-0 z-10 shrink-0 border-b border-line bg-surface px-3 py-2 sm:px-5 sm:py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <EngineBadge engine={run.engine} />
+              <StatusBadge status={run.status} activity={run.activity} hasPendingQuestion={Boolean(run.pending_question_json)} />
+              <RunHealthBadge run={run} />
+              {run.issue_number && (
+                <span className="font-mono text-caption text-fg-muted">
+                  {run.github_repo}#{run.issue_number}
+                </span>
               )}
-            </>
-          ) : (
-            canOpenTerminal && (
-              <button
-                disabled={openingTerm}
-                onClick={handleOpenTerminal}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
-                title={
-                  run.provider_session_id
-                    ? `Continue this ${run.engine} session interactively (resume ${run.provider_session_id.slice(0, 8)})`
-                    : "Start this run in a terminal"
-                }
-              >
-                <TerminalIcon className="h-3.5 w-3.5" />{" "}
-                {openingTerm ? "Opening…" : run.provider_session_id ? "Continue in terminal" : "Open in terminal"}
+            </div>
+            <h2 className="mt-1 line-clamp-2 text-body font-semibold text-fg" title={run.title}>
+              {run.title}
+            </h2>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 font-mono text-caption text-fg-muted">
+              <span className="max-w-full truncate" title={run.repo_path}>
+                {run.repo_path}
+              </span>
+              {run.provider_session_id && <span>session: {run.provider_session_id.slice(0, 12)}…</span>}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {canStop && (
+              <button type="button" onClick={handleCancel} className={`${actionBtn} border-danger/30 bg-danger/15 font-medium text-danger hover:bg-danger/25`}>
+                <Square className="h-3.5 w-3.5" aria-hidden /> {inTerminal ? "End session" : "Stop"}
               </button>
-            )
-          )}
-          <button
-            onClick={() =>
-              pinToDock({
-                kind: "run",
-                targetId: run.id,
-                title: run.title || `Run ${run.id.slice(0, 8)}`,
-              })
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100"
-            title="Pin this run to the persistent bottom dock"
-          >
-            <Pin className="h-3.5 w-3.5" /> Dock
-          </button>
-          <button
-            onClick={() => onOpenPty(run.repo_path)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs text-zinc-400 hover:bg-zinc-700"
-            title="Open a plain shell in this run's folder"
-          >
-            Shell here
-          </button>
-          {(run.status === "running" || run.status === "queued" || inTerminal) && (
-            <button
-              onClick={handleCancel}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/15 min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
-            >
-              <Square className="h-3.5 w-3.5" /> {inTerminal ? "End session" : "Stop"}
-            </button>
-          )}
+            )}
+            {!wide && <Menu label="More actions" trigger={<MoreHorizontal className="h-4 w-4" aria-hidden />} items={menuItems} />}
+          </div>
         </div>
+        {wide && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {inTerminal && (
+              <SegmentedControl
+                label="Run view"
+                value={view}
+                onChange={(v) => setView(v as RunView)}
+                options={[
+                  { value: "pretty", label: "Pretty" },
+                  { value: "raw", label: "Raw" },
+                ]}
+              />
+            )}
+            {actions.map((a) => (
+              <Tooltip key={a.label} content={a.title}>
+                <button
+                  type="button"
+                  disabled={a.disabled}
+                  aria-pressed={a.pressed}
+                  onClick={a.onSelect}
+                  className={`${actionBtn} ${
+                    a.pressed ? "border-accent/40 bg-accent/15 text-accent" : "border-line bg-raised text-fg hover:bg-line"
+                  } disabled:opacity-50`}
+                >
+                  {a.icon}
+                  {a.label}
+                </button>
+              </Tooltip>
+            ))}
+          </div>
+        )}
       </div>
 
       {termError && (
-        <div className="border-b border-rose-500/30 bg-rose-500/10 px-4 py-1.5 text-[11px] text-rose-300">
+        <div className="border-b border-danger/30 bg-danger/10 px-4 py-1.5 text-caption text-danger">
           {termError}
         </div>
       )}
 
       {showTerminal && (
-        <div className="flex-1 min-h-0 bg-zinc-950 p-2">
+        <div className="flex-1 min-h-0 bg-surface p-2">
           <PtyTerminal key={run.pty_session_id!} sessionId={run.pty_session_id!} />
         </div>
       )}
 
       {streamWarning && !isTerminal && !showTerminal && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-300">
+        <div className="border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-caption text-warning">
           {streamWarning}
+        </div>
+      )}
+
+      {/* A question that was open when the run ended: greyed, nothing to answer. */}
+      {pendingQuestion && !showTerminal && isTerminal && (
+        <div className="mx-3 mt-3 shrink-0 rounded-xl border border-line bg-raised/40 p-3.5 opacity-70 sm:mx-5 sm:p-4">
+          <div className="flex items-center justify-between gap-2 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+            <span>Question ({pendingQuestion.source})</span>
+            <span className="normal-case tracking-normal">Run ended</span>
+          </div>
+          <p className="mt-1 text-body text-fg-muted">{pendingQuestion.question}</p>
         </div>
       )}
 
@@ -488,11 +556,11 @@ export function RunDetailView({
       {pendingQuestion && !showTerminal && (run.status === "waiting_for_input" || inTerminal) && (() => {
         const hasOptionDescriptions = pendingQuestion.options.some((o) => Boolean(o.description?.trim()));
         return (
-        <div className="mx-3 sm:mx-5 mt-3 sm:mt-4 max-h-[45vh] shrink-0 overflow-y-auto rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 sm:p-4">
+        <div className="mx-3 sm:mx-5 mt-3 sm:mt-4 max-h-[45vh] shrink-0 overflow-y-auto rounded-xl border border-warning/40 bg-warning/10 p-3.5 sm:p-4">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              <div className="text-xs font-semibold uppercase tracking-wider text-warning">
                 Agent Waiting for Input ({pendingQuestion.source})
               </div>
               {(pendingQuestion.questions?.length ?? 0) > 1 && (
@@ -503,12 +571,12 @@ export function RunDetailView({
                       <span
                         key={i}
                         title={q.question}
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        className={`rounded px-1.5 py-0.5 text-caption font-medium ${
                           i === cur
-                            ? "bg-amber-400/25 text-amber-100"
+                            ? "bg-warning/25 text-warning"
                             : i < cur
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-zinc-800/80 text-zinc-400"
+                              ? "bg-success/15 text-success"
+                              : "bg-raised/80 text-fg-muted"
                         }`}
                       >
                         {i < cur ? "✓ " : ""}
@@ -516,14 +584,14 @@ export function RunDetailView({
                       </span>
                     );
                   })}
-                  <span className="px-1 py-0.5 text-[10px] text-amber-300/80">
+                  <span className="px-1 py-0.5 text-caption text-warning/80">
                     {(pendingQuestion.current ?? 0) + 1} of {pendingQuestion.questions!.length}
                   </span>
                 </div>
               )}
-              <p className="mt-1 text-sm text-zinc-100">{pendingQuestion.question}</p>
+              <p className="mt-1 text-sm text-fg">{pendingQuestion.question}</p>
               {pendingQuestion.multi_select && inTerminal && (
-                <p className="mt-0.5 text-[11px] text-amber-300/80">Pick one or more, then Next.</p>
+                <p className="mt-0.5 text-caption text-warning/80">Pick one or more, then Next.</p>
               )}
               {pendingQuestion.options.length > 0 && (
                 <div className={`mt-3 ${hasOptionDescriptions ? "flex flex-col gap-2" : "flex flex-wrap gap-2"}`}>
@@ -544,8 +612,8 @@ export function RunDetailView({
                           hasOptionDescriptions ? "w-full px-3 py-2 text-left" : "px-3 py-1.5 font-medium"
                         } ${
                           picked
-                            ? "border-amber-300 bg-amber-500/30 text-amber-50"
-                            : "border-amber-400/30 bg-zinc-900/90 text-amber-200 hover:bg-amber-500/20"
+                            ? "border-warning bg-warning/30 text-warning"
+                            : "border-warning/30 bg-surface/90 text-warning hover:bg-warning/20"
                         }`}
                       >
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
@@ -555,7 +623,7 @@ export function RunDetailView({
                           </span>
                           {questionHint?.likely_option === opt.label && questionHint.confidence >= 0.6 && (
                             <span
-                              className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-normal text-indigo-200"
+                              className="rounded-full border border-accent/40 bg-accent/15 px-1.5 py-0.5 text-caption font-normal text-accent"
                               title={`jev ${questionHint.confidence.toFixed(2)}`}
                             >
                               likely · {Math.round(questionHint.confidence * 100)}%
@@ -564,8 +632,8 @@ export function RunDetailView({
                         </div>
                         {desc && (
                           <p
-                            className={`mt-0.5 text-[11px] leading-snug font-normal ${
-                              picked ? "text-amber-100/80" : "text-zinc-400"
+                            className={`mt-0.5 text-caption leading-snug font-normal ${
+                              picked ? "text-warning/80" : "text-fg-muted"
                             }`}
                           >
                             {desc}
@@ -583,7 +651,7 @@ export function RunDetailView({
                           [...multiPicks].sort((a, b) => a - b)
                         )
                       }
-                      className={`${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-amber-300/60 bg-amber-500/25 px-3 py-1.5 text-xs font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40`}
+                      className={`${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-warning/60 bg-warning/25 px-3 py-1.5 text-xs font-semibold text-warning hover:bg-warning/35 disabled:opacity-40`}
                     >
                       Next
                     </button>
@@ -597,7 +665,12 @@ export function RunDetailView({
       })()}
 
       {/* Event Timeline */}
-      <div className={`${showTerminal ? "hidden" : "flex-1"} min-w-0 space-y-3 overflow-y-auto p-3 sm:p-5`}>
+      <div className={`${showTerminal ? "hidden" : "relative flex min-h-0 flex-1 flex-col"}`}>
+      <div
+        ref={scrollRef}
+        onScroll={onTimelineScroll}
+        className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-5"
+      >
         {displayItems.map((item) =>
           item.kind === "tools" ? (
             <ToolGroup
@@ -620,6 +693,7 @@ export function RunDetailView({
               key={item.key}
               event={item.ev}
               showRaw={showRaw}
+              runEnded={isTerminal}
               onOpenMarkdownPath={
                 onOpenMarkdownFile
                   ? (path) =>
@@ -635,7 +709,7 @@ export function RunDetailView({
           )
         )}
         {agentWorking && !showRaw && (
-          <div className="flex items-center gap-2 px-1 text-xs text-emerald-300">
+          <div className="flex items-center gap-2 px-1 text-xs text-success">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             <span className="truncate">
               {currentActivity ? `Running ${currentActivity}` : "Working…"}
@@ -643,24 +717,34 @@ export function RunDetailView({
           </div>
         )}
         {terminalNeedsYou && !showRaw && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 flex-1">The terminal is waiting for you (a permission prompt or menu).</span>
             <button
               onClick={() => setView("raw")}
-              className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
+              className="rounded border border-warning/40 bg-warning/20 px-2 py-0.5 font-medium hover:bg-warning/30"
             >
               Open Raw
             </button>
           </div>
         )}
-        <div ref={bottomRef} />
+      </div>
+      {behind && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="hit-target absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-3 text-caption font-medium text-fg shadow-lg hover:bg-line"
+        >
+          <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+          Jump to latest
+        </button>
+      )}
       </div>
 
       {/* Follow-up / Resume Reply Bar */}
-      <div className={`${showTerminal ? "hidden" : ""} border-t border-zinc-800 bg-zinc-950/60 p-3 sm:p-3.5`}>
+      <div className={`${showTerminal ? "hidden" : ""} border-t border-line bg-surface/60 p-3 sm:p-3.5`}>
         {error && (
-          <div className="mb-2 text-xs text-rose-400">{error}</div>
+          <div className="mb-2 text-xs text-danger">{error}</div>
         )}
         <div className="flex items-end gap-2">
           <SkillPromptInput
@@ -679,21 +763,26 @@ export function RunDetailView({
               }
             }}
             disabled={!canReply || sendingReply}
+            aria-label="Message the agent"
             placeholder={
               inTerminal
                 ? "Message the agent (typed into its terminal)…"
-                : canReply
-                ? "Send a message to resume this session in a terminal…"
-                : run.status === "running"
-                  ? "Waiting for current turn to finish..."
-                  : "Session has no resumable session ID yet"
+                : isTerminal
+                  ? canReply
+                    ? "This run ended. Send a message to resume it in a terminal…"
+                    : "This run ended and has no session to resume"
+                  : canReply
+                    ? "Send a message to resume this session in a terminal…"
+                    : run.status === "running"
+                      ? "Waiting for current turn to finish…"
+                      : "Session has no resumable session ID yet"
             }
-            className="min-h-11 w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm leading-5 text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500 disabled:opacity-50"
+            className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm leading-5 text-fg placeholder-fg-muted focus:border-accent disabled:opacity-50"
           />
           <button
             disabled={!canReply || !composedReply || sendingReply}
             onClick={() => handleReply(composedReply)}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             {sendingReply ? "Sending..." : inTerminal ? "Send" : "Resume"}

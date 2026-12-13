@@ -1,5 +1,8 @@
+// @ui-tokens
 import { AlertTriangle, Repeat } from "lucide-react";
 import type { RunRecord } from "../types";
+import { formatTime } from "../lib/format";
+import { Tooltip } from "./ui/Tooltip";
 
 export interface RunHealth {
   level: number;
@@ -26,16 +29,16 @@ export function RunHealthBadge({ run }: { run: Pick<RunRecord, "status" | "jev_h
   const stuck = h.level >= 2;
   const Icon = stuck ? AlertTriangle : Repeat;
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
-        stuck
-          ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
-          : "border-amber-500/30 bg-amber-500/10 text-amber-300"
-      }`}
-      title={`jev ${h.confidence.toFixed(2)} · checked ${new Date(h.checked_at).toLocaleTimeString()}`}
-    >
-      <Icon className="h-3 w-3" />
-      {stuck ? "stuck?" : "looping?"}
-    </span>
+    <Tooltip content={`jev ${h.confidence.toFixed(2)} · checked ${formatTime(h.checked_at)}`}>
+      <span
+        tabIndex={0}
+        className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-caption font-medium ${
+          stuck ? "border-danger/30 bg-danger/10 text-danger" : "border-warning/30 bg-warning/10 text-warning"
+        }`}
+      >
+        <Icon className="h-3.5 w-3.5" aria-hidden />
+        {stuck ? "stuck?" : "looping?"}
+      </span>
+    </Tooltip>
   );
 }

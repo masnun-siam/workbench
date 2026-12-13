@@ -1,3 +1,4 @@
+// @ui-tokens
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import Select from "./Select";
 import { MarkdownContent } from "./MarkdownContent";
@@ -22,6 +23,9 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
+import { coordinatorDisplayStatus, type CoordinatorTone } from "../lib/coordinatorStatus";
+import { formatFullTime, formatTime } from "../lib/format";
+import { Time } from "./ui/Time";
 import type {
   CoordinatorEvent,
   CoordinatorIssue,
@@ -76,53 +80,68 @@ function issueRuntime(i: CoordinatorIssue, now: number): { secs: number; running
   return { secs: Math.max(0, end - i.started), running: !terminal && i.ended == null };
 }
 
-function fmtClock(t: number) {
-  return new Date(t * 1000).toLocaleString();
+const STATUS_TONE: Record<CoordinatorTone, string> = {
+  live: "border-success/30 bg-success/15 text-success",
+  paused: "border-warning/30 bg-warning/10 text-warning",
+  done: "border-line bg-raised text-fg-muted",
+};
+
+/** The one status a coordinator run shows, in the Monitor header and list and on its Workbench Runs row (FR-10). */
+export function CoordinatorStatusBadge({ run }: { run: CoordinatorRunSummary }) {
+  const status = coordinatorDisplayStatus(run);
+  return (
+    <span
+      title={run.is_live && run.loop_pid ? `Loop PID ${run.loop_pid}` : undefined}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-caption font-medium ${STATUS_TONE[status.tone]}`}
+    >
+      {status.label}
+    </span>
+  );
 }
 
 const SECTION_ORDER: { key: CoordinatorSection; label: string; tone: string }[] = [
-  { key: "needs_you", label: "Needs you", tone: "text-amber-300" },
-  { key: "working", label: "Working (slot)", tone: "text-emerald-300" },
-  { key: "grinding", label: "Grinding (slot)", tone: "text-fuchsia-300" },
-  { key: "held", label: "Grind failed / stopped (slot held)", tone: "text-amber-300" },
-  { key: "merge", label: "Waiting for merge (pane open, no slot)", tone: "text-cyan-300" },
-  { key: "no_pane", label: "No pane (waiting for merge)", tone: "text-zinc-300" },
-  { key: "done", label: "Done", tone: "text-emerald-300" },
-  { key: "stopped", label: "Stopped", tone: "text-rose-300" },
+  { key: "needs_you", label: "Needs you", tone: "text-warning" },
+  { key: "working", label: "Working (slot)", tone: "text-success" },
+  { key: "grinding", label: "Grinding (slot)", tone: "text-accent" },
+  { key: "held", label: "Grind failed / stopped (slot held)", tone: "text-warning" },
+  { key: "merge", label: "Waiting for merge (pane open, no slot)", tone: "text-accent" },
+  { key: "no_pane", label: "No pane (waiting for merge)", tone: "text-fg" },
+  { key: "done", label: "Done", tone: "text-success" },
+  { key: "stopped", label: "Stopped", tone: "text-danger" },
 ];
 
 const STAGES = ["implement", "PR open", "grind", "merge wait", "done"];
 
 const EVENT_TONE: Record<string, string> = {
-  ERROR: "text-rose-300",
-  MERGE_FAILED: "text-rose-300",
-  GRIND_FAILED: "text-rose-300",
-  STOPPED: "text-rose-300",
-  LOST: "text-rose-300",
-  QUESTION: "text-amber-300",
-  MERGED: "text-emerald-300",
-  DONE: "text-emerald-300",
-  FINISHED: "text-emerald-300",
-  GRIND_DONE: "text-emerald-300",
-  PR_READY: "text-cyan-300",
-  PR_FOUND: "text-cyan-300",
-  LAUNCHED: "text-indigo-300",
-  PICKED: "text-indigo-300",
-  POLL_OK: "text-zinc-500",
-  PULL_OK: "text-zinc-500",
+  ERROR: "text-danger",
+  MERGE_FAILED: "text-danger",
+  GRIND_FAILED: "text-danger",
+  STOPPED: "text-danger",
+  LOST: "text-danger",
+  QUESTION: "text-warning",
+  MERGED: "text-success",
+  DONE: "text-success",
+  FINISHED: "text-success",
+  GRIND_DONE: "text-success",
+  PR_READY: "text-accent",
+  PR_FOUND: "text-accent",
+  LAUNCHED: "text-accent",
+  PICKED: "text-accent",
+  POLL_OK: "text-fg-muted",
+  PULL_OK: "text-fg-muted",
 };
 
 function Pill({ children, tone = "zinc" }: { children: React.ReactNode; tone?: string }) {
   const tones: Record<string, string> = {
-    zinc: "border-zinc-700 bg-zinc-800/80 text-zinc-300",
-    green: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-    red: "border-rose-500/30 bg-rose-500/10 text-rose-300",
-    amber: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-    cyan: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
-    violet: "border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-300",
+    zinc: "border-line bg-raised/80 text-fg",
+    green: "border-success/30 bg-success/10 text-success",
+    red: "border-danger/30 bg-danger/10 text-danger",
+    amber: "border-warning/30 bg-warning/10 text-warning",
+    cyan: "border-accent/30 bg-accent/10 text-accent",
+    violet: "border-accent/30 bg-accent/10 text-accent",
   };
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${tones[tone] ?? tones.zinc}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-caption font-medium ${tones[tone] ?? tones.zinc}`}>
       {children}
     </span>
   );
@@ -137,31 +156,31 @@ function checksTone(c?: string | null) {
 }
 
 function issueIcon(i: CoordinatorIssue) {
-  if (i.needs_you) return <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />;
-  if (i.merge_failed) return <XCircle className="h-3.5 w-3.5 text-rose-300" />;
+  if (i.needs_you) return <AlertTriangle className="h-3.5 w-3.5 text-warning" />;
+  if (i.merge_failed) return <XCircle className="h-3.5 w-3.5 text-danger" />;
   switch (i.section) {
     case "working":
       return i.state === "busy" ? (
-        <CircleDot className="h-3.5 w-3.5 animate-pulse text-emerald-300" />
+        <CircleDot className="h-3.5 w-3.5 animate-pulse text-success" />
       ) : (
-        <PauseCircle className="h-3.5 w-3.5 text-zinc-400" />
+        <PauseCircle className="h-3.5 w-3.5 text-fg-muted" />
       );
     case "grinding":
-      return <Wrench className="h-3.5 w-3.5 text-fuchsia-300" />;
+      return <Wrench className="h-3.5 w-3.5 text-accent" />;
     case "merge":
       return i.status === "post_merge" || i.status === "after_merge" ? (
-        <GitMerge className="h-3.5 w-3.5 text-emerald-300" />
+        <GitMerge className="h-3.5 w-3.5 text-success" />
       ) : (
-        <Hourglass className="h-3.5 w-3.5 text-cyan-300" />
+        <Hourglass className="h-3.5 w-3.5 text-accent" />
       );
     case "no_pane":
-      return <Eye className="h-3.5 w-3.5 text-zinc-400" />;
+      return <Eye className="h-3.5 w-3.5 text-fg-muted" />;
     case "done":
-      return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />;
+      return <CheckCircle2 className="h-3.5 w-3.5 text-success" />;
     case "stopped":
-      return <StopCircle className="h-3.5 w-3.5 text-rose-300" />;
+      return <StopCircle className="h-3.5 w-3.5 text-danger" />;
     default:
-      return <CircleDot className="h-3.5 w-3.5 text-zinc-400" />;
+      return <CircleDot className="h-3.5 w-3.5 text-fg-muted" />;
   }
 }
 
@@ -171,7 +190,7 @@ function StageBar({ stage }: { stage: number }) {
       {STAGES.map((s, idx) => (
         <span
           key={s}
-          className={`h-1.5 w-4 rounded-sm ${idx < stage ? (stage === 5 ? "bg-emerald-400" : "bg-indigo-400") : "bg-zinc-800"}`}
+          className={`h-1.5 w-4 rounded-sm ${idx < stage ? (stage === 5 ? "bg-success" : "bg-accent") : "bg-raised"}`}
         />
       ))}
     </div>
@@ -206,7 +225,7 @@ function IssueCard({
   return (
     <div
       className={`rounded-lg border p-2.5 space-y-1.5 ${
-        issue.needs_you || held ? "border-amber-500/40 bg-amber-500/5" : "border-zinc-800 bg-zinc-950/60"
+        issue.needs_you || held ? "border-warning/40 bg-warning/5" : "border-line bg-surface/60"
       }`}
     >
       <div className="flex items-start gap-2">
@@ -218,25 +237,25 @@ function IssueCard({
                 href={`https://github.com/${repo}/issues/${issue.number}`}
                 target="_blank"
                 rel="noreferrer"
-                className="font-mono text-xs font-semibold text-indigo-300 hover:underline"
+                className="font-mono text-xs font-semibold text-accent hover:underline"
               >
                 {ref}
               </a>
             ) : (
-              <span className="font-mono text-xs font-semibold text-zinc-200">{ref}</span>
+              <span className="font-mono text-xs font-semibold text-fg">{ref}</span>
             )}
-            <span className="min-w-0 break-words text-xs text-zinc-200">{issue.title || ""}</span>
+            <span className="min-w-0 break-words text-xs text-fg">{issue.title || ""}</span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <StageBar stage={issue.stage} />
             {runtime && (
               <span
-                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[10px] ${
+                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-caption ${
                   runtime.running
-                    ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-200"
-                    : "border-zinc-700 bg-zinc-800/80 text-zinc-300"
+                    ? "border-accent/30 bg-accent/10 text-accent"
+                    : "border-line bg-raised/80 text-fg"
                 }`}
-                title={`Runtime · started ${fmtClock(issue.started!)}${issue.ended != null ? ` · ended ${fmtClock(issue.ended)}` : ""}`}
+                title={`Runtime · started ${formatFullTime(issue.started! * 1000)}${issue.ended != null ? ` · ended ${formatFullTime(issue.ended * 1000)}` : ""}`}
               >
                 <Clock className="h-3 w-3" />
                 {fmtRuntime(runtime.secs)}
@@ -263,7 +282,7 @@ function IssueCard({
         {onOpenSession && issue.session_id && liveSession && (
           <button
             onClick={() => onOpenSession(issue.session_id!, issue)}
-            className="inline-flex min-h-10 md:min-h-0 shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 md:px-2 py-1 text-[10px] font-medium text-zinc-200 hover:bg-zinc-800"
+            className="inline-flex hit-target shrink-0 items-center gap-1 rounded-md border border-line bg-surface px-2.5 md:px-2 py-1 text-caption font-medium text-fg hover:bg-line"
             title={`Attach to session ${issue.session_id}`}
           >
             <TerminalIcon className="h-3 w-3" /> Open
@@ -272,7 +291,7 @@ function IssueCard({
       </div>
 
       {issue.needs_you_reason && (
-        <div className="pl-5 text-[11px] text-amber-300/90" title={issue.jev_waiting != null ? `jev ${issue.jev_waiting.toFixed(2)}` : undefined}>
+        <div className="pl-5 text-caption text-warning/90" title={issue.jev_waiting != null ? `jev ${issue.jev_waiting.toFixed(2)}` : undefined}>
           {issue.needs_you_reason}
         </div>
       )}
@@ -284,7 +303,7 @@ function IssueCard({
               href={`https://github.com/${repo}/pull/${issue.pr}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-[11px] text-cyan-300 hover:underline"
+              className="inline-flex items-center gap-1 font-mono text-caption text-accent hover:underline"
             >
               <GitPullRequest className="h-3 w-3" />#{issue.pr}
             </a>
@@ -327,13 +346,13 @@ function IssueCard({
           type="button"
           onClick={() => setMsgOpen(true)}
           aria-expanded={false}
-          className="ml-5 inline-flex items-center gap-1 text-[11px] md:text-[10px] text-zinc-500 hover:text-zinc-300"
+          className="ml-5 inline-flex items-center gap-1 text-caption md:text-caption text-fg-muted hover:text-fg"
         >
           <ChevronRight className="h-3 w-3" /> Summary
         </button>
       )}
       {msg && !(isDone && !msgOpen) && (
-        <div className="ml-5 rounded border border-zinc-800 bg-zinc-900/60 px-2 py-1 text-[11px] md:text-[10px] text-zinc-400">
+        <div className="ml-5 rounded border border-line bg-surface/60 px-2 py-1 text-caption md:text-caption text-fg-muted">
           {msgOpen ? (
             <div className="max-h-80 overflow-y-auto">
               <MarkdownContent content={msg} compact />
@@ -352,7 +371,7 @@ function IssueCard({
             type="button"
             onClick={() => setMsgOpen((o) => !o)}
             aria-expanded={msgOpen}
-            className="mt-0.5 block w-full text-right text-[10px] text-zinc-500 hover:text-zinc-300"
+            className="mt-0.5 block w-full text-right text-caption text-fg-muted hover:text-fg"
           >
             {msgOpen ? (isDone ? "hide summary" : "show less") : "show more"}
           </button>
@@ -417,48 +436,33 @@ export function CoordinatorRunView({
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-4 space-y-3">
+      <div className="rounded-xl border border-line bg-surface/60 p-3 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 max-w-full">
-            <div className="break-words md:truncate text-sm font-semibold text-zinc-100">
+            <div className="break-words md:truncate text-sm font-semibold text-fg">
               {run.repo || run.repo_dir}
               {run.children.length > 0 && (
-                <span className="ml-2 text-xs font-normal text-zinc-400">
+                <span className="ml-2 text-xs font-normal text-fg-muted">
                   product run · {run.children.map((c) => c.name).join(", ")}
                 </span>
               )}
             </div>
-            <div className="break-all md:truncate font-mono text-[11px] text-zinc-500">
-              Run {run.id} · started {run.started || "-"}
+            <div className="break-all md:truncate font-mono text-caption text-fg-muted">
+              Run {run.id} · started <Time value={run.started} />
               {run.launch_path ? ` · ${run.launch_path}` : ""}
             </div>
-            {epicPrefix && <div className="mt-0.5 text-xs text-zinc-300">Epic: {epicPrefix}</div>}
+            {epicPrefix && <div className="mt-0.5 text-xs text-fg">Epic: {epicPrefix}</div>}
           </div>
-          <span
-            className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-              run.is_live
-                ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                : "border-zinc-700 bg-zinc-800 text-zinc-400"
-            }`}
-          >
-            {run.is_live
-              ? `● live (PID ${run.loop_pid})`
-              : run.loop_state === "drained"
-                ? "✓ drained"
-                : "⏸ paused"}
-          </span>
+          <CoordinatorStatusBadge run={run} />
           {controls}
         </div>
 
         {coordSession && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <Pill tone={coordSession.alive ? "green" : "zinc"}>
-              Coordinator session · {coordSession.alive ? "live" : "gone"}
-            </Pill>
+          <div className="flex flex-wrap items-center gap-2 text-caption">
             {onOpenPty && coordSession.pty_id && coordSession.alive && (
               <button
                 onClick={() => onOpenPty(coordSession.pty_id!)}
-                className="inline-flex min-h-9 md:min-h-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-zinc-800"
+                className="inline-flex hit-target items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-caption font-medium text-fg hover:bg-line"
               >
                 <TerminalIcon className="h-3 w-3" /> Open terminal
               </button>
@@ -466,12 +470,12 @@ export function CoordinatorRunView({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-400">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-caption text-fg-muted">
           <span className="flex items-center gap-1.5">
             <span>Slots</span>
             <span className="flex gap-0.5">
               {Array.from({ length: Math.max(max, used) }).map((_, idx) => (
-                <span key={idx} className={`h-2.5 w-2.5 rounded-full ${idx < used ? "bg-emerald-400" : "bg-zinc-700"}`} />
+                <span key={idx} className={`h-2.5 w-2.5 rounded-full ${idx < used ? "bg-success" : "bg-raised"}`} />
               ))}
             </span>
             <span className="font-mono">
@@ -482,7 +486,7 @@ export function CoordinatorRunView({
             {run.poll.last ? (
               <>
                 poll #{run.poll.calls ?? 0}{" "}
-                <span className={run.poll.result === "ok" ? "text-emerald-300" : "text-rose-300"}>
+                <span className={run.poll.result === "ok" ? "text-success" : "text-danger"}>
                   {run.poll.result === "ok" ? "ok" : "FAILED"}
                 </span>{" "}
                 · {fmtDur(pollAge)} ago
@@ -502,18 +506,18 @@ export function CoordinatorRunView({
           {run.config.implement_skill && <Pill>/{run.config.implement_skill}</Pill>}
         </div>
 
-        <div className="flex flex-wrap gap-2 text-[11px]">
-          <span className={needs > 0 ? "font-semibold text-amber-300" : "text-zinc-400"}>{needs} need you</span>
-          <span className="text-zinc-600">·</span>
-          <span className="text-zinc-400">{queued.length} queued</span>
-          <span className="text-zinc-600">·</span>
-          <span className="text-zinc-400">{blocked.length} blocked</span>
-          <span className="text-zinc-600">·</span>
-          <span className="text-zinc-400">{done.length} done</span>
+        <div className="flex flex-wrap gap-2 text-caption">
+          <span className={needs > 0 ? "font-semibold text-warning" : "text-fg-muted"}>{needs} need you</span>
+          <span className="text-fg-muted">·</span>
+          <span className="text-fg-muted">{queued.length} queued</span>
+          <span className="text-fg-muted">·</span>
+          <span className="text-fg-muted">{blocked.length} blocked</span>
+          <span className="text-fg-muted">·</span>
+          <span className="text-fg-muted">{done.length} done</span>
           {run.config.source && (
             <>
-              <span className="text-zinc-600">·</span>
-              <span className="min-w-0 break-all md:truncate font-mono text-zinc-500" title={run.config.destination || ""}>
+              <span className="text-fg-muted">·</span>
+              <span className="min-w-0 break-all md:truncate font-mono text-fg-muted" title={run.config.destination || ""}>
                 source {run.config.source}
               </span>
             </>
@@ -521,7 +525,7 @@ export function CoordinatorRunView({
         </div>
 
         {run.pull_held && (
-          <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+          <div className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-caption text-danger">
             <Lock className="h-3.5 w-3.5" /> LAUNCHES HELD: git pull failed · {run.pull_held}
           </div>
         )}
@@ -538,7 +542,7 @@ export function CoordinatorRunView({
         if (list.length === 0) return null;
         return (
           <div key={key} className="space-y-1.5">
-            <div className={`text-[11px] font-semibold uppercase tracking-wider ${tone}`}>
+            <div className={`text-caption font-semibold uppercase tracking-wider ${tone}`}>
               {label} ({list.length})
             </div>
             <div className="grid gap-2 xl:grid-cols-2">
@@ -552,23 +556,23 @@ export function CoordinatorRunView({
 
       {(queued.length > 0 || run.relaunch.length > 0) && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+          <div className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-accent">
             <ListOrdered className="h-3.5 w-3.5" /> Queued ({queued.length + run.relaunch.length})
           </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 divide-y divide-zinc-800/60">
+          <div className="rounded-lg border border-line bg-surface/60 divide-y divide-line/60">
             {run.relaunch.map((n) => (
               <div key={`r-${n}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-                <Rocket className="h-3 w-3 text-cyan-300" />
-                <span className="font-mono text-zinc-200">#{n}</span>
-                <span className="text-zinc-500">(relaunch)</span>
+                <Rocket className="h-3 w-3 text-accent" />
+                <span className="font-mono text-fg">#{n}</span>
+                <span className="text-fg-muted">(relaunch)</span>
               </div>
             ))}
             {queued.map((q) => (
               <div key={`${q.tag}#${q.number}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-                <span className="font-mono text-zinc-300">
+                <span className="font-mono text-fg">
                   {q.tag}#{q.number}
                 </span>
-                <span className="truncate text-zinc-400">{q.title}</span>
+                <span className="truncate text-fg-muted">{q.title}</span>
               </div>
             ))}
           </div>
@@ -577,16 +581,16 @@ export function CoordinatorRunView({
 
       {blocked.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
             Blocked / not ready ({blocked.length})
           </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 divide-y divide-zinc-800/60">
+          <div className="rounded-lg border border-line bg-surface/60 divide-y divide-line/60">
             {blocked.map((q) => (
               <div key={`${q.tag}#${q.number}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-                <span className="font-mono text-zinc-300">
+                <span className="font-mono text-fg">
                   {q.tag}#{q.number}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-zinc-400">{q.title}</span>
+                <span className="min-w-0 flex-1 truncate text-fg-muted">{q.title}</span>
                 <Pill tone={q.verdict.startsWith("blocked") ? "amber" : "zinc"}>{verdictLabel(q.verdict)}</Pill>
               </div>
             ))}
@@ -596,10 +600,10 @@ export function CoordinatorRunView({
 
       {run.push && (
         <div className="space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
             Push queue ({run.config.round_robin ? "round-robin" : "arrival order"})
           </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 break-words font-mono text-[11px] text-zinc-400 space-y-0.5">
+          <div className="rounded-lg border border-line bg-surface/60 p-2.5 break-words font-mono text-caption text-fg-muted space-y-0.5">
             <div>
               pushing{" "}
               {run.push.owner_issue
@@ -617,7 +621,7 @@ export function CoordinatorRunView({
             {run.push.recent.length > 0 && (
               <div>
                 last{" "}
-                {run.push.recent.map(([t, n, r]) => `${new Date(t * 1000).toLocaleTimeString()} #${n} ${r}`).join(" · ")}
+                {run.push.recent.map(([t, n, r]) => `${formatTime(t * 1000)} #${n} ${r}`).join(" · ")}
               </div>
             )}
           </div>
@@ -627,12 +631,13 @@ export function CoordinatorRunView({
       {/* Timeline */}
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Timeline</div>
-          <div className="flex items-center gap-2 text-[11px]">
+          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">Timeline</div>
+          <div className="flex items-center gap-2 text-caption">
             <Select
               value={issueFilter}
               onChange={(e) => setIssueFilter(e.target.value)}
-              className="min-h-10 md:min-h-0 max-w-[60vw] rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-zinc-300"
+              aria-label="Filter timeline by issue"
+              className="hit-target max-w-[60vw] rounded border border-line bg-surface px-1.5 py-0.5 text-fg"
             >
               <option value="">All issues</option>
               {[...new Set(run.events.filter((e) => e.issue).map((e) => `${e.tag}#${e.issue}`))].map((k) => (
@@ -641,22 +646,24 @@ export function CoordinatorRunView({
                 </option>
               ))}
             </Select>
-            <label className="flex items-center gap-1 text-zinc-400">
+            <label className="flex items-center gap-1 text-fg-muted">
               <input type="checkbox" checked={showPolls} onChange={(e) => setShowPolls(e.target.checked)} />
               polls
             </label>
           </div>
         </div>
-        <div className="max-h-96 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10.5px]">
+        <div className="max-h-96 overflow-y-auto rounded-lg border border-line bg-surface p-2 font-mono text-caption">
           {events.map((e, idx) => (
             <div key={idx} className="flex flex-wrap gap-x-2 py-0.5 sm:flex-nowrap">
-              <span className="shrink-0 text-zinc-600">{e.time.slice(11) || e.time}</span>
-              <span className={`w-24 sm:w-28 shrink-0 truncate ${EVENT_TONE[e.kind] ?? "text-zinc-300"}`}>{e.kind}</span>
-              <span className="w-14 shrink-0 text-zinc-500">{e.issue ? `${e.tag}#${e.issue}` : ""}</span>
-              <span className="min-w-0 basis-full break-words text-zinc-400 sm:basis-auto">{e.message}</span>
+              <span className="shrink-0 text-fg-muted">
+                <Time value={e.time} />
+              </span>
+              <span className={`w-24 sm:w-28 shrink-0 truncate ${EVENT_TONE[e.kind] ?? "text-fg"}`}>{e.kind}</span>
+              <span className="w-14 shrink-0 text-fg-muted">{e.issue ? `${e.tag}#${e.issue}` : ""}</span>
+              <span className="min-w-0 basis-full break-words text-fg-muted sm:basis-auto">{e.message}</span>
             </div>
           ))}
-          {events.length === 0 && <div className="text-zinc-600">No events.</div>}
+          {events.length === 0 && <div className="text-fg-muted">No events.</div>}
         </div>
       </div>
     </div>
