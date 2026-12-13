@@ -205,6 +205,8 @@ export interface ProjectRecord {
   discovered_auto: number;
   pinned: number;
   created_at: string;
+  /** Another project with the same primary GitHub repository (epic #1 D5), for the "Same repo as" badge. */
+  duplicate_of?: string | null;
 }
 
 export interface GitStatusInfo {
