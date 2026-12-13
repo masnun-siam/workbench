@@ -1,9 +1,14 @@
+// @ui-tokens
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, History, MessageSquarePlus, X } from "lucide-react";
+import { History, Keyboard, Maximize2, MessageSquarePlus, X } from "lucide-react";
 import { api } from "../api";
 import type { FrontdoorEngine, FrontdoorModel, RunRecord } from "../types";
-import { EngineToggle, ModelToggle } from "./FrontdoorModel";
+import { EngineBadge, EngineToggle, ModelToggle } from "./FrontdoorModel";
+import { Dialog } from "./ui/Dialog";
+import { IconButton } from "./ui/IconButton";
+import { ShortcutsHelp } from "./ShortcutsHelp";
+import { useUrlParam } from "../lib/urlState";
 import { FrontdoorChatSwitcher } from "./FrontdoorChatSwitcher";
 
 // The chat pulls in the markdown stack (react-markdown, remark-gfm, micromark);
@@ -32,12 +37,21 @@ function isEditable(t: EventTarget | null) {
 }
 
 /** Drawer-only shortcuts, listed for hints. */
-const HINT = "⇧⌘O new · ⌘J history · ⌘[ ⌘] prev/next · / focus";
+const HINT = "⇧⌘O new · ⇧⌘J history · ⌘[ ⌘] prev/next · / focus · ? shortcuts";
 
 export function FrontdoorDrawer({ open, onClose, chatId, onChatId, engine, onEngine, model, onModel, getContext, onLink, onOpenInAsk, onOpenSettings }: Props) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   // Bumped to pull focus back into the chat input.
   const [focusTick, setFocusTick] = useState(0);
+  const [tab] = useUrlParam("tab");
+
+  // Opening the drawer while on the Ask page jumps to that page instead.
+  const jump = useRef({ tab, onOpenInAsk });
+  jump.current = { tab, onOpenInAsk };
+  useEffect(() => {
+    if (open && jump.current.tab === "ask") jump.current.onOpenInAsk();
+  }, [open]);
 
   const { data: chats = [] } = useQuery({
     queryKey: ["fd-chats"],
@@ -51,8 +65,8 @@ export function FrontdoorDrawer({ open, onClose, chatId, onChatId, engine, onEng
   }, [open]);
 
   // Latest values for the key handler without re-binding it on every render.
-  const state = useRef({ chats, chatId, switcherOpen, onChatId, onClose });
-  state.current = { chats, chatId, switcherOpen, onChatId, onClose };
+  const state = useRef({ chats, chatId, switcherOpen, helpOpen, open });
+  state.current = { chats, chatId, switcherOpen, helpOpen, open };
 
   const go = (id: string | null) => {
     setSwitcherOpen(false);
@@ -62,28 +76,38 @@ export function FrontdoorDrawer({ open, onClose, chatId, onChatId, engine, onEng
   const goRef = useRef(go);
   goRef.current = go;
 
+  // "?" toggles the shortcuts help, whether or not the drawer is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey || isEditable(e.target)) return;
+      const s = state.current;
+      const inDialog = e.target instanceof Element && e.target.closest("[data-dialog-layer]");
+      if (inDialog && !s.helpOpen && !s.open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setHelpOpen((v) => !v);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     // Capture phase so these win over page-level shortcuts underneath the drawer
-    // (e.g. the PR review page's plain "/" and "[" "]").
+    // (e.g. the PR review page's plain "/" and "[" "]"). Escape is the dialog stack's;
+    // ⌘J is Quick Note, handled by the app.
     const onKey = (e: KeyboardEvent) => {
       const s = state.current;
+      if (s.helpOpen) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       let handled = true;
 
-      if (e.key === "Escape") {
-        if (s.switcherOpen) {
-          setSwitcherOpen(false);
-          setFocusTick((n) => n + 1);
-        } else {
-          s.onClose();
-        }
-      } else if (mod && e.shiftKey && !e.altKey && key === "o") {
+      if (mod && e.shiftKey && !e.altKey && key === "o") {
         // ⇧⌘O: new chat (⌘N is reserved by the browser for a new window).
         goRef.current(null);
-      } else if (mod && !e.shiftKey && !e.altKey && key === "j") {
-        // ⌘J: chat history switcher.
+      } else if (mod && e.shiftKey && !e.altKey && key === "j") {
+        // ⇧⌘J: chat history switcher.
         if (s.switcherOpen) setFocusTick((n) => n + 1);
         setSwitcherOpen(!s.switcherOpen);
       } else if (mod && !e.shiftKey && !e.altKey && (e.key === "[" || e.key === "]") && !s.switcherOpen) {
@@ -114,77 +138,47 @@ export function FrontdoorDrawer({ open, onClose, chatId, onChatId, engine, onEng
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
 
+  const current = chatId ? chats.find((c) => c.id === chatId) : undefined;
+  const effectiveEngine: FrontdoorEngine | null = chatId ? (current ? (current.engine === "claude" ? "claude" : "hermes") : null) : engine;
+
   return (
     <>
-      <div
-        className={`fixed inset-0 z-[60] bg-black/50 backdrop-blur-[2px] transition-opacity duration-200 ${
-          open ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <aside
-        role="dialog"
-        aria-label="Ask Workbench"
-        aria-hidden={!open}
-        className={`fixed inset-y-0 right-0 z-[70] flex w-full flex-col border-l border-zinc-800 bg-zinc-950 pt-safe shadow-2xl transition-[transform,visibility] duration-200 ease-out sm:w-[28rem] ${
-          open ? "translate-x-0" : "invisible translate-x-full"
-        }`}
-      >
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-2">
-          <span className="text-sm font-semibold text-zinc-100">Ask</span>
-          <EngineToggle
-            engine={chatId ? (chats.find((c) => c.id === chatId)?.engine === "claude" ? "claude" : "hermes") : engine}
-            onChange={(e) => {
-              onEngine(e);
-              go(null);
-            }}
-          />
-          {(chatId ? chats.find((c) => c.id === chatId)?.engine === "claude" : engine === "claude") && (
-            <ModelToggle model={model} onChange={onModel} />
-          )}
-          <div className="ml-auto flex items-center gap-0.5">
-            <button
-              onClick={() => go(null)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 md:h-8 md:w-8"
-              aria-label="New chat"
-              aria-keyshortcuts="Meta+Shift+O Control+Shift+O"
-              title="New chat (⇧⌘O)"
-            >
-              <MessageSquarePlus className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => setSwitcherOpen((v) => !v)}
-              className={`flex h-10 w-10 items-center justify-center rounded-lg hover:bg-zinc-900 hover:text-zinc-100 md:h-8 md:w-8 ${
-                switcherOpen ? "bg-zinc-900 text-zinc-100" : "text-zinc-400"
-              }`}
-              aria-label="Chat history"
-              aria-keyshortcuts="Meta+J Control+J"
-              title="Chat history (⌘J) · previous/next (⌘[ / ⌘])"
-            >
-              <History className="h-4 w-4" />
-            </button>
-            <button
-              onClick={onOpenInAsk}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 md:h-8 md:w-8"
-              aria-label="Open Ask page"
-              title="History & activity"
-            >
-              <ExternalLink className="h-4 w-4" />
-            </button>
-            <button
-              onClick={onClose}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 md:h-8 md:w-8"
-              aria-label="Close"
-              title="Close (Esc)"
-            >
-              <X className="h-4 w-4" />
-            </button>
+      <Dialog open={open} onClose={onClose} variant="drawer" label="Ask Workbench" hideHeader>
+        <div className="flex h-full min-h-0 flex-col pt-safe">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+            <span className="text-body font-semibold text-fg">Ask</span>
+            {chatId ? (
+              effectiveEngine && <EngineBadge engine={effectiveEngine} />
+            ) : (
+              <EngineToggle engine={engine} onChange={onEngine} />
+            )}
+            {effectiveEngine === "claude" && <ModelToggle model={model} onChange={onModel} />}
+            <div className="ml-auto flex items-center gap-0.5">
+              <IconButton label="New chat" onClick={() => go(null)} aria-keyshortcuts="Meta+Shift+O Control+Shift+O">
+                <MessageSquarePlus className="h-4 w-4" aria-hidden />
+              </IconButton>
+              <IconButton
+                label="Chat history"
+                onClick={() => setSwitcherOpen((v) => !v)}
+                aria-keyshortcuts="Meta+Shift+J Control+Shift+J"
+                aria-expanded={switcherOpen}
+                className={switcherOpen ? "bg-line text-fg" : ""}
+              >
+                <History className="h-4 w-4" aria-hidden />
+              </IconButton>
+              <IconButton label="Open in Ask" onClick={onOpenInAsk}>
+                <Maximize2 className="h-4 w-4" aria-hidden />
+              </IconButton>
+              <IconButton label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>
+                <Keyboard className="h-4 w-4" aria-hidden />
+              </IconButton>
+              <IconButton label="Close" onClick={onClose}>
+                <X className="h-4 w-4" aria-hidden />
+              </IconButton>
+            </div>
           </div>
-        </div>
-        <div className="relative min-h-0 flex-1">
-          {open && (
-            <Suspense fallback={<div className="p-4 text-xs text-zinc-500">Loading…</div>}>
+          <div className="relative min-h-0 flex-1">
+            <Suspense fallback={<div className="p-4 text-caption text-fg-muted">Loading…</div>}>
               <FrontdoorChat
                 chatId={chatId}
                 onChatCreated={(c: RunRecord) => onChatId(c.id)}
@@ -193,29 +187,27 @@ export function FrontdoorDrawer({ open, onClose, chatId, onChatId, engine, onEng
                 engine={engine}
                 model={model}
                 onOpenSettings={onOpenSettings}
-                onSwitchEngine={(e) => {
-                  onEngine(e);
-                  go(null);
-                }}
+                onSwitchEngine={chatId ? undefined : onEngine}
                 autoFocus
                 focusTick={focusTick}
                 hint={HINT}
               />
             </Suspense>
-          )}
-          {open && switcherOpen && (
-            <FrontdoorChatSwitcher
-              chats={chats}
-              currentId={chatId}
-              onPick={go}
-              onClose={() => {
-                setSwitcherOpen(false);
-                setFocusTick((n) => n + 1);
-              }}
-            />
-          )}
+            {switcherOpen && (
+              <FrontdoorChatSwitcher
+                chats={chats}
+                currentId={chatId}
+                onPick={go}
+                onClose={() => {
+                  setSwitcherOpen(false);
+                  setFocusTick((n) => n + 1);
+                }}
+              />
+            )}
+          </div>
         </div>
-      </aside>
+      </Dialog>
+      <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
   );
 }
