@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { Dialog } from "./ui/Dialog";
 import type { ProjectRecord } from "../types";
 
 interface Props {
@@ -82,7 +83,6 @@ export function ProjectSwitcher({
     if (open) {
       setQuery("");
       setActiveKey("");
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
     // Only on open: re-seeding on every projects refetch would move the highlight under the user.
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,6 +108,8 @@ export function ProjectSwitcher({
       .map((id) => byId.get(id))
       .filter((p): p is ProjectRecord => Boolean(p));
     if (recent.length > 1) out.push({ title: "Recent", items: recent });
+    const pinned = projects.filter((p) => p.pinned > 0).sort(byPinnedThenName);
+    if (pinned.length) out.push({ title: "Pinned", items: pinned });
 
     // Products with code repos get their own group; docs repos without children share one.
     const products = projects.filter((p) => p.kind === "product_docs").sort(byPinnedThenName);
@@ -126,7 +128,7 @@ export function ProjectSwitcher({
       children.forEach((c) => placed.add(c.id));
     }
     const loose = projects.filter((p) => !placed.has(p.id)).sort(byPinnedThenName);
-    if (loose.length) out.push({ title: "Repositories", items: loose });
+    if (loose.length) out.push({ title: "All repositories", items: loose });
     if (lonelyDocs.length) out.push({ title: "Documentation repos", items: lonelyDocs });
     return out;
   }, [projects, query, open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -174,23 +176,19 @@ export function ProjectSwitcher({
     setActiveKey(next.key);
   };
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/70 p-0 pt-safe backdrop-blur-xs sm:p-6 sm:pt-[8vh]"
-      onClick={onClose}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label="Switch project"
+      hideHeader
+      initialFocusRef={inputRef}
+      className="h-[90dvh] sm:h-[78dvh] sm:max-w-5xl!"
     >
       <div
-        role="dialog"
-        aria-label="Switch project"
-        className="flex h-dvh w-full max-w-5xl flex-col overflow-hidden border-zinc-800 bg-zinc-900 shadow-2xl pb-safe sm:h-[78dvh] sm:rounded-2xl sm:border sm:pb-0"
-        onClick={(e) => e.stopPropagation()}
+        className="flex h-full min-h-0 flex-col"
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onClose();
-          } else if (e.key === "ArrowDown") {
+          if (e.key === "ArrowDown") {
             e.preventDefault();
             move(1);
           } else if (e.key === "ArrowUp") {
@@ -211,17 +209,18 @@ export function ProjectSwitcher({
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search projects"
             placeholder="Switch project for every section…"
-            className="min-w-0 flex-1 bg-transparent text-base text-zinc-100 placeholder-zinc-500 outline-none sm:text-sm"
+            className="min-w-0 flex-1 bg-transparent text-base text-zinc-100 placeholder-zinc-400 focus-visible:outline-none sm:text-sm"
           />
-          <kbd className="hidden rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 sm:inline">ESC</kbd>
+          <kbd className="hidden rounded bg-zinc-800 px-1.5 py-0.5 text-hint text-zinc-400 sm:inline">ESC</kbd>
           <button
             type="button"
             onClick={onClose}
-            className="-mr-2 flex h-10 w-10 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 sm:hidden"
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 sm:hidden"
             aria-label="Close"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
 
@@ -231,6 +230,9 @@ export function ProjectSwitcher({
             ref={listRef}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-zinc-800 p-2 sm:max-w-sm sm:border-r"
           >
+            <div className="flex items-center gap-1.5 px-2 pt-1 text-caption text-zinc-400">
+              <Pin className="h-3 w-3" aria-hidden /> Pinned
+            </div>
             {flat.length === 0 && (
               <div className="py-10 text-center text-xs text-zinc-500">
                 {projects.length ? "No matching projects" : "No projects yet. Scan from Projects & Issues."}
@@ -246,7 +248,7 @@ export function ProjectSwitcher({
                     const key = `${gi}:${p.id}`;
                     const isActive = key === activeKey;
                     const isSelected = p.id === selectedProjectId;
-                    const isChild = g.title !== "Recent" && g.title !== "Results" && p.kind === "repo" && Boolean(p.parent_product_id);
+                    const isChild = g.title !== "Recent" && g.title !== "Results" && g.title !== "Pinned" && p.kind === "repo" && Boolean(p.parent_product_id);
                     return (
                       <button
                         key={key}
@@ -267,7 +269,7 @@ export function ProjectSwitcher({
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-1.5 truncate text-sm font-medium text-zinc-100">
                             {p.name}
-                            {p.pinned > 0 && <Pin className="h-3 w-3 shrink-0 text-zinc-500" />}
+                            {p.pinned > 0 && <Pin className="h-3 w-3 shrink-0 text-zinc-400" aria-label="Pinned" />}
                           </span>
                           <span className="block truncate text-[11px] text-zinc-500">{p.github_repo || p.path}</span>
                         </span>
@@ -369,6 +371,6 @@ export function ProjectSwitcher({
           <span>⌘P / Ctrl+P to toggle</span>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

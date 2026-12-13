@@ -146,6 +146,10 @@ const PANEL: Record<DialogVariant, string> = {
   drawer: "flex h-full w-full max-w-md flex-col overflow-hidden border-l border-line bg-raised text-fg shadow-2xl",
 };
 
+const DRAWER_LEFT_WRAPPER = "fixed inset-0 z-50 flex justify-start bg-black/70 animate-fade";
+const DRAWER_LEFT_PANEL =
+  "flex h-full w-full max-w-xs flex-col overflow-hidden border-r border-line bg-raised text-fg shadow-2xl";
+
 export interface DialogProps {
   open: boolean;
   onClose: () => void;
@@ -162,6 +166,8 @@ export interface DialogProps {
   footer?: ReactNode;
   /** Close on a press on the backdrop. Default true. */
   closeOnBackdrop?: boolean;
+  /** Which edge a `drawer` opens from. Default right. */
+  side?: "left" | "right";
   className?: string;
   children?: ReactNode;
 }
@@ -180,6 +186,7 @@ export function Dialog({
   viewKey,
   footer,
   closeOnBackdrop = true,
+  side = "right",
   className = "",
   children,
 }: DialogProps) {
@@ -250,7 +257,7 @@ export function Dialog({
     <div
       ref={wrapperRef}
       data-dialog-layer=""
-      className={WRAPPER[variant]}
+      className={variant === "drawer" && side === "left" ? DRAWER_LEFT_WRAPPER : WRAPPER[variant]}
       onMouseDown={(e) => {
         if (closeOnBackdrop && e.target === e.currentTarget) onCloseRef.current();
       }}
@@ -263,7 +270,7 @@ export function Dialog({
         aria-label={hideHeader ? label : undefined}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className={`${PANEL[variant]} outline-none ${className}`}
+        className={`${variant === "drawer" && side === "left" ? DRAWER_LEFT_PANEL : PANEL[variant]} outline-none ${className}`}
       >
         {!hideHeader && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3">

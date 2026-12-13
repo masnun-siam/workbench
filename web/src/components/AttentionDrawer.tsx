@@ -12,11 +12,12 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { Dialog } from "./ui/Dialog";
+import { IconButton } from "./ui/IconButton";
+import { Switch } from "./ui/Switch";
 import {
   loadNotificationPrefs,
   notificationPermission,
@@ -90,14 +91,8 @@ export function AttentionDrawer({
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    setPerm(notificationPermission());
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    if (open) setPerm(notificationPermission());
+  }, [open]);
 
   useEffect(() => {
     if (!open || !showSnoozed) {
@@ -109,8 +104,6 @@ export function AttentionDrawer({
       .then((s) => setSnoozedItems(s.items))
       .catch(() => {});
   }, [open, showSnoozed, snapshot.updated_at]);
-
-  if (!open) return null;
 
   const displayedItems = showSnoozed && snoozedItems ? snoozedItems : snapshot.items;
 
@@ -222,11 +215,8 @@ export function AttentionDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]" onClick={onClose}>
-      <div
-        className="flex h-full w-full max-w-md flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog open={open} onClose={onClose} label="Needs Attention" hideHeader variant="drawer">
+      <div className="flex h-full min-h-0 flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
           <div className="flex items-center gap-2">
@@ -239,21 +229,12 @@ export function AttentionDrawer({
             )}
           </div>
           <div className="flex items-center gap-1">
-            <button
-              onClick={handleRefresh}
-              disabled={refreshing}
-              title="Refresh now"
-              className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-            </button>
-            <button
-              onClick={onClose}
-              title="Close"
-              className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <IconButton label="Refresh now" onClick={handleRefresh} disabled={refreshing}>
+              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+            </IconButton>
+            <IconButton label="Close" onClick={onClose}>
+              <X className="h-4 w-4" aria-hidden />
+            </IconButton>
           </div>
         </div>
 
@@ -282,22 +263,16 @@ export function AttentionDrawer({
               </button>
             ) : null}
 
-            <button
-              onClick={() => {
-                const next = !prefs.soundEnabled;
+            {/* A switch with on/off text (G-24). */}
+            <Switch
+              label="Sound"
+              description={prefs.soundEnabled ? "On" : "Off"}
+              checked={prefs.soundEnabled}
+              onChange={(next) => {
                 updatePrefs({ soundEnabled: next });
                 if (next) playAlertChime("info");
               }}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${
-                prefs.soundEnabled
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-zinc-700 bg-zinc-900 text-zinc-400"
-              }`}
-              title="Toggle alert chime"
-            >
-              {prefs.soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
-              Sound
-            </button>
+            />
           </div>
 
           {snapshot.snoozed_count > 0 && (
@@ -386,7 +361,7 @@ export function AttentionDrawer({
                         }}
                         placeholder="Type reply to agent…"
                         autoFocus
-                        className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                        className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500"
                       />
                       <button
                         onClick={() => void handleInlineReply(item)}
@@ -450,11 +425,10 @@ export function AttentionDrawer({
                           <button
                             onClick={() => void handleSnooze(item.key, 60, "1 hour")}
                             disabled={isBusy}
-                            title="Snooze 1 hour"
                             className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                           >
-                            <Clock className="h-3 w-3" />
-                            1h
+                            <Clock className="h-3 w-3" aria-hidden />
+                            Snooze 1h
                           </button>
                           <button
                             onClick={() => void handleSnooze(item.key, 60 * 16, "until tomorrow")}
@@ -462,7 +436,7 @@ export function AttentionDrawer({
                             title="Snooze until tomorrow"
                             className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                           >
-                            16h
+                            Snooze 16h
                           </button>
                           <button
                             onClick={() => void handleDismiss(item.key)}
@@ -482,6 +456,6 @@ export function AttentionDrawer({
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

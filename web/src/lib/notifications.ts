@@ -84,11 +84,8 @@ export function playAlertChime(severity: "urgent" | "warning" | "info" = "urgent
   }
 }
 
-/** Updates browser tab title badge and PWA app icon badge. */
+/** Updates the PWA app icon badge (the shell owns document.title, FR-6). */
 export function updateAppBadges(activeCount: number): void {
-  if (typeof document !== "undefined") {
-    document.title = activeCount > 0 ? `(${activeCount}) Workbench` : "Workbench";
-  }
   if (typeof navigator !== "undefined") {
     const nav = navigator as Navigator & {
       setAppBadge?: (count?: number) => Promise<void>;

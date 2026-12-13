@@ -1,32 +1,21 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity,
   AlertCircle,
   Bell,
   Bot,
-  Brain,
-  CheckSquare,
   ChevronsUpDown,
   Command,
   Download,
-  FileText,
   FolderGit2,
-  Hammer,
-  GitPullRequest,
-  Home,
   KeyRound,
-  Menu,
-  MessageSquare,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   QrCode,
   RefreshCw,
-  Route,
   Search,
-  Settings,
-  Sparkles,
   StickyNote,
-  X,
 } from "lucide-react";
 import { ApiError, api, bootstrapTokenFromUrl, setStoredToken, withAuthQuery } from "./api";
 import { AttentionDrawer } from "./components/AttentionDrawer";
@@ -49,7 +38,7 @@ import {
 } from "./lib/notifications";
 import { loadEngine, loadModel } from "./components/FrontdoorModel";
 import { getPageContext } from "./lib/pageContext";
-import { parseDeepLink } from "./lib/deepLink";
+import { parseDeepLink, type DeepLink } from "./lib/deepLink";
 import { CommandPalette } from "./components/CommandPalette";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { RunSkillModal } from "./components/RunSkillModal";
@@ -63,11 +52,31 @@ import {
   type OpenQuickCaptureDetail,
 } from "./lib/quickNoteDraft";
 import { useInstallPrompt } from "./lib/pwa";
-import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
-import { loadStoredProjectId, storeProjectId } from "./lib/useFollow";
+import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, HealthResponse, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
 import { ToastProvider, useToast } from "./lib/toast";
 import { ConfirmProvider } from "./lib/confirm";
 import { OPEN_RUN_EVENT, type OpenRunDetail } from "./lib/agentLaunch";
+import { runDisplayState } from "./lib/runDisplayState";
+import {
+  TabScope,
+  isTabId,
+  navigate,
+  setHrefHandler,
+  stripParams,
+  useTab,
+  useTabParam,
+  type SetOptions,
+  type TabId,
+  type UrlParams,
+} from "./lib/urlState";
+import { BOTTOM_TABS, NAV_ITEMS, navItem } from "./lib/navItems";
+import { useMediaQuery } from "./lib/useMediaQuery";
+import { AppLink } from "./components/ui/AppLink";
+import { Dialog } from "./components/ui/Dialog";
+import { MoreSheet } from "./components/ui/MoreSheet";
+import { Tooltip } from "./components/ui/Tooltip";
+import { composeDocumentTitle, usePageTitleFor } from "./components/ui/PageHeader";
+import { ProjectScopeProvider, useProjectScopeValue } from "./components/ui/ProjectScope";
 // Keeps the theme in step with the OS and other tabs while the app runs (FR-5).
 import "./lib/theme";
 
@@ -86,32 +95,42 @@ const FlowsPage = lazy(() => import("./pages/FlowsPage").then((m) => ({ default:
 const MakePage = lazy(() => import("./pages/MakePage").then((m) => ({ default: m.MakePage })));
 const VibexpPage = lazy(() => import("./pages/VibexpPage").then((m) => ({ default: m.VibexpPage })));
 
-type TabId =
-  | "home"
-  | "ask"
-  | "flows"
-  | "projects"
-  | "runs"
-  | "skills"
-  | "slack"
-  | "pr-review"
-  | "quick-notes"
-  | "notes"
-  | "tasks"
-  | "vibexp"
-  | "make"
-  | "settings";
+const SIDEBAR_COLLAPSED_KEY = "wb.sidebar.collapsed";
 
-const TAB_IDS: TabId[] = [
-  "home", "ask", "flows", "projects", "runs", "skills", "slack", "pr-review",
-  "quick-notes", "notes", "tasks", "vibexp", "make", "settings",
-];
+function loadSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
-/** `?tab=make` deep links (used by the PWA's app shortcuts). */
-function initialTab(): TabId {
-  if (typeof window === "undefined") return "home";
-  const t = new URLSearchParams(window.location.search).get("tab") as TabId | null;
-  return t && TAB_IDS.includes(t) ? t : "home";
+function saveSidebarCollapsed(collapsed: boolean) {
+  try {
+    if (collapsed) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, "1");
+    else localStorage.removeItem(SIDEBAR_COLLAPSED_KEY);
+  } catch {
+    /* storage unavailable: expanded next time */
+  }
+}
+
+/** The URL layer's params for a parsed link: the tab's own keys plus `project`. */
+function linkParams(dl: DeepLink, project: string | undefined): UrlParams | undefined {
+  const params: UrlParams = { ...dl.params };
+  if (project) params.project = project;
+  // A bare section link brings back the tab's last selection (D41).
+  return Object.keys(params).length > 0 ? params : undefined;
+}
+
+/**
+ * Cold load (FR-11): every legacy link shape lands on its tab and is canonicalised
+ * with replace, so it adds no history entry. Unknown `tab` is Home.
+ */
+function coldStart(): DeepLink {
+  bootstrapTokenFromUrl();
+  const dl = parseDeepLink(window.location.href) ?? { tab: "home" as TabId, params: {} };
+  navigate(dl.tab, linkParams(dl, dl.project), { push: false });
+  return dl;
 }
 
 /** App-wide providers (#5): one toast queue and one confirmation dialog. */
@@ -125,27 +144,87 @@ export default function App() {
   );
 }
 
+/** One tab's page: mounted once visited, scoped for the URL layer, with the fallback `h1`. */
+function TabPanel({
+  id,
+  active,
+  visited,
+  scroll = false,
+  children,
+}: {
+  id: TabId;
+  active: boolean;
+  visited: boolean;
+  scroll?: boolean;
+  children: ReactNode;
+}) {
+  if (!visited) return null;
+  return (
+    <TabScope tab={id}>
+      <div
+        data-tab-panel={id}
+        className={active ? `h-full ${scroll ? "overflow-y-auto" : "overflow-hidden"}` : "hidden"}
+      >
+        {/* Shown only while the page renders no h1 of its own (index.css, :has()). */}
+        <h1 data-fallback-h1="" className="visually-hidden">
+          {navItem(id).label}
+        </h1>
+        {children}
+      </div>
+    </TabScope>
+  );
+}
+
+function LocalClis({ health }: { health: HealthResponse | undefined }) {
+  return (
+    <div className="p-3">
+      <div className="mb-1.5 text-caption font-semibold uppercase tracking-wider text-zinc-400">Local CLIs</div>
+      <div className="flex flex-wrap gap-1.5">
+        {(health?.tools || []).map((t) => (
+          <span
+            key={t.name}
+            title={t.path || "not found"}
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-caption ${
+              t.available
+                ? "border border-zinc-800 bg-zinc-900 text-zinc-300"
+                : "border border-rose-500/20 bg-rose-500/10 text-rose-400"
+            }`}
+          >
+            <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${t.available ? "bg-emerald-400" : "bg-rose-400"}`} />
+            {t.name}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AppShell() {
   bootstrapTokenFromUrl();
+  const [coldLink] = useState(coldStart);
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabId>(initialTab);
-  const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(
-    () => new Set<TabId>([initialTab()])
-  );
+  const tab = useTab();
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(() => new Set<TabId>([tab]));
   const install = useInstallPrompt();
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const isLg = useMediaQuery("(min-width: 1024px)");
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState(loadSidebarCollapsed);
+  const setSidebarCollapsed = (v: boolean) => {
+    setSidebarCollapsedState(v);
+    saveSidebarCollapsed(v);
+  };
+  const [railOpen, setRailOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [connectMobileOpen, setConnectMobileOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
-  const [selectedProjectId, setSelectedProjectIdState] = useState(loadStoredProjectId);
-  const setSelectedProjectId = (id: string) => {
-    setSelectedProjectIdState(id);
-    storeProjectId(id);
-  };
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    return new URLSearchParams(window.location.search).get("run") || null;
-  });
+  const openSwitcher = useCallback(() => setSwitcherOpen(true), []);
+  // Compat adapters (#6 step 3): pages keep their props until #8/#10 call useUrlParam.
+  const [selectedRunId, setRunParam] = useTabParam("runs", "run");
+  const [selectedQuickNoteId, setNoteParam] = useTabParam("quick-notes", "note");
+  // Empty to a value replaces (an automatic pick); anything else pushes.
+  const setSelectedRunId = (id: string | null) => setRunParam(id, { push: !(selectedRunId === null && id) });
+  const setSelectedQuickNoteId = (id: string | null) =>
+    setNoteParam(id, { push: !(selectedQuickNoteId === null && id) });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [dockTabs, setDockTabs] = useState<DockTab[]>(loadDockTabs);
   const [activeDockTabId, setActiveDockTabId] = useState<string | null>(() => loadDockTabs()[0]?.id ?? null);
@@ -187,10 +266,12 @@ function AppShell() {
   }>({ open: false, template: null });
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [quickCaptureDetail, setQuickCaptureDetail] = useState<OpenQuickCaptureDetail | undefined>(undefined);
-  const [selectedQuickNoteId, setSelectedQuickNoteId] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    return new URLSearchParams(window.location.search).get("note") || null;
-  });
+  const [focusPty, setFocusPty] = useState<{ id: string; nonce: number } | null>(null);
+  const [focusCoordinatorNonce, setFocusCoordinatorNonce] = useState<number>(0);
+  // `?tab=notes&path=` opens that file (same handler as a chat link) until #10 reads `path`.
+  const [openMarkdownTarget, setOpenMarkdownTarget] = useState<OpenMarkdownTarget | null>(() =>
+    coldLink.tab === "notes" && coldLink.path ? { path: coldLink.path, nonce: Date.now() } : null,
+  );
   const toast = useToast();
   const showGlobalToast = (msg: string) => toast.info(msg);
 
@@ -246,6 +327,19 @@ function AppShell() {
     enabled: !isUnauthorized,
   });
 
+  const projectScope = useProjectScopeValue(projects, openSwitcher);
+  const { project: selectedProject, projectId: selectedProjectId, setProjectId } = projectScope;
+  /** A page's own project selector: pushes and says the project changed everywhere (FR-12). */
+  const onPageSelectProject = (id: string) => setProjectId(id, { toast: true });
+  /** The switcher and palette: a plain user action. */
+  const onChooseProject = (id: string) => setProjectId(id);
+
+  const setTab = (t: TabId) => navigate(t);
+  const openRun = (runId: string) => navigate("runs", { run: runId });
+  const openQuickNote = (noteId?: string | null) => navigate("quick-notes", noteId ? { note: noteId } : undefined);
+  const openPr = (projectId: string, prNumber: number) =>
+    navigate("pr-review", { project: projectId, pr: String(prNumber) });
+
   useEffect(() => {
     setVisitedTabs((prev) => {
       if (prev.has(tab)) return prev;
@@ -255,12 +349,11 @@ function AppShell() {
     });
   }, [tab]);
 
+  // Kept: DictationControls dispatches it.
   useEffect(() => {
     const handler = (ev: Event) => {
-      const target = (ev as CustomEvent<string>).detail as TabId;
-      if (target && TAB_IDS.includes(target)) {
-        setTab(target);
-      }
+      const target = (ev as CustomEvent<string>).detail;
+      if (isTabId(target)) navigate(target);
     };
     window.addEventListener("workbench:open-tab", handler);
     return () => window.removeEventListener("workbench:open-tab", handler);
@@ -272,58 +365,11 @@ function AppShell() {
       const runId = (ev as CustomEvent<OpenRunDetail>).detail?.id;
       if (!runId) return;
       qc.invalidateQueries({ queryKey: ["runs"] });
-      setSelectedRunId(runId);
-      setTab("runs");
+      navigate("runs", { run: runId });
     };
     window.addEventListener(OPEN_RUN_EVENT, handler);
     return () => window.removeEventListener(OPEN_RUN_EVENT, handler);
   }, [qc]);
-
-  // Mirror tab + selected run/note into the URL so browser back/forward works.
-  useEffect(() => {
-    const sp = new URLSearchParams(window.location.search);
-    const prev = { tab: sp.get("tab"), run: sp.get("run"), note: sp.get("note") };
-    const next = { tab, run: selectedRunId, note: selectedQuickNoteId };
-    if (prev.tab === next.tab && prev.run === next.run && prev.note === next.note) return;
-    sp.set("tab", tab);
-    for (const k of ["run", "note"] as const) {
-      if (next[k]) sp.set(k, next[k]!);
-      else sp.delete(k);
-    }
-    const url = `${window.location.pathname}?${sp.toString()}${window.location.hash}`;
-    // Replace (not push) for first load and for automatic selections that fill
-    // an empty slot on the same tab (e.g. Quick Notes auto-selecting note #1).
-    const autoFill =
-      prev.tab === next.tab &&
-      ((!prev.note && next.note && prev.run === next.run) ||
-        (!prev.run && next.run && prev.note === next.note));
-    const firstLoad = !prev.tab && tab === "home";
-    if (firstLoad || autoFill) window.history.replaceState(null, "", url);
-    else window.history.pushState(null, "", url);
-  }, [tab, selectedRunId, selectedQuickNoteId]);
-
-  useEffect(() => {
-    const onPop = () => {
-      const sp = new URLSearchParams(window.location.search);
-      const t = sp.get("tab") as TabId | null;
-      setTab(t && TAB_IDS.includes(t) ? t : "home");
-      setSelectedRunId(sp.get("run") || null);
-      setSelectedQuickNoteId(sp.get("note") || null);
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
-  useEffect(() => {
-    // Fall back when nothing is stored or the stored project was removed.
-    if (projects.length === 0) return;
-    if (!selectedProjectId || !projects.some((p) => p.id === selectedProjectId)) {
-      const pinned = projects.find((p) => p.pinned > 0);
-      setSelectedProjectId((pinned ?? projects[0]).id);
-    }
-  }, [projects, selectedProjectId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -345,9 +391,8 @@ function AppShell() {
         setPaletteOpen(false);
         setSwitcherOpen((v) => !v);
       }
-      // ⌘J / Ctrl+J: global Quick Note capture (when Frontdoor drawer is not open).
+      // ⌘J / Ctrl+J: global Quick Note capture, on every page, also over the ⌘K drawer (A-54).
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-        if (chatOpen) return;
         e.preventDefault();
         setPaletteOpen(false);
         setSwitcherOpen(false);
@@ -357,7 +402,7 @@ function AppShell() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [chatOpen]);
+  }, []);
 
   // Listen for dock pin events from Runs / PTY / Attention
   useEffect(() => {
@@ -406,18 +451,11 @@ function AppShell() {
         body: bodyParts.join("\n\n"),
       });
       setQuickCaptureOpen(true);
-      sp.delete("share");
-      sp.delete("share_title");
-      sp.delete("share_text");
-      sp.delete("share_url");
-      const next = sp.toString();
-      window.history.replaceState({}, "", `${window.location.pathname}${next ? `?${next}` : ""}`);
+      stripParams(["share", "share_title", "share_text", "share_url"]);
     } else if (sp.get("capture") === "1") {
       setQuickCaptureDetail(undefined);
       setQuickCaptureOpen(true);
-      sp.delete("capture");
-      const next = sp.toString();
-      window.history.replaceState({}, "", `${window.location.pathname}${next ? `?${next}` : ""}`);
+      stripParams(["capture"]);
     }
   }, []);
 
@@ -437,8 +475,7 @@ function AppShell() {
             const prefs = loadNotificationPrefs();
             dispatchAlertNotification(msg.item, prefs, () => {
               if (msg.item.run_id) {
-                setSelectedRunId(msg.item.run_id);
-                setTab("runs");
+                navigate("runs", { run: msg.item.run_id });
               } else {
                 setAttentionOpen(true);
               }
@@ -473,15 +510,6 @@ function AppShell() {
     window.addEventListener("online", tryFlush);
     return () => window.removeEventListener("online", tryFlush);
   }, [isUnauthorized, qc]);
-
-  useEffect(() => {
-    if (!mobileNavOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileNavOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mobileNavOpen]);
 
   const getChatContext = (): Record<string, unknown> => {
     const extra = getPageContext();
@@ -531,34 +559,40 @@ function AppShell() {
     return null;
   };
 
-  /** Navigate in-app for Workbench deep links inside chat answers. */
-  const handleDeepLink = (href: string): boolean => {
+  /**
+   * The one handler for in-app links (FR-11): chat answers, Quick Note links and
+   * `AppLink` clicks. Sets the project only if it exists.
+   */
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  const applyLink = useCallback((href: string, opts: SetOptions = {}): boolean => {
     const dl = parseDeepLink(href);
-    if (!dl || !TAB_IDS.includes(dl.tab as TabId)) return false;
-    if (dl.project && projects.some((p) => p.id === dl.project)) setSelectedProjectId(dl.project);
-    if (dl.run) setSelectedRunId(dl.run);
-    if (dl.note) setSelectedQuickNoteId(dl.note);
+    if (!dl) return false;
+    const project = dl.project && projectsRef.current.some((p) => p.id === dl.project) ? dl.project : undefined;
+    navigate(dl.tab, linkParams(dl, project), opts);
     if (dl.tab === "notes" && dl.path) setOpenMarkdownTarget({ path: dl.path, nonce: Date.now() });
-    setTab(dl.tab as TabId);
     setChatOpen(false);
-    setMobileNavOpen(false);
     return true;
-  };
+  }, []);
+  useEffect(() => {
+    setHrefHandler(applyLink);
+    return () => setHrefHandler(null);
+  }, [applyLink]);
+  const handleDeepLink = (href: string): boolean => applyLink(href, { push: true });
 
-  const runningCount = runs.filter(
-    (r) => r.status === "running" || r.status === "queued"
-  ).length;
-  const waitingCount = runs.filter(
-    (r) => r.status === "waiting_for_input"
-  ).length;
+  // Counters use the one run-state rule (FR-10).
+  const liveCount = runs.filter((r) => runDisplayState(r) === "live").length;
+  const needsYouCount = runs.filter((r) => runDisplayState(r) === "needs_you").length;
+
+  // document.title: "(N) ‹Page› · ‹project› — Workbench" (FR-6, D41).
+  const pageTitle = usePageTitleFor(tab) ?? navItem(tab).label;
+  useEffect(() => {
+    document.title = composeDocumentTitle(pageTitle, selectedProject?.name, needsYouCount);
+  }, [pageTitle, selectedProject?.name, needsYouCount]);
 
   const defaultEngine: Engine = settings?.default_engine || "claude";
   const defaultPerm: PermissionMode =
     settings?.default_permission_mode || "auto";
-
-  const [focusPty, setFocusPty] = useState<{ id: string; nonce: number } | null>(null);
-  const [focusCoordinatorNonce, setFocusCoordinatorNonce] = useState<number>(0);
-  const [openMarkdownTarget, setOpenMarkdownTarget] = useState<OpenMarkdownTarget | null>(null);
 
   const launchRun = async (params: {
     project_id?: string | null;
@@ -574,47 +608,18 @@ function AppShell() {
   }) => {
     const created = await api.createRun(params);
     await qc.invalidateQueries({ queryKey: ["runs"] });
-    setSelectedRunId(created.id);
-    setTab("runs");
+    openRun(created.id);
   };
 
-  const navItems: {
-    id: TabId;
-    label: string;
-    icon: typeof Home;
-    badge?: number;
-    badgeTone?: "amber" | "indigo";
-    slice2?: boolean;
-  }[] = [
-    { id: "home", label: "Command Center", icon: Home },
-    { id: "ask", label: "Ask", icon: Bot },
-    { id: "flows", label: "Flows", icon: Route },
-    { id: "projects", label: "Projects & Issues", icon: FolderGit2 },
-    {
-      id: "runs",
-      label: "Runs & Terminal",
-      icon: Activity,
-      badge: waitingCount > 0 ? waitingCount : runningCount || undefined,
-      badgeTone: waitingCount > 0 ? "amber" : "indigo",
-    },
-    { id: "skills", label: "Skills Catalog", icon: Sparkles },
-    { id: "slack", label: "Slack", icon: MessageSquare },
-    { id: "pr-review", label: "PR Review", icon: GitPullRequest },
-    { id: "quick-notes", label: "Quick Notes", icon: StickyNote },
-    { id: "notes", label: "Notes & Meetings", icon: FileText },
-    { id: "tasks", label: "Tasks", icon: CheckSquare },
-    { id: "vibexp", label: "VibeXP", icon: Brain },
-    { id: "make", label: "Make", icon: Hammer },
-    { id: "settings", label: "Settings", icon: Settings },
-  ];
-
-  const bottomTabs: TabId[] = ["home", "projects", "runs", "tasks"];
-  const bottomTabLabels: Partial<Record<TabId, string>> = {
-    home: "Home",
-    projects: "Projects",
-    runs: "Runs",
-    tasks: "Tasks",
-  };
+  const runsBadge = needsYouCount > 0 ? needsYouCount : liveCount || undefined;
+  const runsBadgeTone: "amber" | "indigo" = needsYouCount > 0 ? "amber" : "indigo";
+  const badgeFor = (id: TabId) => (id === "runs" ? runsBadge : undefined);
+  const badgeLabel = (id: TabId) =>
+    id === "runs" && runsBadge !== undefined
+      ? `${runsBadge} ${needsYouCount > 0 ? "need you" : "live"}`
+      : undefined;
+  const badgeClass = (tone: "amber" | "indigo") =>
+    tone === "amber" ? "bg-amber-500/20 text-amber-300" : "bg-indigo-500/20 text-indigo-300";
 
   if (isUnauthorized) {
     return (
@@ -647,7 +652,7 @@ function AppShell() {
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
           />
           <button
             disabled={!tokenInput.trim()}
@@ -664,301 +669,326 @@ function AppShell() {
     );
   }
 
+  const openQuickCaptureModal = () => {
+    setQuickCaptureDetail(undefined);
+    setQuickCaptureOpen(true);
+  };
+  const attentionLabel = "Needs Attention";
+  // Named from its content ("Needs Attention 3"), so the visible count is part of the name (A-71).
+  const attentionBadge = attentionSnapshot.total_count > 0 && (
+    <span
+      className={`absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-caption font-bold leading-none text-white ${
+        attentionSnapshot.active_count > 0 ? "bg-amber-600" : "bg-indigo-600"
+      }`}
+    >
+      {attentionSnapshot.total_count}
+    </span>
+  );
+
+  /** The four quick actions, 32px each, in their own row (G-05, D-64). */
+  const quickActions = (vertical: boolean) => {
+    const btn =
+      "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100";
+    const items: { label: string; kbd?: string; icon: ReactNode; onClick: () => void; extra?: ReactNode }[] = [
+      {
+        label: attentionLabel,
+        icon: <Bell className="h-4 w-4" aria-hidden />,
+        onClick: () => setAttentionOpen(true),
+        extra: (
+          <>
+            <span className="visually-hidden">{attentionLabel}</span>
+            {attentionBadge}
+          </>
+        ),
+      },
+      { label: "Command Palette", kbd: "⇧⌘K", icon: <Command className="h-4 w-4" aria-hidden />, onClick: () => setPaletteOpen(true) },
+      { label: "Quick Note", kbd: "⌘J", icon: <StickyNote className="h-4 w-4 text-amber-300" aria-hidden />, onClick: openQuickCaptureModal },
+      { label: "Ask Workbench", kbd: "⌘K", icon: <Bot className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setChatOpen(true) },
+    ];
+    return (
+      <div className={`flex gap-1.5 ${vertical ? "flex-col items-center" : "items-center"}`}>
+        {items.map((it) => (
+          <Tooltip key={it.label} content={it.kbd ? `${it.label} (${it.kbd})` : it.label} describe={false}>
+            <button type="button" aria-label={it.extra ? undefined : it.label} aria-keyshortcuts={it.kbd ? it.kbd.replace("⇧", "Shift+").replace("⌘", "Meta+") : undefined} onClick={it.onClick} className={btn}>
+              {it.icon}
+              {it.extra}
+            </button>
+          </Tooltip>
+        ))}
+      </div>
+    );
+  };
+
+  /** Section links for the sidebar ("expanded"), the rail ("rail") and the rail overlay. */
+  const sectionLinks = (mode: "expanded" | "rail", onNavigate?: () => void) =>
+    NAV_ITEMS.map((item) => {
+      const Icon = item.icon;
+      const active = tab === item.id;
+      const badge = badgeFor(item.id);
+      if (mode === "rail") {
+        return (
+          <Tooltip key={item.id} content={item.label} describe={false}>
+            <AppLink
+              tab={item.id}
+              aria-label={badgeLabel(item.id) ? `${item.label}, ${badgeLabel(item.id)}` : item.label}
+              aria-current={active ? "page" : undefined}
+              onClick={onNavigate}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-lg ${
+                active ? "bg-zinc-800 text-indigo-300" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+              }`}
+            >
+              <Icon className="h-5 w-5" aria-hidden />
+              {badge !== undefined && (
+                <span
+                  aria-hidden
+                  className={`absolute -right-0.5 -top-0.5 min-w-4 rounded-full px-1 text-center text-caption font-bold leading-4 ${
+                    runsBadgeTone === "amber" ? "bg-amber-500 text-zinc-950" : "bg-indigo-600 text-white"
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
+            </AppLink>
+          </Tooltip>
+        );
+      }
+      return (
+        <AppLink
+          key={item.id}
+          tab={item.id}
+          aria-current={active ? "page" : undefined}
+          onClick={onNavigate}
+          className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-body font-medium transition-colors ${
+            active ? "bg-zinc-800/90 text-zinc-100" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Icon className={`h-4 w-4 shrink-0 ${active ? "text-indigo-400" : "text-zinc-400"}`} aria-hidden />
+            <span>{item.label}</span>
+          </span>
+          {badge !== undefined && (
+            <span className={`rounded-full px-1.5 py-0.5 text-caption font-semibold ${badgeClass(runsBadgeTone)}`}>
+              {badge}
+              <span className="visually-hidden"> {needsYouCount > 0 ? "need you" : "live"}</span>
+            </span>
+          )}
+        </AppLink>
+      );
+    });
+
+  const projectButton = (onClick: () => void) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-10 w-full items-center gap-2.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-left hover:border-zinc-700"
+      title="Switch project (⌘P)"
+    >
+      <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block text-caption uppercase tracking-wider text-zinc-400">Project</span>
+        <span className="block truncate text-body font-medium text-zinc-100">
+          {selectedProject?.name ?? "None selected"}
+        </span>
+      </span>
+      <kbd className="shrink-0 rounded bg-zinc-800 px-1 text-hint text-zinc-400">⌘P</kbd>
+      <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+    </button>
+  );
+
+  const footerActions = (onAction?: () => void) => (
+    <div className="space-y-1 border-t border-zinc-800 p-2">
+      <button
+        type="button"
+        onClick={() => {
+          onAction?.();
+          setConnectMobileOpen(true);
+        }}
+        className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-body font-medium text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100"
+      >
+        <QrCode className="h-4 w-4 text-indigo-400" aria-hidden /> Connect Android
+      </button>
+      {install.canInstall && (
+        <button
+          type="button"
+          onClick={install.prompt}
+          className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-body font-medium text-indigo-300 hover:bg-zinc-900"
+        >
+          <Download className="h-4 w-4" aria-hidden /> Install Workbench app
+        </button>
+      )}
+    </div>
+  );
+
+  /** The expanded sidebar body, also the rail overlay's content. */
+  const expandedSidebar = (navName: string, onNavigate?: () => void) => (
+    <>
+      <div className="space-y-2 border-b border-zinc-800 p-2">
+        {quickActions(false)}
+        {projectButton(() => {
+          onNavigate?.();
+          setSwitcherOpen(true);
+        })}
+      </div>
+      {/* Nav list and footer scroll as one, so nothing is clipped (G-08). */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <nav aria-label={navName} className="space-y-0.5 p-2">
+          {sectionLinks("expanded", onNavigate)}
+        </nav>
+        {footerActions(onNavigate)}
+        <div className="border-t border-zinc-800">
+          <LocalClis health={health} />
+        </div>
+      </div>
+    </>
+  );
+
+  const wide = isLg && !sidebarCollapsed;
+  const inMore = !BOTTOM_TABS.includes(tab);
+  const tabLabel = navItem(tab).label;
+
   return (
     <div className="flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-zinc-950 text-zinc-100 pl-safe pr-safe">
-      {/* Mobile Top Header */}
+      {/* Skip link (FR-6): no href="#main", which would rewrite the hash legacy #/runs links use. */}
+      <a
+        href="#"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+        className="fixed left-2 top-2 z-[70] -translate-y-[200%] rounded-lg bg-zinc-900 px-4 py-3 text-body font-semibold text-zinc-100 shadow-xl focus:translate-y-0"
+      >
+        Skip to main content
+      </a>
+
+      {/* Phone top bar: the full title (two lines allowed), status chip, project chip, bell. */}
       <header className="shrink-0 border-b border-zinc-800 bg-zinc-950/95 pt-safe backdrop-blur md:hidden">
-        <div className="flex h-14 items-center justify-between gap-2 px-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <button
-              onClick={() => setMobileNavOpen(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
-              aria-label="Open menu"
-              aria-expanded={mobileNavOpen}
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-xs font-bold text-white">
-              W
-            </div>
-            <span className="truncate text-sm font-semibold tracking-tight text-zinc-100">
-              {navItems.find((n) => n.id === tab)?.label ?? "Workbench"}
-            </span>
+        <div className="flex min-h-14 items-center justify-between gap-2 py-1 pl-4 pr-2">
+          <div className="line-clamp-2 min-w-0 flex-1 break-words text-body font-semibold leading-tight tracking-tight text-zinc-100">
+            {tabLabel}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {(waitingCount > 0 || runningCount > 0) && (
-              <button
-                onClick={() => setTab("runs")}
-                className={`flex h-8 items-center rounded-full px-2.5 text-[11px] font-semibold ${
-                  waitingCount > 0
-                    ? "bg-amber-500/20 text-amber-300"
-                    : "bg-indigo-500/20 text-indigo-300"
+            {(needsYouCount > 0 || liveCount > 0) && (
+              <AppLink
+                tab="runs"
+                className={`flex h-11 items-center rounded-full px-3 text-caption font-semibold ${
+                  needsYouCount > 0 ? "bg-amber-500/20 text-amber-300" : "bg-indigo-500/20 text-indigo-300"
                 }`}
               >
-                {waitingCount > 0 ? `${waitingCount} waiting` : `${runningCount} live`}
-              </button>
+                {needsYouCount > 0 ? `${needsYouCount} need you` : `${liveCount} live`}
+              </AppLink>
             )}
             <button
+              type="button"
               onClick={() => setSwitcherOpen(true)}
-              className="flex h-10 max-w-[6.5rem] items-center gap-1 rounded-lg border border-zinc-800 px-2 text-xs text-zinc-200 active:bg-zinc-800"
-              aria-label="Switch project"
+              aria-label={`${selectedProject?.name ?? "Project"}: switch project`}
+              className="flex h-11 max-w-[7rem] items-center gap-1 rounded-lg border border-zinc-800 px-2 text-caption text-zinc-200 active:bg-zinc-800"
             >
-              <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" />
+              <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />
               <span className="truncate">{selectedProject?.name ?? "Project"}</span>
             </button>
             <button
-              onClick={() => {
-                setQuickCaptureDetail(undefined);
-                setQuickCaptureOpen(true);
-              }}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-amber-300 active:bg-zinc-800"
-              aria-label="New Quick Note"
-            >
-              <StickyNote className="h-5 w-5" />
-            </button>
-            <button
-              onClick={() => setChatOpen(true)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-indigo-300 active:bg-zinc-800"
-              aria-label="Ask Workbench"
-            >
-              <Bot className="h-5 w-5" />
-            </button>
-            <button
+              type="button"
               onClick={() => setAttentionOpen(true)}
-              className="relative flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
-              aria-label="Needs Attention"
+              className="relative flex h-11 w-11 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
             >
-              <Bell className="h-5 w-5" />
-              {attentionSnapshot.total_count > 0 && (
-                <span
-                  className={`absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
-                    attentionSnapshot.active_count > 0 ? "bg-amber-500" : "bg-indigo-500"
-                  }`}
-                >
-                  {attentionSnapshot.total_count}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setPaletteOpen(true)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
-              aria-label="Search commands"
-            >
-              <Search className="h-5 w-5" />
+              <Bell className="h-5 w-5" aria-hidden />
+              <span className="visually-hidden">{attentionLabel}</span>
+              {attentionBadge}
             </button>
           </div>
         </div>
       </header>
 
-      {/* Mobile Drawer Backdrop */}
-      <div
-        className={`fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] transition-opacity duration-200 md:hidden ${
-          mobileNavOpen ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
-        onClick={() => setMobileNavOpen(false)}
-        aria-hidden="true"
-      />
-
-      {/* Left Navigation Rail (Drawer on Mobile, Persistent on Desktop) */}
+      {/* Sidebar from 768px: 64px rail below 1024px, 240px (collapsible) from 1024px. */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[min(18rem,85vw)] flex-col border-r border-zinc-800 bg-zinc-950 pt-safe pb-safe pl-safe shadow-2xl transition-[transform,visibility] duration-200 ease-out md:static md:z-auto md:w-60 md:shrink-0 md:translate-x-0 md:p-0 md:shadow-none md:transition-none ${
-          mobileNavOpen ? "translate-x-0" : "-translate-x-full invisible md:visible"
-        }`}
-        aria-label="Main navigation"
+        aria-label="Workbench sidebar"
+        className={`hidden shrink-0 flex-col border-r border-zinc-800 bg-zinc-950 md:flex ${wide ? "w-60" : "w-16"}`}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2 md:py-3.5">
+        <div
+          className={`flex shrink-0 items-center border-b border-zinc-800 py-3 ${
+            wide ? "justify-between gap-2 px-4" : "flex-col gap-2 px-2"
+          }`}
+        >
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-xs font-bold text-white">
+            <div aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-caption font-bold text-white">
               W
             </div>
-            <span className="truncate text-sm font-semibold tracking-tight text-zinc-100">
-              Workbench
-            </span>
+            {wide && <span className="text-body font-semibold tracking-tight text-zinc-100">Workbench</span>}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              onClick={() => setAttentionOpen(true)}
-              className={`relative hidden h-6 w-6 items-center justify-center rounded-md border md:inline-flex ${
-                attentionSnapshot.active_count > 0
-                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300 hover:border-amber-400"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-              }`}
-              title={`Needs Attention (${attentionSnapshot.total_count})`}
-              aria-label="Needs Attention"
-            >
-              <Bell className="h-3 w-3" />
-              {attentionSnapshot.total_count > 0 && (
-                <span
-                  className={`absolute -top-1.5 -right-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9px] font-bold text-white ${
-                    attentionSnapshot.active_count > 0 ? "bg-amber-500" : "bg-indigo-500"
-                  }`}
-                >
-                  {attentionSnapshot.total_count}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setPaletteOpen(true)}
-              className="hidden h-6 w-6 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 md:inline-flex"
-              title="Command Palette (⇧⌘K)"
-              aria-label="Command Palette (⇧⌘K)"
-            >
-              <Command className="h-3 w-3" />
-            </button>
-            <button
-              onClick={() => {
-                setQuickCaptureDetail(undefined);
-                setQuickCaptureOpen(true);
-              }}
-              className="hidden h-6 w-6 items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400 hover:text-amber-200 md:inline-flex"
-              title="Quick Note (⌘J)"
-              aria-label="Quick Note (⌘J)"
-            >
-              <StickyNote className="h-3 w-3" />
-            </button>
-            <button
-              onClick={() => setChatOpen(true)}
-              className="hidden h-6 w-6 items-center justify-center rounded-md border border-indigo-500/40 bg-indigo-500/10 text-indigo-300 hover:border-indigo-400 hover:text-indigo-200 md:inline-flex"
-              title="Ask Workbench (⌘K)"
-              aria-label="Ask Workbench (⌘K)"
-            >
-              <Bot className="h-3 w-3" />
-            </button>
-            <button
-              onClick={() => setMobileNavOpen(false)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-400 active:bg-zinc-800 md:hidden"
-              aria-label="Close menu"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="border-b border-zinc-800 p-2">
-          <button
-            onClick={() => {
-              setSwitcherOpen(true);
-              setMobileNavOpen(false);
-            }}
-            className="flex min-h-11 w-full items-center gap-2.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-left hover:border-zinc-700 md:min-h-0"
-            title="Switch project (⌘P)"
-          >
-            <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-[10px] uppercase tracking-wider text-zinc-500">Project</span>
-              <span className="block truncate text-xs font-medium text-zinc-100">
-                {selectedProject?.name ?? "None selected"}
-              </span>
-            </span>
-            <kbd className="hidden shrink-0 rounded bg-zinc-800 px-1 text-[10px] text-zinc-400 md:inline">⌘P</kbd>
-            <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-          </button>
-        </div>
-
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
+          {isLg ? (
+            <Tooltip content={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} describe={false}>
               <button
-                key={item.id}
-                onClick={() => {
-                  setTab(item.id);
-                  setMobileNavOpen(false);
-                }}
-                className={`flex min-h-11 md:min-h-0 w-full items-center justify-between rounded-lg px-3 py-2 text-sm md:text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-zinc-800/90 text-zinc-100"
-                    : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                }`}
+                type="button"
+                aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                aria-expanded={!sidebarCollapsed}
+                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
               >
-                <span className="flex items-center gap-3 md:gap-2.5">
-                  <Icon
-                    className={`h-4 w-4 ${
-                      active ? "text-indigo-400" : "text-zinc-500"
-                    }`}
-                  />
-                  <span>{item.label}</span>
-                </span>
-                {item.badge !== undefined && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                      item.badgeTone === "amber"
-                        ? "bg-amber-500/20 text-amber-300"
-                        : "bg-indigo-500/20 text-indigo-300"
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-                {item.slice2 && (
-                  <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[9px] uppercase text-zinc-500 border border-zinc-800">
-                    S2
-                  </span>
-                )}
+                {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden /> : <PanelLeftClose className="h-4 w-4" aria-hidden />}
               </button>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-zinc-800 p-2 space-y-1">
-          <button
-            onClick={() => {
-              setConnectMobileOpen(true);
-              setMobileNavOpen(false);
-            }}
-            className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 md:min-h-0 md:gap-2.5 md:text-xs"
-          >
-            <QrCode className="h-4 w-4 text-indigo-400" /> Connect Android
-          </button>
-          {install.canInstall && (
-            <button
-              onClick={install.prompt}
-              className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-indigo-300 hover:bg-zinc-900 md:min-h-0 md:gap-2.5 md:text-xs"
-            >
-              <Download className="h-4 w-4" /> Install Workbench app
-            </button>
+            </Tooltip>
+          ) : (
+            <Tooltip content="Expand sidebar" describe={false}>
+              <button
+                type="button"
+                aria-label="Expand sidebar"
+                aria-expanded={railOpen}
+                onClick={() => setRailOpen(true)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+              >
+                <PanelLeftOpen className="h-4 w-4" aria-hidden />
+              </button>
+            </Tooltip>
           )}
         </div>
-
-        {/* Bottom CLI Health Strip */}
-        <div className="border-t border-zinc-800 p-3">
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Local CLIs
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {(health?.tools || []).map((t) => (
-              <span
-                key={t.name}
-                title={t.path || "not found"}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                  t.available
-                    ? "bg-zinc-900 text-zinc-300 border border-zinc-800"
-                    : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    t.available ? "bg-emerald-400" : "bg-rose-400"
-                  }`}
-                />
-                {t.name}
-              </span>
-            ))}
-          </div>
-        </div>
+        {wide ? (
+          expandedSidebar("Sections")
+        ) : (
+          <>
+            <div className="flex shrink-0 flex-col items-center gap-2 border-b border-zinc-800 py-2">
+              {quickActions(true)}
+              <Tooltip content={`Switch project (⌘P): ${selectedProject?.name ?? "none"}`} describe={false}>
+                <button
+                  type="button"
+                  aria-label={`Switch project: ${selectedProject?.name ?? "none selected"}`}
+                  onClick={() => setSwitcherOpen(true)}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-amber-400 hover:border-zinc-700"
+                >
+                  <FolderGit2 className="h-4 w-4" aria-hidden />
+                </button>
+              </Tooltip>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <nav aria-label="Sections" className="flex flex-col items-center gap-1 py-2">
+                {sectionLinks("rail")}
+              </nav>
+              <div className="flex justify-center border-t border-zinc-800 py-2">
+                <Tooltip content="Connect Android" describe={false}>
+                  <button
+                    type="button"
+                    aria-label="Connect Android"
+                    onClick={() => setConnectMobileOpen(true)}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-indigo-400 hover:bg-zinc-900"
+                  >
+                    <QrCode className="h-4 w-4" aria-hidden />
+                  </button>
+                </Tooltip>
+              </div>
+            </div>
+          </>
+        )}
       </aside>
 
       {/* Main Content Area + Persistent Mini Dock */}
       <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-zinc-950">
-      <main className="flex-1 min-h-0 overflow-hidden bg-zinc-950">
+      <main id="main" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden bg-zinc-950">
+        <ProjectScopeProvider value={projectScope}>
         <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading…</div>}>
-        {visitedTabs.has("home") && (
-          <div className={tab === "home" ? "h-full overflow-y-auto" : "hidden"}>
+        <TabPanel id="home" active={tab === "home"} visited={visitedTabs.has("home")} scroll>
             <CommandCenterPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               pinnedActions={pinnedActions}
               runs={runs}
               slackTemplates={slackTemplates}
@@ -969,27 +999,19 @@ function AppShell() {
                 await api.deletePinnedAction(id);
                 await qc.invalidateQueries({ queryKey: ["pinned-actions"] });
               }}
-              onSelectRun={(runId) => {
-                setSelectedRunId(runId);
-                setTab("runs");
-              }}
+              onSelectRun={openRun}
               onTriggerSlack={(tpl) => setSlackModal({ open: true, template: tpl })}
-              onNavigate={(t) => setTab(t as TabId)}
-              onOpenQuickNote={(noteId) => {
-                if (noteId) setSelectedQuickNoteId(noteId);
-                setTab("quick-notes");
-              }}
+              onNavigate={(t) => isTabId(t) && setTab(t)}
+              onOpenQuickNote={openQuickNote}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("projects") && (
-          <div className={tab === "projects" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="projects" active={tab === "projects"} visited={visitedTabs.has("projects")}>
             <ProjectsIssuesPage
               projects={projects}
               skills={skills}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               defaultMaxParallel={settings?.max_parallel || 2}
@@ -998,8 +1020,7 @@ function AppShell() {
               }
               onBatchDispatched={(firstId) => {
                 qc.invalidateQueries({ queryKey: ["runs"] });
-                if (firstId) setSelectedRunId(firstId);
-                setTab("runs");
+                navigate("runs", firstId ? { run: firstId } : undefined);
               }}
               onOpenCoordinator={() => {
                 setFocusCoordinatorNonce((n) => n + 1);
@@ -1012,20 +1033,17 @@ function AppShell() {
               }}
               onOpenRun={(runId) => {
                 qc.invalidateQueries({ queryKey: ["runs"] });
-                setSelectedRunId(runId);
-                setTab("runs");
+                openRun(runId);
               }}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("runs") && (
-          <div className={tab === "runs" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="runs" active={tab === "runs"} visited={visitedTabs.has("runs")}>
             <RunsPage
               runs={runs}
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               selectedRunId={selectedRunId}
               onSelectRunId={setSelectedRunId}
               onRunsChanged={() => qc.invalidateQueries({ queryKey: ["runs"] })}
@@ -1036,11 +1054,9 @@ function AppShell() {
                 setTab("notes");
               }}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("skills") && (
-          <div className={tab === "skills" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="skills" active={tab === "skills"} visited={visitedTabs.has("skills")}>
             <SkillsPage
               skills={skills}
               onRefreshSkills={async () => {
@@ -1049,11 +1065,9 @@ function AppShell() {
               }}
               onSelectToRun={(skill) => setModalSkill(skill)}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("slack") && (
-          <div className={tab === "slack" ? "h-full overflow-y-auto" : "hidden"}>
+        <TabPanel id="slack" active={tab === "slack"} visited={visitedTabs.has("slack")} scroll>
             <SlackPage
               templates={slackTemplates}
               onTemplatesChanged={() =>
@@ -1072,29 +1086,22 @@ function AppShell() {
                 });
               }}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("pr-review") && (
-          <div className={tab === "pr-review" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="pr-review" active={tab === "pr-review"} visited={visitedTabs.has("pr-review")}>
             <PrReviewPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onLaunchSkillRun={launchRun}
               isActive={tab === "pr-review"}
-              onOpenRun={(runId) => {
-                setSelectedRunId(runId);
-                setTab("runs");
-              }}
+              onOpenRun={openRun}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("quick-notes") && (
-          <div className={tab === "quick-notes" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="quick-notes" active={tab === "quick-notes"} visited={visitedTabs.has("quick-notes")}>
             <QuickNotesPage
               projects={projects}
               selectedNoteId={selectedQuickNoteId}
@@ -1103,35 +1110,29 @@ function AppShell() {
               onOpenTasks={() => setTab("tasks")}
               isActive={tab === "quick-notes"}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("notes") && (
-          <div className={tab === "notes" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="notes" active={tab === "notes"} visited={visitedTabs.has("notes")}>
             <NotesMeetingsPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onRunCreated={(runId) => {
                 qc.invalidateQueries({ queryKey: ["runs"] });
-                setSelectedRunId(runId);
-                setTab("runs");
+                openRun(runId);
               }}
               onOpenTasks={() => setTab("tasks")}
               openTarget={openMarkdownTarget}
               onReturnToRun={(runId) => {
                 qc.invalidateQueries({ queryKey: ["runs"] });
-                setSelectedRunId(runId);
-                setTab("runs");
+                openRun(runId);
               }}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("ask") && (
-          <div className={tab === "ask" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="ask" active={tab === "ask"} visited={visitedTabs.has("ask")}>
             <AskPage
               engine={chatEngine}
               onEngine={setChatEngine}
@@ -1143,29 +1144,25 @@ function AppShell() {
               isActive={tab === "ask"}
               openChatId={askOpenChatId}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("flows") && (
-          <div className={tab === "flows" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="flows" active={tab === "flows"} visited={visitedTabs.has("flows")}>
             <FlowsPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               skills={skills}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onLaunchRun={launchRun}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("tasks") && (
-          <div className={tab === "tasks" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="tasks" active={tab === "tasks"} visited={visitedTabs.has("tasks")}>
             <TasksPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onLaunchRun={launchRun}
@@ -1174,31 +1171,24 @@ function AppShell() {
                 setTab("runs");
               }}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("vibexp") && (
-          <div className={tab === "vibexp" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="vibexp" active={tab === "vibexp"} visited={visitedTabs.has("vibexp")}>
             <VibexpPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={setSelectedProjectId}
+              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onLaunchRun={launchRun}
             />
-          </div>
-        )}
+        </TabPanel>
 
-        {visitedTabs.has("make") && (
-          <div className={tab === "make" ? "h-full overflow-hidden" : "hidden"}>
+        <TabPanel id="make" active={tab === "make"} visited={visitedTabs.has("make")}>
             <MakePage />
-          </div>
-        )}
+        </TabPanel>
 
-
-        {visitedTabs.has("settings") && (
-          <div className={tab === "settings" ? "h-full overflow-y-auto" : "hidden"}>
+        <TabPanel id="settings" active={tab === "settings"} visited={visitedTabs.has("settings")} scroll>
             {settings ? (
               <SettingsPage
                 settings={settings}
@@ -1233,9 +1223,9 @@ function AppShell() {
                 {settingsLoading ? "Loading settings..." : "Preparing settings..."}
               </div>
             )}
-          </div>
-        )}
+        </TabPanel>
         </Suspense>
+        </ProjectScopeProvider>
       </main>
       <MiniDock
         tabs={dockTabs}
@@ -1264,10 +1254,7 @@ function AppShell() {
           setDockHeight(h);
           saveDockHeight(h);
         }}
-        onPopOutRun={(runId) => {
-          setSelectedRunId(runId);
-          setTab("runs");
-        }}
+        onPopOutRun={openRun}
         onPopOutPty={(ptyId) => {
           setFocusPty({ id: ptyId, nonce: Date.now() });
           setTab("runs");
@@ -1276,57 +1263,121 @@ function AppShell() {
       />
       </div>
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Phone bottom nav: four sections and "More" (the one control for the rest). */}
       <nav
         className="shrink-0 border-t border-zinc-800 bg-zinc-950/95 pb-safe backdrop-blur md:hidden"
         aria-label="Primary"
       >
         <div className="grid h-14 grid-cols-5">
-          {bottomTabs.map((id) => {
-            const item = navItems.find((n) => n.id === id)!;
+          {BOTTOM_TABS.map((id) => {
+            const item = navItem(id);
             const Icon = item.icon;
             const active = tab === id;
+            const badge = badgeFor(id);
             return (
-              <button
+              <AppLink
                 key={id}
-                onClick={() => {
-                  setTab(id);
-                  setMobileNavOpen(false);
-                }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  active ? "text-indigo-300" : "text-zinc-500 active:text-zinc-300"
-                }`}
+                tab={id}
                 aria-current={active ? "page" : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-caption font-medium ${
+                  active ? "text-indigo-300" : "text-zinc-400 active:text-zinc-300"
+                }`}
               >
                 <span className="relative">
-                  <Icon className="h-5 w-5" />
-                  {item.badge !== undefined && (
+                  <Icon className="h-5 w-5" aria-hidden />
+                  {badge !== undefined && (
                     <span
-                      className={`absolute -right-2.5 -top-1.5 min-w-4 rounded-full px-1 text-center text-[9px] font-bold leading-4 ${
-                        item.badgeTone === "amber"
-                          ? "bg-amber-500 text-zinc-950"
-                          : "bg-indigo-500 text-white"
+                      aria-hidden
+                      className={`absolute -right-2.5 -top-1.5 min-w-4 rounded-full px-1 text-center text-caption font-bold leading-4 ${
+                        runsBadgeTone === "amber" ? "bg-amber-500 text-zinc-950" : "bg-indigo-600 text-white"
                       }`}
                     >
-                      {item.badge}
+                      {badge}
                     </span>
                   )}
                 </span>
-                {bottomTabLabels[id] ?? item.label}
-              </button>
+                {item.shortLabel ?? item.label}
+                {badge !== undefined && <span className="visually-hidden">, {badgeLabel(id)}</span>}
+              </AppLink>
             );
           })}
           <button
-            onClick={() => setMobileNavOpen(true)}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              bottomTabs.includes(tab) ? "text-zinc-500 active:text-zinc-300" : "text-indigo-300"
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-expanded={moreOpen}
+            aria-haspopup="dialog"
+            aria-label={inMore ? `More, current: ${tabLabel}` : "More"}
+            className={`flex flex-col items-center justify-center gap-0.5 text-caption font-medium ${
+              inMore ? "text-indigo-300" : "text-zinc-400 active:text-zinc-300"
             }`}
           >
-            <MoreHorizontal className="h-5 w-5" />
+            <MoreHorizontal className="h-5 w-5" aria-hidden />
             More
           </button>
         </div>
       </nav>
+
+      {/* Rail overlay (768-1023px): the full sidebar as a drawer; closes on route change. */}
+      <Dialog
+        open={railOpen && !isLg}
+        onClose={() => setRailOpen(false)}
+        label="Workbench sidebar"
+        variant="drawer"
+        side="left"
+        viewKey={tab}
+      >
+        <div className="flex h-full flex-col">{expandedSidebar("All sections", () => setRailOpen(false))}</div>
+      </Dialog>
+
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} viewKey={tab}>
+        <nav aria-label="More sections" className="space-y-0.5 p-2">
+          {NAV_ITEMS.filter((n) => !BOTTOM_TABS.includes(n.id)).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <AppLink
+                key={item.id}
+                tab={item.id}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setMoreOpen(false)}
+                className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-body font-medium ${
+                  active ? "bg-zinc-800 text-zinc-100" : "text-zinc-300 active:bg-zinc-800"
+                }`}
+              >
+                <Icon className={`h-5 w-5 ${active ? "text-indigo-400" : "text-zinc-400"}`} aria-hidden />
+                {item.label}
+              </AppLink>
+            );
+          })}
+        </nav>
+        <div className="space-y-0.5 border-t border-zinc-800 p-2">
+          {[
+            { label: "New Quick Note", icon: <StickyNote className="h-5 w-5 text-amber-300" aria-hidden />, run: openQuickCaptureModal },
+            { label: "Ask Workbench", icon: <Bot className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => setChatOpen(true) },
+            { label: "Search", icon: <Search className="h-5 w-5 text-zinc-300" aria-hidden />, run: () => setPaletteOpen(true) },
+            { label: "Connect Android", icon: <QrCode className="h-5 w-5 text-indigo-400" aria-hidden />, run: () => setConnectMobileOpen(true) },
+            ...(install.canInstall
+              ? [{ label: "Install Workbench app", icon: <Download className="h-5 w-5 text-indigo-300" aria-hidden />, run: install.prompt }]
+              : []),
+          ].map((a) => (
+            <button
+              key={a.label}
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                a.run();
+              }}
+              className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-body font-medium text-zinc-300 active:bg-zinc-800"
+            >
+              {a.icon}
+              {a.label}
+            </button>
+          ))}
+        </div>
+        <div className="border-t border-zinc-800">
+          <LocalClis health={health} />
+        </div>
+      </MoreSheet>
 
       {/* Modals & Command Palette */}
       <CommandPalette
@@ -1335,33 +1386,19 @@ function AppShell() {
         projects={projects}
         skills={skills}
         slackTemplates={slackTemplates}
-        onNavigate={(t) => setTab(t as TabId)}
+        onNavigate={(t) => isTabId(t) && setTab(t)}
         onRunSkill={(s) => setModalSkill(s)}
         onSelectSlackTemplate={(tpl) =>
           setSlackModal({ open: true, template: tpl })
         }
-        onSelectProject={setSelectedProjectId}
-        onOpenRun={(runId) => {
-          setSelectedRunId(runId);
-          setTab("runs");
-        }}
-        onOpenQuickNote={(noteId) => {
-          setSelectedQuickNoteId(noteId);
-          setTab("quick-notes");
-        }}
+        onSelectProject={onChooseProject}
+        onOpenRun={openRun}
+        onOpenQuickNote={openQuickNote}
         onOpenObsidianNote={(filePath) => {
           setOpenMarkdownTarget({ path: filePath, nonce: Date.now() });
-          setTab("notes");
+          navigate("notes", { path: filePath });
         }}
-        onOpenPr={(projectId, prNumber) => {
-          setSelectedProjectId(projectId);
-          setTab("pr-review");
-          window.history.replaceState(
-            null,
-            "",
-            `${window.location.pathname}?tab=pr-review&project=${encodeURIComponent(projectId)}&pr=${prNumber}`
-          );
-        }}
+        onOpenPr={openPr}
       />
 
       <FrontdoorDrawer
@@ -1391,11 +1428,8 @@ function AppShell() {
         onClose={() => setSwitcherOpen(false)}
         projects={projects}
         selectedProjectId={selectedProjectId}
-        onSelectProjectId={setSelectedProjectId}
-        onNavigate={(t) => {
-          setTab(t as TabId);
-          setMobileNavOpen(false);
-        }}
+        onSelectProjectId={onChooseProject}
+        onNavigate={(t) => isTabId(t) && setTab(t)}
       />
 
       <RunSkillModal
@@ -1424,10 +1458,7 @@ function AppShell() {
         initialDetail={quickCaptureDetail}
         currentContext={getQuickNoteContext()}
         onClose={() => setQuickCaptureOpen(false)}
-        onOpenFullView={(noteId) => {
-          if (noteId) setSelectedQuickNoteId(noteId);
-          setTab("quick-notes");
-        }}
+        onOpenFullView={openQuickNote}
         onToast={showGlobalToast}
       />
 
@@ -1439,19 +1470,8 @@ function AppShell() {
           setAttentionSnapshot(snap);
           updateAppBadges(snap.active_count);
         }}
-        onOpenRun={(runId) => {
-          setSelectedRunId(runId);
-          setTab("runs");
-        }}
-        onOpenPr={(projectId, prNumber) => {
-          setSelectedProjectId(projectId);
-          setTab("pr-review");
-          window.history.replaceState(
-            null,
-            "",
-            `${window.location.pathname}?tab=pr-review&project=${encodeURIComponent(projectId)}&pr=${prNumber}`
-          );
-        }}
+        onOpenRun={openRun}
+        onOpenPr={openPr}
         onOpenTasks={() => setTab("tasks")}
         onOpenRunsTab={() => setTab("runs")}
         onToast={showGlobalToast}

@@ -541,7 +541,7 @@ export function PrReviewPage({
                 <div className="min-w-0 flex-1 basis-full sm:basis-0">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                    <span className="font-mono text-zinc-400">
+                    <span className="min-w-0 break-all font-mono text-zinc-400">
                       {prDetail.github_repo}#{selectedPr.number}
                     </span>
                     {prDetail.detail.isDraft && <span className="rounded bg-zinc-800 px-1.5 text-zinc-400">Draft</span>}

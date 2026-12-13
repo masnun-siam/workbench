@@ -34,3 +34,17 @@ Put `// @ui-tokens` on the first line of a file to opt in to the style lint (`we
 | List states | `ListSkeleton`, `Skeleton` (`Skeleton.tsx`); `EmptyState`, `NoResults`, `ErrorState` (`ListState.tsx`) |
 
 Heavy libraries load on demand: `PtyTerminal` is a wrapper that imports `PtyTerminalImpl` (xterm) on first mount, Mermaid loads when a diagram renders, Shiki grammars when a file of that language is highlighted. `e2e/lazy-chunks.spec.ts` fails if any of them reaches the cold load of Home or the entry chunk grows past 915,364 bytes.
+
+## App shell and URL state (#6)
+
+| Need | Use |
+| :--- | :--- |
+| Read or set a view key in the URL | `useUrlParam(key)` → `[value, set]` (`lib/urlState.ts`); `set(v)` pushes (a user action), `set(v, { push: false })` replaces (an automatic pick). Page keys are scoped by the page's `<TabScope>` (the shell wraps every page); a hidden page reads and writes its own in-memory copy and never touches history. Keys per tab: `TAB_KEYS` |
+| Open a tab or view | `navigate(tab, params?)` (no `params`: the tab's last selection comes back); `closeView(key)` for Back/"Back to list" (steps back when the layer pushed the entry); `hrefFor(tab, params?)` |
+| An in-app link | `AppLink` (`<a href>`; plain click in-app, middle/cmd-click a new tab). Parsing is `parseDeepLink` (`lib/deepLink.ts`), the only parser |
+| The global project | `useGlobalProject()` (`ProjectScope.tsx`): `{ project, projectId, setProjectId(id, { toast }), openSwitcher }`, kept in `?project=`; `ProjectLabel`, `ProjectScopeToggle` |
+| Master/detail page | `ListDetail` (one pane below 1024px with Back, side by side from 1024px, `collapsible={{ key }}`), `CollapsiblePane` for inner panes, `DetailNotFound` for a stale URL id |
+| The page title and its `h1` | `PageHeader` (renders the only `h1`, calls `usePageTitle`); the shell builds `document.title` as "(N) ‹Page› · ‹project› — Workbench" and shows a fallback `h1` until the page has its own |
+| Section list | `NAV_ITEMS`, `BOTTOM_TABS` (`lib/navItems.ts`): sidebar, rail, More sheet and palette |
+| Breakpoint in JS | `useMediaQuery(query)` (`lib/useMediaQuery.ts`) |
+| Screen-reader-only text | `visually-hidden` (keeps its width; Tailwind's 1px `sr-only` trips the e2e overflow check) |
