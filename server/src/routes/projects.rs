@@ -2,10 +2,11 @@ use std::path::PathBuf;
 
 use axum::{
     extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue},
     Json,
 };
 use chrono::Utc;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -63,8 +64,27 @@ pub struct CreatePinnedActionReq {
     pub default_args: Option<String>,
 }
 
-pub async fn list_projects(State(state): State<AppState>) -> AppResult<Json<Vec<ProjectRecord>>> {
-    Ok(Json(projects::list_projects(&state.pool).await?))
+/// A listed project: the stored record plus derived fields.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectView {
+    #[serde(flatten)]
+    pub project: ProjectRecord,
+    /// Id of another project on the same GitHub repository (FR-21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<String>,
+}
+
+pub async fn list_projects(State(state): State<AppState>) -> AppResult<Json<Vec<ProjectView>>> {
+    let rows = projects::list_projects(&state.pool).await?;
+    let mut dups = projects::duplicate_map(&rows);
+    Ok(Json(
+        rows.into_iter()
+            .map(|p| {
+                let duplicate_of = dups.remove(&p.id);
+                ProjectView { project: p, duplicate_of }
+            })
+            .collect(),
+    ))
 }
 
 pub async fn scan_projects(
@@ -236,27 +256,39 @@ fn collect_project_repos(proj: &ProjectRecord, specific_repo: Option<&str>) -> V
     repos_to_query
 }
 
+/// Most issues fetched per repository.
+const ISSUES_PER_REPO_CAP: u32 = 50;
+/// Most repositories of one project whose issues are fetched.
+const ISSUES_REPO_LIMIT: usize = 6;
+
+/// Issues of a project's repositories, newest first, and whether the list is
+/// truncated (epic #1 D8): a repository returned exactly the cap, or
+/// repositories beyond the limit were skipped.
 async fn fetch_project_issues_with<F, Fut>(
     proj: &ProjectRecord,
     q: &IssueFilterQuery,
     mut fetch_fn: F,
-) -> AppResult<Vec<GitHubIssue>>
+) -> AppResult<(Vec<GitHubIssue>, bool)>
 where
     F: FnMut(String, String) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<Vec<GitHubIssue>>>,
 {
     let repos_to_query = collect_project_repos(proj, q.repo.as_deref());
     if repos_to_query.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
 
     let state_filter = q.state.as_deref().unwrap_or("open").to_string();
     let claimed = coordinator_monitor::active_claimed_issues(None);
     let mut all_issues = Vec::new();
-    for repo in repos_to_query.into_iter().take(6) {
+    let mut truncated = repos_to_query.len() > ISSUES_REPO_LIMIT;
+    for repo in repos_to_query.into_iter().take(ISSUES_REPO_LIMIT) {
         let mut items = fetch_fn(repo, state_filter.clone())
             .await
             .map_err(|err| AppError::BadGateway(err.to_string()))?;
+        if items.len() >= ISSUES_PER_REPO_CAP as usize {
+            truncated = true;
+        }
         for issue in &mut items {
             if claimed.contains(&(issue.github_repo.clone(), issue.number)) {
                 issue.coordinator_claimed = true;
@@ -266,7 +298,7 @@ where
     }
 
     all_issues.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    Ok(all_issues)
+    Ok((all_issues, truncated))
 }
 
 async fn fetch_project_prs_with<F, Fut>(
@@ -295,27 +327,59 @@ where
     Ok(all_prs)
 }
 
-pub async fn project_issues(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Query(q): Query<IssueFilterQuery>,
-) -> AppResult<Json<Vec<GitHubIssue>>> {
+/// Issues of a project and whether the list hit a fetch cap (see
+/// [`fetch_project_issues_with`]).
+pub async fn project_issues_with_truncation(
+    state: &AppState,
+    id: &str,
+    q: &IssueFilterQuery,
+) -> AppResult<(Vec<GitHubIssue>, bool)> {
     let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
-        .bind(&id)
+        .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
 
     let label = q.label.clone();
     let search = q.search.clone();
-    let all_issues = fetch_project_issues_with(&proj, &q, move |repo, st| {
+    fetch_project_issues_with(&proj, q, move |repo, st| {
         let lbl = label.clone();
         let srch = search.clone();
-        async move { github::list_issues(&repo, &st, lbl.as_deref(), srch.as_deref(), 50).await }
+        async move { github::list_issues(&repo, &st, lbl.as_deref(), srch.as_deref(), ISSUES_PER_REPO_CAP).await }
     })
-    .await?;
+    .await
+}
 
-    Ok(Json(all_issues))
+/// MCP `issues_list` and other in-process callers: the issues only.
+pub async fn project_issues(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<IssueFilterQuery>,
+) -> AppResult<Json<Vec<GitHubIssue>>> {
+    Ok(Json(project_issues_with_truncation(&state, &id, &q).await?.0))
+}
+
+/// Header set when a project's issue list is truncated (B-14).
+pub const RESULT_TRUNCATED_HEADER: &str = "x-result-truncated";
+
+/// Response headers for an issue list: `X-Result-Truncated: true` only when truncated.
+pub fn truncation_headers(truncated: bool) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    if truncated {
+        h.insert(RESULT_TRUNCATED_HEADER, HeaderValue::from_static("true"));
+    }
+    h
+}
+
+/// `GET /api/projects/{id}/issues`: the issues, plus `X-Result-Truncated: true`
+/// when a fetch cap was hit. The body is the same as [`project_issues`].
+pub async fn project_issues_http(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<IssueFilterQuery>,
+) -> AppResult<(HeaderMap, Json<Vec<GitHubIssue>>)> {
+    let (issues, truncated) = project_issues_with_truncation(&state, &id, &q).await?;
+    Ok((truncation_headers(truncated), Json(issues)))
 }
 
 /// jev readiness (0-3) per open issue, keyed `owner/repo#number`. Empty when jev is off.
@@ -673,12 +737,13 @@ mod tests {
         };
 
         let local_proj = sample_project(None);
-        let issues = fetch_project_issues_with(&local_proj, &q, |_, _| async {
+        let (issues, truncated) = fetch_project_issues_with(&local_proj, &q, |_, _| async {
             anyhow::bail!("should not be called")
         })
         .await
         .unwrap();
         assert!(issues.is_empty());
+        assert!(!truncated);
 
         let prs = fetch_project_prs_with(&local_proj, &q, |_, _| async {
             anyhow::bail!("should not be called")
@@ -707,5 +772,69 @@ mod tests {
             err_prs.into_response().status(),
             axum::http::StatusCode::BAD_GATEWAY
         );
+    }
+
+    fn issues(repo: &str, n: usize) -> Vec<GitHubIssue> {
+        (0..n)
+            .map(|i| GitHubIssue {
+                number: i as i64 + 1,
+                title: format!("issue {i}"),
+                state: "OPEN".into(),
+                url: format!("https://github.com/{repo}/issues/{}", i + 1),
+                body: None,
+                updated_at: format!("2026-12-01T00:00:{:02}Z", i % 60),
+                labels: vec![],
+                assignees: vec![],
+                github_repo: repo.into(),
+                coordinator_claimed: false,
+                project_items: vec![],
+            })
+            .collect()
+    }
+
+    fn no_filter() -> IssueFilterQuery {
+        IssueFilterQuery { state: None, label: None, search: None, repo: None }
+    }
+
+    #[tokio::test]
+    async fn issue_list_flags_truncation_at_the_per_repo_cap() {
+        let proj = sample_project(Some("org/repo"));
+        let (list, truncated) =
+            fetch_project_issues_with(&proj, &no_filter(), |r, _| async move { Ok(issues(&r, 50)) }).await.unwrap();
+        assert_eq!(list.len(), 50);
+        assert!(truncated);
+        let (list49, truncated) =
+            fetch_project_issues_with(&proj, &no_filter(), |r, _| async move { Ok(issues(&r, 49)) }).await.unwrap();
+        assert_eq!(list49.len(), 49);
+        assert!(!truncated);
+    }
+
+    #[tokio::test]
+    async fn issue_list_flags_truncation_when_repos_beyond_the_limit_are_skipped() {
+        let repos: Vec<String> = (1..=7).map(|i| format!("org/r{i}")).collect();
+        let mut proj = sample_project(None);
+        proj.repos_json = Some(serde_json::to_string(&repos).unwrap());
+        let mut called = Vec::new();
+        let (list, truncated) = fetch_project_issues_with(&proj, &no_filter(), |r, _| {
+            called.push(r.clone());
+            async move { Ok(issues(&r, 3)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(called.len(), ISSUES_REPO_LIMIT);
+        assert_eq!(list.len(), 18);
+        assert!(truncated);
+
+        proj.repos_json = Some(serde_json::to_string(&repos[..6]).unwrap());
+        let (_, truncated) =
+            fetch_project_issues_with(&proj, &no_filter(), |r, _| async move { Ok(issues(&r, 49)) }).await.unwrap();
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn truncation_header_only_when_truncated() {
+        let h = truncation_headers(true);
+        assert_eq!(h.get("X-Result-Truncated").unwrap(), "true");
+        assert!(truncation_headers(false).is_empty());
     }
 }
