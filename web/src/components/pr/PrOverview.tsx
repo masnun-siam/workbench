@@ -1,3 +1,4 @@
+// @ui-tokens
 import { useMemo, useState, type ReactElement } from "react";
 import { VoiceTextarea } from "../DictationControls";
 import {
@@ -17,6 +18,7 @@ import {
 import { api } from "../../api";
 import type { CommentKind, PrCheck, PrDetailResponse } from "../../types";
 import { MarkdownContent } from "../MarkdownContent";
+import { Time } from "../ui/Time";
 import { MergeDialog, type MergeMethod } from "./MergeDialog";
 import {
   checkName,
@@ -25,8 +27,8 @@ import {
   KIND_CHIP,
   KIND_MIN_CONFIDENCE,
   reviewDecisionLabel,
+  mergeButtonTone,
   summarizeChecks,
-  timeAgo,
   type CheckState,
 } from "./prUtils";
 
@@ -41,11 +43,11 @@ interface Props {
 }
 
 const CHECK_ICON: Record<CheckState, ReactElement> = {
-  pass: <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />,
-  fail: <XCircle className="h-3.5 w-3.5 text-rose-400" />,
-  pending: <CircleDashed className="h-3.5 w-3.5 animate-spin text-amber-400" />,
-  skipped: <CircleSlash className="h-3.5 w-3.5 text-zinc-500" />,
-  neutral: <CircleSlash className="h-3.5 w-3.5 text-zinc-500" />,
+  pass: <CheckCircle2 className="h-3.5 w-3.5 text-success" />,
+  fail: <XCircle className="h-3.5 w-3.5 text-danger" />,
+  pending: <CircleDashed className="h-3.5 w-3.5 animate-spin text-warning" />,
+  skipped: <CircleSlash className="h-3.5 w-3.5 text-fg-muted" />,
+  neutral: <CircleSlash className="h-3.5 w-3.5 text-fg-muted" />,
 };
 
 const STATE_ORDER: Record<CheckState, number> = { fail: 0, pending: 1, pass: 2, neutral: 3, skipped: 4 };
@@ -74,6 +76,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
   );
   const sum = summarizeChecks(checks);
   const isOpen = d.state === "OPEN";
+  const mergeTone = mergeButtonTone(d);
   const decision = reviewDecisionLabel(d.reviewDecision);
   const conflict = d.mergeable === "CONFLICTING" || d.mergeStateStatus === "DIRTY";
 
@@ -132,17 +135,17 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
   }, [d.reviews, d.comments]);
 
   const btn =
-    "inline-flex min-h-10 md:min-h-0 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 disabled:opacity-50";
+    "hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs text-fg hover:bg-line disabled:opacity-50";
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="mx-auto max-w-4xl space-y-4 p-3 sm:p-5">
         {/* Merge readiness */}
-        <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 sm:p-4">
+        <section className="rounded-xl border border-line bg-raised/40 p-3 sm:p-4">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <ReadinessPill d={d} conflict={conflict} />
-            <span className="text-zinc-600">·</span>
-            <span className="inline-flex items-center gap-1 text-zinc-300">
+            <span className="text-fg-muted">·</span>
+            <span className="inline-flex items-center gap-1 text-fg-muted">
               {sum.total === 0 ? (
                 "No checks"
               ) : (
@@ -150,23 +153,23 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                   {CHECK_ICON[sum.overall === "none" ? "neutral" : sum.overall]}
                   <span>
                     {sum.pass}/{sum.total} checks passed
-                    {sum.fail ? <span className="text-rose-300">, {sum.fail} failed</span> : null}
-                    {sum.pending ? <span className="text-amber-300">, {sum.pending} pending</span> : null}
+                    {sum.fail ? <span className="text-danger">, {sum.fail} failed</span> : null}
+                    {sum.pending ? <span className="text-warning">, {sum.pending} pending</span> : null}
                   </span>
                 </>
               )}
             </span>
             {decision && (
               <>
-                <span className="text-zinc-600">·</span>
-                <span className={`rounded border px-1.5 py-0.5 text-[11px] ${decision.cls}`}>{decision.text}</span>
+                <span className="text-fg-muted">·</span>
+                <span className={`rounded border px-1.5 py-0.5 text-caption ${decision.cls}`}>{decision.text}</span>
               </>
             )}
             {blockingCount > 0 && (
               <>
-                <span className="text-zinc-600">·</span>
+                <span className="text-fg-muted">·</span>
                 <span
-                  className="rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[11px] text-rose-300"
+                  className="rounded border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-caption text-danger"
                   title="Comments jev classified as must-change-before-merge"
                 >
                   {blockingCount} blocking
@@ -174,7 +177,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
               </>
             )}
             {(d.reviewRequests || []).length > 0 && (
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-caption text-fg-muted">
                 waiting on {(d.reviewRequests || []).map((r) => r.login || r.name || r.slug).join(", ")}
               </span>
             )}
@@ -183,11 +186,17 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
           {isOpen && (
             <div className="mt-3 flex flex-wrap gap-1.5">
               <button
+                type="button"
                 onClick={() => setMergeOpen(true)}
                 disabled={busy !== null}
-                className="inline-flex min-h-10 md:min-h-0 items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+                title={mergeTone === "danger" ? "Checks are failing or still running" : undefined}
+                className={`hit-target inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                  mergeTone === "danger"
+                    ? "border border-danger bg-transparent text-danger hover:bg-danger/10"
+                    : "bg-accent text-surface hover:bg-accent/90"
+                }`}
               >
-                <GitMerge className="h-3.5 w-3.5" /> Merge…
+                <GitMerge className="h-3.5 w-3.5" aria-hidden /> Merge…
               </button>
               <button
                 className={btn}
@@ -229,21 +238,23 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
         </section>
 
         {/* Description */}
-        <section className="rounded-xl border border-zinc-800 p-3 sm:p-4">
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-            <span className="font-medium text-zinc-300">{d.author?.login}</span>
-            <span>opened {timeAgo(d.createdAt)}</span>
+        <section className="rounded-xl border border-line p-3 sm:p-4">
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-caption text-fg-muted">
+            <span className="font-medium text-fg-muted">{d.author?.login}</span>
+            <span>
+              opened <Time value={d.createdAt} />
+            </span>
             <span>·</span>
             <span>{(d.commits || []).length} commit{(d.commits || []).length === 1 ? "" : "s"}</span>
             {d.additions != null && (
               <span className="font-mono">
-                <span className="text-emerald-400">+{d.additions}</span> <span className="text-rose-400">-{d.deletions}</span>
+                <span className="text-success">+{d.additions}</span> <span className="text-danger">-{d.deletions}</span>
               </span>
             )}
             {(d.labels || []).map((l) => (
               <span
                 key={l.name}
-                className="rounded-full border px-1.5 py-0.5 text-[10px]"
+                className="rounded-full border px-1.5 py-0.5 text-caption"
                 style={l.color ? { borderColor: `#${l.color}80`, color: `#${l.color}` } : undefined}
               >
                 {l.name}
@@ -252,15 +263,15 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
           </div>
           {linked.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
-              <Link2 className="h-3.5 w-3.5 text-zinc-500" />
-              <span className="text-zinc-500">Closes</span>
+              <Link2 className="h-3.5 w-3.5 text-fg-muted" />
+              <span className="text-fg-muted">Closes</span>
               {linked.map((i) => (
                 <a
                   key={`${i.repository?.name}-${i.number}`}
                   href={i.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded border border-zinc-700 px-1.5 py-0.5 font-mono text-[11px] text-indigo-300 hover:bg-zinc-800"
+                  className="rounded border border-line px-1.5 py-0.5 font-mono text-caption text-accent hover:bg-line"
                 >
                   {i.repository?.name && repo.split("/")[1] !== i.repository.name ? `${i.repository.name}` : ""}#{i.number}
                 </a>
@@ -268,15 +279,15 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
             </div>
           )}
           <div className="text-sm">
-            {d.body?.trim() ? <MarkdownContent content={d.body} /> : <p className="text-xs italic text-zinc-500">No description.</p>}
+            {d.body?.trim() ? <MarkdownContent content={d.body} /> : <p className="text-xs italic text-fg-muted">No description.</p>}
           </div>
         </section>
 
         {/* Checks */}
         {checks.length > 0 && (
-          <section className="rounded-xl border border-zinc-800">
-            <h3 className="border-b border-zinc-800 px-3 sm:px-4 py-2 text-xs font-semibold text-zinc-300">Checks</h3>
-            <ul className="divide-y divide-zinc-800/70">
+          <section className="rounded-xl border border-line">
+            <h3 className="border-b border-line px-3 sm:px-4 py-2 text-xs font-semibold text-fg-muted">Checks</h3>
+            <ul className="divide-y divide-line/70">
               {checks.map((c: PrCheck, i) => {
                 const st = checkState(c);
                 const url = checkUrl(c);
@@ -287,15 +298,15 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                 return (
                   <li key={`${checkName(c)}-${i}`} className="flex items-center gap-2 px-3 sm:px-4 py-2 text-xs">
                     {CHECK_ICON[st]}
-                    <span className="min-w-0 flex-1 truncate text-zinc-200">
+                    <span className="min-w-0 flex-1 truncate text-fg">
                       {c.workflowName && c.workflowName !== checkName(c) ? (
-                        <span className="text-zinc-500">{c.workflowName} / </span>
+                        <span className="text-fg-muted">{c.workflowName} / </span>
                       ) : null}
                       {checkName(c)}
                     </span>
-                    {dur != null && <span className="shrink-0 font-mono text-[10px] text-zinc-500">{dur >= 60 ? `${Math.floor(dur / 60)}m ${dur % 60}s` : `${dur}s`}</span>}
+                    {dur != null && <span className="shrink-0 font-mono text-caption text-fg-muted">{dur >= 60 ? `${Math.floor(dur / 60)}m ${dur % 60}s` : `${dur}s`}</span>}
                     {url && (
-                      <a href={url} target="_blank" rel="noreferrer" className="shrink-0 p-1 text-zinc-500 hover:text-zinc-200" aria-label="Open check logs">
+                      <a href={url} target="_blank" rel="noreferrer" className="shrink-0 p-1 text-fg-muted hover:text-fg" aria-label="Open check logs">
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
@@ -308,25 +319,25 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
 
         {/* Conversation */}
         <section className="space-y-2">
-          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted">
             <MessageSquare className="h-3.5 w-3.5" /> Conversation
           </h3>
-          {timeline.length === 0 && <p className="text-xs text-zinc-500">No reviews or comments yet.</p>}
+          {timeline.length === 0 && <p className="text-xs text-fg-muted">No reviews or comments yet.</p>}
           {timeline.map((it) => (
-            <div key={it.key} className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3 text-xs">
+            <div key={it.key} className="rounded-xl border border-line bg-raised/40 p-3 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-zinc-200">{it.who}</span>
+                <span className="font-semibold text-fg">{it.who}</span>
                 {it.kind === "review" && <ReviewStateTag state={it.state} />}
                 {(() => {
                   const k = commentKinds?.[it.key];
                   if (!k || k.confidence < KIND_MIN_CONFIDENCE || !KIND_CHIP[k.kind]) return null;
                   return (
-                    <span className={`rounded border px-1.5 py-0.5 text-[10px] ${KIND_CHIP[k.kind]}`} title={`jev ${k.confidence.toFixed(2)}`}>
+                    <span className={`rounded border px-1.5 py-0.5 text-caption ${KIND_CHIP[k.kind]}`} title={`jev ${k.confidence.toFixed(2)}`}>
                       {k.kind}
                     </span>
                   );
                 })()}
-                <span className="text-[10px] text-zinc-500">{timeAgo(it.at)}</span>
+                <Time value={it.at} className="text-caption text-fg-muted" />
               </div>
               {it.body.trim() && (
                 <div className="mt-1.5 text-sm">
@@ -335,13 +346,13 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
               )}
             </div>
           ))}
-          <div className="rounded-xl border border-zinc-800 p-2">
+          <div className="rounded-xl border border-line p-2">
             <VoiceTextarea
               value={comment}
               onValueChange={setComment}
               rows={3}
               placeholder="Leave a comment on the PR (posts immediately, not part of a review)…"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-line bg-surface p-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
             />
             <div className="mt-1.5 flex justify-end">
               <button
@@ -356,7 +367,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                     "Comment posted."
                   )
                 }
-                className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" /> {busy === "comment" ? "Posting…" : "Comment"}
               </button>
@@ -374,15 +385,15 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
 
 function ReadinessPill({ d, conflict }: { d: PrDetailResponse["detail"]; conflict: boolean }) {
   if (d.state === "MERGED")
-    return <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-violet-300"><GitMerge className="h-3 w-3" /> Merged {timeAgo(d.mergedAt)}</span>;
-  if (d.state === "CLOSED") return <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-300">Closed {timeAgo(d.closedAt)}</span>;
+    return <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-accent"><GitMerge className="h-3 w-3" aria-hidden /> Merged <Time value={d.mergedAt} /></span>;
+  if (d.state === "CLOSED") return <span className="rounded-full bg-danger/15 px-2 py-0.5 text-danger">Closed <Time value={d.closedAt} /></span>;
   const text = MERGE_STATE_TEXT[d.mergeStateStatus || "UNKNOWN"] || d.mergeStateStatus;
   const good = d.mergeStateStatus === "CLEAN" || d.mergeStateStatus === "HAS_HOOKS";
   const cls = conflict
-    ? "bg-rose-500/15 text-rose-300"
+    ? "bg-danger/15 text-danger"
     : good
-      ? "bg-emerald-500/15 text-emerald-300"
-      : "bg-amber-500/15 text-amber-300";
+      ? "bg-success/15 text-success"
+      : "bg-warning/15 text-warning";
   return (
     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${cls}`}>
       {conflict ? <AlertCircle className="h-3 w-3" /> : good ? <CheckCircle2 className="h-3 w-3" /> : <CircleDashed className="h-3 w-3" />}
@@ -393,10 +404,10 @@ function ReadinessPill({ d, conflict }: { d: PrDetailResponse["detail"]; conflic
 
 function ReviewStateTag({ state }: { state?: string }) {
   const map: Record<string, string> = {
-    APPROVED: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-    CHANGES_REQUESTED: "border-rose-500/30 bg-rose-500/10 text-rose-300",
-    COMMENTED: "border-zinc-700 bg-zinc-800 text-zinc-300",
-    DISMISSED: "border-zinc-700 bg-zinc-800 text-zinc-500",
+    APPROVED: "border-success/30 bg-success/10 text-success",
+    CHANGES_REQUESTED: "border-danger/30 bg-danger/10 text-danger",
+    COMMENTED: "border-line bg-line text-fg-muted",
+    DISMISSED: "border-line bg-line text-fg-muted",
   };
   const label: Record<string, string> = {
     APPROVED: "approved",
@@ -405,5 +416,5 @@ function ReviewStateTag({ state }: { state?: string }) {
     DISMISSED: "review dismissed",
   };
   if (!state) return null;
-  return <span className={`rounded border px-1.5 py-0.5 text-[10px] ${map[state] || map.COMMENTED}`}>{label[state] || state.toLowerCase()}</span>;
+  return <span className={`rounded border px-1.5 py-0.5 text-caption ${map[state] || map.COMMENTED}`}>{label[state] || state.toLowerCase()}</span>;
 }
