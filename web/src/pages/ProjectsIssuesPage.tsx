@@ -1,3 +1,4 @@
+// @ui-tokens
 import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { useQuery } from "@tanstack/react-query";
@@ -5,18 +6,21 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
-  ChevronLeft,
   Edit2,
   ExternalLink,
   FolderGit2,
   GitBranch,
   Layers,
+  MoreHorizontal,
   Pin,
   Plus,
+  Radio,
   RefreshCw,
   Rocket,
   Search,
+  Sparkles,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import { api, ApiError } from "../api";
@@ -26,12 +30,29 @@ import type {
   PermissionMode,
   ProjectEpicSummary,
   ProjectRecord,
+  RunRecord,
   SkillSummary,
 } from "../types";
 import SearchableSelect from "../components/SearchableSelect";
-import { nextStepFor } from "../lib/issueFlow";
+import { filterIssues, formatIssueParam, nextStepFor, parseIssueParam } from "../lib/issueFlow";
+import { useConfirm } from "../lib/confirm";
+import { useToast } from "../lib/toast";
+import { useAgentLaunch } from "../lib/agentLaunch";
+import { useUrlParam, closeView } from "../lib/urlState";
 import { IssueDetailDrawer } from "../components/IssueDetailDrawer";
 import { ProjectSummaryPanel } from "../components/ProjectSummaryPanel";
+import { Dialog } from "../components/ui/Dialog";
+import { Field } from "../components/ui/Field";
+import { IconButton } from "../components/ui/IconButton";
+import { ListDetail } from "../components/ui/ListDetail";
+import { Menu } from "../components/ui/Menu";
+import { NumberInput } from "../components/ui/NumberInput";
+import { PageHeader } from "../components/ui/PageHeader";
+import { PermissionModeChip } from "../components/ui/PermissionModeChip";
+import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
+import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
+import { ListSkeleton } from "../components/ui/Skeleton";
+import { Tabs } from "../components/ui/Tabs";
 
 interface ProjectsIssuesPageProps {
   projects: ProjectRecord[];
@@ -85,6 +106,24 @@ function extractProductRepoSlugs(reposJson?: string | null): string[] {
   }
 }
 
+const STEP_ICON: Record<string, typeof Wrench> = {
+  "blubird:implement-issue": Wrench,
+  "blubird:reproduce-bug": Search,
+  "blubird:refine-issues": Sparkles,
+  "blubird:project-coordinator": Radio,
+};
+
+const CHIP = "inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption";
+const CHIP_NEUTRAL = `${CHIP} border-line bg-line/60 text-fg`;
+const CHIP_OUTLINE = `${CHIP} rounded-full border-line px-2 text-fg-muted`;
+const CHIP_AMBER = `${CHIP} border-warning/30 bg-warning/10 text-warning`;
+
+const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+
+const BTN = "hit-target inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 text-caption font-medium";
+const BTN_PLAIN = `${BTN} border-line bg-raised text-fg hover:bg-line`;
+const BTN_PRIMARY = `${BTN} border-transparent bg-accent text-surface hover:bg-accent/90 disabled:opacity-50`;
+
 export function ProjectsIssuesPage({
   projects,
   skills,
@@ -96,25 +135,32 @@ export function ProjectsIssuesPage({
   onProjectsChanged,
   onBatchDispatched,
   onOpenCoordinator,
-  onOpenPrReview,
   onOpenPty,
   onOpenRun,
 }: ProjectsIssuesPageProps) {
-  const [mobilePane, setMobilePane] = useState<"projects" | "issues">("projects");
-  const [rightTab, setRightTab] = useState<"summary" | "issues">("summary");
+  const confirm = useConfirm();
+  const toast = useToast();
+  const launch = useAgentLaunch();
+  const [view, setView] = useUrlParam("view");
+  const [issueParam, setIssueParam] = useUrlParam("issue");
+  const rightTab: "summary" | "issues" = view === "issues" ? "issues" : "summary";
+
   const [epicFilter, setEpicFilter] = useState<ProjectEpicSummary | null>(null);
   const [scanning, setScanning] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [projectQuery, setProjectQuery] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
   const [addPath, setAddPath] = useState("");
   const [addName, setAddName] = useState("");
   const [addRepo, setAddRepo] = useState("");
   const [addError, setAddError] = useState("");
+  const [addPathError, setAddPathError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const addPathRef = useRef<HTMLInputElement>(null);
 
-  // Rename / Delete state
+  // Rename state
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [mutatingProject, setMutatingProject] = useState(false);
 
   const [issueState, setIssueState] = useState("open");
@@ -122,7 +168,7 @@ export function ProjectsIssuesPage({
   const [repoFilter, setRepoFilter] = useState("");
   const [selectedIssues, setSelectedIssues] = useState<Record<string, GitHubIssue>>({});
 
-  // Batch Dispatch Modal state
+  // Batch Dispatch Dialog state
   const [showDispatch, setShowDispatch] = useState(false);
   const [dispatchEngine, setDispatchEngine] = useState<Engine>(defaultEngine);
   const [dispatchPerm, setDispatchPerm] =
@@ -135,22 +181,9 @@ export function ProjectsIssuesPage({
   /** The server refused the batch as not refined (409): offer "Dispatch anyway". */
   const [dispatchRefused, setDispatchRefused] = useState(false);
   const [stepBusy, setStepBusy] = useState<string | null>(null);
-  const [detailIssue, setDetailIssue] = useState<GitHubIssue | null>(null);
   const touchedEngineRef = useRef(false);
   const touchedPermRef = useRef(false);
   const touchedParallelRef = useRef(false);
-
-  useEffect(() => {
-    if (!showAddModal && !showDispatch) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowAddModal(false);
-        setShowDispatch(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [showAddModal, showDispatch]);
 
   useEffect(() => {
     if (!touchedEngineRef.current) setDispatchEngine(defaultEngine);
@@ -174,14 +207,18 @@ export function ProjectsIssuesPage({
     [selectedProject?.repos_json]
   );
 
+  // A different project: its filters and open issue do not carry over. The first run
+  // keeps what the URL says (a deep link opens that issue).
+  const lastProjectRef = useRef<string | null>(null);
   useEffect(() => {
+    const id = selectedProject?.id ?? null;
+    const before = lastProjectRef.current;
+    lastProjectRef.current = id;
     setRepoFilter("");
     setRenaming(false);
-    setConfirmDeleteId(null);
-    setDetailIssue(null);
     setEpicFilter(null);
-    setRightTab("summary");
-  }, [selectedProject?.id]);
+    if (before !== null && before !== id) setIssueParam(null, { push: false });
+  }, [selectedProject?.id, setIssueParam]);
 
   const { data: gitStatus } = useQuery({
     queryKey: ["project-git-status", selectedProject?.id],
@@ -194,7 +231,7 @@ export function ProjectsIssuesPage({
   );
 
   const {
-    data: issues = [],
+    data: issuesPage,
     isLoading: issuesLoading,
     isError: issuesIsError,
     error: issuesError,
@@ -202,12 +239,14 @@ export function ProjectsIssuesPage({
   } = useQuery({
     queryKey: ["project-issues", selectedProject?.id, issueState, repoFilter],
     queryFn: () =>
-      api.projectIssues(selectedProject!.id, {
+      api.projectIssuesPage(selectedProject!.id, {
         state: issueState,
         repo: repoFilter || undefined,
       }),
     enabled: Boolean(selectedProject && hasRemoteRepo),
   });
+  const issues = useMemo(() => issuesPage?.issues ?? [], [issuesPage]);
+  const truncated = issuesPage?.truncated ?? false;
 
   // jev readiness chips: advisory, loaded after the list; errors and "jev off" (empty map) show nothing.
   const { data: readiness = {} } = useQuery({
@@ -222,25 +261,23 @@ export function ProjectsIssuesPage({
     retry: false,
   });
 
-  const filteredIssues = useMemo(() => {
-    let base = issues;
-    if (epicFilter) {
-      const childSet = new Set(epicFilter.child_numbers);
-      base = base.filter(
-        (i) =>
-          childSet.has(i.number) &&
-          i.github_repo.toLowerCase() === epicFilter.github_repo.toLowerCase()
-      );
-    }
-    const q = issueSearch.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
-      (i) =>
-        String(i.number).includes(q) ||
-        i.title.toLowerCase().includes(q) ||
-        i.github_repo.toLowerCase()
-    );
-  }, [issues, issueSearch, epicFilter]);
+  const filteredIssues = useMemo(
+    () => filterIssues(issues, issueSearch, epicFilter),
+    [issues, issueSearch, epicFilter]
+  );
+
+  const spansRepos = useMemo(() => new Set(issues.map((i) => i.github_repo)).size > 1, [issues]);
+
+  const visibleProjects = useMemo(() => {
+    const q = projectQuery.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter((p) => `${p.name} ${p.github_repo ?? ""} ${p.path}`.toLowerCase().includes(q));
+  }, [projects, projectQuery]);
+
+  const openIssue = (repo: string, number: number, push = true) =>
+    setIssueParam(formatIssueParam(repo, number), { push });
+  const closeIssue = () => closeView("issue");
+  const parsedIssue = issueParam ? parseIssueParam(issueParam, selectedProject?.github_repo) : null;
 
   const handleScan = async () => {
     setScanning(true);
@@ -257,9 +294,16 @@ export function ProjectsIssuesPage({
 
   const handleAddProject = async () => {
     setAddError("");
+    if (!addPath.trim()) {
+      setAddPathError("Enter the folder path of the project.");
+      addPathRef.current?.focus();
+      return;
+    }
+    setAddPathError("");
+    setAdding(true);
     try {
       const created = await api.createProject({
-        path: addPath,
+        path: addPath.trim(),
         name: addName || undefined,
         github_repo: addRepo || undefined,
       });
@@ -269,9 +313,11 @@ export function ProjectsIssuesPage({
       setAddPath("");
       setAddName("");
       setAddRepo("");
-      setMobilePane("issues");
+      setView("summary");
     } catch (e) {
       setAddError(e instanceof Error ? e.message : "Failed to add project");
+    } finally {
+      setAdding(false);
     }
   };
 
@@ -303,23 +349,23 @@ export function ProjectsIssuesPage({
     }
   };
 
-  const handleDeleteProject = async (proj: ProjectRecord) => {
-    setActionError("");
-    setMutatingProject(true);
-    try {
-      await api.deleteProject(proj.id);
-      setConfirmDeleteId(null);
-      if (selectedProjectId === proj.id) {
-        const remaining = projects.filter((p) => p.id !== proj.id);
-        onSelectProjectId(remaining[0]?.id || "");
-      }
-      onProjectsChanged();
-      setMobilePane("projects");
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Failed to delete project");
-    } finally {
-      setMutatingProject(false);
-    }
+  const handleRemoveProject = (proj: ProjectRecord) => {
+    void confirm({
+      title: "Remove project",
+      target: proj.name,
+      body: "Removes it from Workbench. Files on disk are not deleted.",
+      confirmLabel: "Remove",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteProject(proj.id);
+        if (selectedProjectId === proj.id) {
+          const remaining = projects.filter((p) => p.id !== proj.id);
+          onSelectProjectId(remaining[0]?.id || "");
+        }
+        onProjectsChanged();
+        setView(null, { push: false });
+      },
+    });
   };
 
   const toggleIssue = (issue: GitHubIssue) => {
@@ -333,6 +379,19 @@ export function ProjectsIssuesPage({
   };
 
   const selectedList = Object.values(selectedIssues);
+  const shownSelected = filteredIssues.filter((i) => selectedIssues[`${i.github_repo}#${i.number}`]).length;
+  const allShownSelected = filteredIssues.length > 0 && shownSelected === filteredIssues.length;
+  const toggleAllShown = () => {
+    setSelectedIssues((prev) => {
+      const next = { ...prev };
+      for (const i of filteredIssues) {
+        const key = `${i.github_repo}#${i.number}`;
+        if (allShownSelected) delete next[key];
+        else next[key] = i;
+      }
+      return next;
+    });
+  };
 
   // implement-issue only starts on refined, Ready issues (PLAYBOOK flow 3); flag the rest.
   const gateImplement = dispatchSkill === "blubird:implement-issue";
@@ -349,33 +408,42 @@ export function ProjectsIssuesPage({
     const step = nextStepFor(issue);
     if (!step.skill) return;
     const key = `${issue.github_repo}#${issue.number}`;
+    if (step.where === "docs" && !docsProject) {
+      setActionError("No Documentation Repo for this product: add or discover it first.");
+      return;
+    }
     setStepBusy(key);
     setActionError("");
     try {
-      if (step.where === "docs") {
-        if (!docsProject) throw new Error("No Documentation Repo for this product: add or discover it first.");
-        const run = await api.createRun({
-          project_id: docsProject.id,
-          skill_id: step.skill,
-          prompt: `#${issue.number}`,
-          engine: dispatchEngine,
-          permission_mode: dispatchPerm,
-          title: `${step.label} #${issue.number} · ${docsProject.name}`,
-        });
-        onBatchDispatched(run.id);
-      } else {
-        const res = await api.dispatchBatch({
-          project_id: selectedProject?.id,
-          skill_id: step.skill,
-          engine: dispatchEngine,
-          permission_mode: dispatchPerm,
-          max_parallel: 1,
-          issues: [{ number: issue.number, title: issue.title, github_repo: issue.github_repo }],
-        });
-        onBatchDispatched(res.runs[0]?.id);
-      }
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Failed to start");
+      await launch({
+        title: `${step.label} #${issue.number}`,
+        mode: dispatchPerm,
+        skillOrPrompt: `/${step.skill}`,
+        args: step.where === "docs" ? `#${issue.number}` : `${issue.github_repo}#${issue.number}`,
+        repo: step.where === "docs" ? docsProject?.name : issue.github_repo,
+        engine: dispatchEngine,
+        start: async (): Promise<RunRecord> => {
+          if (step.where === "docs" && docsProject) {
+            return api.createRun({
+              project_id: docsProject.id,
+              skill_id: step.skill!,
+              prompt: `#${issue.number}`,
+              engine: dispatchEngine,
+              permission_mode: dispatchPerm,
+              title: `${step.label} #${issue.number} · ${docsProject.name}`,
+            });
+          }
+          const res = await api.dispatchBatch({
+            project_id: selectedProject?.id,
+            skill_id: step.skill!,
+            engine: dispatchEngine,
+            permission_mode: dispatchPerm,
+            max_parallel: 1,
+            issues: [{ number: issue.number, title: issue.title, github_repo: issue.github_repo }],
+          });
+          return res.runs[0];
+        },
+      });
     } finally {
       setStepBusy(null);
     }
@@ -387,827 +455,758 @@ export function ProjectsIssuesPage({
     setDispatchError("");
     setDispatchRefused(false);
     try {
-      const res = await api.dispatchBatch({
-        project_id: selectedProject?.id,
-        skill_id: dispatchSkill,
+      const run = await launch({
+        title: `${toDispatch.length} issue${toDispatch.length === 1 ? "" : "s"} with /${dispatchSkill}`,
+        mode: dispatchPerm,
+        skillOrPrompt: `/${dispatchSkill}`,
+        args: toDispatch.map((i) => `#${i.number}`).join(", "),
+        repo: selectedProject?.name,
         engine: dispatchEngine,
-        permission_mode: dispatchPerm,
-        max_parallel: dispatchParallel,
-        issues: toDispatch.map((i) => ({
-          number: i.number,
-          title: i.title,
-          github_repo: i.github_repo,
-        })),
-        force: force || undefined,
+        start: async () => {
+          try {
+            const res = await api.dispatchBatch({
+              project_id: selectedProject?.id,
+              skill_id: dispatchSkill,
+              engine: dispatchEngine,
+              permission_mode: dispatchPerm,
+              max_parallel: dispatchParallel,
+              issues: toDispatch.map((i) => ({
+                number: i.number,
+                title: i.title,
+                github_repo: i.github_repo,
+              })),
+              force: force || undefined,
+            });
+            return res.runs[0];
+          } catch (e) {
+            setDispatchRefused(e instanceof ApiError && e.status === 409 && /refine-issues/.test(e.message));
+            setDispatchError(e instanceof Error ? e.message : "Failed to dispatch batch");
+            throw e;
+          }
+        },
       });
-      setSelectedIssues({});
-      setShowDispatch(false);
-      onBatchDispatched(res.runs[0]?.id);
-    } catch (e) {
-      setDispatchRefused(e instanceof ApiError && e.status === 409 && /refine-issues/.test(e.message));
-      setDispatchError(e instanceof Error ? e.message : "Failed to dispatch batch");
+      if (run) {
+        setSelectedIssues({});
+        setShowDispatch(false);
+      }
     } finally {
       setDispatching(false);
     }
   };
 
-  return (
-    <div className="flex h-full flex-col md:flex-row overflow-hidden">
-      {/* Left Project List */}
-      <div
-        className={`${
-          mobilePane === "projects" ? "flex flex-1 md:flex-initial" : "hidden md:flex"
-        } w-full md:w-72 shrink-0 flex-col md:border-r border-zinc-800 bg-zinc-950/60 overflow-hidden`}
-      >
-        <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Projects ({projects.length})
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={handleScan}
-              disabled={scanning}
-              title="Scan workspace roots"
-              className="rounded-md p-2.5 md:p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
-            </button>
-            <button
-              onClick={() => setShowAddModal(true)}
-              title="Register project manually"
-              className="rounded-md p-2.5 md:p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
+  const openDispatch = () => {
+    setDispatchError("");
+    setDispatchRefused(false);
+    setShowDispatch(true);
+  };
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {projects.map((p) => {
-            const active = selectedProject?.id === p.id;
-            return (
-              <div
-                key={p.id}
-                className={`group flex items-center gap-1 rounded-lg border transition-colors ${
-                  active
-                    ? "bg-indigo-600/20 text-indigo-200 border-indigo-500/30"
-                    : "text-zinc-300 hover:bg-zinc-900 border-transparent"
-                }`}
-              >
-                <button
-                  onClick={() => {
-                    onSelectProjectId(p.id);
-                    setSelectedIssues({});
-                    setMobilePane("issues");
-                  }}
-                  className="min-w-0 flex-1 px-3 py-3 md:py-2 text-left min-h-12 md:min-h-0"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
-                      {p.kind === "product_docs" ? (
-                        <Layers className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                      ) : (
-                        <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      )}
-                      <span className="truncate">{p.name}</span>
-                    </span>
-                    {p.pinned > 0 && (
-                      <Pin className="h-3 w-3 shrink-0 text-amber-400" />
-                    )}
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-500">
-                    {p.github_repo || p.path}
-                  </div>
-                </button>
-              </div>
-            );
-          })}
-          {projects.length === 0 && (
-            <div className="p-4 text-center text-xs text-zinc-500">
-              No projects discovered yet. Click refresh or check Settings scan roots.
-            </div>
-          )}
+  /* ---------- project list ---------- */
+
+  const list = (
+    <>
+      <div className="flex items-center justify-between border-b border-line px-4 py-2">
+        <h2 className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          Projects ({projects.length})
+        </h2>
+        <div className="flex items-center gap-1">
+          <IconButton label="Scan workspace roots" onClick={handleScan} disabled={scanning}>
+            <RefreshCw className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} aria-hidden />
+          </IconButton>
+          <IconButton label="Register project manually" onClick={() => setShowAddModal(true)}>
+            <Plus className="h-4 w-4" aria-hidden />
+          </IconButton>
         </div>
       </div>
 
-      {/* Right Issue Browser */}
-      <div
-        className={`${
-          mobilePane === "issues" ? "flex" : "hidden md:flex"
-        } flex-1 min-w-0 flex-col overflow-hidden`}
-      >
-        <div className="flex shrink-0 items-center border-b border-zinc-800 px-2 py-1 md:hidden">
-          <button
-            onClick={() => setMobilePane("projects")}
-            className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm text-zinc-300 hover:bg-zinc-800"
-          >
-            <ChevronLeft className="h-4 w-4" /> Back
-          </button>
-          <span className="ml-1 min-w-0 truncate text-xs text-zinc-500">Projects</span>
+      {projects.length > 0 && (
+        <div className="border-b border-line px-3 py-2">
+          <Field label="Filter projects">
+            <input
+              value={projectQuery}
+              onChange={(e) => setProjectQuery(e.target.value)}
+              placeholder="Filter projects"
+              className="hit-target w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
+            />
+          </Field>
         </div>
-        {actionError && (
-          <div className="flex items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
-            <span className="flex items-center gap-2 min-w-0">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{actionError}</span>
-            </span>
-            <button
-              onClick={() => setActionError("")}
-              className="shrink-0 text-rose-300 hover:text-rose-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+      )}
 
-        {selectedProject ? (
-          <>
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-800 px-3 sm:px-6 py-3 sm:py-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  {renaming ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <input
-                        autoFocus
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleRenameProject();
-                          if (e.key === "Escape") setRenaming(false);
-                        }}
-                        className="min-w-0 max-w-full rounded-md border border-indigo-500 bg-zinc-950 px-2.5 py-2 md:py-1 text-sm font-semibold text-zinc-100 outline-none"
-                      />
-                      <button
-                        disabled={mutatingProject || !renameValue.trim()}
-                        onClick={handleRenameProject}
-                        className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-                      >
-                        <Check className="h-3.5 w-3.5" /> Save
-                      </button>
-                      <button
-                        onClick={() => setRenaming(false)}
-                        className="min-h-10 md:min-h-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <h1 className="truncate text-lg font-semibold text-zinc-100">
-                      {selectedProject.name}
-                    </h1>
-                  )}
-                  {selectedProject.kind === "product_docs" && (
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
-                      Product Docs (.blubird/repos.json)
-                    </span>
-                  )}
-                  {gitStatus && (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
-                      <GitBranch className="h-3 w-3 text-indigo-400" />
-                      {gitStatus.branch}
-                      {gitStatus.dirty_count > 0 && (
-                        <span className="text-amber-400">
-                          · {gitStatus.dirty_count} dirty
-                        </span>
-                      )}
-                      {gitStatus.worktrees.length > 1 && (
-                        <span className="text-zinc-500">
-                          · {gitStatus.worktrees.length} worktrees
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 truncate font-mono text-xs text-zinc-500 break-all">
-                  {selectedProject.path}
-                </p>
-              </div>
-
-              <div className="flex w-full sm:w-auto flex-wrap items-center gap-1.5">
-                <button
-                  disabled={mutatingProject}
-                  onClick={() => handleTogglePin(selectedProject)}
-                  className={`inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                    selectedProject.pinned > 0
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
-                      : "border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-                  }`}
-                  title={selectedProject.pinned > 0 ? "Unpin project" : "Pin project"}
-                >
-                  <Pin className="h-3.5 w-3.5" />
-                  {selectedProject.pinned > 0 ? "Pinned" : "Pin"}
-                </button>
-                <button
-                  disabled={mutatingProject}
-                  onClick={() => {
-                    setRenameValue(selectedProject.name);
-                    setRenaming(true);
-                  }}
-                  className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700"
-                  title="Rename project"
-                >
-                  <Edit2 className="h-3.5 w-3.5" /> Rename
-                </button>
-                {confirmDeleteId === selectedProject.id ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      disabled={mutatingProject}
-                      onClick={() => handleDeleteProject(selectedProject)}
-                      className="min-h-10 md:min-h-0 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
-                    >
-                      Confirm Remove
-                    </button>
-                    <button
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="min-h-10 md:min-h-0 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    disabled={mutatingProject}
-                    onClick={() => setConfirmDeleteId(selectedProject.id)}
-                    className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
-                    title="Remove project from Workbench"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Remove
-                  </button>
-                )}
-                {selectedList.length > 0 && (
-                  <button
-                    onClick={() => {
-                      setDispatchError("");
-                      setShowDispatch(true);
-                    }}
-                    className="hidden md:inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-                  >
-                    <Rocket className="h-3.5 w-3.5" />
-                    Dispatch {selectedList.length} Issue
-                    {selectedList.length > 1 ? "s" : ""}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Right-pane 2-tab switcher: Summary | Issues */}
-            <div className="flex items-center gap-1 border-b border-zinc-800 bg-zinc-950/60 px-3 sm:px-6 pt-2">
-              <button
-                onClick={() => setRightTab("summary")}
-                className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
-                  rightTab === "summary"
-                    ? "border-indigo-500 text-zinc-100"
-                    : "border-transparent text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                Summary
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+        {projects.length === 0 ? (
+          <EmptyState
+            title="No projects yet"
+            body="A project is a code folder Workbench knows about. Issues, runs and Make targets are scoped to one."
+            action={
+              <button type="button" onClick={handleScan} disabled={scanning} className={BTN_PLAIN}>
+                Scan workspace roots
               </button>
+            }
+          />
+        ) : visibleProjects.length === 0 ? (
+          <NoResults query={projectQuery} onClear={() => setProjectQuery("")} />
+        ) : (
+          visibleProjects.map((p) => {
+            const active = selectedProject?.id === p.id;
+            const dupOf = p.duplicate_of ? projects.find((x) => x.id === p.duplicate_of) : null;
+            return (
               <button
-                onClick={() => setRightTab("issues")}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
-                  rightTab === "issues"
-                    ? "border-indigo-500 text-zinc-100"
-                    : "border-transparent text-zinc-500 hover:text-zinc-300"
+                key={p.id}
+                type="button"
+                aria-current={active ? "true" : undefined}
+                onClick={() => {
+                  onSelectProjectId(p.id);
+                  setSelectedIssues({});
+                  setView("summary");
+                  toast.info(`Project set to ${p.name}`);
+                }}
+                className={`block min-h-12 w-full min-w-0 rounded-lg border px-3 py-2 text-left transition-colors ${
+                  active
+                    ? "border-accent/30 bg-accent/20 text-fg"
+                    : "border-transparent text-fg hover:bg-raised"
                 }`}
               >
-                Issues
-                {hasRemoteRepo && (
-                  <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                    {filteredIssues.length}
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5 text-body font-medium">
+                    {p.kind === "product_docs" ? (
+                      <Layers className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+                    ) : (
+                      <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden />
+                    )}
+                    <span className="truncate">{p.name}</span>
+                  </span>
+                  {p.pinned > 0 && <Pin className="h-3 w-3 shrink-0 fill-current text-warning" aria-label="Pinned" />}
+                </span>
+                <span className="mt-0.5 block truncate font-mono text-caption text-fg-muted">
+                  {p.github_repo || p.path}
+                </span>
+                {dupOf && (
+                  <span className={`${CHIP_AMBER} mt-1`}>
+                    <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                    <span className="truncate">Same repo as {dupOf.name}</span>
                   </span>
                 )}
               </button>
-            </div>
+            );
+          })
+        )}
+      </div>
+    </>
+  );
 
-            {rightTab === "summary" ? (
-              <ProjectSummaryPanel
-                project={selectedProject}
-                projects={projects}
-                defaultEngine={defaultEngine}
-                defaultPermissionMode={defaultPermissionMode}
-                onSelectEpic={(epic) => {
-                  setEpicFilter(epic);
-                  setIssueState("all");
-                  if (productRepos.includes(epic.github_repo)) {
-                    setRepoFilter(epic.github_repo);
-                  }
-                  setRightTab("issues");
-                }}
-                onOpenEpicDetail={(epic) => {
-                  setDetailIssue({
-                    number: epic.number,
-                    title: epic.title,
-                    state: "OPEN",
-                    url: epic.url,
-                    body: null,
-                    updatedAt: epic.updated_at,
-                    labels: epic.labels.map((name) => ({ name })),
-                    assignees: [],
-                    github_repo: epic.github_repo,
-                    coordinator_claimed: false,
-                  });
-                }}
-                onOpenCoordinator={() => onOpenCoordinator?.()}
-                onOpenPrReview={() => onOpenPrReview?.()}
-                onOpenRun={(runId) => (onOpenRun ? onOpenRun(runId) : onBatchDispatched(runId))}
-                onOpenPty={(ptyId) => onOpenPty?.(ptyId)}
-              />
-            ) : (
-              <>
-            {/* Filters */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/70 bg-zinc-950/40 px-3 sm:px-6 py-2.5">
-              {epicFilter && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200">
-                  <Layers className="h-3 w-3 text-indigo-400" />
-                  Epic #{epicFilter.number}: {epicFilter.title}
-                  <button
-                    onClick={() => setEpicFilter(null)}
-                    className="ml-0.5 rounded-full p-0.5 hover:bg-indigo-500/30"
-                    title="Clear epic filter"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              )}
-              <div className="relative min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-sm">
-                <Search className="absolute left-2.5 top-3 md:top-2 h-3.5 w-3.5 text-zinc-500" />
+  /* ---------- issues tab ---------- */
+
+  const issuesBadge = hasRemoteRepo && !issuesLoading && issuesPage ? `${issues.length}${truncated ? "+" : ""}` : null;
+
+  const issuesPane = (
+    <>
+      <div className="flex flex-wrap items-end gap-2 border-b border-line bg-surface/40 px-3 py-2.5 sm:px-6">
+        {epicFilter && (
+          <span className={`${CHIP} self-center rounded-full border-accent/40 bg-accent/15 px-2.5 py-1 font-medium text-accent`}>
+            <Layers className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="truncate">
+              Epic #{epicFilter.number}: {epicFilter.title}
+            </span>
+            <button
+              type="button"
+              onClick={() => setEpicFilter(null)}
+              className="ml-0.5 shrink-0 rounded-full p-0.5 hover:bg-accent/30"
+              aria-label="Clear epic filter"
+              title="Clear epic filter"
+            >
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          </span>
+        )}
+        <Field label="Filter issues" className="min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-sm">
+          <input
+            value={issueSearch}
+            onChange={(e) => setIssueSearch(e.target.value)}
+            placeholder="Filter issues"
+            className="w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
+          />
+        </Field>
+        {productRepos.length > 0 && (
+          <div className="space-y-1">
+            <span className="block text-caption font-medium text-fg">Repository</span>
+            <SearchableSelect
+              value={repoFilter}
+              onChange={setRepoFilter}
+              searchPlaceholder="Search repos…"
+              className="max-w-full"
+              options={[
+                { value: "", label: `All repos (${productRepos.length})` },
+                ...productRepos.map((slug) => ({ value: slug, label: slug })),
+              ]}
+            />
+          </div>
+        )}
+        <Field label="State">
+          <Select
+            value={issueState}
+            onChange={(e) => setIssueState(e.target.value)}
+            className="min-h-8 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-body text-fg"
+          >
+            <option value="open">Open</option>
+            <option value="closed">Closed</option>
+            <option value="all">All</option>
+          </Select>
+        </Field>
+        <button type="button" onClick={() => refetchIssues()} className={BTN_PLAIN}>
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Refresh
+        </button>
+      </div>
+
+      <div className={`p-3 sm:p-6 ${selectedList.length > 0 ? "pb-2" : ""}`}>
+        {!hasRemoteRepo ? (
+          <EmptyState title="This project has no GitHub remote configured." />
+        ) : issuesLoading ? (
+          <ListSkeleton rows={6} label="Loading issues…" />
+        ) : issuesIsError ? (
+          <div>
+            <ErrorState message="Could not load issues from GitHub." onRetry={() => refetchIssues()} />
+            <details className="mx-auto max-w-lg px-4 text-caption text-fg-muted">
+              <summary className="cursor-pointer">Details</summary>
+              <p className="mt-1 whitespace-pre-wrap break-words font-mono">
+                {issuesError instanceof Error ? issuesError.message : "gh issue list failed"}
+              </p>
+            </details>
+          </div>
+        ) : filteredIssues.length === 0 ? (
+          issueSearch.trim() ? (
+            <NoResults query={issueSearch.trim()} onClear={() => setIssueSearch("")} />
+          ) : (
+            <EmptyState title="No issues to show" body="No issues match the current state and filters." />
+          )
+        ) : (
+          <>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <label className="hit-target inline-flex items-center gap-2 text-caption text-fg">
                 <input
-                  value={issueSearch}
-                  onChange={(e) => setIssueSearch(e.target.value)}
-                  placeholder="Filter by #number, title, or repo..."
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 pl-8 pr-3 py-2.5 md:py-1.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
+                  type="checkbox"
+                  checked={allShownSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = shownSelected > 0 && !allShownSelected;
+                  }}
+                  onChange={toggleAllShown}
+                  className="h-4 w-4 shrink-0 rounded border-line bg-raised accent-accent"
                 />
-              </div>
-              {productRepos.length > 0 && (
-                <SearchableSelect
-                  value={repoFilter}
-                  onChange={setRepoFilter}
-                  searchPlaceholder="Search repos…"
-                  className="max-w-full !bg-zinc-900"
-                  options={[
-                    { value: "", label: `All repos (${productRepos.length})` },
-                    ...productRepos.map((slug) => ({ value: slug, label: slug })),
-                  ]}
-                />
-              )}
-              <Select
-                value={issueState}
-                onChange={(e) => setIssueState(e.target.value)}
-                className="min-h-10 md:min-h-0 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 outline-none"
-              >
-                <option value="open">Open</option>
-                <option value="closed">Closed</option>
-                <option value="all">All</option>
-              </Select>
-              <button
-                onClick={() => refetchIssues()}
-                className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> Refresh
-              </button>
+                Select all shown
+              </label>
+              <p className="text-caption text-fg-muted">Indigo: ready to implement. Amber: needs prep first.</p>
             </div>
-
-            {/* Issue List */}
-            <div className={`flex-1 overflow-y-auto p-3 sm:p-6 ${selectedList.length > 0 ? "pb-2" : ""}`}>
-              {!hasRemoteRepo ? (
-                <div className="py-12 text-center text-xs text-zinc-500">
-                  This project has no GitHub remote configured.
-                </div>
-              ) : issuesLoading ? (
-                <div className="py-12 text-center text-xs text-zinc-500">
-                  Fetching issues via gh...
-                </div>
-              ) : issuesIsError ? (
-                <div className="mx-auto max-w-lg rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200 space-y-2">
-                  <div className="flex items-center gap-2 font-semibold text-rose-300">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    Failed to fetch GitHub issues
-                  </div>
-                  <p className="font-mono text-[11px] text-rose-200/80 break-words">
-                    {issuesError instanceof Error
-                      ? issuesError.message
-                      : "gh issue list failed"}
-                  </p>
-                  <button
-                    onClick={() => refetchIssues()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/20 px-2.5 py-1 text-xs font-medium text-rose-100 hover:bg-rose-500/30"
+            <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised/40">
+              {filteredIssues.map((issue) => {
+                const key = `${issue.github_repo}#${issue.number}`;
+                const checked = Boolean(selectedIssues[key]);
+                const step = nextStepFor(issue);
+                const StepIcon = step.skill ? (STEP_ICON[step.skill] ?? Wrench) : Wrench;
+                const r = readiness[key];
+                const blocked = !step.skill && step.verdict.startsWith("not-ready");
+                return (
+                  <li
+                    key={key}
+                    className={`flex flex-col gap-2 px-3 py-3 hover:bg-line/40 sm:flex-row sm:items-start sm:justify-between sm:gap-3 sm:px-4 ${
+                      checked ? "bg-accent/10" : ""
+                    }`}
                   >
-                    <RefreshCw className="h-3 w-3" /> Retry
+                    <div className="flex min-w-0 items-start gap-3 sm:flex-1">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`Select ${spansRepos ? `${issue.github_repo}` : ""}#${issue.number}`}
+                        onChange={() => toggleIssue(issue)}
+                        className="mt-1 h-5 w-5 shrink-0 rounded border-line bg-raised accent-accent md:h-4 md:w-4"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-baseline gap-0.5 font-mono text-caption text-fg-muted">
+                          <span className="min-w-0 truncate">{issue.github_repo}</span>
+                          <span className="shrink-0 whitespace-nowrap">#{issue.number}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openIssue(issue.github_repo, issue.number)}
+                          className="mt-0.5 block text-left text-body font-medium text-fg break-words hover:text-accent hover:underline"
+                          title="View issue details"
+                        >
+                          {issue.title}
+                        </button>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {step.board && <span className={CHIP_NEUTRAL}>{titleCase(step.board)}</span>}
+                          {r && (
+                            <span
+                              className={`${CHIP} ${
+                                r.level === 0
+                                  ? "border-danger/30 bg-danger/10 text-danger"
+                                  : r.level === 1
+                                    ? "border-warning/30 bg-warning/10 text-warning"
+                                    : "border-success/30 bg-success/10 text-success"
+                              }`}
+                              title={`jev ${r.confidence.toFixed(2)} · readiness ${r.score.toFixed(1)}/3${r.level === 0 ? " · try /blubird:refine-issues" : ""}`}
+                            >
+                              {r.label}
+                            </span>
+                          )}
+                          {issue.coordinator_claimed && (
+                            <span
+                              className={CHIP_AMBER}
+                              title="Claimed by an active terminal coordinator-plus run"
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                              In coordinator-plus
+                            </span>
+                          )}
+                          {blocked && (
+                            <span className={CHIP_AMBER} title={step.reason}>
+                              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                              {step.reason.split(":")[0]}
+                            </span>
+                          )}
+                          {issue.labels.map((lbl, idx) => (
+                            <span key={idx} className={CHIP_OUTLINE}>
+                              {lbl.name}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-8 sm:justify-end sm:pl-0">
+                      {step.skill ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={stepBusy !== null || issue.coordinator_claimed}
+                            onClick={() => runNextStep(issue)}
+                            title={`${step.reason} → /${step.skill} ${step.where === "docs" ? "#" : ""}${issue.number}${step.where === "docs" ? " in the docs repo" : ""}`}
+                            className={`${BTN} disabled:opacity-40 ${
+                              step.verdict === "ok" || step.verdict === "epic"
+                                ? "border-accent/40 bg-accent/15 text-accent hover:bg-accent/25"
+                                : "border-warning/40 bg-warning/10 text-warning hover:bg-warning/20"
+                            }`}
+                          >
+                            <StepIcon className="h-3.5 w-3.5 shrink-0" aria-hidden /> {step.label}
+                          </button>
+                          <PermissionModeChip mode={dispatchPerm} />
+                        </>
+                      ) : (
+                        !blocked &&
+                        step.verdict !== "done" && (
+                          <span className="text-caption text-fg-muted" title={step.reason}>
+                            {step.reason.split(":")[0]}
+                          </span>
+                        )
+                      )}
+                      <a
+                        href={issue.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hit-target inline-flex items-center justify-center rounded-lg text-fg-muted hover:bg-line hover:text-fg"
+                        aria-label={`Open #${issue.number} on GitHub`}
+                        title="Open on GitHub"
+                      >
+                        <ExternalLink className="h-4 w-4" aria-hidden />
+                      </a>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
+    </>
+  );
+
+  /* ---------- detail ---------- */
+
+  const detail = selectedProject ? (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {actionError && (
+        <div className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-4 py-2 text-caption text-danger">
+          <span className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="break-words">{actionError}</span>
+          </span>
+          <IconButton label="Dismiss error" onClick={() => setActionError("")}>
+            <X className="h-3.5 w-3.5" aria-hidden />
+          </IconButton>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-3 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {renaming ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    autoFocus
+                    aria-label="Project name"
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleRenameProject();
+                      if (e.key === "Escape") setRenaming(false);
+                    }}
+                    className="min-w-0 max-w-full rounded-md border border-accent bg-surface px-2.5 py-1 text-body font-semibold text-fg"
+                  />
+                  <button
+                    type="button"
+                    disabled={mutatingProject || !renameValue.trim()}
+                    onClick={handleRenameProject}
+                    className={BTN_PRIMARY}
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden /> Save
                   </button>
-                </div>
-              ) : filteredIssues.length === 0 ? (
-                <div className="py-12 text-center text-xs text-zinc-500">
-                  No matching issues found.
+                  <button type="button" onClick={() => setRenaming(false)} className={BTN_PLAIN}>
+                    Cancel
+                  </button>
                 </div>
               ) : (
-                <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/40">
-                  {filteredIssues.map((issue) => {
-                    const key = `${issue.github_repo}#${issue.number}`;
-                    const checked = Boolean(selectedIssues[key]);
-                    return (
-                      <div
-                        key={key}
-                        className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-3 hover:bg-zinc-800/40 ${
-                          checked ? "bg-indigo-500/10" : ""
-                        }`}
-                      >
-                        <div className="flex items-start gap-3 min-w-0 sm:flex-1">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleIssue(issue)}
-                            className="mt-1 h-5 w-5 md:h-4 md:w-4 shrink-0 rounded border-zinc-700 bg-zinc-900 accent-indigo-500"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs text-zinc-400 break-all">
-                                {issue.github_repo}#{issue.number}
-                              </span>
-                              <button
-                                onClick={() => setDetailIssue(issue)}
-                                className="text-left text-sm font-medium text-zinc-100 break-words hover:text-indigo-300 hover:underline"
-                                title="View issue details"
-                              >
-                                {issue.title}
-                              </button>
-                              {nextStepFor(issue).board && (
-                                <span className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                                  {nextStepFor(issue).board}
-                                </span>
-                              )}
-                              {(() => {
-                                const r = readiness[`${issue.github_repo}#${issue.number}`];
-                                if (!r) return null;
-                                const tone =
-                                  r.level === 0
-                                    ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
-                                    : r.level === 1
-                                      ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
-                                return (
-                                  <span
-                                    className={`rounded border px-1.5 py-0.5 text-[10px] ${tone}`}
-                                    title={`jev ${r.confidence.toFixed(2)} · readiness ${r.score.toFixed(1)}/3${r.level === 0 ? " · try /blubird:refine-issues" : ""}`}
-                                  >
-                                    {r.label}
-                                  </span>
-                                );
-                              })()}
-                              {issue.coordinator_claimed && (
-                                <span
-                                  className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300"
-                                  title="Claimed by an active terminal coordinator-plus run"
-                                >
-                                  <AlertTriangle className="h-3 w-3" />
-                                  In coordinator-plus
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-1 flex flex-wrap gap-1.5">
-                              {issue.labels.map((lbl, idx) => (
-                                <span
-                                  key={idx}
-                                  className="rounded-full border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-[10px] text-zinc-300"
-                                >
-                                  {lbl.name}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-1.5 pl-8 sm:pl-0">
-                          {(() => {
-                            const step = nextStepFor(issue);
-                            if (!step.skill) {
-                              return step.verdict !== "done" ? (
-                                <span className="text-[10px] text-zinc-500" title={step.reason}>
-                                  {step.reason.split(":")[0]}
-                                </span>
-                              ) : null;
-                            }
-                            return (
-                              <button
-                                disabled={stepBusy !== null || issue.coordinator_claimed}
-                                onClick={() => runNextStep(issue)}
-                                title={`${step.reason} → /${step.skill} ${step.where === "docs" ? "#" : ""}${issue.number}${step.where === "docs" ? " in the docs repo" : ""}`}
-                                className={`inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg border px-2.5 md:px-2 py-1 text-[11px] font-medium disabled:opacity-40 ${
-                                  step.verdict === "ok" || step.verdict === "epic"
-                                    ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
-                                    : "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                                }`}
-                              >
-                                <Rocket className="h-3 w-3" /> {step.label}
-                              </button>
-                            );
-                          })()}
-                          <a
-                            href={issue.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-lg p-2.5 md:p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
-                            title="Open on GitHub"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <h2 className="min-w-0 break-words text-lg font-semibold text-fg">{selectedProject.name}</h2>
+              )}
+              {selectedProject.kind === "product_docs" && (
+                <span className={CHIP_AMBER}>Product Docs (.blubird/repos.json)</span>
+              )}
+              {gitStatus && (
+                <span className={`${CHIP_NEUTRAL} font-mono`}>
+                  <GitBranch className="h-3 w-3 shrink-0 text-accent" aria-hidden />
+                  <span className="whitespace-nowrap">{gitStatus.branch}</span>
+                  {gitStatus.dirty_count > 0 && (
+                    <span className="whitespace-nowrap text-warning">· {gitStatus.dirty_count} dirty</span>
+                  )}
+                  {gitStatus.worktrees.length > 1 && (
+                    <span className="whitespace-nowrap text-fg-muted">· {gitStatus.worktrees.length} worktrees</span>
+                  )}
+                </span>
               )}
             </div>
-              </>
-            )}
-          </>
-        ) : (
-          <div className="flex h-full items-center justify-center p-6 text-xs text-zinc-500">
-            Select a project to browse issues.
+            <p className="mt-0.5 truncate font-mono text-caption text-fg-muted" title={selectedProject.path}>
+              {selectedProject.path}
+            </p>
           </div>
-        )}
 
-        {selectedProject && selectedList.length > 0 && (
-          <div className="flex shrink-0 items-center gap-2 border-t border-zinc-800 bg-zinc-950/95 px-3 py-2 md:hidden">
-            <span className="min-w-0 flex-1 truncate text-xs text-zinc-300">
-              {selectedList.length} selected
-            </span>
+          <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
             <button
-              onClick={() => setSelectedIssues({})}
-              className="min-h-10 rounded-lg border border-zinc-700 bg-zinc-800 px-3 text-xs text-zinc-200"
+              type="button"
+              disabled={mutatingProject}
+              aria-pressed={selectedProject.pinned > 0}
+              onClick={() => handleTogglePin(selectedProject)}
+              className={`${BTN} whitespace-nowrap transition-colors ${
+                selectedProject.pinned > 0
+                  ? "border-warning/40 bg-warning/15 text-warning hover:bg-warning/25"
+                  : "border-line bg-raised text-fg hover:bg-line"
+              }`}
+              title={selectedProject.pinned > 0 ? "Unpin project" : "Pin project"}
             >
-              Clear
+              <Pin className={`h-3.5 w-3.5 ${selectedProject.pinned > 0 ? "fill-current" : ""}`} aria-hidden />
+              Pin
             </button>
             <button
+              type="button"
+              disabled={mutatingProject}
               onClick={() => {
-                setDispatchError("");
-                setShowDispatch(true);
+                setRenameValue(selectedProject.name);
+                setRenaming(true);
               }}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-500"
+              className={`${BTN_PLAIN} whitespace-nowrap`}
+              title="Rename project"
             >
-              <Rocket className="h-3.5 w-3.5" /> Dispatch {selectedList.length}
+              <Edit2 className="h-3.5 w-3.5" aria-hidden /> Rename
             </button>
-          </div>
-        )}
-      </div>
-
-      {detailIssue && selectedProject && (
-        <IssueDetailDrawer
-          projectId={selectedProject.id}
-          issue={detailIssue}
-          onClose={() => setDetailIssue(null)}
-          onRunNextStep={runNextStep}
-          stepBusy={stepBusy !== null}
-        />
-      )}
-
-      {/* Add Project Modal */}
-      {showAddModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 animate-fade"
-          onClick={() => setShowAddModal(false)}
-        >
-          <div
-            className="max-h-[92dvh] sm:max-h-[90dvh] w-full sm:max-w-md overflow-y-auto rounded-t-2xl sm:rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:p-5 pb-sheet sm:pb-5 animate-sheet"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky -top-4 sm:static z-10 -mx-4 sm:mx-0 -mt-4 sm:mt-0 flex items-center justify-between bg-zinc-900 px-4 sm:px-0 py-3 sm:py-0">
-              <h3 className="text-sm font-semibold text-zinc-100">
-                Add Project / Repo
-              </h3>
-              <button onClick={() => setShowAddModal(false)} aria-label="Close" className="-m-2 p-2.5 md:p-2">
-                <X className="h-4 w-4 text-zinc-400" />
+            <Menu
+              label="More project actions"
+              trigger={<MoreHorizontal className="h-4 w-4" aria-hidden />}
+              items={[
+                {
+                  label: "Remove…",
+                  icon: <Trash2 className="h-3.5 w-3.5" aria-hidden />,
+                  danger: true,
+                  onSelect: () => handleRemoveProject(selectedProject),
+                },
+              ]}
+            />
+            {selectedList.length > 0 && (
+              <button type="button" onClick={openDispatch} className={`${BTN_PRIMARY} hidden whitespace-nowrap md:inline-flex`}>
+                <Rocket className="h-3.5 w-3.5" aria-hidden />
+                Dispatch {selectedList.length} issue{selectedList.length > 1 ? "s" : ""}
               </button>
-            </div>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs text-zinc-400">
-                  Local Directory Path *
-                </label>
-                <input
-                  value={addPath}
-                  onChange={(e) => setAddPath(e.target.value)}
-                  placeholder="/Users/siam/Documents/Projects/..."
-                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400">
-                  Display Name (optional)
-                </label>
-                <input
-                  value={addName}
-                  onChange={(e) => setAddName(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400">
-                  GitHub Slug (optional, auto-detected from git origin)
-                </label>
-                <input
-                  value={addRepo}
-                  onChange={(e) => setAddRepo(e.target.value)}
-                  placeholder="owner/repo"
-                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500"
-                />
-              </div>
-              {addError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {addError}
-                </div>
-              )}
-            </div>
-            <div className="mt-5 flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="w-full sm:w-auto min-h-10 sm:min-h-0 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleAddProject}
-                className="w-full sm:w-auto min-h-10 sm:min-h-0 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-              >
-                Add Project
-              </button>
-            </div>
+            )}
           </div>
         </div>
-      )}
 
-      {/* Batch Dispatch Modal */}
-      {showDispatch && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 animate-fade"
-          onClick={() => setShowDispatch(false)}
+        <Tabs
+          label="Project sections"
+          value={rightTab}
+          onChange={(id) => setView(id)}
+          tabs={[
+            { id: "summary", label: "Summary" },
+            {
+              id: "issues",
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  Issues
+                  {issuesBadge && (
+                    <span className="rounded-full bg-line px-1.5 py-0.5 text-caption text-fg-muted">{issuesBadge}</span>
+                  )}
+                </span>
+              ),
+            },
+          ]}
+          className="px-3 sm:px-6"
         >
-          <div
-            className="max-h-[92dvh] sm:max-h-[90dvh] w-full sm:max-w-lg overflow-y-auto rounded-t-2xl sm:rounded-xl border border-zinc-800 bg-zinc-900 p-4 sm:p-5 pb-sheet sm:pb-5 shadow-2xl animate-sheet"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky -top-4 sm:static z-10 -mx-4 sm:mx-0 -mt-4 sm:mt-0 flex items-center justify-between bg-zinc-900 px-4 sm:px-0 py-3 sm:py-0">
-              <h3 className="text-sm font-semibold text-zinc-100">
-                Dispatch {selectedList.length} Issue
-                {selectedList.length > 1 ? "s" : ""}
-              </h3>
-              <button onClick={() => setShowDispatch(false)} aria-label="Close" className="-m-2 p-2.5 md:p-2">
-                <X className="h-4 w-4 text-zinc-400" />
-              </button>
-            </div>
+          {rightTab === "summary" ? (
+            <ProjectSummaryPanel
+              project={selectedProject}
+              projects={projects}
+              defaultEngine={defaultEngine}
+              defaultPermissionMode={defaultPermissionMode}
+              onSelectEpic={(epic) => {
+                setEpicFilter(epic);
+                setIssueState("all");
+                if (productRepos.includes(epic.github_repo)) {
+                  setRepoFilter(epic.github_repo);
+                }
+                setView("issues");
+              }}
+              onOpenEpicDetail={(epic) => openIssue(epic.github_repo, epic.number)}
+              onOpenCoordinator={() => onOpenCoordinator?.()}
+              onOpenRun={(runId) => (onOpenRun ? onOpenRun(runId) : onBatchDispatched(runId))}
+              onOpenPty={(ptyId) => onOpenPty?.(ptyId)}
+            />
+          ) : (
+            issuesPane
+          )}
+        </Tabs>
+      </div>
 
-            <div className="mt-3 max-h-32 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 space-y-1">
-              {selectedList.map((i) => (
-                <div
-                  key={`${i.github_repo}#${i.number}`}
-                  className="flex items-center justify-between text-xs"
-                >
-                  <span className="truncate text-zinc-200">
-                    <span className="font-mono text-indigo-300">#{i.number}</span>{" "}
-                    {i.title}
-                  </span>
-                  {i.coordinator_claimed && (
-                    <span className="ml-2 shrink-0 text-[10px] text-amber-400">
-                      claimed in terminal
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs text-zinc-400">Skill</label>
-                <Select
-                  value={dispatchSkill}
-                  onChange={(e) => setDispatchSkill(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none"
-                >
-                  <option value="blubird:implement-issue">
-                    /blubird:implement-issue
-                  </option>
-                  {skills
-                    .filter((s) => s.id !== "blubird:implement-issue")
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.command}
-                      </option>
-                    ))}
-                </Select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs text-zinc-400">Engine</label>
-                  <Select
-                    value={dispatchEngine}
-                    onChange={(e) => {
-                      touchedEngineRef.current = true;
-                      setDispatchEngine(e.target.value as Engine);
-                    }}
-                    className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100"
-                  >
-                    <option value="claude">Claude Code</option>
-                    <option value="agy">Antigravity</option>
-                  </Select>
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Permissions
-                  </label>
-                  <Select
-                    value={dispatchPerm}
-                    onChange={(e) => {
-                      touchedPermRef.current = true;
-                      setDispatchPerm(e.target.value as PermissionMode);
-                    }}
-                    className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100"
-                  >
-                    <option value="accept-edits">Accept Edits</option>
-                    <option value="auto">Auto</option>
-                    <option value="plan">Plan</option>
-                    <option value="bypass">Bypass (YOLO)</option>
-                  </Select>
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Max Parallel
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={8}
-                    value={dispatchParallel}
-                    onChange={(e) => {
-                      touchedParallelRef.current = true;
-                      setDispatchParallel(Math.max(1, Number(e.target.value) || 1));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100"
-                  />
-                </div>
-              </div>
-
-              {gateImplement && notReady.length > 0 && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200 space-y-1.5">
-                  <div className="font-medium">
-                    {notReady.length} of {selectedList.length} not refined + Ready (PLAYBOOK: refine first, only Ready issues are implemented)
-                  </div>
-                  <div className="max-h-24 overflow-y-auto font-mono text-[10px] text-amber-300/90">
-                    {notReady.map((i) => (
-                      <div key={`${i.github_repo}#${i.number}`}>
-                        #{i.number} {nextStepFor(i).verdict} → {nextStepFor(i).skill ? `/${nextStepFor(i).skill}` : "wait"}
-                      </div>
-                    ))}
-                  </div>
-                  <label className="flex items-center gap-1.5">
-                    <input type="checkbox" checked={skipNotReady} onChange={(e) => setSkipNotReady(e.target.checked)} />
-                    Skip them ({toDispatch.length} will start)
-                  </label>
-                </div>
-              )}
-
-              {gateImplement && (
-                <div className="text-[11px] text-zinc-500">
-                  The playbook's parallel path is <code className="text-zinc-300">/blubird:project-coordinator #epic</code> from the
-                  Documentation Repo (Flows → 3). Use the epic's Coordinate button, or this batch for a hand-picked set.
-                </div>
-              )}
-
-              {dispatchError && (
-                <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">{dispatchError}</span>
-                  {dispatchRefused && (
-                    <button
-                      disabled={dispatching}
-                      onClick={() => handleDispatch(true)}
-                      className="shrink-0 rounded border border-rose-400/40 bg-rose-500/20 px-2 py-1 text-[11px] font-medium text-rose-100 hover:bg-rose-500/30 disabled:opacity-50"
-                    >
-                      Dispatch anyway
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-5 flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <button
-                onClick={() => setShowDispatch(false)}
-                className="w-full sm:w-auto min-h-10 sm:min-h-0 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs text-zinc-200"
-              >
-                Cancel
-              </button>
-              <button
-                disabled={dispatching || toDispatch.length === 0}
-                onClick={() => handleDispatch()}
-                className="inline-flex w-full sm:w-auto min-h-10 sm:min-h-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-              >
-                <Rocket className="h-3.5 w-3.5" />
-                {dispatching ? "Queueing..." : `Start ${toDispatch.length}`}
-              </button>
-            </div>
-          </div>
+      {selectedList.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface/95 px-3 py-2 md:hidden">
+          <span className="min-w-0 flex-1 truncate text-caption text-fg">{selectedList.length} selected</span>
+          <button type="button" onClick={() => setSelectedIssues({})} className={BTN_PLAIN}>
+            Clear
+          </button>
+          <button type="button" onClick={openDispatch} className={BTN_PRIMARY}>
+            <Rocket className="h-3.5 w-3.5" aria-hidden /> Dispatch {selectedList.length}
+          </button>
         </div>
       )}
     </div>
+  ) : (
+    <EmptyState title="Select a project to browse issues." />
+  );
+
+  return (
+    <>
+      <PageHeader title="Projects & Issues" hideTitle />
+      <ListDetail
+        list={list}
+        detail={detail}
+        hasSelection={Boolean(view)}
+        onBack={() => setView(null)}
+        listLabel="Projects"
+      />
+
+      {issueParam && selectedProject && (
+        <IssueDetailDrawer
+          projectId={selectedProject.id}
+          repo={parsedIssue?.repo ?? ""}
+          number={parsedIssue?.number ?? 0}
+          seed={parsedIssue ? issues.find((i) => i.number === parsedIssue.number && i.github_repo === parsedIssue.repo) : undefined}
+          issues={filteredIssues}
+          onNavigate={(i) => openIssue(i.github_repo, i.number, false)}
+          onClose={closeIssue}
+          onRunNextStep={runNextStep}
+          stepBusy={stepBusy !== null}
+          mode={dispatchPerm}
+        />
+      )}
+
+      {/* Add Project Dialog */}
+      <Dialog
+        open={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        label="Add project"
+        variant="modal"
+        footer={
+          <>
+            <button type="button" onClick={() => setShowAddModal(false)} className={BTN_PLAIN}>
+              Cancel
+            </button>
+            <button type="button" onClick={handleAddProject} disabled={adding} className={BTN_PRIMARY}>
+              Add project
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-4">
+          <Field label="Local directory path" required error={addPathError || null}>
+            <input
+              ref={addPathRef}
+              value={addPath}
+              onChange={(e) => setAddPath(e.target.value)}
+              placeholder="/Users/you/Projects/…"
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-body text-fg placeholder:text-fg-muted"
+            />
+          </Field>
+          <Field label="Display name (optional)">
+            <input
+              value={addName}
+              onChange={(e) => setAddName(e.target.value)}
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
+            />
+          </Field>
+          <Field label="GitHub slug (optional)" help="Detected from the git origin when left empty.">
+            <input
+              value={addRepo}
+              onChange={(e) => setAddRepo(e.target.value)}
+              placeholder="owner/repo"
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-body text-fg placeholder:text-fg-muted"
+            />
+          </Field>
+          {addError && (
+            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
+              {addError}
+            </div>
+          )}
+        </div>
+      </Dialog>
+
+      {/* Batch Dispatch Dialog */}
+      <Dialog
+        open={showDispatch}
+        onClose={() => setShowDispatch(false)}
+        label={`Dispatch ${selectedList.length} issue${selectedList.length > 1 ? "s" : ""}`}
+        variant="sheet"
+        viewKey={selectedProject?.id}
+        footer={
+          <>
+            <PermissionModeChip mode={dispatchPerm} />
+            <button type="button" onClick={() => setShowDispatch(false)} className={BTN_PLAIN}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={dispatching || toDispatch.length === 0}
+              onClick={() => handleDispatch()}
+              className={BTN_PRIMARY}
+            >
+              <Rocket className="h-3.5 w-3.5" aria-hidden />
+              {dispatching ? "Queueing…" : `Start ${toDispatch.length}`}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-4">
+          <ul className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-line bg-surface p-2.5">
+            {selectedList.map((i) => (
+              <li key={`${i.github_repo}#${i.number}`} className="flex items-center justify-between text-caption">
+                <span className="truncate text-fg">
+                  <span className="font-mono text-accent">#{i.number}</span> {i.title}
+                </span>
+                {i.coordinator_claimed && (
+                  <span className="ml-2 shrink-0 text-caption text-warning">claimed in terminal</span>
+                )}
+              </li>
+            ))}
+          </ul>
+
+          <Field label="Skill">
+            <Select
+              value={dispatchSkill}
+              onChange={(e) => setDispatchSkill(e.target.value)}
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
+            >
+              <option value="blubird:implement-issue">/blubird:implement-issue</option>
+              {skills
+                .filter((s) => s.id !== "blubird:implement-issue")
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.command}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field label="Engine">
+              <Select
+                value={dispatchEngine}
+                onChange={(e) => {
+                  touchedEngineRef.current = true;
+                  setDispatchEngine(e.target.value as Engine);
+                }}
+                className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-body text-fg"
+              >
+                <option value="claude">Claude Code</option>
+                <option value="agy">Antigravity</option>
+              </Select>
+            </Field>
+            <Field label="Permissions">
+              <PermissionModeSelect
+                value={dispatchPerm}
+                onChange={(m) => {
+                  touchedPermRef.current = true;
+                  setDispatchPerm(m);
+                }}
+                className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-body text-fg"
+              />
+            </Field>
+            <NumberInput
+              label="Max parallel"
+              min={1}
+              max={8}
+              value={dispatchParallel}
+              onChange={(n) => {
+                touchedParallelRef.current = true;
+                setDispatchParallel(Math.max(1, n ?? 1));
+              }}
+            />
+          </div>
+
+          {gateImplement && notReady.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-caption text-warning">
+              <div className="font-medium">
+                {notReady.length} of {selectedList.length} not refined + Ready (PLAYBOOK: refine first, only Ready issues are implemented)
+              </div>
+              <div className="max-h-24 overflow-y-auto font-mono text-caption">
+                {notReady.map((i) => (
+                  <div key={`${i.github_repo}#${i.number}`}>
+                    #{i.number} {nextStepFor(i).verdict} → {nextStepFor(i).skill ? `/${nextStepFor(i).skill}` : "wait"}
+                  </div>
+                ))}
+              </div>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={skipNotReady} onChange={(e) => setSkipNotReady(e.target.checked)} />
+                Skip them ({toDispatch.length} will start)
+              </label>
+            </div>
+          )}
+
+          {gateImplement && (
+            <p className="text-caption text-fg-muted">
+              The playbook's parallel path is <code className="text-fg">/blubird:project-coordinator #epic</code> from the
+              Documentation Repo (Flows → 3). Use the epic's Coordinate button, or this batch for a hand-picked set.
+            </p>
+          )}
+
+          {dispatchError && (
+            <div role="alert" className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 break-words">{dispatchError}</span>
+              {dispatchRefused && (
+                <button
+                  type="button"
+                  disabled={dispatching}
+                  onClick={() => handleDispatch(true)}
+                  className="hit-target shrink-0 rounded border border-danger/40 bg-danger/20 px-2 text-caption font-medium text-danger hover:bg-danger/30 disabled:opacity-50"
+                >
+                  Dispatch anyway
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </Dialog>
+    </>
   );
 }

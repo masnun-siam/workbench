@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bootstrapTokenFromUrl, getStoredToken, setStoredToken, verifyToken, withAuthQuery } from "./api";
+import { api, bootstrapTokenFromUrl, getStoredToken, setStoredToken, verifyToken, withAuthQuery } from "./api";
 
 const KEY = "workbench_bearer_token";
 
@@ -78,5 +78,27 @@ describe("verifyToken", () => {
     await verifyToken(" typed ");
     expect(globalThis.fetch).toHaveBeenCalledWith("/api/health", { headers: { Authorization: "Bearer typed" } });
     expect(getStoredToken()).toBe("");
+  });
+});
+
+describe("projectIssuesPage", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const stub = (headers: Record<string, string>) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([{ number: 1 }]), { status: 200, headers }))
+    );
+
+  it("reports truncated when X-Result-Truncated is true", async () => {
+    stub({ "X-Result-Truncated": "true" });
+    const res = await api.projectIssuesPage("p1");
+    expect(res.truncated).toBe(true);
+    expect(res.issues).toHaveLength(1);
+  });
+
+  it("reports not truncated without the header", async () => {
+    stub({});
+    expect((await api.projectIssuesPage("p1", { state: "open" })).truncated).toBe(false);
   });
 });

@@ -38,18 +38,6 @@ export const KNOWN_FAILURES: Record<string, KnownFailure> = {
   "home 390 light touch": { findings: ["A-23", "A-33", "C-54", "G-06"], issue: 7, reason: "19 page control(s) under 44px (e.g. \"Browse Issues\"); shell header icons also need #6" },
   "home 768 light touch": { findings: ["A-23", "A-33", "A-67", "G-05"], issue: 7, reason: "5 page control(s) under 32px (e.g. \"Refresh Pulse (bypasses 3m PR \"); shell header icons also need #6" },
   "home 1440 light touch": { findings: ["A-23", "A-33", "A-67", "G-05"], issue: 7, reason: "5 page control(s) under 32px (e.g. \"Refresh Pulse (bypasses 3m PR \"); shell header icons also need #6" },
-  "make 390 dark touch": { findings: ["B-62", "C-54", "G-06"], issue: 8, reason: "2 page control(s) under 44px (e.g. \"Reload\"); shell header icons also need #6" },
-  "make 390 light touch": { findings: ["B-62", "C-54", "G-06"], issue: 8, reason: "2 page control(s) under 44px (e.g. \"Reload\"); shell header icons also need #6" },
-  "projects 390 dark touch": { findings: ["B-06", "C-54", "G-06"], issue: 8, reason: "2 page control(s) under 44px (e.g. \"Scan workspace roots\"); shell header icons also need #6" },
-  "projects 768 dark touch": { findings: ["A-67", "B-06", "G-05"], issue: 8, reason: "3 page control(s) under 32px (e.g. \"Scan workspace roots\"); shell header icons also need #6" },
-  "projects 1440 dark touch": { findings: ["A-67", "B-06", "G-05"], issue: 8, reason: "3 page control(s) under 32px (e.g. \"Scan workspace roots\"); shell header icons also need #6" },
-  "projects 390 light touch": { findings: ["B-06", "C-54", "G-06"], issue: 8, reason: "2 page control(s) under 44px (e.g. \"Scan workspace roots\"); shell header icons also need #6" },
-  "projects 768 light touch": { findings: ["A-67", "B-06", "G-05"], issue: 8, reason: "3 page control(s) under 32px (e.g. \"Scan workspace roots\"); shell header icons also need #6" },
-  "projects 1440 light touch": { findings: ["A-67", "B-06", "G-05"], issue: 8, reason: "3 page control(s) under 32px (e.g. \"Scan workspace roots\"); shell header icons also need #6" },
-  "runs 390 dark touch": { findings: ["B-28", "B-37", "C-54", "G-06"], issue: 8, reason: "10 page control(s) under 44px (e.g. \"RunsWorkbench Runs (2)\"); shell header icons also need #6" },
-  "runs 390 light touch": { findings: ["B-28", "B-37", "C-54", "G-06"], issue: 8, reason: "10 page control(s) under 44px (e.g. \"RunsWorkbench Runs (2)\"); shell header icons also need #6" },
-  "skills 390 dark touch": { findings: ["B-59", "C-54", "G-06"], issue: 8, reason: "11 page control(s) under 44px (e.g. \"Refresh from Disk\"); shell header icons also need #6" },
-  "skills 390 light touch": { findings: ["B-59", "C-54", "G-06"], issue: 8, reason: "11 page control(s) under 44px (e.g. \"Refresh from Disk\"); shell header icons also need #6" },
 };
 
 export function isKnownFailure(key: string): boolean {

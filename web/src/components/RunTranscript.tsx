@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+// @ui-tokens
+import { useState } from "react";
 import {
   Bell,
   Check,
+  ChevronRight,
+  Copy,
   FileText,
   HelpCircle,
   Image as ImageIcon,
@@ -12,6 +15,7 @@ import {
 } from "lucide-react";
 import type { RunEventRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
+import { useDialogLayer } from "./ui/Dialog";
 
 // Raw protocol chatter that carries no value in the timeline.
 export const NOISE_EVENT_TYPES = new Set([
@@ -151,6 +155,11 @@ export function firstLine(s: string, max = 140): string {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
+/** Absolute paths in a collapsed summary keep their last two segments: `/Users/a/b/src/x.ts` -> `…/src/x.ts`. */
+export function shortenPaths(s: string): string {
+  return s.replace(/(?<![\w.~])(?:\/[^\s/'"`]+){4,}/g, (p) => `…/${p.split("/").slice(-2).join("/")}`);
+}
+
 export function toolSummary(name: string, input: Record<string, unknown>): string {
   const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
   if (name === "Bash") return str("description") || firstLine(str("command"));
@@ -195,7 +204,15 @@ export function extractToolMarkdownPath(input: Record<string, unknown>): string 
   return null;
 }
 
-export function buildDisplayItems(events: RunEventRecord[], showRaw = false): DisplayItem[] {
+/** Events in `seq` order, one per `seq`: arrival order (SSE reconnects, late results) must not matter (B-47). */
+export function sortEventsBySeq(events: readonly RunEventRecord[]): RunEventRecord[] {
+  const bySeq = new Map<number, RunEventRecord>();
+  for (const ev of events) if (!bySeq.has(ev.seq)) bySeq.set(ev.seq, ev);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+export function buildDisplayItems(input: RunEventRecord[], showRaw = false): DisplayItem[] {
+  const events = sortEventsBySeq(input);
   if (showRaw) {
     return events.map((ev) => ({ kind: "event", key: `e${ev.seq}`, ev }));
   }
@@ -303,17 +320,56 @@ export function ToolGroup({
   tools: ToolInfo[];
   onOpenMarkdownPath?: (path: string) => void;
 }) {
+  const [open, setOpen] = useState(true);
   return (
-    <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/60">
-      <div className="flex items-center gap-1.5 border-b border-zinc-800/70 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-        <Wrench className="h-3 w-3" />
+    <div className="overflow-hidden rounded-lg border border-line bg-surface/60">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`hit-target flex w-full items-center gap-1.5 px-3 text-left text-caption font-semibold uppercase tracking-wider text-fg-muted hover:bg-line ${
+          open ? "border-b border-line/70" : ""
+        }`}
+      >
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+        <Wrench className="h-3.5 w-3.5" aria-hidden />
         {tools.length} step{tools.length === 1 ? "" : "s"}
-      </div>
-      <div className="divide-y divide-zinc-800/50">
-        {tools.map((t, i) => (
-          <ToolRow key={t.id || i} tool={t} onOpenMarkdownPath={onOpenMarkdownPath} />
-        ))}
-      </div>
+      </button>
+      {open && (
+        <div className="divide-y divide-line/50">
+          {tools.map((t, i) => (
+            <ToolRow key={t.id || i} tool={t} onOpenMarkdownPath={onOpenMarkdownPath} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  useDialogLayer(true, { onEscape: onClose });
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt}
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        className="hit-target absolute right-4 top-4 inline-flex items-center justify-center rounded-lg border border-line bg-raised/90 text-fg-muted hover:bg-line hover:text-fg"
+        aria-label="Close image preview"
+      >
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+      <img
+        src={src}
+        alt={alt}
+        className="max-h-[92vh] max-w-[95vw] rounded-lg object-contain shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      />
     </div>
   );
 }
@@ -327,15 +383,6 @@ export function ToolResultImages({
 }) {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!lightboxSrc) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLightboxSrc(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxSrc]);
-
   if (images.length === 0) return null;
 
   return (
@@ -344,12 +391,12 @@ export function ToolResultImages({
         {images.map((img, i) => (
           <div
             key={i}
-            className="overflow-hidden rounded border border-zinc-800 bg-zinc-900/40 p-2"
+            className="overflow-hidden rounded border border-line bg-surface/40 p-2"
           >
             <button
               type="button"
               onClick={() => setLightboxSrc(img.src)}
-              className="block max-w-full cursor-zoom-in rounded focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
+              className="block max-w-full cursor-zoom-in rounded focus:ring-2 focus:ring-accent/60"
               title="Click to view full size"
             >
               <img
@@ -362,30 +409,7 @@ export function ToolResultImages({
           </div>
         ))}
       </div>
-      {lightboxSrc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
-          onClick={() => setLightboxSrc(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label={altPrefix}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxSrc(null)}
-            className="absolute right-4 top-4 rounded-lg border border-zinc-700 bg-zinc-900/90 p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-            aria-label="Close image preview"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          <img
-            src={lightboxSrc}
-            alt={altPrefix}
-            className="max-h-[92vh] max-w-[95vw] rounded-lg object-contain shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
-      )}
+      {lightboxSrc && <ImageLightbox src={lightboxSrc} alt={altPrefix} onClose={() => setLightboxSrc(null)} />}
     </>
   );
 }
@@ -398,7 +422,9 @@ function ToolRow({
   onOpenMarkdownPath?: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const summary = toolSummary(tool.name, tool.input);
+  const [preview, setPreview] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const summary = shortenPaths(toolSummary(tool.name, tool.input));
   const mdPath = onOpenMarkdownPath ? extractToolMarkdownPath(tool.input) : null;
   const rawCommand = tool.input.command ?? tool.input.CommandLine;
   const command = typeof rawCommand === "string" ? rawCommand : "";
@@ -407,27 +433,37 @@ function ToolRow({
   const trimmed = output.length > 6000 ? `${output.slice(0, 6000)}\n… (${output.length - 6000} more chars)` : output;
 
   return (
+    <>
     <details
       className="group"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-xs hover:bg-zinc-900/60 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 lg:min-h-8 cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-xs hover:bg-line/60 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform group-open:rotate-90" aria-hidden />
         {!tool.result ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-success" />
         ) : tool.result.isError ? (
-          <X className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+          <X className="h-3.5 w-3.5 shrink-0 text-danger" />
         ) : (
-          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <Check className="h-3.5 w-3.5 shrink-0 text-success" />
         )}
-        <span className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+        <span className="shrink-0 rounded bg-accent/10 px-1.5 py-0.5 font-mono text-caption text-accent">
           {tool.name.replace(/^mcp__/, "")}
         </span>
-        <span className="min-w-0 flex-1 truncate text-zinc-300">{summary}</span>
+        <span className="min-w-0 flex-1 truncate text-fg">{summary}</span>
         {images.length > 0 && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-400">
-            <ImageIcon className="h-3 w-3" />
-            {images.length > 1 ? images.length : "img"}
-          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setPreview(true);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-raised/80 px-1.5 py-0.5 text-caption text-fg-muted hover:text-fg"
+          >
+            <ImageIcon className="h-3.5 w-3.5" aria-hidden />
+            {images.length} {images.length === 1 ? "image" : "images"}
+          </button>
         )}
         {mdPath && onOpenMarkdownPath && (
           <button
@@ -437,7 +473,7 @@ function ToolRow({
               e.stopPropagation();
               onOpenMarkdownPath(mdPath);
             }}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-300 hover:bg-indigo-500/25 hover:text-indigo-200"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/15 px-2 py-0.5 text-caption font-medium text-accent hover:bg-accent/25 hover:text-accent"
             title="Open in Markdown Preview"
           >
             <FileText className="h-3 w-3" />
@@ -446,13 +482,28 @@ function ToolRow({
         )}
       </summary>
       {open && (
-        <div className="space-y-2 bg-zinc-950 px-3 pb-3 pt-1">
+        <div className="space-y-2 bg-surface px-3 pb-3 pt-1">
           {command ? (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[11px] text-zinc-300">
-              $ {command}
-            </pre>
+            <div className="relative">
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-surface/60 p-2 pr-20 font-mono text-caption text-fg">
+                $ {command}
+              </pre>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(command).then(() => {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1500);
+                  });
+                }}
+                className="absolute right-1 top-1 inline-flex items-center gap-1 rounded border border-line bg-raised px-2 py-0.5 text-caption text-fg-muted hover:text-fg"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden />
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
           ) : (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[11px] text-zinc-400">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-surface/60 p-2 font-mono text-caption text-fg-muted">
               {JSON.stringify(tool.input, null, 2)}
             </pre>
           )}
@@ -463,10 +514,10 @@ function ToolRow({
               )}
               {(trimmed || images.length === 0) && (
                 <pre
-                  className={`max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[11px] ${
+                  className={`max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-caption ${
                     tool.result.isError
-                      ? "border-rose-500/30 bg-rose-500/5 text-rose-200"
-                      : "border-zinc-800 bg-zinc-900/40 text-zinc-400"
+                      ? "border-danger/30 bg-danger/5 text-danger"
+                      : "border-line bg-surface/40 text-fg-muted"
                   }`}
                 >
                   {trimmed || "(no output)"}
@@ -477,16 +528,23 @@ function ToolRow({
         </div>
       )}
     </details>
+      {preview && images[0] && (
+        <ImageLightbox src={images[0].src} alt={summary || tool.name} onClose={() => setPreview(false)} />
+      )}
+    </>
   );
 }
 
 export function EventRow({
   event,
   showRaw = false,
+  runEnded = false,
   onOpenMarkdownPath,
 }: {
   event: RunEventRecord;
   showRaw?: boolean;
+  /** The run is completed, failed or cancelled: a question in it can no longer be answered. */
+  runEnded?: boolean;
   onOpenMarkdownPath?: (path: string) => void;
 }) {
   let payload: Record<string, unknown> = {};
@@ -498,7 +556,7 @@ export function EventRow({
 
   if (showRaw && event.raw_json) {
     return (
-      <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-400">
+      <pre className="overflow-x-auto rounded-lg border border-line bg-surface p-2.5 font-mono text-caption text-fg-muted">
         {event.raw_json}
       </pre>
     );
@@ -510,11 +568,11 @@ export function EventRow({
       const raw = String(payload.prompt || payload.text || "");
       if (raw.includes("<task-notification>")) return <TaskNotificationRow text={raw} />;
       return (
-        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3.5 py-2.5">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+        <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
+          <div className="text-caption font-semibold uppercase tracking-wider text-accent">
             {event.event_type === "user_prompt" ? "Prompt" : "Your Reply"}
           </div>
-          <div className="mt-1 whitespace-pre-wrap font-mono text-xs text-zinc-100">
+          <div className="mt-1 whitespace-pre-wrap font-mono text-xs text-fg">
             {raw}
           </div>
         </div>
@@ -525,7 +583,7 @@ export function EventRow({
       const text = String(payload.text || "");
       if (!text.trim()) return null;
       return (
-        <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-4 py-3">
+        <div className="rounded-lg border border-line/80 bg-surface/70 px-4 py-3">
           <MarkdownContent
             content={text}
             onLinkClick={
@@ -557,22 +615,31 @@ export function EventRow({
               },
             ];
       return (
-        <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5">
-          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-            <HelpCircle className="h-3.5 w-3.5" />
+        <div
+          className={`rounded-lg border px-3.5 py-2.5 ${
+            runEnded ? "border-line bg-raised/40 opacity-70" : "border-warning/35 bg-warning/10"
+          }`}
+        >
+          <div
+            className={`flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider ${
+              runEnded ? "text-fg-muted" : "text-warning"
+            }`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" aria-hidden />
             {list.length > 1 ? `${list.length} Questions` : "Question"}
             {payload.step_type ? ` (${String(payload.step_type)})` : ""}
+            {runEnded && <span className="ml-auto normal-case tracking-normal">Run ended</span>}
           </div>
           <div className="mt-1 space-y-2.5">
             {list.map((q, qi) => (
               <div key={qi}>
                 {list.length > 1 && (
-                  <div className="text-[10px] font-medium text-amber-300/80">
+                  <div className="text-caption font-medium text-warning/80">
                     {qi + 1}. {q.header || "Question"}
                     {q.multi_select ? " · multi-select" : ""}
                   </div>
                 )}
-                <div className="text-xs text-zinc-100">{q.question || "Agent is waiting for input"}</div>
+                <div className="text-xs text-fg">{q.question || "Agent is waiting for input"}</div>
                 {(q.options?.length ?? 0) > 0 && (() => {
                   const hasDescriptions = q.options!.some((o) => Boolean(o.description?.trim()));
                   return hasDescriptions ? (
@@ -582,13 +649,13 @@ export function EventRow({
                         return (
                           <div
                             key={idx}
-                            className="rounded-md border border-amber-500/25 bg-zinc-900/80 px-2.5 py-1.5"
+                            className="rounded-md border border-warning/25 bg-surface/80 px-2.5 py-1.5"
                           >
-                            <div className="text-[11px] font-medium text-amber-200">
+                            <div className="text-caption font-medium text-warning">
                               {opt.label || "Option"}
                             </div>
                             {desc && (
-                              <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                              <p className="mt-0.5 text-caption leading-snug text-fg-muted">
                                 {desc}
                               </p>
                             )}
@@ -601,7 +668,7 @@ export function EventRow({
                       {q.options!.map((opt, idx) => (
                         <span
                           key={idx}
-                          className="rounded border border-amber-500/30 bg-zinc-900 px-2 py-0.5 text-[11px] text-amber-200"
+                          className="rounded border border-warning/30 bg-surface px-2 py-0.5 text-caption text-warning"
                         >
                           {opt.label || "Option"}
                         </span>
@@ -618,15 +685,15 @@ export function EventRow({
     case "tool_use": {
       const tools = Array.isArray(payload.tools) ? payload.tools : [];
       return (
-        <details className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2">
-          <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-zinc-300">
-            <Wrench className="h-3.5 w-3.5 text-sky-400" />
+        <details className="rounded-lg border border-line bg-surface/70 px-3 py-2">
+          <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-fg">
+            <Wrench className="h-3.5 w-3.5 text-accent" />
             Tool call:{" "}
-            <span className="font-mono text-sky-300">
+            <span className="font-mono text-accent">
               {tools.map((t: { name?: string }) => t.name || "tool").join(", ")}
             </span>
           </summary>
-          <pre className="mt-2 overflow-x-auto font-mono text-[11px] text-zinc-400">
+          <pre className="mt-2 overflow-x-auto font-mono text-caption text-fg-muted">
             {JSON.stringify(payload, null, 2)}
           </pre>
         </details>
@@ -634,11 +701,11 @@ export function EventRow({
     }
     case "tool_result":
       return (
-        <details className="rounded-lg border border-zinc-800/60 bg-zinc-950/40 px-3 py-1.5">
-          <summary className="cursor-pointer font-mono text-[11px] text-zinc-500">
+        <details className="rounded-lg border border-line/60 bg-surface/40 px-3 py-1.5">
+          <summary className="cursor-pointer font-mono text-caption text-fg-muted">
             Tool result
           </summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto font-mono text-[11px] text-zinc-400">
+          <pre className="mt-1.5 max-h-48 overflow-auto font-mono text-caption text-fg-muted">
             {JSON.stringify(payload, null, 2)}
           </pre>
         </details>
@@ -648,13 +715,13 @@ export function EventRow({
         <div
           className={`rounded-lg border px-3.5 py-2.5 text-xs ${
             payload.is_error
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-200"
-              : "border-emerald-500/25 bg-emerald-500/10 text-emerald-200"
+              ? "border-danger/30 bg-danger/10 text-danger"
+              : "border-success/25 bg-success/10 text-success"
           }`}
         >
           <div className="flex items-center justify-between font-medium">
             <span>{payload.is_error ? "Run Failed" : "Turn Complete"}</span>
-            <span className="font-mono text-[11px] opacity-80">
+            <span className="font-mono text-caption opacity-80">
               {payload.duration_ms ? `${payload.duration_ms}ms` : ""}
               {payload.duration_seconds
                 ? `${Number(payload.duration_seconds).toFixed(1)}s`
@@ -669,14 +736,14 @@ export function EventRow({
     case "stderr":
     case "error":
       return (
-        <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 font-mono text-[11px] text-rose-300">
+        <div className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 font-mono text-caption text-danger">
           {String(payload.message || payload.text || JSON.stringify(payload))}
         </div>
       );
     case "terminal_started":
     case "terminal_resumed":
       return (
-        <div className="flex items-center gap-1.5 px-1 font-mono text-[10px] text-zinc-500">
+        <div className="flex items-center gap-1.5 px-1 font-mono text-caption text-fg-muted">
           <TerminalIcon className="h-3 w-3" />
           {event.event_type === "terminal_started" ? "started in terminal" : "resumed in terminal"}
           {payload.terminal ? ` ${String(payload.terminal)}` : ""}
@@ -684,7 +751,7 @@ export function EventRow({
       );
     case "auto_ended":
       return (
-        <div className="flex items-center gap-1.5 px-1 font-mono text-[10px] text-zinc-500">
+        <div className="flex items-center gap-1.5 px-1 font-mono text-caption text-fg-muted">
           <TerminalIcon className="h-3 w-3" />
           {String(payload.text || "session ended")}
         </div>
@@ -693,7 +760,7 @@ export function EventRow({
       const model = payload.model ? String(payload.model) : "";
       const cwd = payload.cwd ? String(payload.cwd) : "";
       return (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 font-mono text-[10px] text-zinc-500">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 font-mono text-caption text-fg-muted">
           <span>session started</span>
           {model && <span>{model}</span>}
           {cwd && <span className="truncate">{cwd}</span>}
@@ -708,11 +775,11 @@ export function EventRow({
       return null;
     default:
       return (
-        <details className="rounded border border-zinc-800/50 px-2.5 py-1">
-          <summary className="cursor-pointer font-mono text-[11px] text-zinc-500">
+        <details className="rounded border border-line/50 px-2.5 py-1">
+          <summary className="cursor-pointer font-mono text-caption text-fg-muted">
             {event.event_type}
           </summary>
-          <pre className="mt-1 overflow-x-auto font-mono text-[11px] text-zinc-400">
+          <pre className="mt-1 overflow-x-auto font-mono text-caption text-fg-muted">
             {JSON.stringify(payload, null, 2)}
           </pre>
         </details>
@@ -741,12 +808,12 @@ function parseTaskNotifications(text: string): { items: TaskNotification[]; rest
 }
 
 const LEVEL_STYLES: Record<string, string> = {
-  ERROR: "bg-rose-500/15 text-rose-300",
-  FATAL: "bg-rose-500/15 text-rose-300",
-  WARN: "bg-amber-500/15 text-amber-300",
-  WARNING: "bg-amber-500/15 text-amber-300",
-  INFO: "bg-sky-500/15 text-sky-300",
-  DEBUG: "bg-zinc-700/40 text-zinc-400",
+  ERROR: "bg-danger/15 text-danger",
+  FATAL: "bg-danger/15 text-danger",
+  WARN: "bg-warning/15 text-warning",
+  WARNING: "bg-warning/15 text-warning",
+  INFO: "bg-accent/15 text-accent",
+  DEBUG: "bg-raised/40 text-fg-muted",
 };
 
 /** Monitor lines look like `2026-12-10 13:12:42\tERROR\t233\tmessage`; anything else stays plain. */
@@ -754,18 +821,18 @@ function NotificationEvent({ line }: { line: string }) {
   const parts = line.split("\t");
   const levelIdx = parts.findIndex((p) => LEVEL_STYLES[p.trim().toUpperCase()]);
   if (parts.length < 2 || levelIdx < 0) {
-    return <div className="whitespace-pre-wrap break-words font-mono text-[11px] text-zinc-300">{line}</div>;
+    return <div className="whitespace-pre-wrap break-words font-mono text-caption text-fg">{line}</div>;
   }
   const level = parts[levelIdx].trim().toUpperCase();
   const before = parts.slice(0, levelIdx).join(" ");
   const after = parts.slice(levelIdx + 1);
   const code = after.length > 1 && /^\d+$/.test(after[0].trim()) ? after.shift()!.trim() : "";
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px]">
-      {before && <span className="font-mono text-zinc-500">{before}</span>}
-      <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${LEVEL_STYLES[level]}`}>{level}</span>
-      {code && <span className="font-mono text-zinc-500">#{code}</span>}
-      <span className="min-w-0 break-words text-zinc-200">{after.join(" ")}</span>
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-caption">
+      {before && <span className="font-mono text-fg-muted">{before}</span>}
+      <span className={`rounded px-1.5 py-0.5 font-mono text-caption font-semibold ${LEVEL_STYLES[level]}`}>{level}</span>
+      {code && <span className="font-mono text-fg-muted">#{code}</span>}
+      <span className="min-w-0 break-words text-fg">{after.join(" ")}</span>
     </div>
   );
 }
@@ -781,24 +848,24 @@ function TaskNotificationRow({ text }: { text: string }) {
           <div
             key={i}
             className={`rounded-lg border px-3.5 py-2.5 ${
-              hasError ? "border-rose-500/30 bg-rose-500/5" : "border-violet-500/25 bg-violet-500/5"
+              hasError ? "border-danger/30 bg-danger/5" : "border-accent/25 bg-accent/5"
             }`}
           >
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption font-semibold uppercase tracking-wider text-accent">
               <Bell className="h-3.5 w-3.5" />
               Task notification
               {status && (
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono normal-case tracking-normal text-zinc-300">
+                <span className="rounded bg-raised px-1.5 py-0.5 font-mono normal-case tracking-normal text-fg">
                   {status}
                 </span>
               )}
               {taskId && (
-                <span className="ml-auto font-mono font-normal normal-case tracking-normal text-zinc-500">{taskId}</span>
+                <span className="ml-auto font-mono font-normal normal-case tracking-normal text-fg-muted">{taskId}</span>
               )}
             </div>
-            {summary && <div className="mt-1 text-xs text-zinc-100">{summary}</div>}
+            {summary && <div className="mt-1 text-xs text-fg">{summary}</div>}
             {events.length > 0 && (
-              <div className="mt-2 space-y-1 rounded border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5">
+              <div className="mt-2 space-y-1 rounded border border-line bg-surface/60 px-2.5 py-1.5">
                 {events.map((e, j) => (
                   <NotificationEvent key={j} line={e} />
                 ))}
@@ -806,8 +873,8 @@ function TaskNotificationRow({ text }: { text: string }) {
             )}
             {Object.entries(other).map(([k, v]) => (
               <details key={k} className="mt-1.5">
-                <summary className="cursor-pointer font-mono text-[10px] text-zinc-500">{k}</summary>
-                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-zinc-400">
+                <summary className="cursor-pointer font-mono text-caption text-fg-muted">{k}</summary>
+                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-caption text-fg-muted">
                   {v}
                 </pre>
               </details>
@@ -816,9 +883,9 @@ function TaskNotificationRow({ text }: { text: string }) {
         );
       })}
       {rest && (
-        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3.5 py-2.5">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">Your Reply</div>
-          <div className="mt-1 whitespace-pre-wrap font-mono text-xs text-zinc-100">{rest}</div>
+        <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
+          <div className="text-caption font-semibold uppercase tracking-wider text-accent">Your Reply</div>
+          <div className="mt-1 whitespace-pre-wrap font-mono text-xs text-fg">{rest}</div>
         </div>
       )}
     </div>

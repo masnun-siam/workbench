@@ -121,7 +121,8 @@ export function bootstrapTokenFromUrl() {
   }
 }
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+/** Like `req`, but also returns the response headers (for `X-Result-Truncated`). */
+async function reqWithMeta<T>(path: string, init?: RequestInit): Promise<{ data: T; headers: Headers }> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
     ...(init?.headers as Record<string, string> | undefined),
@@ -146,7 +147,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, msg);
   }
   const text = await res.text();
-  return (text ? JSON.parse(text) : {}) as T;
+  return { data: (text ? JSON.parse(text) : {}) as T, headers: res.headers };
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await reqWithMeta<T>(path, init)).data;
 }
 
 export function withAuthQuery(url: string): string {
@@ -366,6 +371,22 @@ export const api = {
     return req<GitHubIssue[]>(
       `/api/projects/${encodeURIComponent(id)}/issues${qs ? `?${qs}` : ""}`
     );
+  },
+  /** The issue list plus whether any repository hit the server's fetch cap (`X-Result-Truncated`). */
+  projectIssuesPage: async (
+    id: string,
+    params?: { state?: string; label?: string; search?: string; repo?: string }
+  ): Promise<{ issues: GitHubIssue[]; truncated: boolean }> => {
+    const sp = new URLSearchParams();
+    if (params?.state) sp.set("state", params.state);
+    if (params?.label) sp.set("label", params.label);
+    if (params?.search) sp.set("search", params.search);
+    if (params?.repo) sp.set("repo", params.repo);
+    const qs = sp.toString();
+    const { data, headers } = await reqWithMeta<GitHubIssue[]>(
+      `/api/projects/${encodeURIComponent(id)}/issues${qs ? `?${qs}` : ""}`
+    );
+    return { issues: Array.isArray(data) ? data : [], truncated: headers.get("X-Result-Truncated") === "true" };
   },
   issueDetail: (id: string, number: number, repo?: string) =>
     req<GitHubIssueDetail>(
