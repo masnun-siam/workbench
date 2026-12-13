@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
+import { useDialogLayer } from "./ui/Dialog";
 
 /** Shared look for every dropdown panel and row (also used by SearchableSelect). */
 export const panelCls =
@@ -142,12 +143,14 @@ export default function Select({
 
   useEffect(() => {
     if (!open) return;
+    // A-34: the target can be a non-Node (window, a text selection's owner); never call contains on it.
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
+      const t = e.target;
+      if (!(t instanceof Node)) return;
       if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) close();
     };
     const onMove = (e: Event) => {
-      if (panelRef.current?.contains(e.target as Node)) return;
+      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
       place();
     };
     document.addEventListener("mousedown", onDown);
@@ -171,6 +174,15 @@ export default function Select({
     setOpen(false);
     setQuery("");
   };
+
+  // A non-modal layer: inside a Dialog, Escape closes this listbox first and keeps focus on the trigger.
+  useDialogLayer(open, {
+    onEscape: () => {
+      close();
+      buttonRef.current?.focus();
+    },
+    modal: false,
+  });
 
   const pick = (o: Opt) => {
     if (o.disabled) return;
@@ -206,11 +218,6 @@ export default function Select({
       e.preventDefault();
       const o = filtered[active];
       if (o) pick(o);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      buttonRef.current?.focus();
     } else if (e.key === "Tab") {
       close();
     } else if (!searchable && e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
@@ -257,9 +264,10 @@ export default function Select({
         pos &&
         createPortal(
           <>
-            {sheet && <div className="fixed inset-0 z-[999] bg-black/60 animate-fade" />}
+            {sheet && <div data-layer-popover="" className="fixed inset-0 z-[999] bg-black/60 animate-fade" />}
             <div
               ref={panelRef}
+              data-layer-popover=""
               tabIndex={-1}
               role="presentation"
               onKeyDown={onKeyDown}

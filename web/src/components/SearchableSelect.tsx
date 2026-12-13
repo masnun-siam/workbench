@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { panelCls, rowCls, sheetCls, triggerCls } from "./Select";
+import { useDialogLayer } from "./ui/Dialog";
 
 export interface SearchableOption {
   value: string;
@@ -81,8 +82,10 @@ export default function SearchableSelect({
 
   useEffect(() => {
     if (!open) return;
+    // A-34: the target can be a non-Node (window); never call contains on it.
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
+      const t = e.target;
+      if (!(t instanceof Node)) return;
       if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) close();
     };
     const onMove = () => place();
@@ -107,6 +110,15 @@ export default function SearchableSelect({
     setQuery("");
   };
 
+  // A non-modal layer: inside a Dialog, Escape closes this listbox first and keeps focus on the trigger.
+  useDialogLayer(open, {
+    onEscape: () => {
+      close();
+      buttonRef.current?.focus();
+    },
+    modal: false,
+  });
+
   const pick = (v: string) => {
     onChange(v);
     close();
@@ -124,11 +136,6 @@ export default function SearchableSelect({
       e.preventDefault();
       const o = filtered[active];
       if (o) pick(o.value);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      buttonRef.current?.focus();
     } else if (e.key === "Tab") {
       close();
     }
@@ -162,9 +169,10 @@ export default function SearchableSelect({
         pos &&
         createPortal(
           <>
-          {sheet && <div className="fixed inset-0 z-[999] bg-black/60 animate-fade" />}
+          {sheet && <div data-layer-popover="" className="fixed inset-0 z-[999] bg-black/60 animate-fade" />}
           <div
             ref={panelRef}
+            data-layer-popover=""
             style={sheet ? undefined : { top: pos.top, left: pos.left, width: pos.width }}
             className={
               sheet
