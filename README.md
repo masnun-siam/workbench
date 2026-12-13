@@ -1,62 +1,245 @@
+<div align="center">
+
+<img src="web/public/icons/icon.svg" alt="Workbench logo" width="84" height="84" />
+
 # Workbench
 
-Local-first developer command center built with **Rust (Axum + Tokio + SQLite + portable-pty)** and **React (Vite + TypeScript + Tailwind CSS)**.
+**Your local-first developer command center.**  
+Orchestrate AI coding agents, live terminals, GitHub PRs, Obsidian Vault RAG, Quick Notes, Slack, and Make targets — from one fast Rust daemon, web PWA, and native Android companion.
 
-## Setup
+<p>
+  <img src="https://img.shields.io/badge/Rust-Axum%20%2B%20Tokio%20%2B%20SQLite-orange?style=flat-square&logo=rust" alt="Rust" />
+  <img src="https://img.shields.io/badge/Web-React%2019%20%2B%20Vite%20%2B%20Tailwind%20v4-38bdf8?style=flat-square&logo=react" alt="React 19" />
+  <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Jetpack%20Compose-3ddc84?style=flat-square&logo=android" alt="Android" />
+  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20(%2Fmcp)-6366f1?style=flat-square" alt="MCP" />
+  <img src="https://img.shields.io/badge/PWA-Installable%20%2B%20Tailscale%20HTTPS-10b981?style=flat-square" alt="PWA" />
+</p>
+
+<p>
+  <a href="#-tour">Tour</a> •
+  <a href="#-architecture">Architecture</a> •
+  <a href="#-capabilities">Capabilities</a> •
+  <a href="#-mobile-pwa--native-android">Mobile &amp; Android</a> •
+  <a href="#-quick-start">Quick Start</a> •
+  <a href="#-mcp-server">MCP Server</a>
+</p>
+
+<br />
+
+<img src="docs/screenshots/command-center.png" alt="Workbench Command Center" width="100%" />
+
+</div>
+
+---
+
+## Why Workbench?
+
+Modern agentic engineering scatters your attention across terminal panes, PR queues, Slack threads, Obsidian ADRs, task boards, and sticky notes. **Workbench** pulls the entire loop into a single, local-first daemon you own:
+
+- **Single fast binary** — Rust (`axum`, `tokio`, `sqlx` + SQLite, `portable-pty`, `rmcp`) serving a React 19 + Tailwind CSS v4 frontend with zero cloud dependency.
+- **Human-in-the-loop by design** — AI agents read freely and run local tasks, while outward actions (merges, Slack sends, deploys, coordinator mutations) require a **server-enforced confirmation card** that agents can never self-approve.
+- **Reachable everywhere** — Works on `localhost`, Wi-Fi LAN, and over automatic `tailscale serve` HTTPS as an installable PWA or paired with the native Android app via QR code.
+
+---
+
+## 📸 Tour
+
+### Front-Door AI (`⌘K` Drawer & Ask Page)
+
+Ask anything about your repos, PRs, notes, or tasks from anywhere in the app. **Hermes Agent** runs by default across a zero-spend pool of free tool-calling models (OpenRouter `:free`, Google AI Studio, NVIDIA NIM, Groq, Cerebras) with automatic cross-provider failover, while **Claude** (`Auto | Haiku | Sonnet | Opus`) is one toggle away. Per-turn `jev` routing narrows tools to only the relevant domain, and outward mutations surface interactive **Approve / Deny** cards with risk scoring.
+
+<img src="docs/screenshots/frontdoor-ask.png" alt="Front-Door AI with Hermes, Vault RAG citation, and server-enforced Approve/Deny confirmation card" width="100%" />
+
+---
+
+### Agent Runs & Live Terminals
+
+Launch and monitor headless or interactive PTY sessions (`Claude Code`, `Codex`, and custom skills) with real-time SSE transcripts, clickable file references, health/idle detection, and a collapsible bottom **MiniDock** powered by `portable-pty` + `xterm.js`. Drop straight into a terminal or resume any session with one click.
+
+<img src="docs/screenshots/runs.png" alt="Runs and live transcript view" width="100%" />
+
+---
+
+### Quick Notes & Obsidian Vault RAG
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Quick Notes</strong><br />
+      Instant Markdown &amp; voice capture with FTS5 search, color tags, offline queue, PWA Share Target, and one-click promotion to a <strong>Task</strong>, <strong>Obsidian note</strong>, or <strong>Ask AI</strong> prompt.
+      <br /><br />
+      <img src="docs/screenshots/quick-notes.png" alt="Quick Notes split Markdown editor" width="100%" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Obsidian Vault + Hybrid RAG</strong><br />
+      Browse vault &amp; meeting notes, attach inline review comments to dispatch straight to an agent, and search semantically with local <strong>Ollama (<code>embeddinggemma</code>) + SQLite FTS5 BM25</strong> fused via Reciprocal Rank Fusion.
+      <br /><br />
+      <img src="docs/screenshots/notes-vault.png" alt="Obsidian Vault viewer with inline review comments" width="100%" />
+    </td>
+  </tr>
+</table>
+
+---
+
+### Detached Make Runner
+
+Lists every declared target in Workbench's own `Makefile` and every registered project's `Makefile`. Jobs run detached and stream logs to `~/.workbench/make-jobs/`, so even `make restart` or `make rebuild` from the UI survives the daemon restarting and reconnects automatically.
+
+<img src="docs/screenshots/make-runner.png" alt="Detached Make runner" width="100%" />
+
+---
+
+## 🏗 Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients["Clients"]
+        Web["Web / PWA<br/>(React 19 · Tailwind v4 · xterm.js)"]
+        Android["Android Companion<br/>(Kotlin · Jetpack Compose)"]
+        ExtMCP["External MCP Clients<br/>(Claude Code, etc.)"]
+    end
+
+    subgraph Daemon["Workbench Daemon (Rust · Axum · :4173)"]
+        API["REST + SSE + WebSocket<br/>(Bearer Auth)"]
+        MCP["Streamable HTTP /mcp<br/>(rmcp · 32+ tools · Confirmation Gate)"]
+        PTY["portable-pty Manager<br/>(Interactive Terminals & Runs)"]
+        Hub["Background Loops<br/>(Attention Hub · Schedules · Vault Watcher)"]
+        DB[("SQLite + FTS5 +<br/>In-Memory Vector Cache")]
+    end
+
+    subgraph Engines["Local & Cloud Integrations"]
+        Hermes["Hermes api_server<br/>(Free-Model Failover Pool)"]
+        Claude["Claude Code / Codex CLIs"]
+        Ollama["Ollama (embeddinggemma)"]
+        Tools["GitHub · Slack · Obsidian · tsk · VibeXP"]
+    end
+
+    Web -->|LAN / Tailscale HTTPS| API
+    Android -->|QR Pair + RouteProber| API
+    ExtMCP -->|HTTP + Bearer| MCP
+
+    API --> DB
+    API --> PTY
+    MCP --> DB
+    Hub --> DB
+
+    API --> Hermes
+    Hermes -->|X-Workbench-Client: frontdoor:hermes| MCP
+    PTY --> Claude
+    Hub --> Ollama
+    API --> Tools
+```
+
+---
+
+## ✨ Capabilities
+
+| Area | What's Built In |
+| :--- | :--- |
+| **Command Center** | Live **Today · Pulse** strip (waiting runs, PRs, dirty local repos, blocked tasks), quick agent prompt bar with voice dictation, waiting-run callouts, pinned actions, and **Scheduled Routines** (cron-driven skills & morning briefs). |
+| **Front-Door AI** | Global `⌘K` chat drawer + full-width **Ask** page (`History` + `Activity` audit log). Dual-engine (**Hermes** free-model router + **Claude** escape hatch), automatic page context, and clickable in-app deep links. |
+| **MCP Server (`/mcp`)** | 32+ task-level tools across `read`, `local`, and `outward` tiers, complete SQLite audit log (`mcp_calls`), and single-use confirmation tokens enforced server-side. |
+| **Runs & Coordinator** | Multi-engine runs, live transcripts, `Coordinator-Plus` multi-pane monitor with proxy-owner Q&A, run-health detection (`jev`), idle nudges, and auto-end cleanup. |
+| **Projects & PR Review** | Auto-scanned local git repos (branch + dirty delta), GitHub issues & readiness scoring, PR review queue with Shiki syntax-highlighted diffs, CI status, inline review popovers, and merge dialog. |
+| **Vault RAG & Notes** | Incremental `notify`-watched Markdown chunking, local Ollama vector embeddings + FTS5 BM25 hybrid search (RRF), privacy-gated per engine, plus inline note review comments. |
+| **Voice Dictation** | Real-time streaming (**Deepgram**) and batch (**OpenAI-compatible / local Whisper**) 16 kHz PCM dictation across web and Android. |
+| **Needs Attention Hub** | Unified SSE alert stream: 5s fast tick for waiting/failed/stalled runs + 90s slow tick for failing CI PRs, review requests, and blocked `tsk` tasks, with snooze/dismiss and OS notifications. |
+| **Team & Workflow Ops** | **Flows** launcher, **Skills Catalog**, **Slack** channel browser/search/Block Kit preview/scheduled sends, **`tsk`** task board, and **VibeXP** shared knowledge integration. |
+
+---
+
+## 📱 Mobile PWA & Native Android
+
+### Installable PWA (iOS, Android, Desktop)
+Workbench ships a Web App Manifest, Service Worker, app shortcuts (`Quick Note`, `Make`, `Runs`), and a **Share Target** so you can share links or text straight into Quick Notes.
+
+- Click **Install Workbench app** in the sidebar on Chrome/Edge, or **Share → Add to Home Screen** on iOS.
+- When Tailscale is installed, `make up` automatically configures `tailscale serve --bg --https=443` so mobile browsers get a trusted HTTPS origin for PWA installation and push alerts.
+
+### Native Android Companion (`android/`)
+A full **Kotlin + Jetpack Compose (Material 3)** companion app lives in [`android/`](android/):
+
+- **One-scan QR pairing** — Pure-Android `zxing` scanner (no Play Services required) pairs with the **Connect Android** modal in the web sidebar.
+- **Smart route probing** — `RouteProber` automatically picks the fastest reachable route (Wi-Fi LAN vs. Tailscale HTTPS).
+- **Native mobile ergonomics** — Built-in terminal emulator, foreground `AttentionNotificationService` for urgent agent prompts, home-screen status widget (`WorkbenchWidgetProvider`), and a Quick Settings **Voice Note Tile** (`VoiceNoteTileService`) for instant dictation from anywhere on your phone.
+
+```bash
+make android-build            # Build debug APK
+make android-install          # Build and install via adb
+make android-install-release  # Build minified release APK and install via adb
+```
+
+---
+
+## 🚀 Quick Start
+
+### One-Command Interactive Setup
 
 ```bash
 make setup
 ```
 
-One interactive command on macOS, Linux or WSL (native Windows: it points you to WSL).
-It installs or checks Python 3.11+, Rust and Node 20+, installs the web dependencies,
-builds the web bundle and the release server, creates `~/.workbench` and its auth token,
-then walks through the GitHub CLI and its sign-in, the Claude Code CLI, and the optional
-pieces: Tailscale (HTTPS/PWA), Ollama with `embeddinggemma` (notes search), dictation and
-front-door API keys (saved to `~/.workbench/config.toml`), the other optional CLIs, and the
-Android SDK. It finishes by starting the daemon, setting the Obsidian vault, and printing
-the URLs. You can run it again at any time: it skips what's already set up.
+Works on **macOS, Linux, and WSL** (idempotent — re-run any time and it skips what's already configured). It checks/installs Python 3.11+, Rust, and Node 20+, builds the web bundle and optimized Rust release binary, initializes `~/.workbench` and its auth token, and walks through optional integrations: GitHub CLI, Claude Code CLI, Tailscale HTTPS, Ollama (`embeddinggemma` for Vault RAG), dictation & Hermes free-tier API keys, and the Android SDK.
 
-## Commands (`make`)
+### Common Commands
 
-```bash
-make setup     # One-time interactive setup (see above)
-make up        # Start daemon in background (binds 0.0.0.0:4173, prints Local / Wi-Fi / Tailscale URLs)
-make down      # Stop daemon cleanly
-make restart   # Restart daemon
-make status    # Check running status, PID, and URLs
-make url       # Print access URLs (with auth token)
-make logs      # Tail ~/.workbench/server.log
-make build     # Build web/dist and optimized Rust release binary
-make dev       # Run hot-reload dev servers (./scripts/dev.sh)
-make test      # Run Rust unit tests and frontend build check
-```
+| Command | Description |
+| :--- | :--- |
+| `make setup` | One-time interactive setup (toolchains, build, CLIs, keys, start daemon) |
+| `make up` | Start daemon in background (`0.0.0.0:4173`), enable Tailscale HTTPS, print URLs |
+| `make down` | Stop daemon cleanly and remove Workbench's Tailscale Serve mapping |
+| `make restart` | Restart the background daemon |
+| `make status` | Show running status, PID, log path, and access URLs |
+| `make url` | Print Local, Wi-Fi LAN, Tailscale, and HTTPS/PWA URLs (with auth token) |
+| `make logs` | Tail `~/.workbench/server.log` |
+| `make build` | Build `web/dist` and optimized Rust release binary |
+| `make rebuild` | Build release artifacts and restart the daemon |
+| `make dev` | Run hot-reload dev servers (`./scripts/dev.sh`) |
+| `make test` | Run Rust unit tests (`cargo test`) and frontend TypeScript/Vite build check |
 
-Local-only bind without bearer auth:
+For a local-only bind without bearer authentication:
 
 ```bash
 make up HOST=127.0.0.1
 ```
 
-## Make from the UI
+---
 
-The **Make** tab lists the targets of Workbench's own Makefile and of every registered
-project that has one, and runs them (`make restart`, `make build`, `make test`, …).
-Jobs run detached and write to `~/.workbench/make-jobs/<id>/`, so they survive the
-daemon: `make restart` from the UI drops the connection for a moment, then the page
-reconnects and shows the result. Only targets the Makefile declares can be run.
+## 🔌 MCP Server
 
-## Install as an app (PWA)
+Workbench exposes a **Streamable HTTP MCP server** at `/mcp` (same port & bearer token) so external Claude Code sessions or MCP clients can query projects, PRs, runs, notes, and tasks through the same audited pipeline:
 
-Workbench ships a web app manifest, icons and a service worker. Chrome/Edge show
-**Install Workbench app** in the sidebar; on iPhone use Share → Add to Home Screen.
-Service workers (offline shell, Chrome's install prompt) need a secure context:
-`http://127.0.0.1` works, a plain-http LAN or Tailscale IP does not. For an
-installable app on other devices, serve it over HTTPS, e.g. `tailscale serve --bg 4173`.
+```bash
+claude mcp add --scope user --transport http workbench \
+  http://127.0.0.1:4173/mcp \
+  --header "Authorization: Bearer <your-token-from-config.toml>"
+```
 
-## Runtime Files
+All tool calls are recorded in `mcp_calls` and inspectable under **Ask → Activity**.
 
-- SQLite database: `~/.workbench/workbench.db`
-- Remote auth token: `~/.workbench/config.toml`
-- Daemon PID & logs: `~/.workbench/server.pid`, `~/.workbench/server.log`
-- Make job logs: `~/.workbench/make-jobs/` (last 50 kept)
+---
+
+## 📁 Project Structure & Runtime Files
+
+```text
+workbench/
+├── server/          # Rust daemon (Axum, Tokio, SQLx/SQLite, portable-pty, rmcp)
+│   ├── migrations/  # 18 SQLite migrations (runs, MCP, FTS5 notes, schedules, Vault RAG)
+│   └── src/         # Routes, services, MCP catalog/pipeline/coverage tests
+├── web/             # React 19 + Vite + TypeScript + Tailwind CSS v4 + PWA
+│   └── src/         # 14 pages, components, xterm.js dock, dictation & offline queue
+├── android/         # Native Kotlin + Jetpack Compose companion app
+├── scripts/         # Interactive setup.sh & hot-reload dev.sh
+├── docs/            # Design specs & screenshots
+│   ├── hermes-frontdoor.md
+│   ├── mcp-frontdoor.md
+│   └── vault-rag.md
+└── Makefile         # Daemon lifecycle, build, test, Tailscale HTTPS, Android APK
+```
+
+### Runtime State (`~/.workbench/`)
+- **Database:** `~/.workbench/workbench.db` (SQLite + FTS5 + Vault RAG embeddings)
+- **Config & Secrets (`0600`):** `~/.workbench/config.toml` (auth token, dictation & front-door API keys)
+- **Isolated Hermes Home:** `~/.workbench/hermes/` (config, `.env`, persistent memory)
+- **Daemon & Logs:** `~/.workbench/server.pid`, `~/.workbench/server.log`
+- **Make Job Logs:** `~/.workbench/make-jobs/` (last 50 kept)
