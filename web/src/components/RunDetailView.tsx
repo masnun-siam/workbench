@@ -756,6 +756,7 @@ export function RunDetailView({
             autoGrow
             maxAutoGrowHeight={140}
             wrapperClassName="min-w-0 flex-1"
+            buttonSize="md"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();

@@ -23,10 +23,9 @@ import { NoResults, EmptyState, ErrorState } from "../components/ui/ListState";
 import { PageHeader } from "../components/ui/PageHeader";
 import { PermissionModeChip } from "../components/ui/PermissionModeChip";
 import { ListSkeleton } from "../components/ui/Skeleton";
-import { Time } from "../components/ui/Time";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { useConfirm } from "../lib/confirm";
-import { formatDuration } from "../lib/format";
+import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import {
   STOPS_WORKBENCH,
   cleanTargetDescription,
@@ -39,7 +38,7 @@ const LONG_RUNNING = new Set(["dev", "logs", "watch", "serve"]);
 const DANGER_TARGETS = ["down", "restart", "rebuild", "android-publish"];
 
 const inputCls =
-  "w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-fg focus:border-accent md:py-2 md:text-xs";
+  "hit-target w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-fg focus:border-accent md:py-2 md:text-xs";
 
 function jobDuration(j: MakeJob): string | null {
   if (!j.finished_at) return null;
@@ -495,7 +494,7 @@ export function MakePage() {
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-caption text-fg-muted">
                     <span className="hidden items-center gap-1.5 sm:inline-flex">
-                      <Time value={j.started_at} />
+                      <span title={formatFullTime(j.started_at)}>{formatTime(j.started_at)}</span>
                       {dur && <span>· {dur}</span>}
                       {j.exit_code != null && j.status !== "succeeded" && (
                         <span className="font-mono">· exit {j.exit_code}</span>

@@ -37,10 +37,9 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { ListSkeleton } from "../components/ui/Skeleton";
 import { Tabs } from "../components/ui/Tabs";
-import { Time } from "../components/ui/Time";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useConfirm } from "../lib/confirm";
-import { formatDuration } from "../lib/format";
+import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import { filterRuns, runFilterCounts, sortRuns } from "../lib/runList";
 import { RUN_FILTERS, type RunFilterId } from "../lib/runDisplayState";
 import { closeView, useTab, useUrlParam } from "../lib/urlState";
@@ -312,7 +311,8 @@ export function RunsPage({
                   {r.repo_path}
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-muted">
-                  <Time value={r.started_at ?? r.created_at} />
+                  {/* Not <Time>: its focusable element would nest inside the row button. */}
+                  <span title={formatFullTime(r.started_at ?? r.created_at)}>{formatTime(r.started_at ?? r.created_at)}</span>
                   <span aria-hidden>·</span>
                   <span>{formatDuration(end - start)}</span>
                 </div>
@@ -673,7 +673,7 @@ export function RunsPage({
         label="Runs views"
         value={view}
         onChange={(v) => setViewParam(v)}
-        className="flex min-h-0 flex-1 flex-col px-3 sm:px-5 [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1"
+        className="flex min-h-0 flex-1 flex-col [&>[role=tablist]]:px-3 sm:[&>[role=tablist]]:px-5 [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1"
         tabs={[
           {
             id: "runs",
@@ -711,7 +711,7 @@ export function RunsPage({
           },
         ]}
       >
-        <div className="-mx-3 h-full min-h-0 sm:-mx-5">
+        <div className="h-full min-h-0">
           {view === "runs" && (
             <ListDetail
               listLabel="runs"

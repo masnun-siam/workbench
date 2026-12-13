@@ -37,7 +37,7 @@ const NAMESPACE_LABEL: Record<string, string> = {
 };
 
 const inputCls =
-  "w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg placeholder:text-fg-muted focus:border-accent";
+  "hit-target w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg placeholder:text-fg-muted focus:border-accent";
 
 export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPageProps) {
   const toast = useToast();
@@ -239,7 +239,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
           <Select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
+            className="hit-target w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
           >
             <option value="all">All categories</option>
             {categories.map((c) => (

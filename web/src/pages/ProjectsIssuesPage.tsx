@@ -525,7 +525,7 @@ export function ProjectsIssuesPage({
               value={projectQuery}
               onChange={(e) => setProjectQuery(e.target.value)}
               placeholder="Filter projects"
-              className="w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
+              className="hit-target w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
             />
           </Field>
         </div>
