@@ -3,7 +3,7 @@
 export function ListSkeleton({ rows = 5, label = "Loading…" }: { rows?: number; label?: string }) {
   return (
     <div>
-      <span role="status" className="sr-only">
+      <span role="status" className="visually-hidden">
         {label}
       </span>
       <div aria-hidden data-testid="list-skeleton" className="space-y-2 p-3">
