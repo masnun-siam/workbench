@@ -1437,19 +1437,19 @@ function AppShell() {
       />
 
       <ProjectScopeProvider value={projectScope}>
-      <RunSkillModal
-        skill={modalSkill}
-        projects={projects}
-        selectedProjectId={selectedProjectId}
-        defaultEngine={defaultEngine}
-        defaultPermissionMode={defaultPerm}
-        onClose={() => setModalSkill(null)}
-        onLaunch={launchRun}
-        onPin={async (pin) => {
-          await api.createPinnedAction(pin);
-          await qc.invalidateQueries({ queryKey: ["pinned-actions"] });
-        }}
-      />
+        <RunSkillModal
+          skill={modalSkill}
+          projects={projects}
+          selectedProjectId={selectedProjectId}
+          defaultEngine={defaultEngine}
+          defaultPermissionMode={defaultPerm}
+          onClose={() => setModalSkill(null)}
+          onLaunch={launchRun}
+          onPin={async (pin) => {
+            await api.createPinnedAction(pin);
+            await qc.invalidateQueries({ queryKey: ["pinned-actions"] });
+          }}
+        />
       </ProjectScopeProvider>
 
       <SendSlackModal
