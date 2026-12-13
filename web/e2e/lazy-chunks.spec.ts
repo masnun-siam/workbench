@@ -86,6 +86,8 @@ test.describe("lazy chunks", { tag: SMOKE }, () => {
       },
     });
     await openTab(page, "pr-review");
+    // No PR is auto-selected (FR-11): pick it from the list.
+    await page.getByRole("button", { name: /fix\(#42\): retry the webhook sweep/ }).first().click();
     await expect(page.getByRole("heading", { name: "fix(#42): retry the webhook sweep" })).toBeVisible();
     await page.getByRole("button", { name: /^Files/ }).click();
     await page.getByRole("button", { name: /^retry\.ts/ }).click();

@@ -1,26 +1,48 @@
+// @ui-tokens
 import { useMemo, useState } from "react";
 import Select from "../Select";
-import { AlertCircle, ArrowDownWideNarrow, Bot, GitMerge, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  Bot,
+  CheckCircle2,
+  CircleDashed,
+  CircleSlash,
+  GitMerge,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  X,
+  XCircle,
+} from "lucide-react";
+import { formatFullTime, formatTime } from "../../lib/format";
 import type { GitHubPr, PrPriority, ProjectRecord } from "../../types";
-import SearchableSelect from "../SearchableSelect";
-import { CHECK_DOT, PRIORITY_CHIP, reviewDecisionLabel, summarizeChecks, timeAgo } from "./prUtils";
+import { IconButton } from "../ui/IconButton";
+import { EmptyState, ErrorState } from "../ui/ListState";
+import { ProjectLabel } from "../ui/ProjectScope";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { ListSkeleton } from "../ui/Skeleton";
+import {
+  EMPTY_FILTER_FLAGS,
+  PRIORITY_CHIP,
+  prAwaitingReview,
+  prCiFailing,
+  prReadyToMerge,
+  reviewDecisionLabel,
+  summarizeChecks,
+  type PrFilterFlags,
+} from "./prUtils";
 
-export interface PrFilters {
+export interface PrFilters extends PrFilterFlags {
   text: string;
   author: string;
   label: string;
-  mine: boolean;
-  reviewRequested: boolean;
-  hideDrafts: boolean;
 }
 
 export const EMPTY_FILTERS: PrFilters = {
+  ...EMPTY_FILTER_FLAGS,
   text: "",
   author: "",
   label: "",
-  mine: false,
-  reviewRequested: false,
-  hideDrafts: false,
 };
 
 interface Props {
@@ -34,7 +56,7 @@ interface Props {
   loading: boolean;
   error: unknown;
   onRefresh: () => void;
-  selected: GitHubPr | null;
+  selected: { number: number; github_repo: string } | null;
   onSelect: (pr: GitHubPr) => void;
   filters: PrFilters;
   onFilters: (f: PrFilters) => void;
@@ -62,6 +84,9 @@ export function applyPrFilters(prs: GitHubPr[], f: PrFilters, viewer: string | n
     if (f.label && !(pr.labels || []).some((l) => l.name === f.label)) return false;
     if (f.mine && (!viewer || pr.author?.login !== viewer)) return false;
     if (f.reviewRequested && (!viewer || !(pr.reviewRequests || []).some((r) => r.login === viewer))) return false;
+    if (f.awaitingReview && !prAwaitingReview(pr)) return false;
+    if (f.ciFailing && !prCiFailing(pr)) return false;
+    if (f.readyToMerge && !prReadyToMerge(pr)) return false;
     if (q) {
       const hay = `#${pr.number} ${pr.title} ${pr.headRefName} ${pr.author?.login || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -70,9 +95,15 @@ export function applyPrFilters(prs: GitHubPr[], f: PrFilters, viewer: string | n
   });
 }
 
+const CI_VIEW = {
+  pass: { Icon: CheckCircle2, text: "Passing", cls: "text-success" },
+  fail: { Icon: XCircle, text: "Failing", cls: "text-danger" },
+  pending: { Icon: CircleDashed, text: "Pending", cls: "text-warning" },
+  none: { Icon: CircleSlash, text: "No CI", cls: "text-fg-muted" },
+} as const;
+
 export function PrList(props: Props) {
   const { prs, filters, onFilters, viewer } = props;
-  const [showFilters, setShowFilters] = useState(false);
 
   const authors = useMemo(
     () => [...new Set(prs.map((p) => p.author?.login).filter(Boolean) as string[])].sort(),
@@ -92,102 +123,109 @@ export function PrList(props: Props) {
     (filters.label ? 1 : 0) +
     (filters.mine ? 1 : 0) +
     (filters.reviewRequested ? 1 : 0) +
-    (filters.hideDrafts ? 1 : 0);
+    (filters.hideDrafts ? 1 : 0) +
+    (filters.awaitingReview ? 1 : 0) +
+    (filters.ciFailing ? 1 : 0) +
+    (filters.readyToMerge ? 1 : 0);
+  const badgeCount = activeFilterCount + (props.sortByPriority ? 1 : 0);
+  // A filter that arrived in the URL shows its panel open so it can be seen and cleared.
+  const [showFilters, setShowFilters] = useState(activeFilterCount > 0);
 
   const set = (patch: Partial<PrFilters>) => onFilters({ ...filters, ...patch });
   const chip = (on: boolean) =>
-    `rounded-md border px-2 py-1.5 md:py-1 text-[11px] ${
-      on ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200" : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+    `hit-target rounded-md border px-2 text-caption ${
+      on ? "border-accent/50 bg-accent/15 text-accent" : "border-line bg-raised text-fg-muted hover:text-fg"
     }`;
+  const clearFilters = () => onFilters({ ...EMPTY_FILTERS, text: filters.text });
 
   return (
     <>
-      <div className="space-y-2 border-b border-zinc-800 p-3">
+      <div className="space-y-2 border-b border-line p-3">
         <div className="flex items-center justify-between gap-2">
-          <SearchableSelect
-            value={props.activeProject?.id || ""}
-            placeholder="Select project"
-            searchPlaceholder="Search projects…"
-            className="flex-1 !bg-zinc-900 !text-zinc-100"
-            options={props.projects.map((p) => ({ value: p.id, label: p.name, hint: p.github_repo || p.path }))}
-            onChange={props.onSelectProject}
-          />
-          <button
-            onClick={props.onRefresh}
-            disabled={!props.hasRemoteRepo}
-            className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 md:p-1.5 text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
-            title="Refresh PRs"
-            aria-label="Refresh PRs"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
+          <ProjectLabel className="flex-1" />
+          <IconButton label="Refresh PRs" onClick={props.onRefresh} disabled={!props.hasRemoteRepo}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+          </IconButton>
         </div>
-        <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1 text-[11px]">
-          {["open", "merged", "closed"].map((st) => (
-            <button
-              key={st}
-              onClick={() => props.onPrState(st)}
-              className={`flex-1 rounded-md py-2 md:py-1 capitalize ${
-                props.prState === st ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {st}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Pull request state"
+          value={props.prState}
+          onChange={(st) => {
+            setShowFilters(false);
+            props.onPrState(st);
+          }}
+          className="w-full [&>button]:flex-1 [&>button]:capitalize"
+          options={["open", "merged", "closed"].map((st) => ({ value: st, label: st }))}
+        />
         <div className="flex items-center gap-1.5">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" aria-hidden />
             <input
               value={filters.text}
               onChange={(e) => set({ text: e.target.value })}
               placeholder="Search title, branch, #, author"
+              aria-label="Search pull requests"
               data-pr-search
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 py-2 md:py-1.5 pl-7 pr-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
+              className="hit-target w-full rounded-lg border border-line bg-raised pl-7 pr-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
             />
           </div>
-          <button
-            onClick={() => setShowFilters((v) => !v)}
-            className={`relative shrink-0 rounded-lg border p-2.5 md:p-1.5 ${
-              showFilters || activeFilterCount ? "border-indigo-500/50 text-indigo-300" : "border-zinc-800 text-zinc-400"
-            } bg-zinc-900 hover:text-zinc-200`}
-            title="Filters"
-            aria-label="Filters"
-            aria-expanded={showFilters}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {activeFilterCount > 0 && (
-              <span className="absolute -right-1 -top-1 rounded-full bg-indigo-600 px-1 text-[9px] text-white">
-                {activeFilterCount}
+          <div className="relative shrink-0">
+            <IconButton
+              label="Filters"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+              className={`border ${showFilters || badgeCount ? "border-accent/50 text-accent" : "border-line"} bg-raised`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+            </IconButton>
+            {badgeCount > 0 && (
+              <span
+                aria-label={`${badgeCount} active`}
+                className="pointer-events-none absolute -right-1 -top-1 rounded-full bg-accent px-1 text-caption text-surface"
+              >
+                {badgeCount}
               </span>
             )}
-          </button>
+          </div>
         </div>
         {showFilters && (
-          <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2">
+          <div className="space-y-2 rounded-lg border border-line bg-raised/50 p-2">
             <div className="flex flex-wrap gap-1.5">
               <button
+                type="button"
                 className={chip(filters.reviewRequested)}
+                aria-pressed={filters.reviewRequested}
                 onClick={() => set({ reviewRequested: !filters.reviewRequested })}
                 disabled={!viewer}
                 title={viewer ? `Review requested from ${viewer}` : "GitHub user unknown"}
               >
                 Review requested
               </button>
-              <button className={chip(filters.mine)} onClick={() => set({ mine: !filters.mine })} disabled={!viewer}>
+              <button type="button" className={chip(filters.mine)} aria-pressed={filters.mine} onClick={() => set({ mine: !filters.mine })} disabled={!viewer}>
                 Mine
               </button>
-              <button className={chip(filters.hideDrafts)} onClick={() => set({ hideDrafts: !filters.hideDrafts })}>
+              <button type="button" className={chip(filters.hideDrafts)} aria-pressed={filters.hideDrafts} onClick={() => set({ hideDrafts: !filters.hideDrafts })}>
                 Hide drafts
+              </button>
+              <button type="button" className={chip(filters.awaitingReview)} aria-pressed={filters.awaitingReview} onClick={() => set({ awaitingReview: !filters.awaitingReview })}>
+                Awaiting review
+              </button>
+              <button type="button" className={chip(filters.ciFailing)} aria-pressed={filters.ciFailing} onClick={() => set({ ciFailing: !filters.ciFailing })}>
+                CI failing
+              </button>
+              <button type="button" className={chip(filters.readyToMerge)} aria-pressed={filters.readyToMerge} onClick={() => set({ readyToMerge: !filters.readyToMerge })}>
+                Ready to merge
               </button>
               {props.onSortByPriority && (
                 <button
+                  type="button"
                   className={`${chip(Boolean(props.sortByPriority))} inline-flex items-center gap-1`}
+                  aria-pressed={Boolean(props.sortByPriority)}
                   onClick={() => props.onSortByPriority?.(!props.sortByPriority)}
                   disabled={!hasPriorities}
                   title={hasPriorities ? "Order by jev review priority" : "Priorities not available (jev off or still loading)"}
                 >
-                  <ArrowDownWideNarrow className="h-3 w-3" /> Sort by priority
+                  <ArrowDownWideNarrow className="h-3 w-3" aria-hidden /> Sort by priority
                 </button>
               )}
             </div>
@@ -195,7 +233,7 @@ export function PrList(props: Props) {
               <Select
                 value={filters.author}
                 onChange={(e) => set({ author: e.target.value })}
-                className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-200"
+                className="rounded-md border border-line bg-raised px-2 py-1.5 text-caption text-fg"
                 aria-label="Author"
               >
                 <option value="">Any author</option>
@@ -208,7 +246,7 @@ export function PrList(props: Props) {
               <Select
                 value={filters.label}
                 onChange={(e) => set({ label: e.target.value })}
-                className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-200"
+                className="rounded-md border border-line bg-raised px-2 py-1.5 text-caption text-fg"
                 aria-label="Label"
               >
                 <option value="">Any label</option>
@@ -220,43 +258,45 @@ export function PrList(props: Props) {
               </Select>
             </div>
             {activeFilterCount > 0 && (
-              <button
-                onClick={() => onFilters({ ...EMPTY_FILTERS, text: filters.text })}
-                className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
-              >
-                <X className="h-3 w-3" /> Clear filters
+              <button type="button" onClick={clearFilters} className="hit-target inline-flex items-center gap-1 text-caption text-fg-muted hover:text-fg">
+                <X className="h-3 w-3" aria-hidden /> Clear filters
               </button>
             )}
           </div>
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+      <div className="flex-1 space-y-1 overflow-y-auto p-2">
         {!props.activeProject ? (
-          <Empty>No projects configured yet.</Empty>
+          <EmptyState title="No projects configured yet." />
         ) : !props.hasRemoteRepo ? (
-          <Empty>
-            No GitHub repository configured for <span className="text-zinc-300">{props.activeProject.name}</span>.
-          </Empty>
+          <EmptyState
+            title="No GitHub repository"
+            body={
+              <>
+                No GitHub repository is configured for <span className="text-fg">{props.activeProject.name}</span>.
+              </>
+            }
+          />
         ) : props.loading ? (
-          <Empty>Loading PRs…</Empty>
+          <ListSkeleton rows={6} label="Loading pull requests…" />
         ) : props.error ? (
-          <div className="m-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
-            <div className="flex items-center gap-1.5 font-semibold text-rose-300">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" /> Failed to load PRs
-            </div>
-            <p className="font-mono text-[11px] text-rose-200/80 break-words">
-              {props.error instanceof Error ? props.error.message : "gh pr list failed"}
-            </p>
-            <button
-              onClick={props.onRefresh}
-              className="rounded border border-rose-500/40 bg-rose-500/20 px-2 py-1 text-[11px] font-medium text-rose-100"
-            >
-              Retry
-            </button>
-          </div>
+          <ErrorState message="Couldn't load pull requests. Check your GitHub connection and try again." onRetry={props.onRefresh} />
         ) : visible.length === 0 ? (
-          <Empty>{prs.length === 0 ? `No ${props.prState} PRs found.` : "No PRs match the filters."}</Empty>
+          <EmptyState
+            title={prs.length === 0 ? `No ${props.prState} PRs found.` : "No PRs match the filters"}
+            action={
+              prs.length > 0 && (activeFilterCount > 0 || filters.text) ? (
+                <button
+                  type="button"
+                  onClick={() => onFilters({ ...EMPTY_FILTERS })}
+                  className="hit-target inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
+                >
+                  Clear
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           visible.map((pr) => {
             const active = props.selected?.number === pr.number && props.selected?.github_repo === pr.github_repo;
@@ -266,61 +306,82 @@ export function PrList(props: Props) {
             const conflict = pr.mergeable === "CONFLICTING";
             const prio = props.priorities?.[`${pr.github_repo}#${pr.number}`];
             const prioChip = prio ? PRIORITY_CHIP[prio.level] : undefined;
+            const showPrio = Boolean(prio && prioChip && prio.level !== 1);
+            const showMergeBadges = pr.isDraft || conflict || runs > 0;
+            const ci = CI_VIEW[checks.overall as keyof typeof CI_VIEW] ?? CI_VIEW.none;
+            const isOpen = !pr.state || pr.state === "OPEN";
             return (
               <button
                 key={`${pr.github_repo}#${pr.number}`}
+                type="button"
                 onClick={() => props.onSelect(pr)}
+                aria-current={active ? "true" : undefined}
                 className={`w-full min-h-12 rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                  active ? "border-indigo-500/40 bg-indigo-500/15" : "border-transparent hover:bg-zinc-900"
+                  active ? "border-accent/40 bg-accent/15" : "border-transparent hover:bg-raised"
                 }`}
               >
                 <div className="flex items-center gap-1.5">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${CHECK_DOT[checks.overall]}`}
-                    title={
-                      checks.total
-                        ? `CI: ${checks.pass} passed, ${checks.fail} failed, ${checks.pending} pending`
-                        : "No CI checks"
-                    }
-                  />
-                  <span className="font-mono text-[11px] text-indigo-300">#{pr.number}</span>
-                  {pr.isDraft && <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">Draft</span>}
-                  {conflict && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/15 px-1 text-[10px] text-rose-300" title="Merge conflicts">
-                      <GitMerge className="h-2.5 w-2.5" /> Conflict
-                    </span>
-                  )}
-                  {runs > 0 && (
+                  <span className="font-mono text-caption text-accent">#{pr.number}</span>
+                  {isOpen && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded bg-indigo-500/20 px-1 text-[10px] text-indigo-200"
-                      title={`${runs} agent run${runs === 1 ? "" : "s"} active`}
+                      className={`inline-flex items-center gap-1 text-caption ${ci.cls}`}
+                      title={
+                        checks.total
+                          ? `CI: ${checks.pass} passed, ${checks.fail} failed, ${checks.pending} pending`
+                          : "No CI checks"
+                      }
                     >
-                      <Bot className="h-2.5 w-2.5 animate-pulse" /> {runs}
+                      <ci.Icon className="h-3 w-3" aria-hidden /> {ci.text}
                     </span>
                   )}
-                  {prio && prioChip && prio.level !== 1 && (
-                    <span
-                      className={`rounded border px-1 text-[10px] ${prioChip.cls}`}
-                      title={`jev ${prio.confidence.toFixed(2)}: ${prio.label}`}
-                    >
-                      {prioChip.text}
-                    </span>
-                  )}
-                  <span className="ml-auto shrink-0 text-[10px] text-zinc-500">{timeAgo(pr.updatedAt)}</span>
+                  <span className="ml-auto shrink-0 text-caption text-fg-muted" title={formatFullTime(pr.updatedAt)}>
+                    {formatTime(pr.updatedAt)}
+                  </span>
                 </div>
-                <div className="mt-1 line-clamp-2 text-xs font-medium text-zinc-100">{pr.title}</div>
-                <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-500">
+                <div className="mt-1 line-clamp-2 text-xs font-medium text-fg" title={pr.title}>
+                  {pr.title}
+                </div>
+                <div className="mt-1 flex items-center gap-2 text-caption text-fg-muted">
                   <span className="truncate">{pr.author?.login || "unknown"}</span>
                   {pr.additions != null && (
                     <span className="shrink-0 font-mono">
-                      <span className="text-emerald-400">+{pr.additions}</span>{" "}
-                      <span className="text-rose-400">-{pr.deletions ?? 0}</span>
+                      <span className="text-success">+{pr.additions}</span>{" "}
+                      <span className="text-danger">-{pr.deletions ?? 0}</span>
                     </span>
                   )}
                   {decision && (
                     <span className={`ml-auto shrink-0 rounded border px-1 ${decision.cls}`}>{decision.text}</span>
                   )}
                 </div>
+                {(showMergeBadges || showPrio) && (
+                  <div
+                    className="mt-1 flex flex-wrap items-center gap-1"
+                    title="Badges: draft, merge conflicts, active agent runs; then review priority (jev)"
+                  >
+                    {pr.isDraft && <span className="rounded bg-line px-1 text-caption text-fg-muted" title="Draft pull request">Draft</span>}
+                    {conflict && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-danger/15 px-1 text-caption text-danger" title="Merge conflicts">
+                        <GitMerge className="h-3 w-3" aria-hidden /> Conflict
+                      </span>
+                    )}
+                    {runs > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded bg-accent/20 px-1 text-caption text-accent"
+                        title={`${runs} agent run${runs === 1 ? "" : "s"} active`}
+                      >
+                        <Bot className="h-3 w-3 animate-pulse" aria-hidden /> {runs} running
+                      </span>
+                    )}
+                    {showPrio && prio && prioChip && (
+                      <span
+                        className={`ml-auto rounded border px-1 text-caption ${prioChip.cls}`}
+                        title={`Review priority (jev ${prio.confidence.toFixed(2)}): ${prio.label}`}
+                      >
+                        {prioChip.text}
+                      </span>
+                    )}
+                  </div>
+                )}
               </button>
             );
           })
@@ -328,8 +389,4 @@ export function PrList(props: Props) {
       </div>
     </>
   );
-}
-
-function Empty({ children }: { children: React.ReactNode }) {
-  return <div className="p-4 text-center text-xs text-zinc-500">{children}</div>;
 }

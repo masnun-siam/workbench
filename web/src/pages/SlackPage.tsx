@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+// @ui-tokens
+import { useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Blocks, Edit2, Inbox, MessageSquare, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import { SlackRecipientPicker } from "../components/SlackRecipientPicker";
@@ -8,7 +9,16 @@ import SearchableSelect from "../components/SearchableSelect";
 import { BlockKitPreview } from "../components/BlockKitPreview";
 import { SlackChannelBrowser } from "../components/SlackChannelBrowser";
 import { SlackSchedulesSection } from "../components/SlackSchedulesSection";
+import { Dialog } from "../components/ui/Dialog";
+import { Field } from "../components/ui/Field";
+import { EmptyState, ErrorState } from "../components/ui/ListState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { PermissionModeChip } from "../components/ui/PermissionModeChip";
+import { Time } from "../components/ui/Time";
 import { BLOCK_KIT_SAMPLE, parseBlockKit } from "../lib/blockKit";
+import { useAgentLaunch } from "../lib/agentLaunch";
+import { useConfirm } from "../lib/confirm";
+import { slackToPlain } from "../lib/slackText";
 import type { Engine, PermissionMode, SlackTemplate } from "../types";
 
 interface SlackPageProps {
@@ -18,12 +28,11 @@ interface SlackPageProps {
   onDraftReleaseNote: (prUrl: string, engine: Engine, perm: PermissionMode) => Promise<void>;
 }
 
-export function SlackPage({
-  templates,
-  onTemplatesChanged,
-  onTriggerSend,
-  onDraftReleaseNote,
-}: SlackPageProps) {
+export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: SlackPageProps) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const launchAgent = useAgentLaunch();
+  const nameRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<SlackTemplate | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -43,15 +52,6 @@ export function SlackPage({
     setCreating(false);
   };
   const editorOpen = Boolean(editing || creating);
-  useEffect(() => {
-    if (!editorOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeEditor();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [editorOpen]);
-
   const editorKit = useMemo(() => parseBlockKit(bodyTemplate), [bodyTemplate]);
   const { data: skills = [] } = useQuery({
     queryKey: ["skills"],
@@ -67,10 +67,21 @@ export function SlackPage({
     [skills]
   );
 
-  const { data: history = [], refetch: refetchHistory } = useQuery({
+  const {
+    data: history = [],
+    refetch: refetchHistory,
+    isError: historyFailed,
+  } = useQuery({
     queryKey: ["slack-history"],
     queryFn: api.slackHistory,
   });
+  const { data: directory } = useQuery({
+    queryKey: ["slack-directory"],
+    queryFn: api.slackDirectory,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person"), [directory]);
 
   // jev "needs me" (advisory): probability that a message asks the reader to act.
   const [needsMeOnly, setNeedsMeOnly] = useState(false);
@@ -156,14 +167,19 @@ export function SlackPage({
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = (tpl: SlackTemplate) => {
     setPageError("");
-    try {
-      await api.deleteSlackTemplate(id);
-      onTemplatesChanged();
-    } catch (e) {
-      setPageError(e instanceof Error ? e.message : "Failed to delete template");
-    }
+    return confirm({
+      title: "Delete template",
+      target: tpl.name,
+      body: "The template is removed. Messages already sent stay in Slack.",
+      confirmLabel: "Delete template",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteSlackTemplate(tpl.id);
+        onTemplatesChanged();
+      },
+    });
   };
 
   const handleReleaseDraft = async () => {
@@ -171,8 +187,26 @@ export function SlackPage({
     setDrafting(true);
     setPageError("");
     try {
-      await onDraftReleaseNote(prUrl.trim(), "claude", "auto");
-      setPrUrl("");
+      const url = prUrl.trim();
+      const run = await launchAgent({
+        title: "/release-note",
+        mode: "auto",
+        skillOrPrompt: "/release-note",
+        args: url,
+        engine: "claude",
+        start: async () => {
+          const created = await api.createRun({
+            skill_id: "workflow:release-note",
+            prompt: url,
+            engine: "claude",
+            permission_mode: "auto",
+            title: `Release note: ${url}`,
+          });
+          qc.invalidateQueries({ queryKey: ["runs"] });
+          return created;
+        },
+      });
+      if (run) setPrUrl("");
     } catch (e) {
       setPageError(e instanceof Error ? e.message : "Failed to launch /release-note");
     } finally {
@@ -182,66 +216,70 @@ export function SlackPage({
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-3 sm:space-y-6 sm:p-4 md:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold text-zinc-100">
-            Slack Quick Actions
-          </h1>
-          <p className="text-xs text-zinc-400">
-            One-click templates & safe preview-before-send backed by{" "}
-            <code className="text-zinc-300">slackcli</code>.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => openEditor(null)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 md:min-h-0 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> New Template
-          </button>
-          <button
-            onClick={() => onTriggerSend(null)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 md:min-h-0 text-xs font-semibold text-white hover:bg-emerald-500"
-          >
-            <Send className="h-3.5 w-3.5" /> Custom Message
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Slack"
+        subtitle={
+          <>
+            One-click templates and safe preview-before-send, backed by <code className="text-fg">slackcli</code>.
+          </>
+        }
+        actions={
+          <>
+            <button
+              onClick={() => openEditor(null)}
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-line px-3 text-xs font-medium text-fg hover:bg-line/70"
+            >
+              <Plus aria-hidden className="h-3.5 w-3.5" /> New template
+            </button>
+            <button
+              onClick={() => onTriggerSend(null)}
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-surface hover:bg-accent/90"
+            >
+              <Send aria-hidden className="h-3.5 w-3.5" /> Custom message
+            </button>
+          </>
+        }
+      />
 
       {pageError && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
           <span className="flex items-center gap-2 min-w-0">
-            <AlertCircle className="h-4 w-4 shrink-0" />
+            <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
             <span className="truncate">{pageError}</span>
           </span>
-          <button onClick={() => setPageError("")} className="shrink-0 p-2 md:p-0" aria-label="Dismiss">
-            <X className="h-3.5 w-3.5" />
+          <button onClick={() => setPageError("")} className="hit-target inline-flex shrink-0 items-center justify-center" aria-label="Dismiss">
+            <X aria-hidden className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* Release Note AI Helper */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-4">
-        <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300">
-          <Sparkles className="h-3.5 w-3.5 shrink-0" /> Generate & Post Release Note (/release-note)
-        </div>
-        <p className="mt-1 text-xs text-zinc-400">
-          Paste a merged release PR URL to run your <code className="text-zinc-300">/release-note</code> skill with full channel/CC rules.
+      {/* Release note helper */}
+      <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">
+        <h2 className="flex items-center gap-2 text-xs font-semibold text-accent">
+          <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0" /> Generate and post a release note
+        </h2>
+        <p className="mt-1 text-xs text-fg-muted">
+          Paste a merged release PR URL to run your <code className="text-fg">/release-note</code> skill with full channel/CC rules.
         </p>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <input
-            value={prUrl}
-            onChange={(e) => setPrUrl(e.target.value)}
-            placeholder="https://github.com/blubird-interactiveltd/.../pull/123"
-            className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-          <button
-            disabled={drafting || !prUrl.trim()}
-            onClick={handleReleaseDraft}
-            className="min-h-11 shrink-0 rounded-lg bg-indigo-600 px-4 py-2 text-xs md:min-h-0 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            {drafting ? "Launching..." : "Run /release-note"}
-          </button>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+          <Field label="Release PR URL" className="min-w-0 flex-1">
+            <input
+              value={prUrl}
+              onChange={(e) => setPrUrl(e.target.value)}
+              placeholder="https://github.com/org/repo/pull/123"
+              className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+            />
+          </Field>
+          <div className="flex shrink-0 items-center gap-2">
+            <PermissionModeChip mode="auto" />
+            <button
+              disabled={drafting || !prUrl.trim()}
+              onClick={handleReleaseDraft}
+              className="hit-target shrink-0 rounded-lg bg-accent px-4 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+            >
+              {drafting ? "Launching..." : "Run /release-note"}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -250,59 +288,60 @@ export function SlackPage({
         {templates.map((tpl) => (
           <div
             key={tpl.id}
-            className="flex min-w-0 flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
+            className="flex min-w-0 flex-col justify-between rounded-xl border border-line bg-raised p-4"
           >
             <div className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <MessageSquare className="h-4 w-4 shrink-0 text-emerald-400" />
-                  <span className="truncate text-sm font-semibold text-zinc-100">
+                  <MessageSquare aria-hidden className="h-4 w-4 shrink-0 text-success" />
+                  <span className="truncate text-sm font-semibold text-fg">
                     {tpl.name}
                   </span>
                 </div>
-                <span className="max-w-full shrink-0 truncate rounded bg-zinc-800 px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                <span className="max-w-full shrink-0 truncate rounded bg-line px-2 py-0.5 font-mono text-caption text-fg-muted">
                   {tpl.recipient_label || tpl.recipient_id || "Select on send"}
                 </span>
               </div>
               {(tpl.ai_skill_id || parseBlockKit(tpl.body_template).kind === "blocks") && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {tpl.ai_skill_id && (
-                    <span className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-300">
-                      <Sparkles className="h-3 w-3" /> AI: {tpl.ai_skill_id}
+                    <span className="inline-flex items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-caption text-accent">
+                      <Sparkles aria-hidden className="h-3 w-3" /> AI: {tpl.ai_skill_id}
                     </span>
                   )}
                   {parseBlockKit(tpl.body_template).kind === "blocks" && (
-                    <span className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
-                      <Blocks className="h-3 w-3" /> Block Kit
+                    <span className="inline-flex items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-caption text-accent">
+                      <Blocks aria-hidden className="h-3 w-3" /> Block Kit
                     </span>
                   )}
                 </div>
               )}
-              <pre className="mt-2.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-2.5 font-mono text-[11px] text-zinc-300">
+              <pre className="mt-2.5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-2.5 font-mono text-caption text-fg">
                 {tpl.body_template}
               </pre>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-800/70">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => openEditor(tpl)}
-                  className="inline-flex min-h-10 items-center gap-1 rounded-md px-3 py-1 text-xs text-zinc-400 md:min-h-0 md:px-2 hover:bg-zinc-800 hover:text-zinc-200"
+                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-xs text-fg-muted hover:bg-line hover:text-fg"
                 >
-                  <Edit2 className="h-3 w-3" /> Edit
+                  <Edit2 aria-hidden className="h-3 w-3" /> Edit
                 </button>
                 <button
-                  onClick={() => handleDelete(tpl.id)}
-                  className="inline-flex min-h-10 items-center gap-1 rounded-md px-3 py-1 text-xs text-zinc-500 md:min-h-0 md:px-2 hover:bg-zinc-800 hover:text-rose-400"
+                  onClick={() => handleDelete(tpl)}
+                  aria-label={`Delete template ${tpl.name}`}
+                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-xs text-fg-muted hover:bg-line hover:text-danger"
                 >
-                  <Trash2 className="h-3 w-3" /> Delete
+                  <Trash2 aria-hidden className="h-3 w-3" /> Delete
                 </button>
               </div>
               <button
                 onClick={() => onTriggerSend(tpl)}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-600/90 px-3 py-1.5 md:min-h-0 text-xs font-semibold text-white hover:bg-emerald-500"
+                className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90"
               >
-                <Send className="h-3 w-3" /> Preview & Send
+                <Send aria-hidden className="h-3 w-3" /> Preview and send
               </button>
             </div>
           </div>
@@ -315,211 +354,207 @@ export function SlackPage({
 
       {/* Send Audit Log */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Recent Slack Sends
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Recent Slack sends</h2>
           <div className="flex items-center gap-3">
             <button
               onClick={() => setNeedsMeOnly((v) => !v)}
               disabled={!needsMe}
               aria-pressed={needsMeOnly}
-              title={needsMe ? "Show only messages that look like they need a reply or action (jev)" : "Not available (jev off or still loading)"}
-              className={`inline-flex min-h-10 items-center gap-1 rounded-md border px-2 text-xs md:min-h-0 md:py-0.5 disabled:opacity-40 ${
-                needsMeOnly ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200" : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              title={needsMe ? "Show only messages that look like they need a reply or action (jev)" : undefined}
+              className={`hit-target inline-flex items-center gap-1 rounded-md border px-2 text-xs disabled:opacity-60 ${
+                needsMeOnly ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"
               }`}
             >
-              <Inbox className="h-3 w-3" /> Needs me
+              <Inbox aria-hidden className="h-3 w-3" /> Needs me
             </button>
             <button
               onClick={() => refetchHistory()}
-              className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:text-indigo-300 md:min-h-0"
+              className="hit-target inline-flex items-center rounded-md px-2 text-xs text-accent hover:bg-accent/10"
             >
               Refresh
             </button>
           </div>
         </div>
-        <div className="divide-y divide-zinc-800/70 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/40">
-          {visibleHistory.map((h) => (
-            <div key={h.id} className="flex flex-col gap-1 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                      h.status === "sent"
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-rose-500/15 text-rose-300"
-                    }`}
-                  >
-                    {h.status}
-                  </span>
+        {!needsMe && history.length > 0 && (
+          <p className="text-caption text-fg-muted">"Needs me" is unavailable: jev is off or still loading.</p>
+        )}
+        <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised">
+          {visibleHistory.map((h) => {
+            const plain = slackToPlain(h.body, people);
+            return (
+              <div
+                key={h.id}
+                className="flex flex-col gap-1 px-3 py-2.5 text-xs sm:grid sm:grid-cols-[4.5rem_10rem_minmax(0,1fr)_auto_7rem] sm:items-center sm:gap-3 sm:px-4"
+              >
+                <span
+                  className={`w-fit rounded px-1.5 py-0.5 text-caption font-medium ${
+                    h.status === "sent" ? "bg-success/15 text-success" : "bg-danger/15 text-danger"
+                  }`}
+                >
+                  {h.status}
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
                   {(needsMe?.[h.id] ?? 0) >= NEEDS_ME_P && (
                     <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
                       title={`Looks like it needs you (jev ${needsMe![h.id].toFixed(2)})`}
                     />
                   )}
-                  <span className="shrink-0 font-medium text-zinc-200">
+                  <span className="truncate" title={h.recipient_label}>
                     {h.recipient_label}
                   </span>
-                  {h.thread_ts && <span className="shrink-0 text-[10px] text-sky-400">thread</span>}
-                  <span className="min-w-0 flex-1 truncate text-zinc-400">{h.body}</span>
+                  {h.thread_ts && <span className="shrink-0 text-caption text-accent">thread</span>}
+                </span>
+                <span className="min-w-0 truncate text-fg-muted" title={plain}>
+                  {plain}
+                </span>
+                <span>
                   {h.permalink && (
-                    <a href={h.permalink} target="_blank" rel="noreferrer" className="shrink-0 text-[10px] text-indigo-400 hover:text-indigo-300">
+                    <a
+                      href={h.permalink}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Open message to ${h.recipient_label} in Slack`}
+                      className="hit-target inline-flex items-center justify-center rounded-md px-1 text-caption text-accent hover:bg-accent/10"
+                    >
                       open
                     </a>
                   )}
-                </div>
+                </span>
+                <span className="font-mono text-caption text-fg-muted sm:text-right">
+                  <Time value={h.sent_at} />
+                </span>
                 {h.error_text && (
-                  <div className="mt-1 truncate font-mono text-[10px] text-rose-400">
+                  <div className="truncate font-mono text-caption text-danger sm:col-span-5" title={h.error_text}>
                     {h.error_text}
                   </div>
                 )}
               </div>
-              <span className="shrink-0 font-mono text-[10px] text-zinc-500 sm:text-right">
-                {new Date(h.sent_at).toLocaleString()}
-              </span>
-            </div>
-          ))}
+            );
+          })}
+          {historyFailed && history.length === 0 && (
+            <ErrorState message="Couldn't load recent sends. Try again." onRetry={() => refetchHistory()} />
+          )}
           {history.length > 0 && visibleHistory.length === 0 && (
-            <div className="p-5 text-center text-xs text-zinc-500">Nothing here looks like it needs you.</div>
+            <EmptyState title="Nothing here looks like it needs you." />
           )}
-          {history.length === 0 && (
-            <div className="p-5 text-center text-xs text-zinc-500">
-              No messages sent from Workbench yet.
-            </div>
-          )}
+          {!historyFailed && history.length === 0 && <EmptyState title="No messages sent from Workbench yet." />}
         </div>
       </div>
 
-      {/* Edit / Create Template Modal */}
-      {(editing || creating) && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4 animate-fade"
-          onClick={() => {
-            setEditing(null);
-            setCreating(false);
-          }}
-        >
-          <div
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-zinc-800 bg-zinc-900 px-4 pt-0 pb-sheet animate-sheet sm:max-h-[90dvh] sm:rounded-xl sm:p-5 sm:pb-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between bg-zinc-900 px-4 py-3 sm:static sm:mx-0 sm:bg-transparent sm:p-0">
-              <h3 className="text-sm font-semibold text-zinc-100">
-                {editing ? `Edit Template — ${editing.name}` : "New Slack Template"}
-              </h3>
-              <button onClick={closeEditor} className="-mr-2 p-2.5 sm:mr-0 sm:p-0" aria-label="Close">
-                <X className="h-4 w-4 text-zinc-400" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-zinc-400">Name *</label>
-                  <input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-zinc-100 sm:py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400">Category</label>
-                  <input
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-zinc-100 sm:py-1.5"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">
-                  Default Recipient <span className="text-zinc-600">(optional — pick on send otherwise)</span>
-                </label>
-                <SlackRecipientPicker
-                  recipientId={recipientId}
-                  recipientLabel={recipientLabel}
-                  onChange={(id, label) => {
-                    setRecipientId(id);
-                    setRecipientLabel(label);
-                  }}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">
-                  AI Draft Skill <span className="text-zinc-600">(optional — drafts the message from a PR/issue on send)</span>
-                </label>
-                <SearchableSelect
-                  value={aiSkillId}
-                  onChange={setAiSkillId}
-                  options={skillOptions}
-                  placeholder="None"
-                  searchPlaceholder="Search skills…"
-                  fallbackLabel={aiSkillId || undefined}
-                  maxResults={100}
-                />
-              </div>
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <label className="block text-xs text-zinc-400">
-                    Body Template * <span className="text-zinc-600">(Slack mrkdwn, or Block Kit JSON)</span>
-                  </label>
-                  {!bodyTemplate.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setBodyTemplate(BLOCK_KIT_SAMPLE)}
-                      className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
-                    >
-                      <Blocks className="h-3 w-3" /> Start from Block Kit
-                    </button>
-                  )}
-                </div>
-                <VoiceTextarea
-                  rows={editorKit.kind === "text" ? 5 : 10}
-                  value={bodyTemplate}
-                  onValueChange={setBodyTemplate}
-                  wrapperClassName="mt-1"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-xs text-zinc-100"
-                />
-                {editorKit.kind === "invalid" && (
-                  <p className="mt-1 text-[11px] text-rose-400">
-                    Looks like JSON but isn't valid Block Kit: {editorKit.error}. Keep placeholders inside strings, e.g. "{"{{summary}}"}".
-                  </p>
-                )}
-                {editorKit.kind === "blocks" && (
-                  <div className="mt-2 space-y-1">
-                    <div className="text-[11px] text-sky-300">Block Kit preview ({editorKit.blocks.length} blocks)</div>
-                    <BlockKitPreview blocks={editorKit.blocks} />
-                  </div>
-                )}
-                <p className="mt-1 text-[11px] text-zinc-500">
-                  Placeholders: <code>{"{{name}}"}</code>; <code>{"{{date}}"}</code> fills itself.
-                </p>
-              </div>
-              {formError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {formError}
-                </div>
-              )}
-            </div>
-            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                onClick={closeEditor}
-                className="min-h-11 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 sm:min-h-0 sm:w-auto"
-              >
-                Cancel
-              </button>
-              <button
-                disabled={saving}
-                onClick={handleSave}
-                className="min-h-11 w-full rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 sm:min-h-0 sm:w-auto"
-              >
-                {saving ? "Saving..." : "Save Template"}
-              </button>
-            </div>
+      {/* Edit / Create template */}
+      <Dialog
+        open={editorOpen}
+        onClose={closeEditor}
+        variant="sheet"
+        label={editing ? `Edit template — ${editing.name}` : "New Slack template"}
+        initialFocusRef={nameRef}
+        footer={
+          <>
+            <button
+              onClick={closeEditor}
+              className="hit-target rounded-lg border border-line bg-line px-3 text-xs text-fg"
+            >
+              Cancel
+            </button>
+            <button
+              disabled={saving}
+              onClick={handleSave}
+              className="hit-target rounded-lg bg-accent px-4 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+            >
+              {saving ? "Saving..." : "Save template"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Name" required>
+              <input
+                ref={nameRef}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg"
+              />
+            </Field>
+            <Field label="Category">
+              <input
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg"
+              />
+            </Field>
           </div>
+          <div>
+            <div className="mb-1 text-caption font-medium text-fg">
+              Default recipient <span className="font-normal text-fg-muted">(optional — pick on send otherwise)</span>
+            </div>
+            <SlackRecipientPicker
+              recipientId={recipientId}
+              recipientLabel={recipientLabel}
+              onChange={(id, label) => {
+                setRecipientId(id);
+                setRecipientLabel(label);
+              }}
+            />
+          </div>
+          <div>
+            <div className="mb-1 text-caption font-medium text-fg">
+              AI draft skill{" "}
+              <span className="font-normal text-fg-muted">(optional — drafts the message from a PR/issue on send)</span>
+            </div>
+            <SearchableSelect
+              value={aiSkillId}
+              onChange={setAiSkillId}
+              options={skillOptions}
+              placeholder="None"
+              searchPlaceholder="Search skills…"
+              fallbackLabel={aiSkillId || undefined}
+              maxResults={100}
+            />
+          </div>
+          <div>
+            <Field label="Body template" required help="Slack mrkdwn, or Block Kit JSON.">
+              <VoiceTextarea
+                rows={editorKit.kind === "text" ? 5 : 10}
+                value={bodyTemplate}
+                onValueChange={setBodyTemplate}
+                wrapperClassName="mt-1"
+                className="w-full rounded-lg border border-line bg-surface p-2.5 font-mono text-xs text-fg"
+              />
+            </Field>
+            {!bodyTemplate.trim() && (
+              <button
+                type="button"
+                onClick={() => setBodyTemplate(BLOCK_KIT_SAMPLE)}
+                className="hit-target mt-1 inline-flex items-center gap-1 rounded-md px-1 text-caption text-accent hover:bg-accent/10"
+              >
+                <Blocks aria-hidden className="h-3 w-3" /> Start from Block Kit
+              </button>
+            )}
+            {editorKit.kind === "invalid" && (
+              <p className="mt-1 text-caption text-danger">
+                Looks like JSON but isn't valid Block Kit: {editorKit.error}. Keep placeholders inside strings, e.g. "{"{{summary}}"}".
+              </p>
+            )}
+            {editorKit.kind === "blocks" && (
+              <div className="mt-2 space-y-1">
+                <div className="text-caption text-accent">Block Kit preview ({editorKit.blocks.length} blocks)</div>
+                <BlockKitPreview blocks={editorKit.blocks} />
+              </div>
+            )}
+            <p className="mt-1 text-caption text-fg-muted">
+              Placeholders: <code>{"{{name}}"}</code>; <code>{"{{date}}"}</code> fills itself.
+            </p>
+          </div>
+          {formError && (
+            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+              {formError}
+            </div>
+          )}
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }

@@ -1,7 +1,10 @@
+// @ui-tokens
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Hash, Loader2, Lock, Search } from "lucide-react";
 import { api } from "../api";
+import { ListSkeleton } from "./ui/Skeleton";
+import { ErrorState, NoResults } from "./ui/ListState";
 
 interface Props {
   onSelect: (id: string, label: string) => void;
@@ -14,6 +17,7 @@ interface Props {
 export function SlackChannelSearch({ onSelect, selectedId, placeholder = "Search channels…" }: Props) {
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
+  const [showAll, setShowAll] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
     return () => clearTimeout(t);
@@ -28,26 +32,40 @@ export function SlackChannelSearch({ onSelect, selectedId, placeholder = "Search
   });
   const directory = useQuery({ queryKey: ["slack-directory"], queryFn: api.slackDirectory, staleTime: 5 * 60_000 });
 
-  const results = debounced
-    ? search.data ?? []
-    : (directory.data?.items ?? []).filter((i) => i.kind === "channel" && !(i.extra ?? "").includes("not a member")).slice(0, 12);
+  const DEFAULT_ROW = 12;
+  const joined = (directory.data?.items ?? []).filter(
+    (i) => i.kind === "channel" && !(i.extra ?? "").includes("not a member"),
+  );
+  const results = debounced ? search.data ?? [] : showAll ? joined : joined.slice(0, DEFAULT_ROW);
+  const clear = () => {
+    setQ("");
+    setDebounced("");
+  };
+  const failed = Boolean(debounced && search.error);
+  const noMatch = Boolean(debounced && !search.isFetching && !failed && results.length === 0);
 
   return (
     <div className="space-y-1.5">
       <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+        <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" />
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={placeholder}
-          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-2 pl-8 pr-8 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+          aria-label="Search channels" className="hit-target w-full rounded-lg border border-line bg-surface pl-8 pr-8 text-xs text-fg placeholder:text-fg-muted outline-none focus:border-accent"
         />
         {search.isFetching && (
-          <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-zinc-500" />
+          <Loader2 aria-hidden className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-fg-muted" />
         )}
       </div>
-      {search.error && debounced && (
-        <div className="text-[11px] text-rose-400">{(search.error as Error).message}</div>
+      {failed && (
+        <ErrorState
+          message="Couldn't search Slack channels. Check that Slack is connected, then try again."
+          onRetry={() => search.refetch()}
+        />
+      )}
+      {(debounced ? search.isFetching && !search.data : directory.isLoading) && (
+        <ListSkeleton rows={2} label="Loading channels…" />
       )}
       <div className="flex flex-wrap gap-1.5">
         {results.map((r) => (
@@ -55,20 +73,30 @@ export function SlackChannelSearch({ onSelect, selectedId, placeholder = "Search
             key={r.id}
             type="button"
             onClick={() => onSelect(r.id, r.label)}
-            className={`inline-flex min-h-9 items-center gap-1 rounded-md border px-2 text-[11px] md:min-h-0 md:py-0.5 ${
+            className={`hit-target inline-flex items-center gap-1 rounded-md border px-2 text-caption ${
               selectedId === r.id
-                ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200"
-                : "border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800"
+                ? "border-accent/60 bg-accent/15 text-accent"
+                : "border-line text-fg hover:border-line hover:bg-line"
             }`}
           >
-            {(r.extra ?? "").startsWith("private") ? <Lock className="h-3 w-3" /> : <Hash className="h-3 w-3" />}
+            {(r.extra ?? "").startsWith("private") ? <Lock aria-hidden className="h-3 w-3" /> : <Hash aria-hidden className="h-3 w-3" />}
             {r.label.replace(/^#/, "")}
           </button>
         ))}
-        {debounced && !search.isFetching && results.length === 0 && !search.error && (
-          <span className="text-[11px] text-zinc-500">No channels match “{debounced}”.</span>
-        )}
       </div>
+      {noMatch && <NoResults query={debounced} onClear={clear} />}
+      {!debounced && joined.length > DEFAULT_ROW && (
+        <div className="flex items-center gap-2 text-caption text-fg-muted">
+          <span>{showAll ? `Showing all ${joined.length}` : `Showing ${DEFAULT_ROW} of ${joined.length}`}</span>
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="hit-target rounded-md px-2 text-accent hover:bg-accent/10"
+          >
+            {showAll ? "Show fewer" : "Show all"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
