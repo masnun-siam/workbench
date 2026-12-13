@@ -162,6 +162,15 @@ export function setParams(updates: Record<string, string | null>, opts: SetOptio
   write(sp, push, push && opened ? { opened } : {});
 }
 
+/** Forgets keys in every hidden tab's remembered copy (ids of a project that is gone). */
+export function forgetRemembered(keys: string[]) {
+  for (const [tab, params] of remembered) {
+    const next = { ...params };
+    keys.forEach((k) => delete next[k]);
+    remembered.set(tab, next);
+  }
+}
+
 /** Removes keys with replace (PWA `capture=1`, `share=1`). */
 export function stripParams(keys: string[]) {
   const sp = new URLSearchParams(search());

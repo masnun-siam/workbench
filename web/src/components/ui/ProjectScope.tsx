@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { FolderGit2 } from "lucide-react";
 import { loadStoredProjectId, storeProjectId } from "../../lib/useFollow";
-import { setParams, useUrlParam } from "../../lib/urlState";
+import { forgetRemembered, setParams, useUrlParam } from "../../lib/urlState";
 import { useToast } from "../../lib/toast";
 import type { ProjectRecord } from "../../types";
 import { SegmentedControl } from "./SegmentedControl";
@@ -41,6 +41,7 @@ export function useProjectScopeValue(projects: ProjectRecord[], openSwitcher: ()
     }
     const next = fallbackProject(projects, loadStoredProjectId());
     if (urlProject) {
+      forgetRemembered(["pr", "issue", "run"]);
       setParams({ project: next.id, pr: null, issue: null, run: null }, { push: false });
       toast.info(`Project “${urlProject}” no longer exists. Showing ${next.name}.`);
     } else {

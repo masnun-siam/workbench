@@ -213,6 +213,10 @@ function AppShell() {
     saveSidebarCollapsed(v);
   };
   const [railOpen, setRailOpen] = useState(false);
+  // The rail overlay exists only below 1024px: a resize past it closes it for good.
+  useEffect(() => {
+    if (isLg) setRailOpen(false);
+  }, [isLg]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [connectMobileOpen, setConnectMobileOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState("");

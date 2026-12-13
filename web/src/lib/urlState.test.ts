@@ -8,6 +8,7 @@ import {
   navigate,
   resetUrlStateForTests,
   setParams,
+  forgetRemembered,
   stripParams,
   useTab,
   useUrlParam,
@@ -103,6 +104,14 @@ describe("urlState", () => {
     expect(back).toHaveBeenCalledTimes(1);
     expect(query()).toEqual({ tab: "runs" });
     expect(window.history.length).toBe(length);
+  });
+
+  it("forgetRemembered clears a key from hidden tabs' copies", () => {
+    navigate("runs", { run: "r1" });
+    navigate("home");
+    forgetRemembered(["run"]);
+    navigate("runs");
+    expect(query()).toEqual({ tab: "runs" });
   });
 
   it("useUrlParam accepts the tab key", () => {
