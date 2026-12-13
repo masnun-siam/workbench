@@ -44,6 +44,8 @@ for (const theme of THEMES) {
                 checkError = err;
               }
               expect(calls.unmatched, "requests with no fixture").toEqual([]);
+              // A crash in the check itself (not a failed assertion) is never an expected failure.
+              if (checkError && !(checkError instanceof Error && "matcherResult" in checkError)) throw checkError;
               if (known) {
                 expect(
                   checkError,
