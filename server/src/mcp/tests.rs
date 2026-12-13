@@ -79,7 +79,7 @@ async fn outward_without_token_needs_confirmation_and_executes_nothing() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].token, token);
     assert!(rows[0].summary.contains("max_parallel"));
-    let calls = confirm::list_calls(&st.pool, 10, None, None).await.unwrap();
+    let calls = confirm::list_calls(&st.pool, 10, None, None, None).await.unwrap();
     assert_eq!(calls[0].status, "needs_confirmation");
     assert_eq!(calls[0].tier, "outward");
 }
@@ -143,7 +143,7 @@ async fn frontdoor_token_cannot_be_redeemed_over_mcp_only_via_ui_approve() {
         }
     }
     assert_eq!(max_parallel(&st).await, 2);
-    let denied = confirm::list_calls(&st.pool, 10, Some(fd), None).await.unwrap();
+    let denied = confirm::list_calls(&st.pool, 10, Some(fd), None, None).await.unwrap();
     assert!(denied.iter().any(|c| c.status == "denied"));
 
     // the UI approve path executes it, once
@@ -152,7 +152,7 @@ async fn frontdoor_token_cannot_be_redeemed_over_mcp_only_via_ui_approve() {
     assert!(result.get("error").is_none(), "{result}");
     assert_eq!(max_parallel(&st).await, 7);
     assert!(pipeline::approve(&st, &token).await.is_err());
-    let calls = confirm::list_calls(&st.pool, 10, None, Some("chat1")).await.unwrap();
+    let calls = confirm::list_calls(&st.pool, 10, None, Some("chat1"), None).await.unwrap();
     assert!(calls.iter().any(|c| c.confirmed && c.status == "ok"));
 }
 
@@ -238,7 +238,7 @@ async fn read_tool_runs_and_is_audited_and_unknown_tool_errors() {
     let o = pipeline::invoke(&st, "external", "projects_list", json!({})).await;
     assert!(matches!(o, Outcome::Ok(Value::Array(_))));
     assert!(matches!(pipeline::invoke(&st, "external", "nope", json!({})).await, Outcome::Err(_)));
-    let calls = confirm::list_calls(&st.pool, 10, None, None).await.unwrap();
+    let calls = confirm::list_calls(&st.pool, 10, None, None, None).await.unwrap();
     assert!(calls.iter().any(|c| c.tool == "projects_list" && c.status == "ok" && c.tier == "read"));
 }
 
@@ -407,4 +407,48 @@ async fn slack_send_template_errors_on_missing_vars_recipient_or_both_body() {
     let both = json!({ "template_id": "tpl-good-morning", "recipient_id": "C1", "body": "hi" });
     assert!(matches!(pipeline::invoke(&st, "external", "slack_send", both).await, Outcome::Err(_)));
     assert!(confirm::list(&st.pool, None, Some("pending")).await.unwrap().is_empty());
+}
+
+#[cfg(unix)]
+fn fake_slackcli(dir: &std::path::Path, name: &str, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn slack_read_search_is_empty_on_no_match_and_errors_on_cli_failure() {
+    let (t, st) = app().await;
+    let empty = fake_slackcli(t.path(), "empty-cli", "echo '- Searching channels...'; echo 'No channels found'");
+    st.slack.set_search_cli(&empty);
+    let o = pipeline::invoke(&st, "external", "slack_read", json!({ "mode": "search", "q": "zzqq" })).await;
+    match o {
+        Outcome::Ok(v) => assert_eq!(v, json!([])),
+        other => panic!("expected [], got {other:?}"),
+    }
+
+    let failing = fake_slackcli(t.path(), "failing-cli", "echo 'raw trace' >&2; exit 1");
+    st.slack.set_search_cli(&failing);
+    let o = pipeline::invoke(&st, "external", "slack_read", json!({ "mode": "search", "q": "zzqq" })).await;
+    match o {
+        Outcome::Err(e) => {
+            assert!(e.contains("Slack search failed"), "{e}");
+            assert!(!e.contains("raw trace"), "{e}");
+        }
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+#[test]
+fn call_status_filter_accepts_stored_values_and_pending_alias() {
+    assert_eq!(confirm::call_status_filter("ok"), Some("ok"));
+    assert_eq!(confirm::call_status_filter("error"), Some("error"));
+    assert_eq!(confirm::call_status_filter("denied"), Some("denied"));
+    assert_eq!(confirm::call_status_filter("needs_confirmation"), Some("needs_confirmation"));
+    assert_eq!(confirm::call_status_filter("pending"), Some("needs_confirmation"));
+    assert_eq!(confirm::call_status_filter("OK"), None);
+    assert_eq!(confirm::call_status_filter("running"), None);
 }

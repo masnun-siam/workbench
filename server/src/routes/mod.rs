@@ -90,7 +90,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/projects/{id}/cleanup-config", put(projects::update_project_cleanup_config))
         .route("/api/projects/{id}/cleanup/preview", get(projects::project_cleanup_preview))
         .route("/api/projects/{id}/cleanup/run", post(projects::project_cleanup_run))
-        .route("/api/projects/{id}/issues", get(projects::project_issues))
+        .route("/api/projects/{id}/issues", get(projects::project_issues_http))
         .route("/api/projects/{id}/issues/readiness", get(projects::project_issues_readiness))
         .route("/api/projects/{id}/issues/{number}", get(prs::get_issue_detail))
         .route("/api/projects/{id}/prs", get(projects::project_prs))
@@ -328,6 +328,9 @@ fn decode_percent(input: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod api_change_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use axum::body::Body;
@@ -343,7 +346,7 @@ mod tests {
         services::runner::make_run_record,
     };
 
-    async fn test_app(bearer_token: Option<&str>) -> (TempDir, AppState, Router) {
+    pub(super) async fn test_app(bearer_token: Option<&str>) -> (TempDir, AppState, Router) {
         let tmp = TempDir::new().unwrap();
         let db_path = tmp.path().join("test.db");
         let pool = db::init_pool(&db_path).await.unwrap();
@@ -392,7 +395,7 @@ mod tests {
         (tmp, state, router)
     }
 
-    async fn json_body(res: Response) -> Value {
+    pub(super) async fn json_body(res: Response) -> Value {
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
