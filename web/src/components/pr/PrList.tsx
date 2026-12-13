@@ -20,6 +20,7 @@ import { IconButton } from "../ui/IconButton";
 import { EmptyState, ErrorState } from "../ui/ListState";
 import { ProjectLabel } from "../ui/ProjectScope";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Tooltip } from "../ui/Tooltip";
 import { ListSkeleton } from "../ui/Skeleton";
 import {
   EMPTY_FILTER_FLAGS,
@@ -191,16 +192,19 @@ export function PrList(props: Props) {
         {showFilters && (
           <div className="space-y-2 rounded-lg border border-line bg-raised/50 p-2">
             <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                className={chip(filters.reviewRequested)}
-                aria-pressed={filters.reviewRequested}
-                onClick={() => set({ reviewRequested: !filters.reviewRequested })}
-                disabled={!viewer}
-                title={viewer ? `Review requested from ${viewer}` : "GitHub user unknown"}
-              >
-                Review requested
-              </button>
+              <Tooltip content={viewer ? `Review requested from ${viewer}` : "GitHub user unknown"}>
+                <span className="inline-flex" tabIndex={viewer ? undefined : 0}>
+                  <button
+                    type="button"
+                    className={chip(filters.reviewRequested)}
+                    aria-pressed={filters.reviewRequested}
+                    onClick={() => set({ reviewRequested: !filters.reviewRequested })}
+                    disabled={!viewer}
+                  >
+                    Review requested
+                  </button>
+                </span>
+              </Tooltip>
               <button type="button" className={chip(filters.mine)} aria-pressed={filters.mine} onClick={() => set({ mine: !filters.mine })} disabled={!viewer}>
                 Mine
               </button>
@@ -217,16 +221,19 @@ export function PrList(props: Props) {
                 Ready to merge
               </button>
               {props.onSortByPriority && (
-                <button
-                  type="button"
-                  className={`${chip(Boolean(props.sortByPriority))} inline-flex items-center gap-1`}
-                  aria-pressed={Boolean(props.sortByPriority)}
-                  onClick={() => props.onSortByPriority?.(!props.sortByPriority)}
-                  disabled={!hasPriorities}
-                  title={hasPriorities ? "Order by jev review priority" : "Priorities not available (jev off or still loading)"}
-                >
-                  <ArrowDownWideNarrow className="h-3 w-3" aria-hidden /> Sort by priority
-                </button>
+                <Tooltip content={hasPriorities ? "Order by jev review priority" : "Priorities not available (jev off or still loading)"}>
+                  <span className="inline-flex" tabIndex={hasPriorities ? undefined : 0}>
+                    <button
+                      type="button"
+                      className={`${chip(Boolean(props.sortByPriority))} inline-flex items-center gap-1`}
+                      aria-pressed={Boolean(props.sortByPriority)}
+                      onClick={() => props.onSortByPriority?.(!props.sortByPriority)}
+                      disabled={!hasPriorities}
+                    >
+                      <ArrowDownWideNarrow className="h-3 w-3" aria-hidden /> Sort by priority
+                    </button>
+                  </span>
+                </Tooltip>
               )}
             </div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -303,13 +310,13 @@ export function PrList(props: Props) {
             const checks = summarizeChecks(pr.statusCheckRollup);
             const decision = reviewDecisionLabel(pr.reviewDecision);
             const runs = props.activeRuns.get(`${pr.github_repo}#${pr.number}`) || 0;
-            const conflict = pr.mergeable === "CONFLICTING";
+            const isOpen = !pr.state || pr.state === "OPEN";
+            const conflict = isOpen && pr.mergeable === "CONFLICTING";
             const prio = props.priorities?.[`${pr.github_repo}#${pr.number}`];
             const prioChip = prio ? PRIORITY_CHIP[prio.level] : undefined;
             const showPrio = Boolean(prio && prioChip && prio.level !== 1);
             const showMergeBadges = pr.isDraft || conflict || runs > 0;
             const ci = CI_VIEW[checks.overall as keyof typeof CI_VIEW] ?? CI_VIEW.none;
-            const isOpen = !pr.state || pr.state === "OPEN";
             return (
               <button
                 key={`${pr.github_repo}#${pr.number}`}
@@ -323,22 +330,23 @@ export function PrList(props: Props) {
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono text-caption text-accent">#{pr.number}</span>
                   {isOpen && (
-                    <span
-                      className={`inline-flex items-center gap-1 text-caption ${ci.cls}`}
-                      title={
+                    <Tooltip
+                      content={
                         checks.total
                           ? `CI: ${checks.pass} passed, ${checks.fail} failed, ${checks.pending} pending`
                           : "No CI checks"
                       }
                     >
-                      <ci.Icon className="h-3 w-3" aria-hidden /> {ci.text}
-                    </span>
+                      <span className={`inline-flex items-center gap-1 text-caption ${ci.cls}`}>
+                        <ci.Icon className="h-3 w-3" aria-hidden /> {ci.text}
+                      </span>
+                    </Tooltip>
                   )}
-                  <span className="ml-auto shrink-0 text-caption text-fg-muted" title={formatFullTime(pr.updatedAt)}>
-                    {formatTime(pr.updatedAt)}
-                  </span>
+                  <Tooltip content={formatFullTime(pr.updatedAt)}>
+                    <span className="ml-auto shrink-0 text-caption text-fg-muted">{formatTime(pr.updatedAt)}</span>
+                  </Tooltip>
                 </div>
-                <div className="mt-1 line-clamp-2 text-xs font-medium text-fg" title={pr.title}>
+                <div className="mt-1 line-clamp-2 text-xs font-medium text-fg">
                   {pr.title}
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-caption text-fg-muted">
@@ -354,31 +362,22 @@ export function PrList(props: Props) {
                   )}
                 </div>
                 {(showMergeBadges || showPrio) && (
-                  <div
-                    className="mt-1 flex flex-wrap items-center gap-1"
-                    title="Badges: draft, merge conflicts, active agent runs; then review priority (jev)"
-                  >
-                    {pr.isDraft && <span className="rounded bg-line px-1 text-caption text-fg-muted" title="Draft pull request">Draft</span>}
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    {pr.isDraft && <span className="rounded bg-line px-1 text-caption text-fg-muted">Draft</span>}
                     {conflict && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-danger/15 px-1 text-caption text-danger" title="Merge conflicts">
+                      <span className="inline-flex items-center gap-0.5 rounded bg-danger/15 px-1 text-caption text-danger">
                         <GitMerge className="h-3 w-3" aria-hidden /> Conflict
                       </span>
                     )}
                     {runs > 0 && (
-                      <span
-                        className="inline-flex items-center gap-0.5 rounded bg-accent/20 px-1 text-caption text-accent"
-                        title={`${runs} agent run${runs === 1 ? "" : "s"} active`}
-                      >
+                      <span className="inline-flex items-center gap-0.5 rounded bg-accent/20 px-1 text-caption text-accent">
                         <Bot className="h-3 w-3 animate-pulse" aria-hidden /> {runs} running
                       </span>
                     )}
                     {showPrio && prio && prioChip && (
-                      <span
-                        className={`ml-auto rounded border px-1 text-caption ${prioChip.cls}`}
-                        title={`Review priority (jev ${prio.confidence.toFixed(2)}): ${prio.label}`}
-                      >
-                        {prioChip.text}
-                      </span>
+                      <Tooltip content={`Review priority (jev ${prio.confidence.toFixed(2)}): ${prio.label}`}>
+                        <span className={`ml-auto rounded border px-1 text-caption ${prioChip.cls}`}>{prioChip.text}</span>
+                      </Tooltip>
                     )}
                   </div>
                 )}

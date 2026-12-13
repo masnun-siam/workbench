@@ -19,6 +19,7 @@ import { DetailNotFound, ListDetail } from "../components/ui/ListDetail";
 import { IconButton } from "../components/ui/IconButton";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ListSkeleton } from "../components/ui/Skeleton";
+import { Tooltip } from "../components/ui/Tooltip";
 import {
   buildFileTree,
   buildThreads,
@@ -524,7 +525,11 @@ export function PrReviewPage({
         hasRemoteRepo={hasRemoteRepo}
         onSelectProject={() => {}}
         prState={prState}
-        onPrState={setPrState}
+        onPrState={(st) => {
+          setPrState(st);
+          // The selected PR belongs to the other list: close its detail (a user pick, so push).
+          if (prParam) setParams({ pr: null, repo: null, view: null, file: null });
+        }}
         prs={prs}
         loading={prsLoading}
         error={prsError}
@@ -588,16 +593,17 @@ export function PrReviewPage({
                 {prDetail.detail.state === "OPEN" && (
                   <ReviewPopover queued={queued} isOwnPr={isOwnPr} onSubmit={submitReview} openSignal={reviewSignal} />
                 )}
-                <a
-                  href={selectedPr.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hit-target inline-flex items-center justify-center rounded-lg border border-line text-fg-muted hover:text-fg"
-                  title="Open on GitHub"
-                  aria-label="Open on GitHub"
-                >
-                  <ExternalLink className="h-4 w-4" aria-hidden />
-                </a>
+                <Tooltip content="Open on GitHub" describe={false}>
+                  <a
+                    href={selectedPr.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hit-target inline-flex items-center justify-center rounded-lg border border-line text-fg-muted hover:text-fg"
+                    aria-label="Open on GitHub"
+                  >
+                    <ExternalLink className="h-4 w-4" aria-hidden />
+                  </a>
+                </Tooltip>
               </div>
             </div>
             <div className="mt-2 -mb-px flex items-center overflow-x-auto scrollbar-none">

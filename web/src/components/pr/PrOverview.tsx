@@ -18,7 +18,9 @@ import {
 import { api } from "../../api";
 import type { CommentKind, PrCheck, PrDetailResponse } from "../../types";
 import { MarkdownContent } from "../MarkdownContent";
+import { useConfirm } from "../../lib/confirm";
 import { Time } from "../ui/Time";
+import { Tooltip } from "../ui/Tooltip";
 import { MergeDialog, type MergeMethod } from "./MergeDialog";
 import {
   checkName,
@@ -69,6 +71,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
   const [busy, setBusy] = useState<string | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [comment, setComment] = useState("");
+  const confirm = useConfirm();
 
   const checks = useMemo(
     () => [...(d.statusCheckRollup || [])].sort((a, b) => STATE_ORDER[checkState(a)] - STATE_ORDER[checkState(b)]),
@@ -168,12 +171,11 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
             {blockingCount > 0 && (
               <>
                 <span className="text-fg-muted">·</span>
-                <span
-                  className="rounded border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-caption text-danger"
-                  title="Comments jev classified as must-change-before-merge"
-                >
-                  {blockingCount} blocking
-                </span>
+                <Tooltip content="Comments jev classified as must-change-before-merge">
+                  <span className="rounded border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-caption text-danger">
+                    {blockingCount} blocking
+                  </span>
+                </Tooltip>
               </>
             )}
             {(d.reviewRequests || []).length > 0 && (
@@ -185,40 +187,59 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
 
           {isOpen && (
             <div className="mt-3 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMergeOpen(true)}
-                disabled={busy !== null}
-                title={mergeTone === "danger" ? "Checks are failing or still running" : undefined}
-                className={`hit-target inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                  mergeTone === "danger"
-                    ? "border border-danger bg-transparent text-danger hover:bg-danger/10"
-                    : "bg-accent text-surface hover:bg-accent/90"
-                }`}
-              >
-                <GitMerge className="h-3.5 w-3.5" aria-hidden /> Merge…
-              </button>
+              {(() => {
+                const mergeBtn = (
+                  <button
+                    type="button"
+                    onClick={() => setMergeOpen(true)}
+                    disabled={busy !== null}
+                    className={`hit-target inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                      mergeTone === "danger"
+                        ? "border border-danger bg-transparent text-danger hover:bg-danger/10"
+                        : "bg-accent text-surface hover:bg-accent/90"
+                    }`}
+                  >
+                    <GitMerge className="h-3.5 w-3.5" aria-hidden /> Merge…
+                  </button>
+                );
+                return mergeTone === "danger" ? <Tooltip content="Checks are failing or still running">{mergeBtn}</Tooltip> : mergeBtn;
+              })()}
               <button
                 className={btn}
                 disabled={busy !== null}
-                onClick={() =>
-                  run("ready", () => api.setPrReady(projectId, d.number, { repo, ready: d.isDraft }), d.isDraft ? "Marked ready for review." : "Converted to draft.")
-                }
+                onClick={async () => {
+                  const toReady = d.isDraft;
+                  const ok = await confirm({
+                    title: toReady ? "Mark ready for review" : "Convert to draft",
+                    target: `#${d.number} ${d.title} (${repo})`,
+                    body: toReady ? "Requests reviews on GitHub." : "Takes the PR out of review on GitHub until it is marked ready again.",
+                    confirmLabel: toReady ? "Mark ready" : "Convert to draft",
+                  });
+                  if (ok) void run("ready", () => api.setPrReady(projectId, d.number, { repo, ready: toReady }), toReady ? "Marked ready for review." : "Converted to draft.");
+                }}
               >
                 {d.isDraft ? "Mark ready for review" : "Convert to draft"}
               </button>
               <button
                 className={btn}
                 disabled={busy !== null}
-                title="Merge the base branch into this PR's branch"
-                onClick={() => run("update", () => api.updatePrBranch(projectId, d.number, repo), "Branch update requested.")}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Update branch",
+                    target: `#${d.number} ${d.title} (${repo})`,
+                    body: `Merges ${d.baseRefName} into ${d.headRefName} on GitHub, adding a commit to the PR's branch.`,
+                    confirmLabel: "Update branch",
+                  });
+                  if (ok) void run("update", () => api.updatePrBranch(projectId, d.number, repo), "Branch update requested.");
+                }}
               >
                 <GitBranch className="h-3.5 w-3.5" /> {busy === "update" ? "Updating…" : "Update branch"}
               </button>
+              <Tooltip content={sum.fail ? "Re-run failed jobs in every failed workflow run of the head commit" : "No failed checks"}>
+                <span className="inline-flex" tabIndex={sum.fail ? undefined : 0}>
               <button
                 className={btn}
                 disabled={busy !== null || sum.fail === 0}
-                title={sum.fail ? "Re-run failed jobs in every failed workflow run of the head commit" : "No failed checks"}
                 onClick={() =>
                   run(
                     "rerun",
@@ -233,6 +254,8 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
               >
                 <RotateCcw className="h-3.5 w-3.5" /> {busy === "rerun" ? "Re-running…" : "Re-run failed"}
               </button>
+                </span>
+              </Tooltip>
             </div>
           )}
         </section>
@@ -254,8 +277,8 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
             {(d.labels || []).map((l) => (
               <span
                 key={l.name}
-                className="rounded-full border px-1.5 py-0.5 text-caption"
-                style={l.color ? { borderColor: `#${l.color}80`, color: `#${l.color}` } : undefined}
+                className="rounded-full border px-1.5 py-0.5 text-caption text-fg"
+                style={l.color ? { borderColor: `#${l.color}` } : undefined}
               >
                 {l.name}
               </span>
@@ -332,9 +355,9 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                   const k = commentKinds?.[it.key];
                   if (!k || k.confidence < KIND_MIN_CONFIDENCE || !KIND_CHIP[k.kind]) return null;
                   return (
-                    <span className={`rounded border px-1.5 py-0.5 text-caption ${KIND_CHIP[k.kind]}`} title={`jev ${k.confidence.toFixed(2)}`}>
-                      {k.kind}
-                    </span>
+                    <Tooltip content={`jev ${k.confidence.toFixed(2)}`}>
+                      <span className={`rounded border px-1.5 py-0.5 text-caption ${KIND_CHIP[k.kind]}`}>{k.kind}</span>
+                    </Tooltip>
                   );
                 })()}
                 <Time value={it.at} className="text-caption text-fg-muted" />
@@ -351,6 +374,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
               value={comment}
               onValueChange={setComment}
               rows={3}
+              aria-label="Leave a comment on the PR"
               placeholder="Leave a comment on the PR (posts immediately, not part of a review)…"
               className="w-full rounded-lg border border-line bg-surface p-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
             />

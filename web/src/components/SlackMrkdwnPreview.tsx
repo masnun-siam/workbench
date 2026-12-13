@@ -6,6 +6,19 @@ import { angleText, emojiFor } from "../lib/slackText";
 const TOKEN =
   /(<[^>\n]+>)|(\{\{\s*[\w.-]+\s*\}\})|(`[^`\n]+`)|((?<![\w*])\*[^*\n]+\*(?![\w*]))|((?<![\w_])_[^_\n]+_(?![\w_]))|((?<![\w~])~[^~\n]+~(?![\w~]))|(:[a-z0-9_+-]+:)/gi;
 
+/** Shortcodes `lib/slackText` does not know yet; checked after `emojiFor`. */
+const MORE_EMOJI: Record<string, string> = {
+  no_entry: "⛔",
+  no_entry_sign: "🚫",
+  white_large_square: "⬜",
+  black_large_square: "⬛",
+  large_blue_circle: "🔵",
+  large_yellow_circle: "🟡",
+  large_orange_circle: "🟠",
+  information_source: "ℹ️",
+  stop_sign: "🛑",
+};
+
 function inline(text: string, people: SlackSearchResult[] | undefined, key: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
@@ -49,7 +62,8 @@ function inline(text: string, people: SlackSearchResult[] | undefined, key: stri
     } else if (m[6]) {
       out.push(<s key={k}>{inline(tok.slice(1, -1), people, k)}</s>);
     } else {
-      const emoji = emojiFor(tok.slice(1, -1));
+      const code = tok.slice(1, -1);
+      const emoji = emojiFor(code) ?? MORE_EMOJI[code.toLowerCase()];
       out.push(emoji ? <span key={k}>{emoji}</span> : tok);
     }
     last = at + tok.length;
