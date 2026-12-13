@@ -1436,6 +1436,7 @@ function AppShell() {
         onNavigate={(t) => isTabId(t) && setTab(t)}
       />
 
+      <ProjectScopeProvider value={projectScope}>
       <RunSkillModal
         skill={modalSkill}
         projects={projects}
@@ -1449,6 +1450,7 @@ function AppShell() {
           await qc.invalidateQueries({ queryKey: ["pinned-actions"] });
         }}
       />
+      </ProjectScopeProvider>
 
       <SendSlackModal
         open={slackModal.open}

@@ -11,6 +11,7 @@ import { PermissionModeChip } from "./ui/PermissionModeChip";
 import { PermissionModeSelect } from "./ui/PermissionModeSelect";
 import { Switch } from "./ui/Switch";
 import { useAgentLaunch } from "../lib/agentLaunch";
+import { ProjectLabel } from "./ui/ProjectScope";
 import type { Engine, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 
 interface RunSkillModalProps {
@@ -167,10 +168,14 @@ export function RunSkillModal({
 
           <div className="space-y-2">
             <div className="text-caption font-medium text-fg">Target</div>
-            <div className="flex min-w-0 items-center gap-1.5 text-caption text-fg-muted">
-              <FolderGit2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="truncate text-fg">{home ? "Home directory" : (project?.name ?? "No project")}</span>
-            </div>
+            {home ? (
+              <div className="flex min-w-0 items-center gap-1.5 text-caption text-fg-muted">
+                <FolderGit2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="truncate text-fg">Home directory</span>
+              </div>
+            ) : (
+              <ProjectLabel />
+            )}
             <Switch label="Run in home directory" checked={home} onChange={setHome} />
           </div>
 
