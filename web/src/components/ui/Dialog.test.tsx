@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Dialog, useDialogLayer } from "./Dialog";
+import { TOOLTIP_DELAY_MS } from "./Tooltip";
 
 function Harness({
   withField = true,
@@ -51,6 +52,22 @@ function escape(target: Element = document.activeElement ?? document.body) {
 }
 
 describe("Dialog", () => {
+  it("opened from the keyboard, its Close button does not pop a tooltip, so one Escape closes it", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Harness withField={false} />);
+      fireEvent.keyDown(document, { key: "Enter" });
+      openIt();
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+      act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS + 50));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      escape();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("has role dialog, aria-modal and is labelled by its heading", () => {
     render(<Harness />);
     openIt();

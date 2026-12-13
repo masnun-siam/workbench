@@ -239,6 +239,7 @@ export function DictateButton({
     <Tooltip content={title} describe={false}>
     <button
       type="button"
+      data-own-ring=""
       onClick={dictation.toggle}
       disabled={disabled || dictation.phase === "transcribing"}
       aria-label={title}

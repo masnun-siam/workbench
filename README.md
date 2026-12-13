@@ -26,7 +26,7 @@ Orchestrate AI coding agents, live terminals, GitHub PRs, Obsidian Vault RAG, Qu
 
 <br />
 
-<img src="docs/screenshots/command-center.png" alt="Workbench Command Center" width="100%" />
+<img src="docs/screenshots/command-center.png" alt="Workbench Home" width="100%" />
 
 </div>
 
@@ -136,7 +136,7 @@ flowchart LR
 
 | Area | What's Built In |
 | :--- | :--- |
-| **Command Center** | Live **Today · Pulse** strip (waiting runs, PRs, dirty local repos, blocked tasks), quick agent prompt bar with voice dictation, waiting-run callouts, pinned actions, and **Scheduled Routines** (cron-driven skills & morning briefs). |
+| **Home** (Command Center) | Live **Today · Pulse** strip (waiting runs, PRs, dirty local repos, blocked tasks), quick agent prompt bar with voice dictation, waiting-run callouts, pinned actions, and **Scheduled Routines** (cron-driven skills & morning briefs). |
 | **Front-Door AI** | Global `⌘K` chat drawer + full-width **Ask** page (`History` + `Activity` audit log). Dual-engine (**Hermes** free-model router + **Claude** escape hatch), automatic page context, and clickable in-app deep links. |
 | **MCP Server (`/mcp`)** | 32+ task-level tools across `read`, `local`, and `outward` tiers, complete SQLite audit log (`mcp_calls`), and single-use confirmation tokens enforced server-side. |
 | **Runs & Coordinator** | Multi-engine runs, live transcripts, `Coordinator-Plus` multi-pane monitor with proxy-owner Q&A, run-health detection (`jev`), idle nudges, and auto-end cleanup. |

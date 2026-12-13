@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useDialogLayer } from "./Dialog";
+import { isQuietFocus } from "./focusQuiet";
 
 export const TOOLTIP_DELAY_MS = 400;
 export const LONG_PRESS_MS = 500;
@@ -110,7 +111,7 @@ export function Tooltip({ content, children, describe = true }: TooltipProps) {
     },
     onFocus: (e: React.FocusEvent) => {
       p.onFocus?.(e);
-      if (keyboardInUse && Date.now() - lastTouch.current > 1000 && focusVisible(e.currentTarget)) {
+      if (keyboardInUse && !isQuietFocus() && Date.now() - lastTouch.current > 1000 && focusVisible(e.currentTarget)) {
         schedule(e.currentTarget, TOOLTIP_DELAY_MS);
       }
     },

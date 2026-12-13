@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { IconButton } from "./IconButton";
+import { focusQuietly } from "./focusQuiet";
 
 /* ---------- Layer stack (FR-7: Escape closes only the innermost layer) ---------- */
 
@@ -238,7 +239,7 @@ export function Dialog({
       panel?.querySelector<HTMLElement>(`[data-dialog-body] :is(${FIELD})`) ??
       closeRef.current ??
       panel;
-    target?.focus();
+    focusQuietly(target);
     return () => {
       releaseInert(inerted);
       if (opener && opener.isConnected) restoreFocus(opener);

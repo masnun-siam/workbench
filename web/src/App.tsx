@@ -164,9 +164,18 @@ function TabPanel({
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
-    const check = () => setOwnH1(panel.querySelector("h1:not([data-fallback-h1])") !== null);
-    check();
-    const observer = new MutationObserver(check);
+    // Watches only until the page's own h1 appears (pages render it once, in PageHeader), so busy
+    // panels such as run transcripts do not re-query on every mutation.
+    const found = () => panel.querySelector("h1:not([data-fallback-h1])") !== null;
+    if (found()) {
+      setOwnH1(true);
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      if (!found()) return;
+      setOwnH1(true);
+      observer.disconnect();
+    });
     observer.observe(panel, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [visited]);
