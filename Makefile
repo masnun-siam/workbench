@@ -11,13 +11,16 @@ DEBUG_BIN := $(CURDIR)/server/target/debug/workbench-server
 # Set TS_HTTPS=0 to skip it.
 TS_HTTPS ?= 1
 TS_HTTPS_PORT ?= 443
+# First python3 with tomllib (3.11+), for reading the auth token.
+PYTHON ?= $(shell for p in python3.14 python3.13 python3.12 python3.11 python3; do if command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then echo $$p; break; fi; done)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down restart status logs url build rebuild dev test https-up https-down android-build android-install android-release android-install-release
+.PHONY: help setup up down restart status logs url build rebuild dev test https-up https-down android-build android-install android-release android-install-release
 
 help:
 	@echo "Workbench Commands (make <target>)"
 	@echo ""
+	@echo "  setup     One-time setup: toolchains, deps, build, CLIs, API keys, then start (macOS/Linux/WSL)"
 	@echo "  up        Start Workbench daemon in background (default HOST=$(HOST), PORT=$(PORT))"
 	@echo "  down      Stop Workbench daemon"
 	@echo "  restart   Stop and restart Workbench daemon"
@@ -34,6 +37,9 @@ help:
 	@echo "  android-install-release Build and install the release APK via adb"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
 	@echo "  test      Run Rust unit tests and frontend build check"
+
+setup:
+	@bash "$(CURDIR)/scripts/setup.sh"
 
 up:
 	@mkdir -p "$(STATE_DIR)"
@@ -160,11 +166,11 @@ status:
 url:
 	@TOKEN=""; \
 	if [ "$(HOST)" != "127.0.0.1" ] && [ "$(HOST)" != "localhost" ] && [ -f "$(CONFIG_FILE)" ]; then \
-		TOKEN=$$(python3 -c 'import tomllib, sys; print(tomllib.load(open(sys.argv[1], "rb")).get("auth_token", ""))' "$(CONFIG_FILE)" 2>/dev/null || true); \
+		TOKEN=$$($(or $(PYTHON),python3) -c 'import tomllib, sys; print(tomllib.load(open(sys.argv[1], "rb")).get("auth_token", ""))' "$(CONFIG_FILE)" 2>/dev/null || true); \
 	fi; \
 	Q=""; \
 	if [ -n "$$TOKEN" ]; then Q="/?token=$$TOKEN"; fi; \
-	LAN_IP=$$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true); \
+	LAN_IP=$$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | awk '{print $$1}' || true); \
 	TS_IP=$$(tailscale ip -4 2>/dev/null || true); \
 	echo "  Local:     http://127.0.0.1:$(PORT)$$Q"; \
 	if [ -n "$$LAN_IP" ]; then echo "  Wi-Fi LAN: http://$$LAN_IP:$(PORT)$$Q"; fi; \
@@ -195,13 +201,15 @@ test:
 	@cd "$(CURDIR)/web" && npm run build
 
 # A stale JAVA_HOME (e.g. inherited by the Workbench daemon) is ignored unless it holds a java binary.
-ANDROID_JAVA_HOME := $(shell if [ -x "$$JAVA_HOME/bin/java" ]; then echo "$$JAVA_HOME"; else echo "/Applications/Android Studio.app/Contents/jbr/Contents/Home"; fi)
+# Otherwise Android Studio's bundled JDK (macOS/Linux), else empty so gradlew uses java on PATH.
+ANDROID_JAVA_HOME := $(shell if [ -x "$$JAVA_HOME/bin/java" ]; then echo "$$JAVA_HOME"; else for j in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/android-studio/jbr "$$HOME/android-studio/jbr" /snap/android-studio/current/jbr; do if [ -x "$$j/bin/java" ]; then echo "$$j"; break; fi; done; fi)
+DEFAULT_ANDROID_HOME := $(if $(filter Darwin,$(shell uname -s)),$(HOME)/Library/Android/sdk,$(HOME)/Android/Sdk)
 # The same phone can show up twice over wireless adb; install to ANDROID_SERIAL or the first device.
 ADB_SERIAL = $(or $(ANDROID_SERIAL),$(shell adb devices 2>/dev/null | awk 'NR>1 && $$2=="device" {print $$1; exit}'))
 
 android-build:
 	@JAVA_HOME="$(ANDROID_JAVA_HOME)" \
-	ANDROID_HOME="$${ANDROID_HOME:-$(HOME)/Library/Android/sdk}" \
+	ANDROID_HOME="$${ANDROID_HOME:-$(DEFAULT_ANDROID_HOME)}" \
 	bash -c 'cd "$(CURDIR)/android" && ./gradlew assembleDebug'
 	@echo "APK: $(CURDIR)/android/app/build/outputs/apk/debug/app-debug.apk"
 
@@ -210,7 +218,7 @@ android-install: android-build
 
 android-release:
 	@JAVA_HOME="$(ANDROID_JAVA_HOME)" \
-	ANDROID_HOME="$${ANDROID_HOME:-$(HOME)/Library/Android/sdk}" \
+	ANDROID_HOME="$${ANDROID_HOME:-$(DEFAULT_ANDROID_HOME)}" \
 	bash -c 'cd "$(CURDIR)/android" && ./gradlew assembleRelease'
 	@echo "APK: $(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
 

@@ -64,20 +64,7 @@ pub struct CreatePinnedActionReq {
 }
 
 pub async fn list_projects(State(state): State<AppState>) -> AppResult<Json<Vec<ProjectRecord>>> {
-    let mut rows: Vec<ProjectRecord> =
-        sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, LOWER(name) ASC")
-            .fetch_all(&state.pool)
-            .await?;
-
-    if rows.is_empty() {
-        let settings = db::get_settings(&state.pool).await?;
-        let discovered = projects::scan_workspace_roots(&settings.workspace_roots);
-        if !discovered.is_empty() {
-            rows = projects::upsert_discovered_projects(&state.pool, discovered).await?;
-        }
-    }
-
-    Ok(Json(rows))
+    Ok(Json(projects::list_projects(&state.pool).await?))
 }
 
 pub async fn scan_projects(

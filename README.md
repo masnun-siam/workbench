@@ -2,9 +2,25 @@
 
 Local-first developer command center built with **Rust (Axum + Tokio + SQLite + portable-pty)** and **React (Vite + TypeScript + Tailwind CSS)**.
 
+## Setup
+
+```bash
+make setup
+```
+
+One interactive command on macOS, Linux or WSL (native Windows: it points you to WSL).
+It installs or checks Python 3.11+, Rust and Node 20+, installs the web dependencies,
+builds the web bundle and the release server, creates `~/.workbench` and its auth token,
+then walks through the GitHub CLI and its sign-in, the Claude Code CLI, and the optional
+pieces: Tailscale (HTTPS/PWA), Ollama with `embeddinggemma` (notes search), dictation and
+front-door API keys (saved to `~/.workbench/config.toml`), the other optional CLIs, and the
+Android SDK. It finishes by starting the daemon, setting the Obsidian vault, and printing
+the URLs. You can run it again at any time: it skips what's already set up.
+
 ## Commands (`make`)
 
 ```bash
+make setup     # One-time interactive setup (see above)
 make up        # Start daemon in background (binds 0.0.0.0:4173, prints Local / Wi-Fi / Tailscale URLs)
 make down      # Stop daemon cleanly
 make restart   # Restart daemon

@@ -174,6 +174,7 @@ pub async fn upsert_discovered_projects(
     pool: &SqlitePool,
     discovered: Vec<DiscoveredProject>,
 ) -> anyhow::Result<Vec<ProjectRecord>> {
+    prune_removed_projects(pool).await?;
     let now = Utc::now().to_rfc3339();
     for item in discovered {
         let existing: Option<(String,)> =
@@ -216,6 +217,53 @@ pub async fn upsert_discovered_projects(
             .fetch_all(pool)
             .await?;
     Ok(all)
+}
+
+/// Deletes projects whose folder was removed from disk. A row is kept when the nearest
+/// existing ancestor is a top-level dir (`/`, `/Volumes`, `/mnt`…): that looks like a
+/// detached drive, and pruning would wipe pins and settings until it is remounted.
+pub async fn prune_removed_projects(pool: &SqlitePool) -> anyhow::Result<()> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, path FROM projects")
+        .fetch_all(pool)
+        .await?;
+    for (id, path) in rows {
+        if folder_was_removed(Path::new(&path)) {
+            sqlx::query("DELETE FROM projects WHERE id = ?")
+                .bind(&id)
+                .execute(pool)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+fn folder_was_removed(path: &Path) -> bool {
+    if path.exists() {
+        return false;
+    }
+    let Some(existing) = path.ancestors().skip(1).find(|a| a.is_dir()) else {
+        return false;
+    };
+    // Depth of the nearest existing ancestor: "/" = 1, "/Volumes" = 2.
+    existing.components().count() > 2
+}
+
+/// All projects for the list view, after pruning removed folders; on an empty table,
+/// seeds it from the workspace roots.
+pub async fn list_projects(pool: &SqlitePool) -> anyhow::Result<Vec<ProjectRecord>> {
+    prune_removed_projects(pool).await?;
+    let rows: Vec<ProjectRecord> =
+        sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, LOWER(name) ASC")
+            .fetch_all(pool)
+            .await?;
+    if rows.is_empty() {
+        let settings = crate::db::get_settings(pool).await?;
+        let discovered = scan_workspace_roots(&settings.workspace_roots);
+        if !discovered.is_empty() {
+            return upsert_discovered_projects(pool, discovered).await;
+        }
+    }
+    Ok(rows)
 }
 
 /// Extracts GitHub repo slugs listed in a `.blubird/repos.json` file (supports array or object shapes).
@@ -528,6 +576,49 @@ mod tests {
         assert!(found
             .iter()
             .any(|p| p.name == "my-product-docs" && p.kind == "product_docs"));
+    }
+
+    #[tokio::test]
+    async fn removed_folder_drops_out_of_projects_list() {
+        let tmp = TempDir::new().unwrap();
+        let pool = crate::db::init_pool(&tmp.path().join("t.db")).await.unwrap();
+        let root = tmp.path().join("ws");
+        let gone = root.join("gone-repo");
+        std::fs::create_dir_all(gone.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("kept-repo/.git")).unwrap();
+        let roots = vec![root.to_string_lossy().to_string()];
+
+        upsert_discovered_projects(&pool, scan_workspace_roots(&roots)).await.unwrap();
+        std::fs::remove_dir_all(&gone).unwrap();
+
+        let rescanned = upsert_discovered_projects(&pool, scan_workspace_roots(&roots)).await.unwrap();
+        let names: Vec<_> = rescanned.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["kept-repo"], "rescan after folder removal");
+
+        let listed = list_projects(&pool).await.unwrap();
+        let names: Vec<_> = listed.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["kept-repo"], "plain list after folder removal");
+
+        // Parent folder deleted too: still pruned.
+        let backup = root.join("backup");
+        std::fs::create_dir_all(backup.join("nested-repo/.git")).unwrap();
+        let backup_roots = vec![backup.to_string_lossy().to_string()];
+        upsert_discovered_projects(&pool, scan_workspace_roots(&backup_roots)).await.unwrap();
+        std::fs::remove_dir_all(&backup).unwrap();
+
+        // Unmounted volume (nearest existing ancestor is "/"): kept.
+        let offline = DiscoveredProject {
+            name: "offline-repo".into(),
+            path: "/workbench-test-unmounted-volume/repo".into(),
+            kind: "repo".into(),
+            github_repo: None,
+            repos_json: None,
+        };
+        upsert_discovered_projects(&pool, vec![offline]).await.unwrap();
+
+        let listed = list_projects(&pool).await.unwrap();
+        let names: Vec<_> = listed.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["kept-repo", "offline-repo"], "parent removed vs unmounted");
     }
 
     #[test]
