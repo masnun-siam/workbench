@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+// @ui-tokens
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarClock,
@@ -12,16 +13,26 @@ import {
   Plus,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import { api } from "../api";
 import Select from "./Select";
 import SearchableSelect, { type SearchableOption } from "./SearchableSelect";
 import { VoiceTextarea } from "./DictationControls";
+import { Dialog } from "./ui/Dialog";
+import { Field } from "./ui/Field";
+import { IconButton } from "./ui/IconButton";
+import { PermissionModeChip } from "./ui/PermissionModeChip";
+import { PermissionModeSelect } from "./ui/PermissionModeSelect";
+import { Switch } from "./ui/Switch";
+import { useAgentLaunch } from "../lib/agentLaunch";
+import { useConfirm } from "../lib/confirm";
+import { formatTime } from "../lib/format";
+import { useToast } from "../lib/toast";
 import type {
   Engine,
   PermissionMode,
   ProjectRecord,
+  RunRecord,
   ScheduledRoutine,
 } from "../types";
 
@@ -62,16 +73,7 @@ const QUICK_TIMES = [
 ];
 
 export function formatShortTime(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return formatTime(iso);
 }
 
 function formatClock12h(h: number, m: number): string {
@@ -146,32 +148,24 @@ export function formatHumanCadence(preset: Preset, cronExpr: string): string {
 
 function kindMeta(kind: Kind) {
   if (kind === "skill") {
-    return {
-      label: "Skill",
-      icon: Sparkles,
-      badgeCls: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
-    };
+    return { label: "Skill", icon: Sparkles, badgeCls: "border-accent/30 bg-accent/10 text-accent" };
   }
   if (kind === "prompt") {
-    return {
-      label: "Prompt",
-      icon: MessageSquare,
-      badgeCls: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-    };
+    return { label: "Prompt", icon: MessageSquare, badgeCls: "border-line bg-raised text-fg-muted" };
   }
   if (kind === "frontdoor") {
-    return {
-      label: "Front-door",
-      icon: MessageSquare,
-      badgeCls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-    };
+    return { label: "Front-door", icon: MessageSquare, badgeCls: "border-success/30 bg-success/10 text-success" };
   }
-  return {
-    label: "Make",
-    icon: Hammer,
-    badgeCls: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-  };
+  return { label: "Make", icon: Hammer, badgeCls: "border-warning/30 bg-warning/10 text-warning" };
 }
+
+// Make targets that only read state: Run now does not ask first.
+const SAFE_MAKE_TARGETS = new Set(["help", "status", "url", "logs"]);
+
+
+const INPUT_CLS =
+  "w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg placeholder:text-fg-muted outline-none transition focus:border-accent aria-[invalid=true]:border-danger";
+const SELECT_CLS = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg";
 
 export function ScheduledRoutinesSection({
   projects,
@@ -181,6 +175,9 @@ export function ScheduledRoutinesSection({
   onNavigate,
 }: ScheduledRoutinesSectionProps) {
   const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const launch = useAgentLaunch();
   const { data: allSchedules = [] } = useQuery({
     queryKey: ["schedules"],
     queryFn: api.listSchedules,
@@ -196,7 +193,6 @@ export function ScheduledRoutinesSection({
   });
 
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ScheduledRoutine | null>(null);
@@ -217,24 +213,12 @@ export function ScheduledRoutinesSection({
   const [dow, setDow] = useState("1");
   const [dom, setDom] = useState("1");
   const [rawCron, setRawCron] = useState("30 18 * * 1-5");
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState("");
+  const [nameErr, setNameErr] = useState("");
 
   const nameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!modalOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setModalOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    const t = window.setTimeout(() => nameInputRef.current?.focus(), 40);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.clearTimeout(t);
-    };
-  }, [modalOpen]);
 
   const projectMap = useMemo(() => {
     const m = new Map<string, ProjectRecord>();
@@ -268,6 +252,13 @@ export function ScheduledRoutinesSection({
     () => schedules.filter((s) => s.enabled > 0).length,
     [schedules]
   );
+  const pausedCount = schedules.length - activeCount;
+  const summary = [
+    activeCount > 0 ? `${activeCount} active` : null,
+    pausedCount > 0 ? `${pausedCount} paused` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const previewCron = useMemo(
     () => buildCron(preset, time, dow, dom, rawCron),
@@ -295,8 +286,9 @@ export function ScheduledRoutinesSection({
     setDow("1");
     setDom("1");
     setRawCron("0 9 * * 1-5");
-    setEnabled(true);
+    setEnabled(false);
     setFormErr("");
+    setNameErr("");
     setModalOpen(true);
   };
 
@@ -320,15 +312,26 @@ export function ScheduledRoutinesSection({
     setRawCron(s.cron_expr);
     setEnabled(s.enabled > 0);
     setFormErr("");
+    setNameErr("");
     setModalOpen(true);
   };
 
   const handleToggle = async (s: ScheduledRoutine) => {
+    const turningOn = s.enabled === 0;
     setBusyId(s.id);
     setError("");
     try {
-      await api.updateSchedule(s.id, { enabled: s.enabled === 0 });
+      const updated = await api.updateSchedule(s.id, { enabled: turningOn });
       await qc.invalidateQueries({ queryKey: ["schedules"] });
+      toast.undo({
+        message: turningOn
+          ? `Enabled, next run ${formatTime(updated?.next_run_at)}`
+          : `Paused ${s.name}`,
+        onUndo: async () => {
+          await api.updateSchedule(s.id, { enabled: !turningOn });
+          await qc.invalidateQueries({ queryKey: ["schedules"] });
+        },
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to toggle schedule");
     } finally {
@@ -339,16 +342,49 @@ export function ScheduledRoutinesSection({
   const handleRunNow = async (s: ScheduledRoutine) => {
     setBusyId(s.id);
     setError("");
-    try {
+    const startRun = async () => {
       const res = await api.runScheduleNow(s.id);
       await qc.invalidateQueries({ queryKey: ["schedules"] });
       await qc.invalidateQueries({ queryKey: ["runs"] });
-      if (res.kind === "make") {
+      return res;
+    };
+    try {
+      if (s.kind === "skill" || s.kind === "prompt") {
+        await launch({
+          title: s.name,
+          mode: s.permission_mode,
+          skillOrPrompt: s.kind === "skill" ? s.skill_id || s.name : s.prompt,
+          args: s.kind === "skill" && s.prompt ? s.prompt : undefined,
+          repo: s.project_id ? projectMap.get(s.project_id)?.name : undefined,
+          engine: s.engine,
+          start: async () => {
+            const res = await startRun();
+            return { id: res.id } as RunRecord;
+          },
+        });
+      } else if (s.kind === "frontdoor") {
+        try {
+          await startRun();
+          toast.info(`Started ${s.name}`, { label: "Open Ask", onClick: () => onNavigate("ask") });
+          onNavigate("ask");
+        } catch (e) {
+          toast.error(`Could not start ${s.name}: ${e instanceof Error ? e.message : String(e)}`, () =>
+            void handleRunNow(s)
+          );
+        }
+      } else if (SAFE_MAKE_TARGETS.has((s.make_target || "").trim())) {
+        await startRun();
         onNavigate("make");
-      } else if (res.kind === "frontdoor") {
-        onNavigate("ask");
-      } else if (res.id) {
-        onSelectRun(res.id);
+      } else {
+        const ok = await confirm({
+          title: `Run make ${s.make_target || ""}?`,
+          target: s.name,
+          confirmLabel: "Run",
+          onConfirm: async () => {
+            await startRun();
+          },
+        });
+        if (ok) onNavigate("make");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to launch routine");
@@ -358,21 +394,24 @@ export function ScheduledRoutinesSection({
   };
 
   const handleDelete = async (s: ScheduledRoutine) => {
-    setBusyId(s.id);
-    setConfirmDeleteId(null);
-    try {
-      await api.deleteSchedule(s.id);
-      await qc.invalidateQueries({ queryKey: ["schedules"] });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to delete schedule");
-    } finally {
-      setBusyId(null);
-    }
+    setError("");
+    await confirm({
+      title: `Delete routine ${s.name}?`,
+      target: s.name,
+      body: "This removes the routine and its schedule. Past runs are kept.",
+      confirmLabel: "Delete",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteSchedule(s.id);
+        await qc.invalidateQueries({ queryKey: ["schedules"] });
+      },
+    });
   };
 
   const handleSave = async () => {
     if (!name.trim()) {
-      setFormErr("Name is required");
+      setNameErr("Name is required");
+      nameInputRef.current?.focus();
       return;
     }
     if (kind === "skill" && !skillId.trim()) {
@@ -442,55 +481,57 @@ export function ScheduledRoutinesSection({
       {/* Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            <CalendarClock className="h-3.5 w-3.5 text-indigo-400" />
+          <h2 className="flex items-center gap-2 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+            <CalendarClock className="h-3.5 w-3.5 text-accent" aria-hidden />
             Scheduled Routines
           </h2>
           {schedules.length > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-caption text-fg-muted">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  activeCount > 0 ? "bg-emerald-400" : "bg-zinc-600"
-                }`}
+                aria-hidden
+                className={`h-1.5 w-1.5 rounded-full ${activeCount > 0 ? "bg-success" : "bg-fg-muted"}`}
               />
-              {activeCount > 0 ? `${activeCount} active` : "All paused"} · {schedules.length}
+              {summary}
             </span>
           )}
         </div>
         <div className="flex items-center gap-3">
-          {error && <span className="text-xs text-rose-400">{error}</span>}
+          {error && (
+            <span role="alert" className="text-caption text-danger">
+              {error}
+            </span>
+          )}
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:border-indigo-400/60 hover:bg-indigo-500/25"
+            className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-caption font-medium text-accent transition hover:bg-accent/25"
           >
-            <Plus className="h-3.5 w-3.5" /> New Schedule
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New Schedule
           </button>
         </div>
       </div>
 
       {/* Empty state */}
       {schedules.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-8 text-center">
-          <CalendarClock className="h-6 w-6 text-zinc-600" />
-          <p className="mt-2 text-sm font-medium text-zinc-300">No scheduled routines yet</p>
-          <p className="mt-0.5 max-w-md text-xs text-zinc-500">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line bg-surface px-6 py-8 text-center">
+          <CalendarClock className="h-6 w-6 text-fg-muted" aria-hidden />
+          <p className="mt-2 text-body font-medium text-fg">No scheduled routines yet</p>
+          <p className="mt-0.5 max-w-md text-caption text-fg-muted">
             Automate daily reconciles, weekly reviews, security sweeps, or custom agent prompts on a local schedule.
           </p>
           <button
             type="button"
             onClick={openCreate}
-            className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500"
+            className="hit-target mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-caption font-medium text-surface transition hover:opacity-90"
           >
-            <Plus className="h-3.5 w-3.5" /> Create Schedule
+            <Plus className="h-3.5 w-3.5" aria-hidden /> Create Schedule
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
           {schedules.map((s) => {
             const isEnabled = s.enabled > 0;
             const isBusy = busyId === s.id;
-            const isConfirmingDelete = confirmDeleteId === s.id;
             const meta = kindMeta(s.kind as Kind);
             const KindIcon = meta.icon;
             const proj = s.project_id ? projectMap.get(s.project_id) : null;
@@ -503,594 +544,438 @@ export function ScheduledRoutinesSection({
                   : null;
 
             return (
-              <div
-                key={s.id}
-                className={`group flex min-w-0 flex-col justify-between rounded-xl border p-3.5 transition-all ${
-                  isEnabled
-                    ? "border-indigo-500/35 bg-gradient-to-b from-indigo-950/25 to-zinc-900/70 shadow-xs shadow-indigo-950/30 hover:border-indigo-400/50"
-                    : "border-zinc-800/90 bg-zinc-900/55 hover:border-zinc-700/90 hover:bg-zinc-900/80"
-                }`}
-              >
-                <div className="space-y-2.5">
-                  {/* Top row: Kind + Human cadence + Switch */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${meta.badgeCls}`}
-                      >
-                        <KindIcon className="h-2.5 w-2.5" />
-                        {meta.label}
-                      </span>
-                      <span
-                        title={`Cron: ${s.cron_expr}`}
-                        className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] font-medium text-zinc-300"
-                      >
-                        <Clock className="h-3 w-3 shrink-0 text-zinc-500" />
-                        <span className="truncate">{humanCadence}</span>
-                      </span>
-                    </div>
+              <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                <Switch
+                  checked={isEnabled}
+                  onChange={() => void handleToggle(s)}
+                  label={`${s.name}: auto-run`}
+                  hideLabel
+                  disabled={isBusy}
+                />
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isEnabled}
-                      onClick={() => void handleToggle(s)}
-                      disabled={isBusy}
-                      title={isEnabled ? "Pause auto-run" : "Enable auto-run"}
-                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50 disabled:opacity-50 ${
-                        isEnabled
-                          ? "border-indigo-400/40 bg-indigo-500"
-                          : "border-zinc-700 bg-zinc-800"
-                      }`}
+                <div className="min-w-0 flex-1 basis-48">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-caption font-medium ${meta.badgeCls}`}
                     >
-                      <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                          isEnabled ? "translate-x-4" : "translate-x-0.5"
-                        }`}
-                      />
-                    </button>
+                      <KindIcon className="h-3 w-3" aria-hidden />
+                      {meta.label}
+                    </span>
+                    <span className="truncate text-body font-semibold text-fg">{s.name}</span>
                   </div>
-
-                  {/* Title + Description */}
-                  <div>
-                    <div className="truncate text-sm font-semibold text-zinc-100">
-                      {s.name}
-                    </div>
-                    {s.description ? (
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-zinc-400">
-                        {s.description}
-                      </p>
-                    ) : (s.kind === "prompt" || s.kind === "frontdoor") && s.prompt ? (
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-zinc-500">
-                        {s.prompt}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  {/* Metadata pills + Next/Last timing */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    {targetHint && (
-                      <span className="max-w-full truncate rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                        {targetHint}
-                      </span>
-                    )}
-                    {proj && (
-                      <span className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-md border border-zinc-800 bg-zinc-950/70 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                        <FolderGit2 className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
-                        <span className="truncate">{proj.name}</span>
-                      </span>
-                    )}
-                    {s.kind !== "make" && (
-                      <span className="rounded-md border border-zinc-800/80 bg-zinc-950/50 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-500">
-                        {s.engine === "hermes" ? "Hermes" : s.engine === "agy" ? "AGY" : "Claude"}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Timing + Action footer */}
-                <div className="mt-3 space-y-2 border-t border-zinc-800/80 pt-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px]">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-fg-muted">
+                    <span title={`Cron: ${s.cron_expr}`} className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3 shrink-0" aria-hidden />
+                      {humanCadence}
+                    </span>
                     {isEnabled && s.next_run_at ? (
-                      <span className="inline-flex items-center gap-1.5 truncate text-indigo-300">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-                        Next: {formatShortTime(s.next_run_at)}
-                      </span>
+                      <span>Next: {formatShortTime(s.next_run_at)}</span>
                     ) : (
-                      <span className="text-zinc-500">Paused · manual run only</span>
+                      <span>Paused · manual run only</span>
                     )}
                     {s.last_run_at &&
                       (s.last_run_id ? (
                         <button
                           type="button"
                           onClick={() => onSelectRun(s.last_run_id!)}
-                          className="cursor-pointer truncate text-zinc-500 underline-offset-2 transition hover:text-zinc-300 hover:underline"
+                          className="cursor-pointer underline-offset-2 transition hover:text-fg hover:underline"
                           title="Open last run"
                         >
                           Last: {formatShortTime(s.last_run_at)}
                         </button>
                       ) : (
-                        <span className="truncate text-zinc-500">
-                          Last: {formatShortTime(s.last_run_at)}
-                        </span>
+                        <span>Last: {formatShortTime(s.last_run_at)}</span>
                       ))}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleRunNow(s)}
-                      disabled={isBusy}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-800/90 px-2.5 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-indigo-500/50 hover:bg-indigo-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Play className="h-3 w-3 fill-current" />
-                      )}
-                      Run now
-                    </button>
-
-                    <div className="flex items-center gap-1">
-                      {isConfirmingDelete ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleDelete(s)}
-                            disabled={isBusy}
-                            className="cursor-pointer rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-rose-500"
-                          >
-                            Delete
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openEdit(s)}
-                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-                            title="Edit schedule"
-                            aria-label="Edit schedule"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          {s.builtin === 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(s.id)}
-                              disabled={isBusy}
-                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-400"
-                              title="Delete schedule"
-                              aria-label="Delete schedule"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
+                    {targetHint && <span className="max-w-full truncate font-mono">{targetHint}</span>}
+                    {proj && (
+                      <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
+                        <FolderGit2 className="h-3 w-3 shrink-0" aria-hidden />
+                        <span className="truncate">{proj.name}</span>
+                      </span>
+                    )}
+                    {s.kind !== "make" && (
+                      <span className="uppercase tracking-wide">
+                        {s.engine === "hermes" ? "Hermes" : s.engine === "agy" ? "Antigravity" : "Claude"}
+                      </span>
+                    )}
                   </div>
                 </div>
-              </div>
+
+                <div className="flex items-center gap-1.5">
+                  {(s.kind === "skill" || s.kind === "prompt") && (
+                    <PermissionModeChip mode={s.permission_mode} />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleRunNow(s)}
+                    disabled={isBusy}
+                    aria-label={`Run ${s.name} now`}
+                    className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption font-medium text-fg transition hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                    ) : (
+                      <Play className="h-3 w-3 fill-current" aria-hidden />
+                    )}
+                    Run now
+                  </button>
+                  <IconButton label={`Edit ${s.name}`} onClick={() => openEdit(s)}>
+                    <Pencil className="h-3.5 w-3.5" aria-hidden />
+                  </IconButton>
+                  {s.builtin === 0 && (
+                    <IconButton
+                      label={`Delete ${s.name}`}
+                      tone="danger"
+                      disabled={isBusy}
+                      onClick={() => void handleDelete(s)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    </IconButton>
+                  )}
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
       {/* Create / Edit Modal */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-xs animate-fade"
-          onClick={() => setModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={editing ? `Edit Schedule ${editing.name}` : "New Scheduled Routine"}
-            className="animate-pop flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl shadow-black/70 ring-1 ring-white/5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Sticky Header */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800/90 px-5 py-4">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
-                  <CalendarClock className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-semibold text-zinc-100">
-                    {editing ? `Edit Schedule · ${editing.name}` : "New Scheduled Routine"}
-                  </h3>
-                  <p className="text-[11px] text-zinc-500">
-                    Runs automatically on your machine in local time.
-                  </p>
-                </div>
+      <Dialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        variant="modal"
+        label={editing ? `Edit schedule · ${editing.name}` : "New scheduled routine"}
+        className="sm:max-w-xl"
+        footer={
+          <>
+            {formErr && (
+              <p role="alert" className="mr-auto text-caption text-danger">
+                {formErr}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="hit-target cursor-pointer rounded-lg border border-line px-3.5 py-2 text-caption font-medium text-fg-muted transition hover:text-fg"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              disabled={saving}
+              className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-caption font-semibold text-surface transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+              {saving ? "Saving…" : editing ? "Save Changes" : "Create Schedule"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-5 px-4 py-4">
+          <p className="text-caption text-fg-muted">
+            Runs in the server&apos;s local time zone. * required
+          </p>
+
+          {/* Basics */}
+          <div className="space-y-3">
+            <Field label="Name" required error={nameErr}>
+              <input
+                ref={nameInputRef}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameErr) setNameErr("");
+                }}
+                className={INPUT_CLS}
+                placeholder="e.g. Morning Dependency Audit"
+              />
+            </Field>
+
+            <Field label="Description (optional)">
+              <input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className={INPUT_CLS}
+                placeholder="Short note shown on the routine"
+              />
+            </Field>
+          </div>
+
+          {/* What to run */}
+          <div className="space-y-3 rounded-xl border border-line bg-surface p-3.5">
+            <div className="space-y-1.5">
+              <span className="text-caption font-medium text-fg">Action Type</span>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-line bg-surface p-1 sm:grid-cols-4">
+                {(["skill", "prompt", "frontdoor", "make"] as const).map((k) => {
+                  const m = kindMeta(k);
+                  const Icon = m.icon;
+                  const active = kind === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setKind(k);
+                        if (k === "frontdoor") setEngine("hermes");
+                        else if (engine === "hermes") setEngine(defaultEngine);
+                      }}
+                      className={`hit-target inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-caption font-medium transition ${
+                        active ? "bg-accent text-surface" : "text-fg-muted hover:bg-raised hover:text-fg"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      <span className="truncate">{m.label}</span>
+                    </button>
+                  );
+                })}
               </div>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                aria-label="Close modal"
-                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
 
-            {/* Scrollable Body */}
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-              {/* Basics */}
-              <div className="space-y-3">
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-zinc-300">Name *</span>
-                  <input
-                    ref={nameInputRef}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                    placeholder="e.g. Morning Dependency Audit"
-                  />
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-zinc-300">
-                    Description <span className="font-normal text-zinc-500">(optional)</span>
-                  </span>
-                  <input
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                    placeholder="Short note shown on the routine card"
-                  />
-                </label>
-              </div>
-
-              {/* What to run */}
-              <div className="space-y-3 rounded-xl border border-zinc-800/80 bg-zinc-950/40 p-3.5">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-zinc-300">Action Type</span>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-1 sm:grid-cols-4">
-                    {(["skill", "prompt", "frontdoor", "make"] as const).map((k) => {
-                      const m = kindMeta(k);
-                      const Icon = m.icon;
-                      const active = kind === k;
-                      return (
-                        <button
-                          key={k}
-                          type="button"
-                          onClick={() => {
-                            setKind(k);
-                            if (k === "frontdoor") setEngine("hermes");
-                            else if (engine === "hermes") setEngine(defaultEngine);
-                          }}
-                          className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
-                            active
-                              ? "bg-indigo-600 text-white shadow-xs"
-                              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                          }`}
-                        >
-                          <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{m.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {kind === "skill" && (
-                  <div className="space-y-2.5">
-                    {skillOptions.length > 0 && (
-                      <div className="space-y-1">
-                        <span className="text-[11px] text-zinc-400">Pick Installed Skill</span>
-                        <SearchableSelect
-                          value={skillOptions.some((o) => o.value === skillId) ? skillId : ""}
-                          onChange={(val) => setSkillId(val)}
-                          options={skillOptions}
-                          placeholder="Search skills catalog…"
-                          searchPlaceholder="Filter skills…"
-                          className="w-full"
-                        />
-                      </div>
-                    )}
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-zinc-400">Skill ID / Command *</span>
-                      <input
-                        value={skillId}
-                        onChange={(e) => setSkillId(e.target.value)}
-                        placeholder="blubird:day-end-reconcile"
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                {kind !== "make" ? (
+            {kind === "skill" && (
+              <div className="space-y-2.5">
+                {skillOptions.length > 0 && (
                   <div className="space-y-1">
-                    <span className="block text-[11px] text-zinc-400">
-                      {kind === "skill" ? "Arguments (optional)" : "Prompt *"}
-                    </span>
-                    <VoiceTextarea
-                      value={prompt}
-                      onValueChange={setPrompt}
-                      rows={kind === "prompt" || kind === "frontdoor" ? 3 : 2}
-                      autoGrow
-                      maxAutoGrowHeight={160}
-                      placeholder={
-                        kind === "skill"
-                          ? "Optional arguments passed to the skill…"
-                          : "Describe what the agent should do on each run…"
-                      }
-                      className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                    />
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <span className="block text-[11px] text-zinc-400">Make Source</span>
-                      <Select
-                        value={makeSource}
-                        onChange={(e) => setMakeSource(e.target.value)}
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100"
-                      >
-                        <option value="workbench">Workbench</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-zinc-400">Make Target *</span>
-                      <input
-                        value={makeTarget}
-                        onChange={(e) => setMakeTarget(e.target.value)}
-                        placeholder="test"
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className={`space-y-1 ${kind === "make" ? "sm:col-span-2" : ""}`}>
-                    <span className="block text-[11px] text-zinc-400">Project (optional)</span>
+                    <span className="text-caption text-fg-muted">Pick Installed Skill</span>
                     <SearchableSelect
-                      value={projectId}
-                      onChange={setProjectId}
-                      options={projectOptions}
-                      placeholder="Home directory"
-                      searchPlaceholder="Filter projects…"
+                      value={skillOptions.some((o) => o.value === skillId) ? skillId : ""}
+                      onChange={(val) => setSkillId(val)}
+                      options={skillOptions}
+                      placeholder="Search skills catalog…"
+                      searchPlaceholder="Filter skills…"
                       className="w-full"
                     />
                   </div>
+                )}
+                <Field label="Skill ID / Command" required>
+                  <input
+                    value={skillId}
+                    onChange={(e) => setSkillId(e.target.value)}
+                    placeholder="blubird:day-end-reconcile"
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+                </Field>
+              </div>
+            )}
 
-                  {kind !== "make" && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1">
-                        <span className="block text-[11px] text-zinc-400">Engine</span>
-                        <Select
-                          value={engine}
-                          onChange={(e) => setEngine(e.target.value as Engine | "hermes")}
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
-                        >
-                          {kind === "frontdoor" ? (
-                            <>
-                              <option value="hermes">Hermes (Free)</option>
-                              <option value="claude">Claude</option>
-                            </>
-                          ) : (
-                            <>
-                              <option value="claude">Claude Code</option>
-                              <option value="agy">Antigravity</option>
-                            </>
-                          )}
-                        </Select>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="block text-[11px] text-zinc-400">Permissions</span>
-                        <Select
-                          value={perm}
-                          onChange={(e) => setPerm(e.target.value as PermissionMode)}
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
-                        >
-                          <option value="accept-edits">Accept Edits</option>
-                          <option value="auto">Auto</option>
-                          <option value="plan">Plan</option>
-                          <option value="bypass">Bypass (YOLO)</option>
-                        </Select>
-                      </div>
-                    </div>
-                  )}
+            {kind !== "make" ? (
+              <div className="space-y-1">
+                <span className="block text-caption text-fg-muted">
+                  {kind === "skill" ? "Arguments (optional)" : "Prompt *"}
+                </span>
+                <VoiceTextarea
+                  value={prompt}
+                  onValueChange={setPrompt}
+                  rows={kind === "prompt" || kind === "frontdoor" ? 3 : 2}
+                  autoGrow
+                  maxAutoGrowHeight={160}
+                  placeholder={
+                    kind === "skill"
+                      ? "Optional arguments passed to the skill…"
+                      : "Describe what the agent should do on each run…"
+                  }
+                  className={`${INPUT_CLS} resize-none leading-relaxed`}
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <span className="block text-caption text-fg-muted">Make Source</span>
+                  <Select
+                    value={makeSource}
+                    onChange={(e) => setMakeSource(e.target.value)}
+                    className={SELECT_CLS}
+                  >
+                    <option value="workbench">Workbench</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
                 </div>
+                <Field label="Make Target" required>
+                  <input
+                    value={makeTarget}
+                    onChange={(e) => setMakeTarget(e.target.value)}
+                    placeholder="test"
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+                </Field>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className={`space-y-1 ${kind === "make" ? "sm:col-span-2" : ""}`}>
+                <span className="block text-caption text-fg-muted">Project (optional)</span>
+                <SearchableSelect
+                  value={projectId}
+                  onChange={setProjectId}
+                  options={projectOptions}
+                  placeholder="Home directory"
+                  searchPlaceholder="Filter projects…"
+                  className="w-full"
+                />
               </div>
 
-              {/* Cadence & Schedule */}
-              <div className="space-y-3 rounded-xl border border-zinc-800/80 bg-zinc-950/40 p-3.5">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-zinc-300">Schedule Cadence</span>
-                  <div className="grid grid-cols-5 gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
-                    {CADENCE_OPTIONS.map((opt) => {
-                      const active = preset === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setPreset(opt.value)}
-                          className={`cursor-pointer rounded-md px-2 py-1.5 text-[11px] font-medium transition ${
-                            active
-                              ? "bg-zinc-800 text-zinc-100 shadow-xs ring-1 ring-zinc-700"
-                              : "text-zinc-400 hover:text-zinc-200"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {preset === "weekly" && (
-                  <div className="space-y-1.5">
-                    <span className="text-[11px] text-zinc-400">Day of Week</span>
-                    <div className="grid grid-cols-7 gap-1">
-                      {DAY_PILLS.map((d) => {
-                        const active = dow === d.value;
-                        return (
-                          <button
-                            key={d.value}
-                            type="button"
-                            onClick={() => setDow(d.value)}
-                            className={`cursor-pointer rounded-lg border py-1.5 text-[11px] font-medium transition ${
-                              active
-                                ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-200"
-                                : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-                            }`}
-                          >
-                            {d.short}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {preset === "monthly" && (
+              {kind !== "make" && (
+                <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
-                    <span className="block text-[11px] text-zinc-400">Day of Month (1–28)</span>
+                    <span className="block text-caption text-fg-muted">Engine</span>
                     <Select
-                      value={dom}
-                      onChange={(e) => setDom(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100"
+                      value={engine}
+                      onChange={(e) => setEngine(e.target.value as Engine | "hermes")}
+                      className={SELECT_CLS}
                     >
-                      {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                        <option key={d} value={String(d)}>
-                          {ordinal(d)} of every month
-                        </option>
-                      ))}
+                      {kind === "frontdoor" ? (
+                        <>
+                          <option value="hermes">Hermes (Free)</option>
+                          <option value="claude">Claude</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="claude">Claude</option>
+                          <option value="agy">Antigravity</option>
+                        </>
+                      )}
                     </Select>
                   </div>
-                )}
-
-                {preset !== "cron" ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-zinc-400">Time (Local)</span>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {QUICK_TIMES.map((qt) => (
-                          <button
-                            key={qt.value}
-                            type="button"
-                            onClick={() => setTime(qt.value)}
-                            className={`cursor-pointer rounded-md border px-2 py-0.5 text-[10px] transition ${
-                              time === qt.value
-                                ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
-                                : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-                            }`}
-                          >
-                            {qt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <input
-                      type="time"
-                      value={time}
-                      onChange={(e) => setTime(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 [color-scheme:dark]"
-                    />
+                  <div className="space-y-1">
+                    <span className="block text-caption text-fg-muted">Permissions</span>
+                    <PermissionModeSelect value={perm} onChange={setPerm} className={SELECT_CLS} />
                   </div>
-                ) : (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-zinc-400">
-                      5-field Cron Expression <span className="font-mono text-zinc-500">(min hr dom mon dow)</span>
-                    </span>
-                    <input
-                      value={rawCron}
-                      onChange={(e) => setRawCron(e.target.value)}
-                      placeholder="30 18 * * 1-5"
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                    />
-                  </label>
-                )}
-
-                {/* Live Schedule Preview */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-950/20 px-3 py-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 text-indigo-200">
-                    <Clock className="h-3.5 w-3.5 text-indigo-400" />
-                    {previewHuman}
-                  </span>
-                  <span className="rounded bg-zinc-950/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                    {previewCron || "—"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Enabled Toggle Row */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enabled}
-                onClick={() => setEnabled((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/60 px-3.5 py-2.5 text-left transition hover:border-zinc-700"
-              >
-                <div>
-                  <div className="text-xs font-medium text-zinc-200">
-                    Enable auto-run on schedule
-                  </div>
-                  <div className="text-[11px] text-zinc-500">
-                    When paused, you can still trigger this routine manually anytime.
-                  </div>
-                </div>
-                <span
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
-                    enabled
-                      ? "border-indigo-400/40 bg-indigo-500"
-                      : "border-zinc-700 bg-zinc-800"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                      enabled ? "translate-x-4" : "translate-x-0.5"
-                    }`}
-                  />
-                </span>
-              </button>
-
-              {formErr && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {formErr}
                 </div>
               )}
             </div>
+          </div>
 
-            {/* Sticky Footer */}
-            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-zinc-800/90 bg-zinc-900/95 px-5 py-3.5">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="cursor-pointer rounded-lg border border-zinc-700/80 px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSave()}
-                disabled={saving}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {saving ? "Saving…" : editing ? "Save Changes" : "Create Schedule"}
-              </button>
+          {/* Cadence & Schedule */}
+          <div className="space-y-3 rounded-xl border border-line bg-surface p-3.5">
+            <div className="space-y-1.5">
+              <span className="text-caption font-medium text-fg">Schedule Cadence</span>
+              <div className="grid grid-cols-5 gap-1 rounded-lg border border-line bg-surface p-1">
+                {CADENCE_OPTIONS.map((opt) => {
+                  const active = preset === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setPreset(opt.value)}
+                      className={`hit-target cursor-pointer rounded-md px-2 py-1.5 text-caption font-medium transition ${
+                        active ? "bg-raised text-fg ring-1 ring-line" : "text-fg-muted hover:text-fg"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {preset === "weekly" && (
+              <div className="space-y-1.5">
+                <span className="text-caption text-fg-muted">Day of Week</span>
+                <div className="grid grid-cols-7 gap-1">
+                  {DAY_PILLS.map((d) => {
+                    const active = dow === d.value;
+                    return (
+                      <button
+                        key={d.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setDow(d.value)}
+                        className={`hit-target cursor-pointer rounded-lg border py-1.5 text-caption font-medium transition ${
+                          active
+                            ? "border-accent/60 bg-accent/20 text-accent"
+                            : "border-line bg-surface text-fg-muted hover:text-fg"
+                        }`}
+                      >
+                        {d.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {preset === "monthly" && (
+              <div className="space-y-1">
+                <span className="block text-caption text-fg-muted">Day of Month (1–28)</span>
+                <Select value={dom} onChange={(e) => setDom(e.target.value)} className={SELECT_CLS}>
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={String(d)}>
+                      {ordinal(d)} of every month
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
+            {preset !== "cron" ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-caption text-fg-muted">Time (server local)</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {QUICK_TIMES.map((qt) => (
+                      <button
+                        key={qt.value}
+                        type="button"
+                        onClick={() => setTime(qt.value)}
+                        className={`cursor-pointer rounded-md border px-2 py-0.5 text-caption transition ${
+                          time === qt.value
+                            ? "border-accent/50 bg-accent/15 text-accent"
+                            : "border-line bg-surface text-fg-muted hover:text-fg"
+                        }`}
+                      >
+                        {qt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="time"
+                  aria-label="Time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </div>
+            ) : (
+              <Field label="5-field cron expression (min hr dom mon dow)">
+                <input
+                  value={rawCron}
+                  onChange={(e) => setRawCron(e.target.value)}
+                  placeholder="30 18 * * 1-5"
+                  className={`${INPUT_CLS} font-mono`}
+                />
+              </Field>
+            )}
+
+            {/* Live Schedule Preview */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent/10 px-3 py-2 text-caption">
+              <span className="inline-flex items-center gap-1.5 text-accent">
+                <Clock className="h-3.5 w-3.5" aria-hidden />
+                {previewHuman}
+              </span>
+              <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-caption text-fg-muted">
+                {previewCron || "—"}
+              </span>
             </div>
           </div>
+
+          {/* Enabled Toggle Row */}
+          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
+            <Switch
+              checked={enabled}
+              onChange={setEnabled}
+              label="Enable auto-run on schedule"
+              description="When paused, you can still trigger this routine manually anytime."
+            />
+          </div>
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }
