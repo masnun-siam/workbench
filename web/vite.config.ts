@@ -40,8 +40,11 @@ export default defineConfig({
   build: {
     // Raised only for lazy vendor chunks we cannot split further. All of them are
     // reached through dynamic import() and never load at startup:
-    //  - mermaid (MermaidBlock): elk layout ~1.5 MB, mermaid.core, cynefin diagram
-    //  - shiki (pr/highlight): oniguruma wasm, cpp and emacs-lisp grammars
+    //  - mermaid (MermaidBlock): elk layout ~1.5 MB, mermaid.core, cynefin diagram;
+    //    themed per resolved theme and imported only when a diagram renders
+    //  - shiki (lib/shiki.ts, the only Shiki import): oniguruma wasm and the grammars
+    //    langFromPath returns (cpp is the largest), each fetched on first use
+    //  - xterm (PtyTerminalImpl, loaded by the PtyTerminal wrapper on first mount)
     // Each is a single upstream module, so manualChunks cannot make them smaller.
     // Startup chunks are held to INITIAL_CHUNK_LIMIT_KB by initialChunkBudget.
     chunkSizeWarningLimit: 1600,

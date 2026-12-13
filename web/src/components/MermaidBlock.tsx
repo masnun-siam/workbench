@@ -1,35 +1,57 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useResolvedTheme, type ResolvedTheme } from "../lib/theme";
 
 type MermaidModule = typeof import("mermaid");
+type Mermaid = MermaidModule["default"];
 
-let mermaidPromise: Promise<MermaidModule["default"]> | null = null;
+let mermaidPromise: Promise<Mermaid> | null = null;
 let renderCounter = 0;
 
-function loadMermaid(): Promise<MermaidModule["default"]> {
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((mod) => {
-      const mermaid = mod.default;
-      mermaid.initialize({
-        startOnLoad: false,
-        theme: "dark",
-        securityLevel: "strict",
-        suppressErrorRendering: true,
-        themeVariables: {
-          darkMode: true,
-          background: "#09090b",
-          primaryColor: "#27272a",
-          primaryTextColor: "#e4e4e7",
-          primaryBorderColor: "#6366f1",
-          lineColor: "#71717a",
-          secondaryColor: "#18181b",
-          tertiaryColor: "#18181b",
-          fontFamily: "ui-sans-serif, system-ui, sans-serif",
-        },
-      });
-      return mermaid;
-    });
-  }
+/** Diagram colours per theme (FR-5): the surface, raised and accent tokens' values. */
+const MERMAID_THEMES: Record<ResolvedTheme, { theme: "dark" | "default"; themeVariables: Record<string, string | boolean> }> = {
+  dark: {
+    theme: "dark",
+    themeVariables: {
+      darkMode: true,
+      background: "#09090b",
+      primaryColor: "#27272a",
+      primaryTextColor: "#e4e4e7",
+      primaryBorderColor: "#6366f1",
+      lineColor: "#71717a",
+      secondaryColor: "#18181b",
+      tertiaryColor: "#18181b",
+    },
+  },
+  light: {
+    theme: "default",
+    themeVariables: {
+      darkMode: false,
+      background: "#fcfcfc",
+      primaryColor: "#e4e4e7",
+      primaryTextColor: "#18181b",
+      primaryBorderColor: "#4f46e5",
+      lineColor: "#52525b",
+      secondaryColor: "#f4f4f5",
+      tertiaryColor: "#f4f4f5",
+    },
+  },
+};
+
+function loadMermaid(): Promise<Mermaid> {
+  mermaidPromise ??= import("mermaid").then((mod) => mod.default);
   return mermaidPromise;
+}
+
+/** Mermaid keeps one global config, so set the theme right before each render. */
+function configure(mermaid: Mermaid, theme: ResolvedTheme) {
+  const t = MERMAID_THEMES[theme];
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: t.theme,
+    securityLevel: "strict",
+    suppressErrorRendering: true,
+    themeVariables: { ...t.themeVariables, fontFamily: "ui-sans-serif, system-ui, sans-serif" },
+  });
 }
 
 interface MermaidBlockProps {
@@ -43,6 +65,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps) {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -58,6 +81,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps) {
 
     loadMermaid()
       .then(async (mermaid) => {
+        configure(mermaid, theme);
         const result = await mermaid.render(safeId, trimmed);
         if (cancelled) return;
         bindFunctionsRef.current = result.bindFunctions;
@@ -77,7 +101,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps) {
     return () => {
       cancelled = true;
     };
-  }, [chart, reactId]);
+  }, [chart, reactId, theme]);
 
   useEffect(() => {
     if (!showSource && svg && containerRef.current && bindFunctionsRef.current) {
