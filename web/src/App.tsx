@@ -8,7 +8,6 @@ import {
   Command,
   Download,
   FolderGit2,
-  KeyRound,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -17,7 +16,8 @@ import {
   Search,
   StickyNote,
 } from "lucide-react";
-import { ApiError, api, bootstrapTokenFromUrl, setStoredToken, withAuthQuery } from "./api";
+import { ApiError, api, bootstrapTokenFromUrl, withAuthQuery } from "./api";
+import { UnlockScreen } from "./components/UnlockScreen";
 import { AttentionDrawer } from "./components/AttentionDrawer";
 import { FrontdoorDrawer } from "./components/FrontdoorDrawer";
 import { MiniDock } from "./components/MiniDock";
@@ -175,26 +175,20 @@ function TabPanel({
   );
 }
 
-function LocalClis({ health }: { health: HealthResponse | undefined }) {
+/** The sidebar's link to Settings › Diagnostics, where the CLIs are listed (D-60, D15). */
+function LocalClis({ health, onNavigate }: { health: HealthResponse | undefined; onNavigate?: () => void }) {
+  const missing = (health?.tools || []).filter((t) => !t.available).length;
   return (
-    <div className="p-3">
-      <div className="mb-1.5 text-caption font-semibold uppercase tracking-wider text-zinc-400">Local CLIs</div>
-      <div className="flex flex-wrap gap-1.5">
-        {(health?.tools || []).map((t) => (
-          <span
-            key={t.name}
-            title={t.path || "not found"}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-caption ${
-              t.available
-                ? "border border-zinc-800 bg-zinc-900 text-zinc-300"
-                : "border border-rose-500/20 bg-rose-500/10 text-rose-400"
-            }`}
-          >
-            <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${t.available ? "bg-emerald-400" : "bg-rose-400"}`} />
-            {t.name}
-          </span>
-        ))}
-      </div>
+    <div className="p-2">
+      <AppLink
+        tab="settings"
+        params={{ section: "diagnostics" }}
+        onClick={onNavigate}
+        className="flex min-h-11 items-center gap-2 rounded-md px-2 text-caption text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 md:min-h-8"
+      >
+        <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${missing ? "bg-rose-400" : "bg-emerald-400"}`} />
+        Local CLIs{missing ? ` · ${missing} missing` : ""}
+      </AppLink>
     </div>
   );
 }
@@ -219,16 +213,12 @@ function AppShell() {
   }, [isLg]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [connectMobileOpen, setConnectMobileOpen] = useState(false);
-  const [tokenInput, setTokenInput] = useState("");
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const openSwitcher = useCallback(() => setSwitcherOpen(true), []);
-  // Compat adapters (#6 step 3): pages keep their props until #8/#10 call useUrlParam.
+  // Compat adapter (#6 step 3): Runs keeps its props until #8 calls useUrlParam.
   const [selectedRunId, setRunParam] = useTabParam("runs", "run");
-  const [selectedQuickNoteId, setNoteParam] = useTabParam("quick-notes", "note");
   // Empty to a value replaces (an automatic pick); anything else pushes.
   const setSelectedRunId = (id: string | null) => setRunParam(id, { push: !(selectedRunId === null && id) });
-  const setSelectedQuickNoteId = (id: string | null) =>
-    setNoteParam(id, { push: !(selectedQuickNoteId === null && id) });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [dockTabs, setDockTabs] = useState<DockTab[]>(loadDockTabs);
   const [activeDockTabId, setActiveDockTabId] = useState<string | null>(() => loadDockTabs()[0]?.id ?? null);
@@ -625,53 +615,7 @@ function AppShell() {
   const badgeClass = (tone: "amber" | "indigo") =>
     tone === "amber" ? "bg-amber-500/20 text-amber-300" : "bg-indigo-500/20 text-indigo-300";
 
-  if (isUnauthorized) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-zinc-950 p-4 sm:p-6 pt-safe pb-safe text-zinc-100">
-        <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
-              <KeyRound className="h-4 w-4" />
-            </div>
-            <div>
-              <h1 className="text-sm font-semibold text-zinc-100">
-                Unlock Workbench
-              </h1>
-              <p className="text-xs text-zinc-400">
-                Remote access requires your bearer token from ~/.workbench/config.toml
-              </p>
-            </div>
-          </div>
-          <input
-            type="password"
-            value={tokenInput}
-            onChange={(e) => setTokenInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && tokenInput.trim()) {
-                setStoredToken(tokenInput);
-                qc.invalidateQueries();
-              }
-            }}
-            placeholder="wb_..."
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
-          />
-          <button
-            disabled={!tokenInput.trim()}
-            onClick={() => {
-              setStoredToken(tokenInput);
-              qc.invalidateQueries();
-            }}
-            className="w-full rounded-lg bg-indigo-600 py-3 md:py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            Unlock
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (isUnauthorized) return <UnlockScreen onUnlocked={() => qc.invalidateQueries()} />;
 
   const openQuickCaptureModal = () => {
     setQuickCaptureDetail(undefined);
@@ -840,7 +784,7 @@ function AppShell() {
         </nav>
         {footerActions(onNavigate)}
         <div className="border-t border-zinc-800">
-          <LocalClis health={health} />
+          <LocalClis health={health} onNavigate={onNavigate} />
         </div>
       </div>
     </>
@@ -1108,8 +1052,6 @@ function AppShell() {
         <TabPanel id="quick-notes" active={tab === "quick-notes"} visited={visitedTabs.has("quick-notes")}>
             <QuickNotesPage
               projects={projects}
-              selectedNoteId={selectedQuickNoteId}
-              onSelectNoteId={setSelectedQuickNoteId}
               onDeepLink={handleDeepLink}
               onOpenTasks={() => setTab("tasks")}
               isActive={tab === "quick-notes"}
@@ -1120,7 +1062,6 @@ function AppShell() {
             <NotesMeetingsPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onRunCreated={(runId) => {
@@ -1379,7 +1320,7 @@ function AppShell() {
           ))}
         </div>
         <div className="border-t border-zinc-800">
-          <LocalClis health={health} />
+          <LocalClis health={health} onNavigate={() => setMoreOpen(false)} />
         </div>
       </MoreSheet>
 

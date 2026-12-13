@@ -83,6 +83,7 @@ import type {
   ExportObsidianResult,
   UploadedQuickNoteAsset,
   ConnectionInfo,
+  NotesTreeEnvelope,
 } from "./types";
 
 const TOKEN_STORAGE_KEY = "workbench_bearer_token";
@@ -166,8 +167,20 @@ function pulseQuery(scope: "pinned" | "all", projectId?: string | null): string 
   return qs.toString();
 }
 
+/** Checks a typed token against `/api/health` without storing it (Unlock screen). */
+export async function verifyToken(token: string): Promise<"ok" | "rejected" | "unreachable"> {
+  try {
+    const res = await fetch("/api/health", { headers: { Authorization: `Bearer ${token.trim()}` } });
+    if (res.status === 401 || res.status === 403) return "rejected";
+    return res.ok ? "ok" : "unreachable";
+  } catch {
+    return "unreachable";
+  }
+}
+
 export const api = {
   health: () => req<HealthResponse>("/api/health"),
+  verifyToken,
   connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
   getSettings: () => req<WorkbenchSettings>("/api/settings"),
   jevUsage: () => req<JevUsage>("/api/jev/usage"),
@@ -684,15 +697,20 @@ export const api = {
       body: JSON.stringify({ context }),
     }),
 
+  /** Always asks for the envelope (#4, D1); a `409` means the vault index is off or empty. */
   listNotesTree: (params: {
     source: "obsidian" | "meetings" | "project";
     projectId?: string;
     q?: string;
+    folder?: string;
+    scope?: "content";
   }) => {
-    const sp = new URLSearchParams({ source: params.source });
+    const sp = new URLSearchParams({ source: params.source, envelope: "true" });
     if (params.projectId) sp.set("project_id", params.projectId);
     if (params.q) sp.set("q", params.q);
-    return req<NoteEntry[]>(`/api/notes/tree?${sp.toString()}`);
+    if (params.folder) sp.set("folder", params.folder);
+    if (params.scope) sp.set("scope", params.scope);
+    return req<NotesTreeEnvelope>(`/api/notes/tree?${sp.toString()}`);
   },
   listMeetings: (q?: string) =>
     req<NoteEntry[]>(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ""}`),
@@ -1056,6 +1074,12 @@ export const api = {
   purgeQuickNote: (id: string) =>
     req<{ ok: boolean; id: string }>(`/api/quick-notes/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+  /** Deletes only a never-edited blank note (FR-20): `409` when it is not blank, `404` when already gone. */
+  deleteQuickNoteIfBlank: (id: string, opts?: { keepalive?: boolean }) =>
+    req<{ ok: boolean; id: string }>(`/api/quick-notes/${encodeURIComponent(id)}?if_blank=true`, {
+      method: "DELETE",
+      keepalive: opts?.keepalive,
     }),
   emptyQuickNotesTrash: () =>
     req<{ ok: boolean; purged: number }>("/api/quick-notes/trash/empty", { method: "POST" }),

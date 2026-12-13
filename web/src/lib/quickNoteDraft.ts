@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { formatTime } from "./format";
 import type { QuickNoteColor, QuickNoteContext } from "../types";
 
 const CAPTURE_DRAFT_KEY = "wb.quick_note.capture_draft";
@@ -150,19 +151,7 @@ export async function flushOfflineQueue(): Promise<number> {
   return synced;
 }
 
-export function formatRelativeTime(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms) || ms < 0) return "just now";
-  const sec = Math.floor(ms / 1000);
-  if (sec < 60) return "just now";
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  const days = Math.floor(hr / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
+export const formatRelativeTime = (iso: string) => formatTime(new Date(iso));
 
 export function countCheckboxes(body: string): { total: number; done: number } {
   let total = 0;

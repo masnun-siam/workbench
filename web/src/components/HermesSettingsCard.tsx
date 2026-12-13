@@ -1,3 +1,4 @@
+// @ui-tokens
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,10 +14,17 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
+import { useConfirm } from "../lib/confirm";
+import { Time } from "./ui/Time";
+import { IconButton } from "./ui/IconButton";
+import { formatNumber } from "../lib/format";
+import { SaveHint, SettingsCard, dangerBtn, monoInputCls, primaryBtn, secondaryBtn } from "./settings/SettingsParts";
 import type { HermesMemory, HermesSkillEntry, HermesStatus } from "../types";
 
 export function HermesSettingsCard() {
   const qc = useQueryClient();
+  const confirm = useConfirm();
+  const [showAllChain, setShowAllChain] = useState(false);
   const [status, setStatus] = useState<HermesStatus | null>(null);
   const [memory, setMemory] = useState<HermesMemory | null>(null);
   const [soulDraft, setSoulDraft] = useState("");
@@ -81,6 +89,16 @@ export function HermesSettingsCard() {
   };
 
   const handleSaveKey = async (provider: string, apiKey: string | null) => {
+    if (apiKey === null) {
+      const ok = await confirm({
+        title: "Remove stored key",
+        target: provider,
+        body: "The key is deleted from ~/.workbench/config.toml. An environment variable, if set, keeps working.",
+        confirmLabel: "Remove stored key",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setBusyProvider(provider);
     setMsg(null);
     try {
@@ -132,7 +150,14 @@ export function HermesSettingsCard() {
   };
 
   const handleClearMemory = async () => {
-    if (!window.confirm("Clear Hermes persistent memory (MEMORY.md & USER.md) for Workbench front-door?")) return;
+    const ok = await confirm({
+      title: "Clear Hermes memory",
+      target: "MEMORY.md and USER.md",
+      body: "Everything Hermes remembered about you and your work is deleted. SOUL.md is kept. This cannot be undone.",
+      confirmLabel: "Clear memory",
+      danger: true,
+    });
+    if (!ok) return;
     setClearingMem(true);
     setMsg(null);
     try {
@@ -149,34 +174,33 @@ export function HermesSettingsCard() {
   };
 
   const chain = status ? [...(status.primary ? [status.primary] : []), ...status.fallbacks] : [];
+  const CHAIN_LIMIT = 6;
+  const visibleChain = showAllChain ? chain : chain.slice(0, CHAIN_LIMIT);
+  const textareaCls =
+    "w-full rounded-lg border border-line bg-surface p-2 font-mono text-caption text-fg outline-none focus:border-accent";
+  const pill = (ok: boolean) =>
+    `inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-caption ${
+      ok ? "border-success/30 bg-success/10 text-success" : "border-danger/30 bg-danger/10 text-danger"
+    }`;
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Front-door (Hermes Free Models)
-          </h2>
-          <p className="mt-0.5 text-[11px] text-zinc-500">
-            Zero-thought free-model router across OpenRouter &amp; other providers with automatic rate-limit failover.
-          </p>
-        </div>
-        <button
-          onClick={handleSync}
-          disabled={syncing}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
-        >
+    <SettingsCard
+      title="Front door (Hermes free models)"
+      description="Routes chat across free models from OpenRouter and other providers, failing over when one is rate-limited."
+      actions={
+        <button onClick={handleSync} disabled={syncing} className={secondaryBtn}>
           {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           Sync free models now
         </button>
-      </div>
+      }
+    >
+      <SaveHint mode="immediate" saved={msg?.ok} />
 
       {msg && (
         <div
-          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-            msg.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+          role={msg.ok ? "status" : "alert"}
+          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-caption ${
+            msg.ok ? "border-success/30 bg-success/10 text-success" : "border-danger/30 bg-danger/10 text-danger"
           }`}
         >
           {msg.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
@@ -184,154 +208,167 @@ export function HermesSettingsCard() {
         </div>
       )}
 
-      {/* Runtime & Binary status */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] ${
-            status?.installed
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
-          }`}
-        >
+      {/* Runtime & binary status */}
+      <div className="flex flex-wrap items-center gap-2 text-caption">
+        <span className={pill(!!status?.installed)}>
           {status?.installed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
           {status?.installed ? "Hermes installed" : "Hermes not found"}
         </span>
-        <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] ${
-            status?.running
-              ? "border-sky-500/30 bg-sky-500/10 text-sky-300"
-              : "border-zinc-700 bg-zinc-800/70 text-zinc-400"
-          }`}
-        >
-          {status?.running ? `api_server running (:${status.port})` : "api_server idle (starts on demand)"}
+        <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-0.5 text-caption text-fg-muted">
+          {status?.running
+            ? `Hermes API server running on port ${status.port}`
+            : "Hermes API server idle (starts when you chat)"}
         </span>
-        {status?.version && <span className="font-mono text-[11px] text-zinc-500">{status.version}</span>}
+        {status?.version && <span className="font-mono text-caption text-fg-muted">{status.version}</span>}
       </div>
 
       {/* Optional binary override */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="min-w-0 flex-1">
-          <label className="block text-[11px] text-zinc-400">
-            Hermes binary path override (optional — auto-detected: <span className="font-mono text-zinc-300">{status?.bin_path || "none"}</span>)
+          <label htmlFor="hermes-bin" className="block text-caption font-medium text-fg">
+            Hermes binary path (optional)
           </label>
           <input
+            id="hermes-bin"
             value={binOverride}
             onChange={(e) => setBinOverride(e.target.value)}
-            placeholder="/Users/you/.local/bin/hermes"
-            className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600"
+            placeholder={status?.bin_path || "Auto-detected"}
+            className={`mt-1 ${monoInputCls}`}
           />
+          <p className="mt-1 text-caption text-fg-muted">
+            Leave empty to use the detected path
+            {status?.bin_path ? (
+              <>
+                : <span className="font-mono text-fg">{status.bin_path}</span>
+              </>
+            ) : (
+              "."
+            )}
+          </p>
         </div>
-        <button
-          onClick={handleSaveBin}
-          disabled={busyProvider === "__bin"}
-          className="inline-flex shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
-        >
-          Save Path
+        <button onClick={handleSaveBin} disabled={busyProvider === "__bin"} className={secondaryBtn}>
+          Save path
         </button>
       </div>
 
-      {/* Provider API Keys */}
+      {/* Provider API keys */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
-            <Key className="h-3.5 w-3.5 text-zinc-400" /> Free-Tier Provider API Keys
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <span className="inline-flex items-center gap-1.5 text-body font-medium text-fg">
+            <Key className="h-3.5 w-3.5 text-fg-muted" /> Free-tier provider API keys
           </span>
-          <span className="text-[10px] text-zinc-500">Stored in ~/.workbench/config.toml (0600) or env vars</span>
+          <span className="text-caption text-fg-muted">Stored in ~/.workbench/config.toml (0600) or env vars</span>
         </div>
-        <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-zinc-950/60">
-          {(status?.providers ?? []).map((p) => (
-            <div key={p.provider} className="flex flex-col gap-2 p-2.5 sm:flex-row sm:items-center">
-              <div className="min-w-[11rem]">
-                <div className="text-xs font-medium text-zinc-200">{p.label}</div>
-                <div className="text-[10px] text-zinc-500">
-                  {p.configured ? (
-                    <span className="text-emerald-400">
-                      configured ({p.source}) {p.masked}
-                    </span>
-                  ) : (
-                    "not configured"
-                  )}
+        <div className="divide-y divide-line rounded-lg border border-line bg-surface">
+          {(status?.providers ?? []).map((p) => {
+            const draft = (keyDrafts[p.provider] ?? "").trim();
+            return (
+              <div key={p.provider} className="flex flex-col gap-2 p-2.5 sm:flex-row sm:items-center">
+                <div className="min-w-[11rem]">
+                  <div className="text-body font-medium text-fg">{p.label}</div>
+                  <div className={`text-caption ${p.configured ? "text-success" : "text-fg-muted"}`}>
+                    {p.configured ? `Configured (${p.source}) ${p.masked}` : "Not configured"}
+                  </div>
+                </div>
+                <input
+                  type="password"
+                  value={keyDrafts[p.provider] ?? ""}
+                  onChange={(e) => setKeyDrafts((d) => ({ ...d, [p.provider]: e.target.value }))}
+                  placeholder={`Paste ${p.label} API key…`}
+                  aria-label={`${p.label} API key`}
+                  className={`min-w-0 flex-1 ${monoInputCls}`}
+                />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    onClick={() => void handleSaveKey(p.provider, draft)}
+                    disabled={busyProvider === p.provider || !draft}
+                    title={draft ? undefined : "Paste a key first"}
+                    className={primaryBtn}
+                  >
+                    Save
+                  </button>
+                  <span className="hit-target inline-flex items-center justify-center">
+                    {p.source === "config" && (
+                      <IconButton
+                        label="Remove stored key"
+                        tone="danger"
+                        onClick={() => void handleSaveKey(p.provider, null)}
+                        disabled={busyProvider === p.provider}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      </IconButton>
+                    )}
+                  </span>
                 </div>
               </div>
-              <input
-                type="password"
-                value={keyDrafts[p.provider] ?? ""}
-                onChange={(e) => setKeyDrafts((d) => ({ ...d, [p.provider]: e.target.value }))}
-                placeholder={`Paste ${p.label} API key…`}
-                className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600"
-              />
-              <div className="flex shrink-0 gap-1.5">
-                <button
-                  onClick={() => void handleSaveKey(p.provider, (keyDrafts[p.provider] ?? "").trim())}
-                  disabled={busyProvider === p.provider || !(keyDrafts[p.provider] ?? "").trim()}
-                  className="rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-                >
-                  Save
-                </button>
-                {p.source === "config" && (
-                  <button
-                    onClick={() => void handleSaveKey(p.provider, null)}
-                    disabled={busyProvider === p.provider}
-                    className="rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-[11px] text-zinc-300 hover:bg-zinc-700 disabled:opacity-40"
-                    title="Clear stored key"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
-        <p className="text-[11px] text-zinc-500">
-          Tip: Workbench only emits <code className="text-zinc-400">:free</code> OpenRouter routes and <code className="text-zinc-400">openrouter/free</code>; setting a $0 credit limit on your OpenRouter key adds an extra safety net.
+        <p className="text-caption text-fg-muted">
+          Tip: Workbench only emits <code className="text-fg">:free</code> OpenRouter routes and{" "}
+          <code className="text-fg">openrouter/free</code>; setting a $0 credit limit on your OpenRouter key adds an
+          extra safety net.
         </p>
       </div>
 
-      {/* Live Fallback Chain */}
+      {/* Live fallback chain */}
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-zinc-300">Active Free-Model Fallback Chain ({chain.length})</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+          <span className="text-body font-medium text-fg">Active free-model fallback chain ({chain.length})</span>
           {status?.last_sync_at && (
-            <span className="text-[10px] text-zinc-500">
-              Last synced: {new Date(status.last_sync_at).toLocaleString()}
+            <span className="text-caption text-fg-muted">
+              Last synced: <Time value={status.last_sync_at} />
             </span>
           )}
         </div>
         {status?.last_sync_error && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+          <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-caption text-warning">
             {status.last_sync_error}
           </div>
         )}
         {chain.length === 0 ? (
-          <p className="text-[11px] text-zinc-500">
+          <p className="text-caption text-fg-muted">
             Add at least one provider API key above and click <strong>Sync free models now</strong>.
           </p>
         ) : (
-          <div className="max-h-48 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/60 divide-y divide-zinc-800/60">
-            {chain.map((entry, idx) => (
-              <div key={`${entry.provider}:${entry.model}`} className="flex items-center gap-2 px-2.5 py-1.5 text-[11px]">
-                <span className="w-5 shrink-0 font-mono text-[10px] text-zinc-500">
-                  {idx === 0 ? "1°" : `#${idx + 1}`}
-                </span>
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                  {entry.provider}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-zinc-200" title={entry.model}>
-                  {entry.model}
-                </span>
-                {entry.context_length && (
-                  <span className="shrink-0 font-mono text-[10px] text-zinc-500">
-                    {Math.round(entry.context_length / 1000)}k
-                  </span>
-                )}
+          <>
+            <div className="rounded-lg border border-line bg-surface">
+              <div className="flex items-center gap-2 border-b border-line px-2.5 py-1 text-caption text-fg-muted">
+                <span className="w-6 shrink-0">Rank</span>
+                <span className="min-w-0 flex-1">Provider and model</span>
+                <span className="shrink-0">Context (tokens)</span>
               </div>
-            ))}
-          </div>
+              <ol className="divide-y divide-line">
+                {visibleChain.map((entry, idx) => (
+                  <li
+                    key={`${entry.provider}:${entry.model}`}
+                    className="flex items-center gap-2 px-2.5 py-1.5 text-caption"
+                  >
+                    <span className="w-6 shrink-0 font-mono text-fg-muted">#{idx + 1}</span>
+                    <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-caption text-accent">
+                      {entry.provider}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-fg" title={entry.model}>
+                      {entry.model}
+                    </span>
+                    {entry.context_length ? (
+                      <span className="shrink-0 font-mono text-fg-muted">{formatNumber(entry.context_length)}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            </div>
+            {chain.length > CHAIN_LIMIT && (
+              <button type="button" onClick={() => setShowAllChain((v) => !v)} className={secondaryBtn}>
+                {showAllChain ? "Show fewer" : `Show all ${chain.length}`}
+              </button>
+            )}
+          </>
         )}
       </div>
 
-      {/* Persistent Memory, SOUL & Skills */}
-      <div className="border-t border-zinc-800 pt-3 space-y-3">
+      {/* Persistent memory, SOUL & skills */}
+      <div className="space-y-3 border-t border-line pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={() => {
@@ -339,86 +376,58 @@ export function HermesSettingsCard() {
               setShowMemory(next);
               if (next) void loadMemory();
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-zinc-100"
+            className="hit-target inline-flex items-center gap-1.5 text-body font-medium text-fg hover:text-accent"
           >
-            <Brain className="h-3.5 w-3.5 text-indigo-400" />
-            {showMemory ? "Hide Identity, Memory & Skills" : "Edit Identity (SOUL.md), Memory & Skills"}
+            <Brain className="h-3.5 w-3.5 text-accent" />
+            {showMemory ? "Hide identity, memory and skills" : "Edit identity (SOUL.md), memory and skills"}
           </button>
-          <div className="flex items-center gap-1.5">
-            {showMemory && memory && (
-              <button
-                onClick={handleSaveMemory}
-                disabled={savingMem}
-                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-              >
-                {savingMem ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-                Save files
-              </button>
-            )}
-            <button
-              onClick={handleClearMemory}
-              disabled={clearingMem}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
-            >
-              <Trash2 className="h-3 w-3" /> Clear memory
+          {showMemory && memory && (
+            <button onClick={handleSaveMemory} disabled={savingMem} className={primaryBtn}>
+              {savingMem ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+              Save files
             </button>
-          </div>
+          )}
         </div>
         {showMemory && memory && (
           <div className="space-y-3">
             <div>
-              <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+              <div className="mb-1 flex items-center justify-between font-mono text-caption text-fg-muted">
                 <span>SOUL.md (injected every turn — keep lean)</span>
                 <span>{soulDraft.length} chars</span>
               </div>
-              <textarea
-                value={soulDraft}
-                onChange={(e) => setSoulDraft(e.target.value)}
-                rows={5}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-indigo-500"
-              />
+              <textarea value={soulDraft} onChange={(e) => setSoulDraft(e.target.value)} rows={5} className={textareaCls} />
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div>
-                <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                <div className="mb-1 flex items-center justify-between font-mono text-caption text-fg-muted">
                   <span>USER.md</span>
                   <span>{userDraft.length} chars</span>
                 </div>
-                <textarea
-                  value={userDraft}
-                  onChange={(e) => setUserDraft(e.target.value)}
-                  rows={6}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-indigo-500"
-                />
+                <textarea value={userDraft} onChange={(e) => setUserDraft(e.target.value)} rows={6} className={textareaCls} />
               </div>
               <div>
-                <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                <div className="mb-1 flex items-center justify-between font-mono text-caption text-fg-muted">
                   <span>MEMORY.md (durable facts only)</span>
                   <span>{memoryDraft.length} chars</span>
                 </div>
-                <textarea
-                  value={memoryDraft}
-                  onChange={(e) => setMemoryDraft(e.target.value)}
-                  rows={6}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-200 outline-none focus:border-indigo-500"
-                />
+                <textarea value={memoryDraft} onChange={(e) => setMemoryDraft(e.target.value)} rows={6} className={textareaCls} />
               </div>
             </div>
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                <Sparkles className="h-3 w-3 text-emerald-400" />
-                Loaded Hermes Skills ({skills.length})
+              <div className="inline-flex items-center gap-1.5 text-caption font-medium text-fg-muted">
+                <Sparkles className="h-3 w-3 text-success" />
+                Loaded Hermes skills ({skills.length})
               </div>
               {skills.length === 0 ? (
-                <p className="text-[11px] text-zinc-500">No skills found in ~/.workbench/hermes/skills/</p>
+                <p className="text-caption text-fg-muted">No skills found in ~/.workbench/hermes/skills/</p>
               ) : (
-                <div className="divide-y divide-zinc-800/60 rounded-lg border border-zinc-800 bg-zinc-950/60">
+                <div className="divide-y divide-line rounded-lg border border-line bg-surface">
                   {skills.map((sk) => (
-                    <div key={sk.path} className="flex items-start gap-2 px-2.5 py-1.5 text-[11px]">
-                      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    <div key={sk.path} className="flex items-start gap-2 px-2.5 py-1.5 text-caption">
+                      <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 font-mono text-caption text-success">
                         {sk.name}
                       </span>
-                      <span className="min-w-0 flex-1 text-zinc-400">{sk.description || sk.category}</span>
+                      <span className="min-w-0 flex-1 text-fg-muted">{sk.description || sk.category}</span>
                     </div>
                   ))}
                 </div>
@@ -426,7 +435,13 @@ export function HermesSettingsCard() {
             </div>
           </div>
         )}
+        <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
+          <button onClick={handleClearMemory} disabled={clearingMem} className={dangerBtn}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden /> Clear memory
+          </button>
+          <span className="text-caption text-fg-muted">Deletes MEMORY.md and USER.md. Saves immediately.</span>
+        </div>
       </div>
-    </div>
+    </SettingsCard>
   );
 }
