@@ -12,6 +12,7 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  XCircle,
 } from "lucide-react";
 import { api } from "../api";
 import { runDisplayState } from "../lib/runDisplayState";
@@ -20,6 +21,7 @@ import type { PrDetailResponse, PulseSnapshot, RunRecord } from "../types";
 import { MergeDialog, type MergeMethod } from "./pr/MergeDialog";
 import { AppLink } from "./ui/AppLink";
 import { IconButton } from "./ui/IconButton";
+import { Tooltip } from "./ui/Tooltip";
 import { ProjectScopeToggle, useGlobalProject, type ProjectScopeValue } from "./ui/ProjectScope";
 
 interface HomePulseStripProps {
@@ -48,7 +50,7 @@ function mergeWarnings(d: PrDetailResponse["detail"]): string[] {
 }
 
 const rowBtn =
-  "hit-target inline-flex shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium disabled:opacity-50";
+  "hit-target inline-flex shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium disabled:opacity-50 aria-disabled:opacity-50";
 
 function Card({
   title,
@@ -198,9 +200,11 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
           <Activity className="h-4 w-4 text-accent" aria-hidden />
           <h2 className="text-body font-semibold text-fg">Pulse</h2>
           {!isLoading && (
-            <span title={PULSE_TOTAL_HELP} className="rounded-full bg-line px-2 py-0.5 text-caption text-fg-muted">
-              {totalSignals === 0 ? "All clear" : `${totalSignals} active`}
-            </span>
+            <Tooltip content={PULSE_TOTAL_HELP}>
+              <span tabIndex={0} className="rounded-full bg-line px-2 py-0.5 text-caption text-fg-muted">
+                {totalSignals === 0 ? "All clear" : `${totalSignals} active`}
+              </span>
+            </Tooltip>
           )}
         </div>
 
@@ -226,7 +230,7 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
       ) : (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           <Card
-            title="Waiting Runs"
+            title="Waiting runs"
             icon={<AlertCircle className="h-3.5 w-3.5" aria-hidden />}
             tone="text-warning"
             count={`${waiting.length} waiting`}
@@ -266,13 +270,12 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
               const mergeBusy = busyKey === `merge:${pr.project_id}:${pr.number}`;
               const ciBusy = busyKey === `ci:${pr.project_id}:${pr.number}`;
               return (
-                <div key={`${pr.project_id}:${pr.number}`} className="flex items-center justify-between gap-1.5 text-caption">
+                <div key={`${pr.project_id}:${pr.number}`} className="flex flex-col gap-1 text-caption">
                   <AppLink
                     tab="pr-review"
                     params={{ project: pr.project_id, pr: String(pr.number) }}
                     onClick={() => switched(pr.project_id, pr.project_name)}
-                    className="min-w-0 flex-1 text-left text-fg hover:text-accent"
-                    title={`${pr.project_name} #${pr.number}: ${pr.title}`}
+                    className="min-w-0 text-left text-fg hover:text-accent"
                   >
                     {scope === "all" && (
                       <span className="mr-1 rounded bg-line px-1 py-px text-caption text-fg-muted">{pr.project_name}</span>
@@ -280,6 +283,13 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
                     <span className="text-fg-muted">#{pr.number}</span>{" "}
                     <span className="line-clamp-2">{pr.title}</span>
                   </AppLink>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                  {failing && (
+                    <span className="inline-flex items-center gap-1 text-caption font-medium text-danger">
+                      <XCircle className="h-3 w-3" aria-hidden /> CI failed
+                    </span>
+                  )}
+                  <span className="flex-1" />
                   {failing && (
                     <button
                       type="button"
@@ -294,8 +304,12 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
                   )}
                   <button
                     type="button"
-                    onClick={() => void openMerge(pr)}
-                    disabled={mergeBusy}
+                    // aria-disabled, not disabled: a disabled button drops focus to <body> while the PR
+                    // loads, and the Merge dialog then has no opener to return focus to (FR-7).
+                    onClick={() => {
+                      if (!mergeBusy) void openMerge(pr);
+                    }}
+                    aria-disabled={mergeBusy || undefined}
                     aria-label={`Merge #${pr.number}`}
                     className={`${rowBtn} border ${
                       failing ? "border-danger text-danger hover:bg-danger/10" : "border-success/40 bg-success/15 text-success hover:bg-success/25"
@@ -304,13 +318,14 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
                     {mergeBusy ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <GitMerge className="h-3 w-3" aria-hidden />}
                     Merge
                   </button>
+                  </div>
                 </div>
               );
             })}
           </Card>
 
           <Card
-            title="Local Repos"
+            title="Local repos"
             icon={<GitBranch className="h-3.5 w-3.5" aria-hidden />}
             tone="text-fg-muted"
             count={`${dirty.length} not clean`}
@@ -345,7 +360,7 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
           </Card>
 
           <Card
-            title="Blocked Tasks"
+            title="Blocked tasks"
             icon={<CheckSquare className="h-3.5 w-3.5" aria-hidden />}
             tone="text-danger"
             count={`${blocked.length} blocked`}

@@ -327,6 +327,15 @@ export function ProjectsIssuesPage({
     try {
       await api.updateProject(proj.id, { pinned: proj.pinned === 0 });
       onProjectsChanged();
+      if (proj.pinned > 0) {
+        toast.undo({
+          message: `Unpinned ${proj.name}`,
+          onUndo: async () => {
+            await api.updateProject(proj.id, { pinned: true });
+            onProjectsChanged();
+          },
+        });
+      }
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Failed to update project pin");
     } finally {
@@ -622,7 +631,7 @@ export function ProjectsIssuesPage({
             value={issueSearch}
             onChange={(e) => setIssueSearch(e.target.value)}
             placeholder="Filter issues"
-            className="w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
+            className="hit-target w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
           />
         </Field>
         {productRepos.length > 0 && (
@@ -644,7 +653,7 @@ export function ProjectsIssuesPage({
           <Select
             value={issueState}
             onChange={(e) => setIssueState(e.target.value)}
-            className="min-h-8 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-body text-fg"
+            className="hit-target rounded-lg border border-line bg-raised px-2.5 py-1.5 text-body text-fg"
           >
             <option value="open">Open</option>
             <option value="closed">Closed</option>
@@ -710,13 +719,15 @@ export function ProjectsIssuesPage({
                     }`}
                   >
                     <div className="flex min-w-0 items-start gap-3 sm:flex-1">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        aria-label={`Select ${spansRepos ? `${issue.github_repo}` : ""}#${issue.number}`}
-                        onChange={() => toggleIssue(issue)}
-                        className="mt-1 h-5 w-5 shrink-0 rounded border-line bg-raised accent-accent md:h-4 md:w-4"
-                      />
+                      <label className="hit-target -m-1.5 inline-flex shrink-0 items-center justify-center">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`Select ${spansRepos ? `${issue.github_repo}` : ""}#${issue.number}`}
+                          onChange={() => toggleIssue(issue)}
+                          className="h-5 w-5 shrink-0 rounded border-line bg-raised accent-accent md:h-4 md:w-4"
+                        />
+                      </label>
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-baseline gap-0.5 font-mono text-caption text-fg-muted">
                           <span className="min-w-0 truncate">{issue.github_repo}</span>
@@ -725,7 +736,7 @@ export function ProjectsIssuesPage({
                         <button
                           type="button"
                           onClick={() => openIssue(issue.github_repo, issue.number)}
-                          className="mt-0.5 block text-left text-body font-medium text-fg break-words hover:text-accent hover:underline"
+                          className="hit-target mt-0.5 block text-left text-body font-medium text-fg break-words hover:text-accent hover:underline"
                           title="View issue details"
                         >
                           {issue.title}

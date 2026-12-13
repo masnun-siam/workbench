@@ -1,4 +1,5 @@
 // @ui-tokens
+import { Tooltip } from "./ui/Tooltip";
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -564,10 +565,12 @@ export function ScheduledRoutinesSection({
                     <span className="truncate text-body font-semibold text-fg">{s.name}</span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-fg-muted">
-                    <span title={`Cron: ${s.cron_expr}`} className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3 shrink-0" aria-hidden />
-                      {humanCadence}
-                    </span>
+                    <Tooltip content={`Cron: ${s.cron_expr}`}>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3 shrink-0" aria-hidden />
+                        {humanCadence}
+                      </span>
+                    </Tooltip>
                     {isEnabled && s.next_run_at ? (
                       <span>Next: {formatShortTime(s.next_run_at)}</span>
                     ) : (
@@ -575,14 +578,15 @@ export function ScheduledRoutinesSection({
                     )}
                     {s.last_run_at &&
                       (s.last_run_id ? (
-                        <button
-                          type="button"
-                          onClick={() => onSelectRun(s.last_run_id!)}
-                          className="cursor-pointer underline-offset-2 transition hover:text-fg hover:underline"
-                          title="Open last run"
-                        >
-                          Last: {formatShortTime(s.last_run_at)}
-                        </button>
+                        <Tooltip content="Open last run">
+                          <button
+                            type="button"
+                            onClick={() => onSelectRun(s.last_run_id!)}
+                            className="cursor-pointer underline-offset-2 transition hover:text-fg hover:underline"
+                          >
+                            Last: {formatShortTime(s.last_run_at)}
+                          </button>
+                        </Tooltip>
                       ) : (
                         <span>Last: {formatShortTime(s.last_run_at)}</span>
                       ))}

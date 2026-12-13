@@ -21,6 +21,7 @@ import {
   ToolGroup,
 } from "./RunTranscript";
 import { StatusBadge } from "./StatusBadge";
+import { IconButton } from "./ui/IconButton";
 import type { DockTab } from "../lib/dockStore";
 import type { PendingQuestion, RunEventRecord, RunRecord } from "../types";
 
@@ -242,7 +243,7 @@ function MiniRunBody({
                               )
                             : void handleSend(opt.label, inTerminal ? [idx] : undefined)
                         }
-                        className={`rounded-md border px-2 py-1 text-caption font-medium transition-colors disabled:opacity-50 ${
+                        className={`hit-target rounded-md border px-2 text-caption font-medium transition-colors disabled:opacity-50 ${
                           picked
                             ? "border-amber-300 bg-amber-500/30 text-amber-50"
                             : "border-amber-400/30 bg-zinc-900/90 text-amber-200 hover:bg-amber-500/20"
@@ -262,7 +263,7 @@ function MiniRunBody({
                           [...multiPicks].sort((a, b) => a - b)
                         )
                       }
-                      className="rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
+                      className="hit-target rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
                     >
                       Next
                     </button>
@@ -308,7 +309,7 @@ function MiniRunBody({
             </span>
             <button
               onClick={onSwitchToRaw}
-              className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
+              className="hit-target rounded border border-amber-400/40 bg-amber-500/20 px-2 font-medium hover:bg-amber-500/30"
             >
               Open raw
             </button>
@@ -337,12 +338,12 @@ function MiniRunBody({
                   ? "Message the agent (typed into its terminal)…"
                   : "Send a message to resume this session…"
             }
-            className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+            className="hit-target flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
           />
           <button
             onClick={() => void handleSend()}
             disabled={sending || !reply.trim()}
-            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
+            className="hit-target inline-flex items-center justify-center gap-1 rounded-md bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3 w-3" /> {inTerminal || status === "waiting_for_input" ? "Send" : "Resume"}
           </button>
@@ -414,7 +415,7 @@ export function MiniDock({
       )}
 
       {/* Tab strip */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/70 px-2">
+      <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/70 px-2">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((t) => {
             const isActive = t.id === activeTab.id;
@@ -426,35 +427,34 @@ export function MiniDock({
             return (
               <div
                 key={t.id}
-                className={`group flex max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-caption cursor-pointer transition ${
+                className={`group flex max-w-[200px] shrink-0 items-center gap-0.5 rounded-md text-caption transition ${
                   isActive
                     ? "bg-zinc-800 text-zinc-100 border border-zinc-700"
                     : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200 border border-transparent"
                 }`}
-                onClick={() => {
-                  onSelectTab(t.id);
-                  if (collapsed) onToggleCollapsed();
-                }}
               >
-                {t.kind === "run" ? (
-                  <Activity className="h-3 w-3 shrink-0 text-sky-400" />
-                ) : (
-                  <Terminal className="h-3 w-3 shrink-0 text-emerald-400" />
-                )}
-                <span className="truncate">{t.title}</span>
-                {needsAttention && (
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
-                )}
                 <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseTab(t.id);
+                  type="button"
+                  aria-current={isActive ? "true" : undefined}
+                  onClick={() => {
+                    onSelectTab(t.id);
+                    if (collapsed) onToggleCollapsed();
                   }}
-                  className="ml-0.5 rounded p-0.5 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-200"
-                  aria-label={`Unpin ${t.title}`}
+                  className="hit-target flex min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 text-left"
                 >
-                  <X className="h-3 w-3" />
+                  {t.kind === "run" ? (
+                    <Activity className="h-3 w-3 shrink-0 text-sky-400" aria-hidden />
+                  ) : (
+                    <Terminal className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden />
+                  )}
+                  <span className="truncate">{t.title}</span>
+                  {needsAttention && (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" role="img" aria-label="Needs attention" />
+                  )}
                 </button>
+                <IconButton label={`Unpin ${t.title}`} onClick={() => onCloseTab(t.id)}>
+                  <X className="h-3 w-3" aria-hidden />
+                </IconButton>
               </div>
             );
           })}
@@ -476,7 +476,7 @@ export function MiniDock({
                     setRunViews((prev) => ({ ...prev, [activeTab.targetId]: v }))
                   }
                   title={v === "pretty" ? "Rendered conversation" : "Live terminal"}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 ${
+                  className={`hit-target inline-flex items-center gap-1 px-1.5 ${
                     activeRunView === v
                       ? "bg-accent text-surface"
                       : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
@@ -499,23 +499,22 @@ export function MiniDock({
               hasPendingQuestion={Boolean(activeRun.pending_question_json)}
             />
           )}
-          <button
+          <IconButton
+            label="Open in full Runs tab"
             onClick={() => {
               if (activeTab.kind === "run") onPopOutRun(activeTab.targetId);
               else onPopOutPty(activeTab.targetId);
             }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-caption text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            title="Open in full Runs tab"
           >
-            <ExternalLink className="h-3 w-3" />
-          </button>
-          <button
-            onClick={onToggleCollapsed}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-            title={collapsed ? "Expand dock" : "Collapse dock"}
-          >
-            {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
+            <ExternalLink className="h-3 w-3" aria-hidden />
+          </IconButton>
+          <IconButton label={collapsed ? "Expand dock" : "Collapse dock"} onClick={onToggleCollapsed}>
+            {collapsed ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            )}
+          </IconButton>
         </div>
       </div>
 

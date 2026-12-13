@@ -1,4 +1,5 @@
 // @ui-tokens
+import { Tooltip } from "./ui/Tooltip";
 import {
   forwardRef,
   useCallback,
@@ -148,8 +149,8 @@ export function SkillChip({
   const look = skillLook(skill.category);
   const Icon = look.icon;
   return (
+    <Tooltip content={`${skill.command}\n\n${skill.description}`}>
     <span
-      title={`${skill.command}\n\n${skill.description}`}
       className={`animate-pop inline-flex max-w-[16rem] items-center gap-1 rounded-md border font-sans font-medium shadow-sm shadow-black/30 ${look.chip} ${
         size === "xs" ? "h-5 pl-1 pr-0.5 text-caption" : "h-6 pl-1.5 pr-1 text-caption"
       }`}
@@ -171,6 +172,7 @@ export function SkillChip({
         </button>
       )}
     </span>
+    </Tooltip>
   );
 }
 

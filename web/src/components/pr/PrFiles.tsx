@@ -21,6 +21,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { DiffFile, DiffLine } from "../../types";
+import { Tooltip } from "../ui/Tooltip";
 import { tokenKey, useHighlightedFile, type LineTokens } from "./highlight";
 import {
   buildFileTree,
@@ -259,10 +260,12 @@ export function PrFiles(p: Props) {
             <IconButton label="Next file (j)" onClick={() => go(1)} disabled={pos >= order.length - 1}>
               <ChevronRight className="h-4 w-4" aria-hidden />
             </IconButton>
-            <span className="min-w-0 flex-1 truncate font-mono text-caption text-fg" title={file.new_path}>
-              {file.status === "renamed" && file.old_path !== file.new_path ? `${file.old_path} → ` : ""}
-              {file.new_path}
-            </span>
+            <Tooltip content={file.new_path}>
+              <span className="min-w-0 flex-1 truncate font-mono text-caption text-fg">
+                {file.status === "renamed" && file.old_path !== file.new_path ? `${file.old_path} → ` : ""}
+                {file.new_path}
+              </span>
+            </Tooltip>
             <span className="font-mono text-caption">
               <span className="text-success">+{file.additions}</span> <span className="text-danger">-{file.deletions}</span>
             </span>
@@ -272,25 +275,27 @@ export function PrFiles(p: Props) {
                 onChange={() => p.onToggleViewed(file.new_path)}
                 label="Viewed"
               />
-              <button
-                type="button"
-                onClick={() => p.onIgnoreWs(!p.ignoreWs)}
-                aria-pressed={p.ignoreWs}
-                className={`hit-target rounded-md border px-2 py-1 text-caption ${p.ignoreWs ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
-                title="Hide whitespace-only changes (w)"
-              >
-                Hide whitespace
-              </button>
-              <button
-                type="button"
-                onClick={() => p.onSplit(!p.split)}
-                aria-pressed={p.split}
-                className={`hit-target hidden items-center gap-1 rounded-md border px-2 py-1 text-caption md:inline-flex ${p.split ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
-                title="Side-by-side diff (s)"
-              >
-                {p.split ? <Columns2 className="h-3.5 w-3.5" aria-hidden /> : <Rows2 className="h-3.5 w-3.5" aria-hidden />}
-                Split view
-              </button>
+              <Tooltip content="Hide whitespace-only changes (w)">
+                <button
+                  type="button"
+                  onClick={() => p.onIgnoreWs(!p.ignoreWs)}
+                  aria-pressed={p.ignoreWs}
+                  className={`hit-target rounded-md border px-2 py-1 text-caption ${p.ignoreWs ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
+                >
+                  Hide whitespace
+                </button>
+              </Tooltip>
+              <Tooltip content="Side-by-side diff (s)">
+                <button
+                  type="button"
+                  onClick={() => p.onSplit(!p.split)}
+                  aria-pressed={p.split}
+                  className={`hit-target hidden items-center gap-1 rounded-md border px-2 py-1 text-caption md:inline-flex ${p.split ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
+                >
+                  {p.split ? <Columns2 className="h-3.5 w-3.5" aria-hidden /> : <Rows2 className="h-3.5 w-3.5" aria-hidden />}
+                  Split view
+                </button>
+              </Tooltip>
             </div>
           </div>
         )}
@@ -410,16 +415,18 @@ const lineKey = (t: Target | null) => (t ? `${t.side}:${t.line}` : null);
 function CommentBtn({ target, onComment, tapped }: { target: Target | null; onComment: (t: Target) => void; tapped: string | null }) {
   const shown = target !== null && lineKey(target) === tapped;
   return (
-    <span className={`w-7 shrink-0 items-center justify-center flex ${shown ? "" : "[@media(pointer:coarse)]:hidden"}`}>
+    <span className={`w-7 shrink-0 items-center justify-center flex ${shown ? "" : "max-md:hidden pointer-coarse:hidden"}`}>
       {target && (
+        // The hit area is 32px (44px on touch) and overflows the row through negative margins, so rows keep their height.
         <button
           type="button"
           onClick={() => onComment(target)}
-          className="rounded bg-accent p-1.5 text-surface transition-opacity focus:opacity-100 md:p-0.5 md:opacity-0 md:group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
-          title={`Comment on line ${target.line}`}
+          className="hit-target group/cb -mx-0.5 -my-1.5 inline-flex items-center justify-center transition-opacity focus:opacity-100 max-md:-mx-2 max-md:-my-3 pointer-coarse:-mx-2 pointer-coarse:-my-3 md:pointer-fine:pointer-events-none md:pointer-fine:opacity-0 md:pointer-fine:group-hover:pointer-events-auto md:pointer-fine:group-hover:opacity-100"
           aria-label={`Comment on ${target.side === "LEFT" ? "old" : "new"} line ${target.line}`}
         >
-          <MessageSquarePlus className="h-3 w-3" aria-hidden />
+          <span className="rounded bg-accent p-1.5 text-surface md:p-0.5">
+            <MessageSquarePlus className="h-3 w-3" aria-hidden />
+          </span>
         </button>
       )}
     </span>
@@ -678,13 +685,13 @@ function FileTree({
         const active = n.fileIdx === activeIdx;
         return (
           <li key={`f:${n.path}:${n.fileIdx}`}>
+            <Tooltip content={f.new_path}>
             <button
               onClick={() => onPick(n.fileIdx!)}
               className={`flex w-full items-center gap-1.5 py-1.5 md:py-1 pr-2 text-left text-caption ${
                 active ? "bg-accent/15 text-accent" : isViewed ? "text-fg-muted hover:bg-raised" : "text-fg-muted hover:bg-raised"
               }`}
               style={{ paddingLeft: 20 + depth * 12 }}
-              title={f.new_path}
             >
               <FileCode className={`h-3 w-3 shrink-0 ${f.status === "added" ? "text-success" : f.status === "deleted" ? "text-danger" : "text-fg-muted"}`} />
               <span className={`min-w-0 flex-1 truncate ${isViewed ? "line-through decoration-line" : ""}`}>{n.name}</span>
@@ -693,6 +700,7 @@ function FileTree({
                 <span className="text-success">+{f.additions}</span> <span className="text-danger">-{f.deletions}</span>
               </span>
             </button>
+            </Tooltip>
           </li>
         );
       })}

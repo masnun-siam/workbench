@@ -30,7 +30,7 @@ export interface NavItem {
 
 /** Every section, in sidebar order: one source for the sidebar, rail, sheet and palette (G-11). */
 export const NAV_ITEMS: readonly NavItem[] = [
-  { id: "home", label: "Command Center", shortLabel: "Home", icon: Home, description: "Pinned actions & active overview" },
+  { id: "home", label: "Home", icon: Home, description: "Pinned actions & active overview" },
   { id: "ask", label: "Ask", icon: Bot, description: "Chat with Workbench about your projects" },
   { id: "flows", label: "Flows", icon: Route, description: "Blubird playbook flows, step by step" },
   { id: "projects", label: "Projects & Issues", shortLabel: "Projects", icon: FolderGit2, description: "Browse issues & batch dispatch" },

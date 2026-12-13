@@ -373,7 +373,9 @@ export function RunsPage({
             className={rowCls(Boolean(activeCoordRun && `${activeCoordRun.repo_dir}/${activeCoordRun.id}` === key))}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-body font-medium text-fg">{cr.repo || cr.repo_dir}</span>
+              <Tooltip content={cr.repo || cr.repo_dir}>
+                <span className="min-w-0 truncate text-body font-medium text-fg">{(cr.repo || cr.repo_dir).split("/").pop()}</span>
+              </Tooltip>
               <CoordinatorStatusBadge run={cr} />
             </div>
             <div className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-caption text-fg-muted">
@@ -442,7 +444,7 @@ export function RunsPage({
             value={ptyCwd}
             onChange={setPtyCwd}
             searchPlaceholder="Search folders…"
-            className="w-full !bg-raised !px-2 !py-1"
+            className="hit-target w-full !bg-raised !px-2 !py-1"
             options={[
               { value: "", label: "Home Directory" },
               ...projects.map((p) => ({ value: p.path, label: p.name, hint: p.path })),
@@ -457,7 +459,7 @@ export function RunsPage({
           >
             <option value="shell">Shell</option>
             <option value="claude">Claude</option>
-            <option value="agy">AGY</option>
+            <option value="agy">Antigravity</option>
           </Select>
         </Field>
         <button
@@ -507,7 +509,7 @@ export function RunsPage({
                     setPtyError("");
                     setActivePtyId(s.id);
                   }}
-                  className="block w-full min-w-0 text-left"
+                  className="hit-target block w-full min-w-0 text-left"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-caption font-semibold text-accent">{s.id}</span>
@@ -540,7 +542,7 @@ export function RunsPage({
                 <div className="mt-0.5 flex items-center gap-2 font-mono text-caption text-fg-muted">
                   <span>{s.run_id ? "workbench run" : s.managed_by_workbench ? "workbench" : "external"}</span>
                   {s.run_id && (
-                    <AppLink tab="runs" params={{ view: "runs", run: s.run_id }} className="text-accent hover:underline">
+                    <AppLink tab="runs" params={{ view: "runs", run: s.run_id }} className="hit-target inline-flex items-center text-accent hover:underline">
                       view run
                     </AppLink>
                   )}

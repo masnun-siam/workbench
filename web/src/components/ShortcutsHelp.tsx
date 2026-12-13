@@ -6,7 +6,8 @@ const GROUPS: { title: string; items: { keys: string; what: string }[] }[] = [
     title: "Anywhere",
     items: [
       { keys: "⌘K", what: "Open or close Ask Workbench" },
-      { keys: "⌘P", what: "Command palette" },
+      { keys: "⇧⌘K", what: "Command palette" },
+      { keys: "⌘P", what: "Switch project" },
       { keys: "⌘J", what: "Quick note" },
       { keys: "?", what: "This help (outside text fields)" },
       { keys: "Esc", what: "Close the top-most dialog" },

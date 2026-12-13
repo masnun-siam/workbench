@@ -135,6 +135,17 @@ export function CoordinatorProxyPanel({
       danger: true,
       onConfirm: () => detach.mutateAsync(),
     });
+  // FR-8: Attach starts a Claude session on the owner's behalf; its permission mode is not known
+  // to the UI, so it is always confirmed rather than one click away.
+  const askAttach = () =>
+    confirm({
+      title: "Attach proxy owner",
+      target: `Run ${run.id}`,
+      body: "Starts a proxy-owner Claude session that answers this coordinator's owner questions for you.",
+      confirmLabel: "Attach",
+      focusCancel: true,
+      onConfirm: () => attach.mutateAsync(),
+    });
   const askDelete = (a: ProxyAttachment) =>
     confirm({
       title: "Delete proxy attachment",
@@ -212,7 +223,7 @@ export function CoordinatorProxyPanel({
             </button>
           ) : (
             <button
-              onClick={() => attach.mutate()}
+              onClick={() => void askAttach()}
               disabled={!view?.eligible || attach.isPending}
               title={!view?.eligible ? (view?.ineligible_reason ?? "Not eligible") : "Attach a proxy owner session"}
               className={`${btn} border-accent/40 bg-accent/15 text-accent hover:bg-accent/25`}

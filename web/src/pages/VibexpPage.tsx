@@ -253,6 +253,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
         ? `Writes this session's learnings, guidelines and reports to VibeXP in ${target}.`
         : `Rewrites and archives existing memories and artifacts in VibeXP for ${target}.`,
       confirmLabel: wrap ? "Run wrap" : "Run Consolidate",
+      focusCancel: true,
       onConfirm: () => startRun(skill),
     });
   };
@@ -404,7 +405,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
                   type="button"
                   disabled={creating || !team || !wbProjectId}
                   onClick={createVxProject}
-                  className="hit-target rounded border border-warning/40 bg-warning/20 px-2 font-semibold hover:bg-warning/30 disabled:opacity-50"
+                  className="hit-target rounded border border-warning/40 bg-warning/20 px-2 font-semibold text-fg hover:bg-warning/30 disabled:opacity-50"
                   title="Create a VibeXP project in the selected team with this repo as its git_url"
                 >
                   {creating ? "Creating…" : `Create VibeXP project in ${teamName || "team"}`}
@@ -474,6 +475,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
           <div className="relative min-w-0 max-w-full">
             <Tabs
               label="Knowledge kind"
+              className="max-md:[&>[role=tablist]]:flex-wrap"
               value={kind}
               onChange={(id) => {
                 setKind(id as VibexpKind);
@@ -488,7 +490,6 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
                 ),
               }))}
             />
-            <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent md:hidden" />
           </div>
           <div className="hidden flex-1 sm:block" />
           <div className="flex w-full items-center gap-1 rounded-lg border border-line bg-raised px-2 sm:w-auto">

@@ -12,8 +12,13 @@ export type LineTokens = Map<string, Token[]>;
 // Shiki (and each grammar) is only fetched the first time a diff is highlighted (lib/shiki.ts).
 const cache = new Map<string, LineTokens>();
 
+// Light theme: the GitHub palette drops under 4.5:1 on the green and red diff tints (comments 3.78:1), so darken it.
 function tokenize(lines: string[], lang: string, theme: CodeTheme): Promise<Token[][]> {
-  return highlightCode(lines.join("\n"), lang, theme);
+  return highlightCode(lines.join("\n"), lang, theme).then((rows) =>
+    theme === "light"
+      ? rows.map((row) => row.map((t) => (t.color ? { ...t, color: `color-mix(in oklab, ${t.color} 70%, black)` } : t)))
+      : rows,
+  );
 }
 
 /**

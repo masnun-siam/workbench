@@ -1,4 +1,5 @@
 // @ui-tokens
+import { Tooltip } from "../ui/Tooltip";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Pin, Plus, StickyNote } from "lucide-react";
 import { api } from "../../api";
@@ -29,7 +30,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-body font-semibold text-fg">
-          <StickyNote className="h-3.5 w-3.5 text-accent" aria-hidden /> Quick Notes
+          <StickyNote className="h-3.5 w-3.5 text-accent" aria-hidden /> Quick notes
         </h2>
         <div className="flex items-center gap-2">
           <button
@@ -84,13 +85,11 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
                       {n.title}
                     </button>
                   </div>
-                  <time
-                    dateTime={n.updated_at}
-                    title={formatFullTime(n.updated_at)}
-                    className="shrink-0 text-caption text-fg-muted"
-                  >
-                    {formatTime(n.updated_at)}
-                  </time>
+                  <Tooltip content={formatFullTime(n.updated_at)}>
+                    <time dateTime={n.updated_at} className="shrink-0 text-caption text-fg-muted">
+                      {formatTime(n.updated_at)}
+                    </time>
+                  </Tooltip>
                 </div>
                 {previewLines.trim() && (
                   <div className="pointer-events-none max-h-24 overflow-hidden text-caption [&_input]:pointer-events-auto [&_input]:relative [&_input]:z-10">

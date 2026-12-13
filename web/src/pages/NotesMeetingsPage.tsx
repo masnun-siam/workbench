@@ -1,4 +1,5 @@
 // @ui-tokens
+import { tidyNoteName } from "../components/notes/noteName";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { VoiceTextarea } from "../components/DictationControls";
@@ -370,9 +371,17 @@ export function NotesMeetingsPage({
     if (list409) setIndexUnavailable(true);
   }, [list409]);
 
+  // Meeting Manager files live in the Meetings tab, not in the Obsidian list.
+  const { data: appSettings } = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+  const meetingRoot = (appSettings?.meeting_manager_folder ?? "").replace(/\/+$/, "");
   const entries = useMemo(
-    () => (listQuery.data?.entries ?? []).filter((f) => !isDotPath(f.folder)),
-    [listQuery.data],
+    () =>
+      (listQuery.data?.entries ?? []).filter(
+        (f) =>
+          !isDotPath(f.folder) &&
+          !(source === "obsidian" && meetingRoot && (f.path === meetingRoot || f.path.startsWith(`${meetingRoot}/`))),
+      ),
+    [listQuery.data, source, meetingRoot],
   );
   const folderOptions = useMemo(() => {
     const fs = (listQuery.data?.folders ?? []).filter((f) => !isDotPath(f));
@@ -607,7 +616,7 @@ export function NotesMeetingsPage({
 
   const openComments = comments.filter((c) => c.status === "open");
   const copyableComments = openComments.length > 0 ? openComments : comments;
-  const noteTitle = selectedNote ? selectedNote.title || selectedNote.meeting_title || selectedNote.name : "";
+  const noteTitle = selectedNote ? tidyNoteName(selectedNote.title || selectedNote.meeting_title || selectedNote.name) : "";
 
   const formatFeedbackForSession = () => {
     if (!selectedNote || copyableComments.length === 0) return "";
@@ -940,7 +949,7 @@ export function NotesMeetingsPage({
           }`}
         >
           <span className="line-clamp-2 block text-body font-medium text-fg">
-            {f.title || f.meeting_title || f.name}
+            {tidyNoteName(f.title || f.meeting_title || f.name)}
           </span>
           {f.meeting_date ? (
             <span className="mt-0.5 flex items-center gap-1.5 font-mono text-caption text-accent">
@@ -1279,7 +1288,7 @@ export function NotesMeetingsPage({
       ? [
           { label: "Add to tsk desk", icon: <ListTodo className="h-4 w-4" aria-hidden />, onSelect: handleCreateTskFromNote },
           ...(onOpenTasks
-            ? [{ label: "Create task…", icon: <ListTodo className="h-4 w-4" aria-hidden />, onSelect: handleCreateTaskPrefilled }]
+            ? [{ label: "Create GitHub issue", icon: <ListTodo className="h-4 w-4" aria-hidden />, onSelect: handleCreateTaskPrefilled }]
             : []),
         ]
       : []),

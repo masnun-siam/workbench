@@ -852,7 +852,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                       <button
                         type="button"
                         onClick={() => setView("trash")}
-                        className="text-accent underline hover:opacity-80"
+                        className="hit-target inline-flex items-center text-accent underline hover:opacity-80"
                       >
                         {trashCount} note{trashCount === 1 ? "" : "s"} in Trash
                       </button>
@@ -1078,7 +1078,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                 <button
                   type="button"
                   onClick={() => void handlePromoteToTask(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
+                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
                 >
                   <CheckSquare className="h-3 w-3 text-success" /> Task
                 </button>
@@ -1086,7 +1086,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                   type="button"
                   disabled={exporting}
                   onClick={() => void handleExportObsidian(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent disabled:opacity-50"
+                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent disabled:opacity-50"
                 >
                   <FileOutput className="h-3 w-3 text-warning" />{" "}
                   {exporting ? "Exporting…" : "Obsidian"}
@@ -1094,14 +1094,14 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                 <button
                   type="button"
                   onClick={() => handleSendToFrontdoor(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
+                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
                 >
                   <Bot className="h-3 w-3 text-accent" /> Ask AI
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyMarkdown(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-line"
+                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-line"
                 >
                   <Copy className="h-3 w-3 text-fg-muted" /> Copy MD
                 </button>
@@ -1119,7 +1119,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
             scheduleAutosave(activeNote.id, e.target.value, editBody, editManualTags);
           }}
           placeholder="Note title…"
-          className="w-full bg-transparent text-lg font-bold tracking-tight text-fg placeholder-fg-muted outline-none disabled:opacity-60"
+          className="hit-target w-full bg-transparent text-lg font-bold tracking-tight text-fg placeholder-fg-muted outline-none disabled:opacity-60"
         />
 
               {/* Context + Promotions + Tags Strip */}
@@ -1219,7 +1219,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                     }}
                     onBlur={addManualTag}
                     placeholder="+ tag"
-                    className="w-20 rounded-full border border-dashed border-line bg-transparent px-2 py-0.5 text-caption text-fg placeholder-fg-muted outline-none focus:border-accent"
+                    className="hit-target w-20 rounded-full border border-dashed border-line bg-transparent px-2 py-0.5 text-caption text-fg placeholder-fg-muted outline-none focus:border-accent"
                   />
                 )}
               </div>

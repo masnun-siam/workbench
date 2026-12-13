@@ -159,11 +159,16 @@ function ChatView({
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> History
         </button>
-        <span className="min-w-0 flex-1 truncate text-caption text-fg-muted">{current ? chatTitle(current) : chatId ? "" : "New chat"}</span>
+        {/* A new chat needs no title here: "New chat with" below already says it. */}
+        {chatId ? (
+          <span className="min-w-20 flex-1 truncate text-caption text-fg-muted">{current ? chatTitle(current) : ""}</span>
+        ) : (
+          <span className="flex-1" />
+        )}
         {chatId ? (
           current && <EngineBadge engine={chatEngine} />
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-caption text-fg-muted">New chat with</span>
             <EngineToggle engine={engine} onChange={onEngine} />
           </div>

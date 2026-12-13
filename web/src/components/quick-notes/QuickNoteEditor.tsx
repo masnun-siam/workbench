@@ -397,7 +397,7 @@ export function QuickNoteEditor({
                   key={opt.id}
                   type="button"
                   onClick={() => onModeChange(opt.id)}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                  className={`hit-target inline-flex items-center justify-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
                     opt.id === "split" ? "hidden sm:inline-flex" : ""
                   } ${
                     active

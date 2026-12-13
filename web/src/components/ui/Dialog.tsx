@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { IconButton } from "./IconButton";
+import { focusQuietly } from "./focusQuiet";
 
 /* ---------- Layer stack (FR-7: Escape closes only the innermost layer) ---------- */
 
@@ -92,6 +93,33 @@ export function useDialogLayer(
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 const FIELD = 'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"]';
+
+/**
+ * Focus return that survives a disabled opener (a launch button is disabled while its request runs):
+ * park focus on the nearest region so it is not lost to <body>, then move it to the opener once it
+ * is enabled again, unless the user has moved focus elsewhere meanwhile.
+ */
+function restoreFocus(opener: HTMLElement) {
+  opener.focus();
+  if (document.activeElement === opener) return;
+  const host = opener.closest<HTMLElement>("main, [data-tab-panel]");
+  if (host) {
+    if (!host.hasAttribute("tabindex")) host.setAttribute("tabindex", "-1");
+    host.focus({ preventScroll: true });
+  }
+  const parked = document.activeElement;
+  const observer = new MutationObserver(() => {
+    if (!opener.isConnected) return observer.disconnect();
+    if (opener.matches(":disabled") || (document.activeElement !== parked && document.activeElement !== document.body)) {
+      if (document.activeElement !== parked && document.activeElement !== document.body) observer.disconnect();
+      return;
+    }
+    opener.focus();
+    observer.disconnect();
+  });
+  observer.observe(opener, { attributes: true, attributeFilter: ["disabled", "aria-disabled"] });
+  setTimeout(() => observer.disconnect(), 15000);
+}
 
 function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.closest("[inert]"));
@@ -211,10 +239,10 @@ export function Dialog({
       panel?.querySelector<HTMLElement>(`[data-dialog-body] :is(${FIELD})`) ??
       closeRef.current ??
       panel;
-    target?.focus();
+    focusQuietly(target);
     return () => {
       releaseInert(inerted);
-      if (opener && opener.isConnected) opener.focus();
+      if (opener && opener.isConnected) restoreFocus(opener);
       else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     };
     // initialFocusRef is read once, on open, so it is not a dependency.

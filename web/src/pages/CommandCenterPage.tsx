@@ -1,4 +1,5 @@
 // @ui-tokens
+import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
@@ -250,10 +251,10 @@ export function CommandCenterPage({
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-caption text-fg-muted">
             {proj && <span className="truncate">{proj}</span>}
             {proj && <span aria-hidden>·</span>}
-            {/* Plain text, not <Time>: a focusable tooltip here would be a 16px touch target inside the row (A-33). */}
-            <time dateTime={r.started_at ?? r.created_at} title={formatFullTime(r.started_at ?? r.created_at)}>
-              {formatTime(r.started_at ?? r.created_at)}
-            </time>
+            {/* Not focusable (no <Time> tabIndex): a focusable tooltip here would be a 16px touch target inside the row (A-33). */}
+            <Tooltip content={formatFullTime(r.started_at ?? r.created_at)}>
+              <time dateTime={r.started_at ?? r.created_at}>{formatTime(r.started_at ?? r.created_at)}</time>
+            </Tooltip>
             {dur && (
               <>
                 <span aria-hidden>·</span>
@@ -320,7 +321,7 @@ export function CommandCenterPage({
                 className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-caption text-fg outline-none"
               >
                 <option value="claude">Claude</option>
-                <option value="agy" title="AGY">Antigravity</option>
+                <option value="agy">Antigravity</option>
               </Select>
             </Field>
             <Field label="Permission mode" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
@@ -353,7 +354,7 @@ export function CommandCenterPage({
                 void handleLaunchPrompt();
               }
             }}
-            placeholder="Ask anything, or type / to pick a skill…"
+            placeholder="Ask, or type / for a skill"
             className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-body text-fg placeholder-fg-muted outline-none focus:border-accent"
           />
           <div className="flex shrink-0 items-center gap-2">
@@ -393,7 +394,7 @@ export function CommandCenterPage({
         <div className="rounded-xl border border-warning/35 bg-warning/10 p-3 sm:p-4">
           <div className="flex items-center gap-2 text-caption font-semibold text-warning">
             <AlertCircle className="h-4 w-4" aria-hidden />
-            {waitingRuns.length} Run{waitingRuns.length > 1 ? "s" : ""} Waiting for Your Input
+            {waitingRuns.length} run{waitingRuns.length > 1 ? "s" : ""} waiting for your input
           </div>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {waitingRuns.map((r) => (
@@ -434,7 +435,7 @@ export function CommandCenterPage({
       <div className="min-w-0 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className={sectionTitle}>
-            <Pin className="h-3.5 w-3.5" aria-hidden /> Pinned Workflow Actions
+            <Pin className="h-3.5 w-3.5" aria-hidden /> Pinned workflow actions
           </h2>
           <button type="button" onClick={() => onNavigate("skills")} className={sectionLink}>
             + Pin from Skills

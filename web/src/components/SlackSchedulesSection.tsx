@@ -214,7 +214,7 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-1.5 text-body font-semibold text-fg">
+        <h2 className="flex items-center gap-2 text-body font-semibold text-fg">
           <CalendarClock aria-hidden className="h-3.5 w-3.5" /> Scheduled sends
         </h2>
         <button

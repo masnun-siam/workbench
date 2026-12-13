@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Send } from "lucide-react";
 import { VoiceTextarea } from "../DictationControls";
 import { useDialogLayer } from "../ui/Dialog";
+import { Tooltip } from "../ui/Tooltip";
 
 export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
@@ -69,20 +70,21 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
 
   return (
     <div ref={ref} className="relative">
-      <button
-        ref={triggerRef}
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        className="inline-flex hit-target items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
-        title="Submit review (r)"
-      >
-        Review
-        {queued > 0 && <span className="rounded-full bg-surface/20 px-1.5 text-caption">{queued}</span>}
-        <ChevronDown className="h-3 w-3" aria-hidden />
-      </button>
+      <Tooltip content="Submit review (r)">
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={disabled}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          className="inline-flex hit-target items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+        >
+          Review
+          {queued > 0 && <span className="rounded-full bg-surface/20 px-1.5 text-caption">{queued}</span>}
+          <ChevronDown className="h-3 w-3" aria-hidden />
+        </button>
+      </Tooltip>
       {open && (
         <div role="dialog" aria-label="Finish your review" className="absolute right-0 top-full z-30 mt-1 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[70vh] max-sm:overflow-y-auto rounded-xl border border-line bg-surface p-3 shadow-2xl">
           <div className="mb-2 text-caption font-semibold text-fg">Finish your review</div>

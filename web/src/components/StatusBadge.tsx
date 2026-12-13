@@ -43,13 +43,13 @@ export function EngineBadge({ engine }: { engine: string }) {
   const isClaude = engine === "claude";
   return (
     <span
-      className={`inline-flex items-center rounded px-1.5 py-0.5 text-caption font-semibold border ${
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-caption font-medium ${
         isClaude
           ? "bg-orange-500/10 text-orange-300 border-orange-500/25"
           : "bg-sky-500/10 text-sky-300 border-sky-500/25"
       }`}
     >
-      {isClaude ? "Claude" : "AGY"}
+      {isClaude ? "Claude" : "Antigravity"}
     </span>
   );
 }

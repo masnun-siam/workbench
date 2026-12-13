@@ -24,6 +24,13 @@ describe("SlackMrkdwnPreview", () => {
     expect(screen.getByText(/:nope:/)).toBeInTheDocument();
   });
 
+  it("renders :no_entry: and :white_large_square: instead of the literal shortcode", () => {
+    render(<SlackMrkdwnPreview text=":no_entry: blocked :white_large_square: todo :white_check_mark: done" />);
+    expect(screen.getByText(/⛔/)).toBeInTheDocument();
+    expect(screen.getByText(/⬜/)).toBeInTheDocument();
+    expect(screen.queryByText(/:no_entry:/)).toBeNull();
+  });
+
   it("shows each {{name}} as a named chip", () => {
     render(<SlackMrkdwnPreview text="Hello {{yesterday}} and {{date}}" />);
     expect(screen.getByText("yesterday")).toBeInTheDocument();

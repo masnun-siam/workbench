@@ -4,6 +4,7 @@ import type { RunRecord } from "../../types";
 import { EngineBadge, StatusBadge } from "../StatusBadge";
 import { formatFullTime, formatTime } from "../../lib/format";
 import { ListSkeleton } from "../ui/Skeleton";
+import { Tooltip } from "../ui/Tooltip";
 
 interface Props {
   runs: RunRecord[];
@@ -36,7 +37,9 @@ export function PrAgents({ runs, loading, onOpenRun }: Props) {
                   <span className="font-mono">{r.skill_id}</span>
                   <EngineBadge engine={r.engine} />
                   <span>{r.permission_mode}</span>
-                  <span title={formatFullTime(r.created_at)}>{formatTime(r.created_at)}</span>
+                  <Tooltip content={formatFullTime(r.created_at)}>
+                    <span>{formatTime(r.created_at)}</span>
+                  </Tooltip>
                 </div>
               </div>
               <StatusBadge status={r.status} activity={r.activity} hasPendingQuestion={Boolean(r.pending_question_json)} />

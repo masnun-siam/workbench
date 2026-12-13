@@ -34,7 +34,7 @@ interface Props {
 const FEATURES: { tab: string; label: string; sub: string; icon: typeof Home }[] = [
   { tab: "projects", label: "Projects & Issues", sub: "Issues, git status, batch dispatch", icon: FolderGit2 },
   { tab: "pr-review", label: "PR Review", sub: "Open PRs, diff & inline comments", icon: GitPullRequest },
-  { tab: "home", label: "Command Center", sub: "Quick prompt in this repo", icon: Home },
+  { tab: "home", label: "Home", sub: "Quick prompt in this repo", icon: Home },
   { tab: "runs", label: "Runs & Terminal", sub: "Terminal opens in this repo", icon: Activity },
   { tab: "flows", label: "Flows", sub: "Playbook for this product", icon: Route },
   { tab: "tasks", label: "Tasks", sub: "tsk board filtered to this repo", icon: CheckSquare },
@@ -305,7 +305,7 @@ export function ProjectSwitcher({
                     onClick={() => choose(active.id)}
                     className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90"
                   >
-                    Select <kbd className="ml-1 text-[10px] text-indigo-200">↵</kbd>
+                    Select <kbd className="ml-1 text-hint text-white">↵</kbd>
                   </button>
                 </div>
 
@@ -354,7 +354,7 @@ export function ProjectSwitcher({
                           <span className="block text-caption font-medium text-zinc-100">{f.label}</span>
                           <span className="block truncate text-caption text-zinc-500">{f.sub}</span>
                         </span>
-                        <kbd className="shrink-0 rounded bg-zinc-800 px-1 text-[10px] text-zinc-500">⌥{i + 1}</kbd>
+                        <kbd className="shrink-0 rounded bg-zinc-800 px-1 text-hint text-zinc-500">⌥{i + 1}</kbd>
                       </button>
                     );
                   })}
