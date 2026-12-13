@@ -135,7 +135,7 @@ export function PrReviewPage({
       setFileParam(null, { push: false });
     }
     lastProjectId.current = id;
-  }, [activeProject?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeProject?.id, setPrParam, setRepoParam, setViewParam, setFileParam]);
 
   // No `pr`: the view keys that belonged to it go too.
   useEffect(() => {
@@ -143,7 +143,7 @@ export function PrReviewPage({
     if (repoParam) setRepoParam(null, { push: false });
     if (viewParam) setViewParam(null, { push: false });
     if (fileParam) setFileParam(null, { push: false });
-  }, [prParam, repoParam, viewParam, fileParam]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prParam, repoParam, viewParam, fileParam, setRepoParam, setViewParam, setFileParam]);
 
   // Drafts and notices belong to one PR.
   const selKey = `${repoParam ?? ""}#${prParam ?? ""}`;
@@ -302,7 +302,7 @@ export function PrReviewPage({
   useEffect(() => {
     const f = files[activeFileIdx];
     if (tab === "files" && f && fileParam !== f.new_path) setFileParam(f.new_path, { push: false });
-  }, [tab, files, activeFileIdx, fileParam]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, files, activeFileIdx, fileParam, setFileParam]);
 
   const toggleViewed = useCallback(
     (path: string) => {
