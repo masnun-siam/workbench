@@ -1,9 +1,9 @@
+// @ui-tokens
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArchiveRestore,
-  ArrowLeft,
   Bot,
   Check,
   CheckSquare,
@@ -15,29 +15,44 @@ import {
   Plus,
   RotateCcw,
   Search,
-  StickyNote,
   Tag,
   Trash2,
   X,
 } from "lucide-react";
-import { api } from "../api";
-import type {
-  ProjectRecord,
-  QuickNote,
-  QuickNoteColor,
-  QuickNoteView,
-} from "../types";
+import { api, ApiError } from "../api";
+import type { ProjectRecord, QuickNote, QuickNoteColor, QuickNoteView } from "../types";
 import {
   countCheckboxes,
-  formatRelativeTime,
   NOTE_COLOR_STYLES,
   sendToFrontdoorAI,
 } from "../lib/quickNoteDraft";
+import { isBlankNeverEdited } from "../lib/quickNoteBlank";
 import { openTaskDraft } from "../lib/taskDraft";
+import { useConfirm } from "../lib/confirm";
+import { useToast } from "../lib/toast";
+import { closeView, useUrlParam } from "../lib/urlState";
+import { useMediaQuery } from "../lib/useMediaQuery";
 import { QuickNoteEditor, type EditorMode } from "../components/quick-notes/QuickNoteEditor";
+import { QuickNoteMarkdown } from "../components/quick-notes/QuickNoteMarkdown";
+import { AppLink } from "../components/ui/AppLink";
+import { Field } from "../components/ui/Field";
+import { IconButton } from "../components/ui/IconButton";
+import { formatFullTime, formatTime } from "../lib/format";
+import { DetailNotFound, ListDetail } from "../components/ui/ListDetail";
+import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { ProjectScopeToggle, useGlobalProject, type ProjectScopeValue } from "../components/ui/ProjectScope";
+import { ListSkeleton } from "../components/ui/Skeleton";
+import { Tabs } from "../components/ui/Tabs";
+import { Time } from "../components/ui/Time";
+import SearchableSelect from "../components/SearchableSelect";
 
 const MODE_STORAGE_KEY = "wb.quick_notes.editor_mode";
 const COLORS: QuickNoteColor[] = ["none", "indigo", "amber", "emerald", "rose"];
+const BTN =
+  "hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-line px-3 text-body text-fg hover:bg-line";
+const BTN_PRIMARY =
+  "hit-target inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-body font-semibold text-surface hover:opacity-90";
 
 function loadEditorMode(): EditorMode {
   try {
@@ -60,30 +75,68 @@ function isEditableTarget(t: EventTarget | null): boolean {
   );
 }
 
+/** The search input with its `/` shortcut chip; Field binds the label and ids to the input. */
+function SearchBox({
+  value,
+  onChange,
+  inputRef,
+  ...aria
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  id?: string;
+}) {
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" aria-hidden />
+      <input
+        {...aria}
+        ref={inputRef}
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Search notes, #tags…"
+        aria-keyshortcuts="/"
+        className="hit-target w-full rounded-lg border border-line bg-raised pr-10 pl-8 text-body text-fg placeholder-fg-muted outline-none focus:border-accent"
+      />
+      {value ? (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Clear search"
+          className="absolute top-1/2 right-2 -translate-y-1/2 text-fg-muted hover:text-fg"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      ) : (
+        <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-line px-1.5 text-hint text-fg-muted">
+          /
+        </kbd>
+      )}
+    </div>
+  );
+}
+
 interface QuickNotesPageProps {
   projects: ProjectRecord[];
-  selectedNoteId?: string | null;
-  onSelectNoteId?: (id: string | null) => void;
   onDeepLink: (href: string) => boolean;
   onOpenTasks: () => void;
   isActive: boolean;
 }
 
-export function QuickNotesPage({
-  projects,
-  selectedNoteId,
-  onSelectNoteId,
-  onDeepLink,
-  onOpenTasks,
-  isActive,
-}: QuickNotesPageProps) {
+export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotesPageProps) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const { projectId: globalProjectId } = useGlobalProject();
+  const [activeId, setNoteParam] = useUrlParam("note");
   const [view, setView] = useState<QuickNoteView>("all");
   const [search, setSearch] = useState("");
   const [tagFilter, setTagFilter] = useState<string>("");
-  const [projectFilter, setProjectFilter] = useState<string>("");
-  const [activeId, setActiveId] = useState<string | null>(selectedNoteId ?? null);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [projectScope, setProjectScope] = useState<ProjectScopeValue>("all");
+  const projectFilter = projectScope === "project" && globalProjectId ? globalProjectId : "";
 
   // Editor state for active note
   const [editTitle, setEditTitle] = useState("");
@@ -100,46 +153,34 @@ export function QuickNotesPage({
   const [bulkTagInput, setBulkTagInput] = useState("");
   const [showBulkTag, setShowBulkTag] = useState(false);
 
-  // Toast with optional Undo action
-  const [toast, setToast] = useState<{
-    message: string;
-    undoLabel?: string;
-    onUndo?: () => Promise<void>;
-  } | null>(null);
-  const toastTimer = useRef<number | null>(null);
-
   const searchRef = useRef<HTMLInputElement | null>(null);
   const saveTimer = useRef<number | null>(null);
   const hydratedNoteId = useRef<string | null>(null);
   const dirtyRef = useRef(false);
-
-  const showToast = (
-    message: string,
-    undo?: { label: string; action: () => Promise<void> }
-  ) => {
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    setToast({ message, undoLabel: undo?.label, onUndo: undo?.action });
-    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 6000 : 3200);
-  };
-
-  // Parent → page: deep links and browser back/forward.
-  useEffect(() => {
-    if (selectedNoteId === undefined || selectedNoteId === activeId) return;
-    setActiveId(selectedNoteId);
-    setMobileDetailOpen(Boolean(selectedNoteId));
-  }, [selectedNoteId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Page → parent: report every selection change so it lands in the URL/history.
-  useEffect(() => {
-    if (activeId !== (selectedNoteId ?? null)) onSelectNoteId?.(activeId);
-  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Autosave bookkeeping for the blank-note delete (FR-20).
+  const pendingSave = useRef<{
+    noteId: string;
+    payload: { title: string; body: string; manual_tags: string[] };
+  } | null>(null);
+  const inFlightSaves = useRef(0);
+  const editedIds = useRef<Set<string>>(new Set());
+  const activeIdRef = useRef<string | null>(activeId);
+  activeIdRef.current = activeId;
+  const prevActiveRef = useRef<string | null>(activeId);
+  const lastSeenNote = useRef<QuickNote | null>(null);
 
   const { data: meta } = useQuery({
     queryKey: ["quick-notes-meta"],
     queryFn: api.getQuickNotesMeta,
   });
 
-  const { data: notes = [], isLoading } = useQuery({
+  const {
+    data: notes = [],
+    isLoading,
+    isError: listError,
+    error: listErr,
+    refetch: refetchList,
+  } = useQuery({
     queryKey: ["quick-notes", view, search, tagFilter, projectFilter],
     queryFn: () =>
       api.listQuickNotes({
@@ -156,20 +197,138 @@ export function QuickNotesPage({
     [notes, activeId]
   );
 
-  const { data: fetchedActive } = useQuery({
+  const { data: fetchedActive, isError: fetchFailed } = useQuery({
     queryKey: ["quick-note", activeId],
     queryFn: () => api.getQuickNote(activeId!),
     enabled: Boolean(activeId && !activeInList),
+    retry: false,
   });
 
   const activeNote: QuickNote | null = activeInList ?? fetchedActive ?? null;
+  const notFound = Boolean(activeId && !activeNote && fetchFailed);
 
-  // Auto-select first note on desktop when nothing is selected
-  useEffect(() => {
-    if (!activeId && notes.length > 0) {
-      setActiveId(notes[0].id);
+  const invalidateAll = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["quick-notes"] }),
+      qc.invalidateQueries({ queryKey: ["quick-notes-meta"] }),
+      qc.invalidateQueries({ queryKey: ["quick-note"] }),
+    ]);
+  };
+
+  // Sends the pending autosave now. The timer, the hydrate effect and leaveNote all use it,
+  // so an edit made within 300 ms of switching away is sent, never dropped.
+  const flushPending = () => {
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
     }
-  }, [notes, activeId]);
+    const p = pendingSave.current;
+    if (!p) return;
+    pendingSave.current = null;
+    inFlightSaves.current += 1;
+    api
+      .updateQuickNote(p.noteId, p.payload)
+      .then(async () => {
+        if (hydratedNoteId.current === p.noteId && !pendingSave.current) {
+          dirtyRef.current = false;
+          setSaveState("saved");
+        }
+        await invalidateAll();
+      })
+      .catch(() => setSaveState("error"))
+      .finally(() => {
+        inFlightSaves.current -= 1;
+      });
+  };
+
+  /**
+   * FR-20: delete a blank, never-edited note when the user leaves it.
+   * `note` is the object captured when leaving, never looked up from `activeId` at resolve time.
+   *
+   * Limits: the `pagehide` call is best effort. A `keepalive` fetch survives unload in current
+   * browsers but is not guaranteed; `sendBeacon` cannot be used (POST only, no Authorization
+   * header). A tab or phone process killed in the background, or a crash, fires nothing, so such
+   * a blank note remains (it is not swept, per the PRD). `visibilitychange: hidden` is deliberately
+   * not a trigger: switching app on a phone and coming back must keep the note. `e.persisted`
+   * (bfcache) is skipped for the same reason.
+   */
+  const leaveNote = (
+    note: QuickNote | null,
+    opts?: { keepalive?: boolean; clearIfCurrent?: boolean },
+  ) => {
+    if (!note) return;
+    const hasUnsaved =
+      dirtyRef.current || pendingSave.current !== null || saveTimer.current !== null || inFlightSaves.current > 0;
+    if (hasUnsaved && (hydratedNoteId.current === note.id || pendingSave.current?.noteId === note.id)) {
+      flushPending();
+      return;
+    }
+    if (editedIds.current.has(note.id) || !isBlankNeverEdited(note)) return;
+    api
+      .deleteQuickNoteIfBlank(note.id, { keepalive: opts?.keepalive })
+      .catch((err: unknown) => {
+        // 404: already gone, which is the goal. 409 (edited elsewhere) and anything else: leave it, stay silent.
+        if (err instanceof ApiError && err.status === 404) return;
+        throw err;
+      })
+      .then(() => {
+        if (opts?.keepalive) return;
+        if (activeIdRef.current === note.id) {
+          // Left by switching tab: the note is gone, so drop the selection (in memory, page is hidden).
+          if (opts?.clearIfCurrent) setNoteParam(null, { push: false });
+          // Otherwise the user is back on this note: ignore the late result.
+          return;
+        }
+        return invalidateAll();
+      })
+      .catch(() => {});
+  };
+  const leaveRef = useRef(leaveNote);
+  leaveRef.current = leaveNote;
+
+  // (a) Selection changed: click, j/k, n, URL Back/Forward, trash-next, phone Back.
+  useEffect(() => {
+    const prevId = prevActiveRef.current;
+    prevActiveRef.current = activeId;
+    if (prevId && prevId !== activeId && lastSeenNote.current?.id === prevId) {
+      leaveRef.current(lastSeenNote.current);
+    }
+  }, [activeId]);
+  useEffect(() => {
+    if (activeNote && activeNote.id === activeId) lastSeenNote.current = activeNote;
+  }, [activeNote, activeId]);
+
+  // (b) The page stays mounted when the tab changes, so watch isActive; also on unmount.
+  const wasActive = useRef(isActive);
+  useEffect(() => {
+    if (wasActive.current && !isActive) leaveCurrent(true);
+    wasActive.current = isActive;
+  }, [isActive]); // eslint-disable-line react-hooks/exhaustive-deps
+  const leaveCurrent = (clearIfCurrent: boolean) => {
+    const n = lastSeenNote.current;
+    if (n && n.id === activeIdRef.current) leaveRef.current(n, { clearIfCurrent });
+  };
+  const leaveCurrentRef = useRef(leaveCurrent);
+  leaveCurrentRef.current = leaveCurrent;
+  useEffect(() => () => leaveCurrentRef.current(false), []);
+
+  // (c) pagehide: best effort with keepalive (see leaveNote).
+  useEffect(() => {
+    const onPageHide = (e: PageTransitionEvent) => {
+      if (e.persisted) return;
+      const n = lastSeenNote.current;
+      if (n && n.id === activeIdRef.current) leaveRef.current(n, { keepalive: true });
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, []);
+
+  // Auto-select the first note on desktop when nothing is selected; replace, not push.
+  useEffect(() => {
+    if (isActive && isDesktop && !activeId && notes.length > 0) {
+      setNoteParam(notes[0].id, { push: false });
+    }
+  }, [notes, activeId, isDesktop, isActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hydrate editor fields when switching notes
   useEffect(() => {
@@ -179,7 +338,7 @@ export function QuickNotesPage({
       return;
     }
     if (hydratedNoteId.current !== activeNote.id) {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      flushPending();
       hydratedNoteId.current = activeNote.id;
       dirtyRef.current = false;
       setEditTitle(activeNote.title);
@@ -187,15 +346,7 @@ export function QuickNotesPage({
       setEditManualTags(activeNote.manual_tags);
       setSaveState("idle");
     }
-  }, [activeNote]);
-
-  const invalidateAll = async () => {
-    await Promise.all([
-      qc.invalidateQueries({ queryKey: ["quick-notes"] }),
-      qc.invalidateQueries({ queryKey: ["quick-notes-meta"] }),
-      activeId ? qc.invalidateQueries({ queryKey: ["quick-note", activeId] }) : Promise.resolve(),
-    ]);
-  };
+  }, [activeNote]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Debounced 300ms autosave
   const scheduleAutosave = (
@@ -205,22 +356,14 @@ export function QuickNotesPage({
     nextManualTags: string[]
   ) => {
     dirtyRef.current = true;
+    editedIds.current.add(noteId);
     setSaveState("saving");
+    pendingSave.current = {
+      noteId,
+      payload: { title: nextTitle, body: nextBody, manual_tags: nextManualTags },
+    };
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(async () => {
-      try {
-        await api.updateQuickNote(noteId, {
-          title: nextTitle,
-          body: nextBody,
-          manual_tags: nextManualTags,
-        });
-        dirtyRef.current = false;
-        setSaveState("saved");
-        await invalidateAll();
-      } catch {
-        setSaveState("error");
-      }
-    }, 300);
+    saveTimer.current = window.setTimeout(flushPending, 300);
   };
 
   const handleModeChange = (m: EditorMode) => {
@@ -241,12 +384,10 @@ export function QuickNotesPage({
       });
       if (view === "archived" || view === "trash") setView("all");
       await invalidateAll();
-      setActiveId(created.id);
-      onSelectNoteId?.(created.id);
-      setMobileDetailOpen(true);
+      setNoteParam(created.id, { push: false });
       if (editorMode === "preview") handleModeChange("edit");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not create note");
+      toast.error(err instanceof Error ? err.message : "Could not create note");
     }
   };
 
@@ -257,24 +398,27 @@ export function QuickNotesPage({
       setEditBody(updated.body);
       await invalidateAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not toggle checkbox");
+      toast.error(err instanceof Error ? err.message : "Could not toggle checkbox");
     }
+  };
+
+  const selectNextAfter = (noteId: string) => {
+    if (activeId !== noteId) return;
+    const next = notes.find((n) => n.id !== noteId);
+    setNoteParam(next?.id ?? null, { push: false });
   };
 
   const handleTrashNote = async (note: QuickNote) => {
     await api.trashQuickNote(note.id);
     await invalidateAll();
-    if (activeId === note.id) {
-      const next = notes.find((n) => n.id !== note.id);
-      setActiveId(next?.id ?? null);
-      if (!next) setMobileDetailOpen(false);
-    }
-    showToast(`Moved "${note.title}" to Trash`, {
-      label: "Undo",
-      action: async () => {
+    selectNextAfter(note.id);
+    toast.undo({
+      message: `Moved "${note.title}" to Trash`,
+      ms: 8000,
+      onUndo: async () => {
         await api.restoreQuickNote(note.id);
         await invalidateAll();
-        setActiveId(note.id);
+        setNoteParam(note.id, { push: false });
       },
     });
   };
@@ -282,32 +426,42 @@ export function QuickNotesPage({
   const handleRestoreNote = async (note: QuickNote) => {
     await api.restoreQuickNote(note.id);
     await invalidateAll();
-    showToast(`Restored "${note.title}"`);
+    toast.info(`Restored "${note.title}"`);
   };
 
   const handlePurgeNote = async (note: QuickNote) => {
-    if (!window.confirm(`Permanently delete "${note.title}"? Attached orphan images will also be removed.`)) {
-      return;
-    }
-    await api.purgeQuickNote(note.id);
+    const ok = await confirm({
+      title: "Delete forever",
+      target: note.title || "Untitled note",
+      body: "This permanently deletes the note. Attached orphan images will also be removed.",
+      confirmLabel: "Delete forever",
+      danger: true,
+      onConfirm: () => api.purgeQuickNote(note.id),
+    });
+    if (!ok) return;
     await invalidateAll();
-    if (activeId === note.id) {
-      const next = notes.find((n) => n.id !== note.id);
-      setActiveId(next?.id ?? null);
-    }
-    showToast("Note permanently deleted");
+    selectNextAfter(note.id);
+    toast.info("Note permanently deleted");
   };
 
   const handleEmptyTrash = async () => {
     const count = meta?.counts.trash ?? 0;
     if (count === 0) return;
-    if (!window.confirm(`Permanently delete all ${count} notes in Trash? This cannot be undone.`)) {
-      return;
-    }
-    const res = await api.emptyQuickNotesTrash();
+    let purged = count;
+    const ok = await confirm({
+      title: "Empty Trash",
+      target: `${count} note${count === 1 ? "" : "s"} in Trash`,
+      body: "This permanently deletes every note in Trash. It cannot be undone.",
+      confirmLabel: "Empty Trash",
+      danger: true,
+      onConfirm: async () => {
+        purged = (await api.emptyQuickNotesTrash()).purged;
+      },
+    });
+    if (!ok) return;
     await invalidateAll();
-    setActiveId(null);
-    showToast(`Emptied Trash (${res.purged} purged)`);
+    setNoteParam(null, { push: false });
+    toast.info(`Emptied Trash (${purged} purged)`);
   };
 
   const handlePromoteToTask = async (note: QuickNote) => {
@@ -332,9 +486,9 @@ export function QuickNotesPage({
       await invalidateAll();
       const imgMsg =
         res.copied_assets > 0 ? ` (+${res.copied_assets} image${res.copied_assets === 1 ? "" : "s"})` : "";
-      showToast(`Exported to Obsidian: ${res.relative_path}${imgMsg}`);
+      toast.info(`Exported to Obsidian: ${res.relative_path}${imgMsg}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Obsidian export failed");
+      toast.error(err instanceof Error ? err.message : "Obsidian export failed");
     } finally {
       setExporting(false);
     }
@@ -351,10 +505,38 @@ export function QuickNotesPage({
     const md = `# ${note.title}\n\n${note.body}`;
     try {
       await navigator.clipboard.writeText(md);
-      showToast("Copied Markdown to clipboard");
+      toast.info("Copied Markdown to clipboard");
     } catch {
-      showToast("Clipboard permission denied");
+      toast.error("Clipboard permission denied");
     }
+  };
+
+  const setPinned = async (note: QuickNote, pinned: boolean) => {
+    await api.updateQuickNote(note.id, { pinned });
+    await invalidateAll();
+  };
+
+  const setArchived = async (note: QuickNote, archived: boolean, pinned: boolean) => {
+    await api.updateQuickNote(note.id, { archived, pinned });
+    await invalidateAll();
+  };
+
+  // Reversible changes: no confirmation, an 8 s Undo.
+  const handleTogglePin = async (note: QuickNote) => {
+    await setPinned(note, !note.pinned);
+    if (note.pinned) {
+      toast.undo({ message: `Unpinned "${note.title}"`, ms: 8000, onUndo: () => setPinned(note, true) });
+    }
+  };
+
+  const handleToggleArchive = async (note: QuickNote, label?: string) => {
+    const archiving = !note.archived;
+    await setArchived(note, archiving, archiving ? false : note.pinned);
+    toast.undo({
+      message: label ?? (archiving ? "Archived note" : "Restored from Archive"),
+      ms: 8000,
+      onUndo: () => setArchived(note, note.archived, note.pinned),
+    });
   };
 
   // Multi-select helpers
@@ -382,15 +564,30 @@ export function QuickNotesPage({
   ) => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
-    if (action === "purge" && !window.confirm(`Permanently delete ${ids.length} selected notes?`)) {
-      return;
+    let affected = ids.length;
+    const finish = () => {
+      setSelectedIds(new Set());
+      setShowBulkTag(false);
+      setBulkTagInput("");
+    };
+    if (action === "purge") {
+      const ok = await confirm({
+        title: "Delete forever",
+        target: `${ids.length} selected note${ids.length === 1 ? "" : "s"}`,
+        body: "This permanently deletes the selected notes. It cannot be undone.",
+        confirmLabel: "Delete forever",
+        danger: true,
+        onConfirm: async () => {
+          affected = (await api.bulkQuickNotes(ids, action, tag)).affected;
+        },
+      });
+      if (!ok) return;
+    } else {
+      affected = (await api.bulkQuickNotes(ids, action, tag)).affected;
     }
-    const res = await api.bulkQuickNotes(ids, action, tag);
-    setSelectedIds(new Set());
-    setShowBulkTag(false);
-    setBulkTagInput("");
+    finish();
     await invalidateAll();
-    showToast(`Updated ${res.affected} note${res.affected === 1 ? "" : "s"}`);
+    toast.info(`Updated ${affected} note${affected === 1 ? "" : "s"}`);
   };
 
   const handleMergeSelected = async () => {
@@ -399,8 +596,8 @@ export function QuickNotesPage({
     const merged = await api.mergeQuickNotes(ids);
     setSelectedIds(new Set());
     await invalidateAll();
-    setActiveId(merged.id);
-    showToast(`Merged ${ids.length} notes into "${merged.title}" (originals moved to Trash)`);
+    setNoteParam(merged.id);
+    toast.info(`Merged ${ids.length} notes into "${merged.title}" (originals moved to Trash)`);
   };
 
   // Keyboard navigation when page is active and not typing in an input
@@ -419,13 +616,13 @@ export function QuickNotesPage({
         e.preventDefault();
         const idx = notes.findIndex((n) => n.id === activeId);
         const next = notes[Math.min(notes.length - 1, idx + 1)] ?? notes[0];
-        setActiveId(next.id);
+        setNoteParam(next.id);
       } else if (e.key === "k" || e.key === "ArrowUp") {
         if (notes.length === 0) return;
         e.preventDefault();
         const idx = notes.findIndex((n) => n.id === activeId);
         const prev = notes[Math.max(0, idx - 1)] ?? notes[0];
-        setActiveId(prev.id);
+        setNoteParam(prev.id);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -450,120 +647,79 @@ export function QuickNotesPage({
   };
 
   const availableTags = (meta?.tags ?? []).map((t) => t.tag);
-  const views: { id: QuickNoteView; label: string; count: number }[] = [
+  const tagOptions = useMemo(
+    () => [
+      { value: "", label: "All tags" },
+      ...[...(meta?.tags ?? [])]
+        .sort((a, b) => a.tag.localeCompare(b.tag))
+        .map((t) => ({ value: t.tag, label: `#${t.tag} (${t.count})` })),
+    ],
+    [meta?.tags]
+  );
+  const viewTabs: { id: QuickNoteView; label: string; count: number }[] = [
     { id: "all", label: "All", count: meta?.counts.all ?? 0 },
     { id: "pinned", label: "Pinned", count: meta?.counts.pinned ?? 0 },
     { id: "archived", label: "Archived", count: meta?.counts.archived ?? 0 },
     { id: "trash", label: "Trash", count: meta?.counts.trash ?? 0 },
   ];
+  const trashCount = meta?.counts.trash ?? 0;
 
-  return (
-    <div className="relative flex h-full w-full overflow-hidden bg-zinc-950">
-      {/* Left List Pane */}
-      <div
-        className={`flex h-full w-full flex-col border-r border-zinc-800 bg-zinc-950 md:w-80 lg:w-96 md:shrink-0 ${
-          mobileDetailOpen ? "hidden md:flex" : "flex"
-        }`}
-      >
-        {/* Header + New Note */}
-        <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-3">
-          <div className="flex items-center gap-2">
-            <StickyNote className="h-4 w-4 text-indigo-400" />
-            <h1 className="text-sm font-semibold text-zinc-100">Quick Notes</h1>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleCreateBlank()}
-            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-          >
-            <Plus className="h-3.5 w-3.5" /> New
-          </button>
-        </div>
+  const newButton = (
+    <button type="button" onClick={() => void handleCreateBlank()} className={BTN_PRIMARY}>
+      <Plus className="h-3.5 w-3.5" aria-hidden /> New
+    </button>
+  );
 
-        {/* Search + View Pills + Filters */}
-        <div className="space-y-2 border-b border-zinc-800 p-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-            <input
-              ref={searchRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search notes, #tags… (/)"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 py-1.5 pr-7 pl-8 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+  const listPane = (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-3">
+        <PageHeader title="Quick Notes" actions={newButton} />
+      </div>
 
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-zinc-900 p-0.5">
-            {views.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => {
-                  setView(v.id);
-                  setSelectedIds(new Set());
-                }}
-                className={`rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                  view === v.id
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
+      <div className="space-y-2 border-b border-line p-3">
+        <Field label="Search notes">
+          <SearchBox value={search} onChange={setSearch} inputRef={searchRef} />
+        </Field>
+
+        <Tabs
+          label="Note views"
+          value={view}
+          onChange={(id) => {
+            setView(id as QuickNoteView);
+            setSelectedIds(new Set());
+          }}
+          tabs={viewTabs.map((v) => ({
+            id: v.id,
+            label: (
+              <>
                 {v.label}
-                {v.count > 0 && (
-                  <span className="ml-1 text-[10px] text-zinc-500">{v.count}</span>
-                )}
-              </button>
-            ))}
-          </div>
+                {v.count > 0 && <span className="ml-1 text-caption text-fg-muted">{v.count}</span>}
+              </>
+            ),
+          }))}
+        />
 
-          {/* Tag & Project Filters */}
-          <div className="flex items-center gap-1.5">
-            <select
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 outline-none focus:border-indigo-500"
-            >
-              <option value="">All tags</option>
-              {(meta?.tags ?? []).map((t) => (
-                <option key={t.tag} value={t.tag}>
-                  #{t.tag} ({t.count})
-                </option>
-              ))}
-            </select>
-            <select
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 outline-none focus:border-indigo-500"
-            >
-              <option value="">All projects</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchableSelect
+            value={tagFilter}
+            onChange={setTagFilter}
+            options={tagOptions}
+            placeholder="All tags"
+            searchPlaceholder="Find a tag…"
+            className="min-h-11 min-w-0 flex-1 md:min-h-0"
+          />
+          <ProjectScopeToggle value={projectScope} onChange={setProjectScope} />
         </div>
+      </div>
 
-        {/* Bulk Action Bar */}
-        {selectedIds.size > 0 && (
-          <div className="space-y-1.5 border-b border-indigo-500/30 bg-indigo-500/10 px-3 py-2">
+      {selectedIds.size > 0 && (
+          <div className="space-y-1.5 border-b border-accent/30 bg-accent/10 px-3 py-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-indigo-200">{selectedIds.size} selected</span>
+              <span className="font-medium text-accent">{selectedIds.size} selected</span>
               <button
                 type="button"
                 onClick={() => setSelectedIds(new Set())}
-                className="text-[11px] text-zinc-400 hover:text-zinc-100"
+                className="text-caption text-fg-muted hover:text-fg"
               >
                 Clear
               </button>
@@ -574,14 +730,14 @@ export function QuickNotesPage({
                   <button
                     type="button"
                     onClick={() => void runBulk(view === "archived" ? "unarchive" : "archive")}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800"
+                    className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:bg-line"
                   >
                     <Archive className="h-3 w-3" /> {view === "archived" ? "Unarchive" : "Archive"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowBulkTag((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800"
+                    className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:bg-line"
                   >
                     <Tag className="h-3 w-3" /> Tag
                   </button>
@@ -589,7 +745,7 @@ export function QuickNotesPage({
                     <button
                       type="button"
                       onClick={() => void handleMergeSelected()}
-                      className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/20 px-2 py-1 text-[11px] text-indigo-200 hover:bg-indigo-500/30"
+                      className="hit-target inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-caption text-accent hover:bg-accent/30"
                     >
                       <GitMerge className="h-3 w-3" /> Merge
                     </button>
@@ -597,7 +753,7 @@ export function QuickNotesPage({
                   <button
                     type="button"
                     onClick={() => void runBulk("trash")}
-                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
+                    className="hit-target inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger/10 px-2 py-1 text-caption text-danger hover:bg-danger/20"
                   >
                     <Trash2 className="h-3 w-3" /> Trash
                   </button>
@@ -607,14 +763,14 @@ export function QuickNotesPage({
                   <button
                     type="button"
                     onClick={() => void runBulk("restore")}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/20"
+                    className="hit-target inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-2 py-1 text-caption text-success hover:bg-success/20"
                   >
                     <RotateCcw className="h-3 w-3" /> Restore
                   </button>
                   <button
                     type="button"
                     onClick={() => void runBulk("purge")}
-                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
+                    className="hit-target inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger/10 px-2 py-1 text-caption text-danger hover:bg-danger/20"
                   >
                     <Trash2 className="h-3 w-3" /> Delete Forever
                   </button>
@@ -633,54 +789,83 @@ export function QuickNotesPage({
                     }
                   }}
                   placeholder="tag name…"
-                  className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100 outline-none focus:border-indigo-500"
+                  className="flex-1 rounded border border-line bg-surface px-2 py-1 text-caption text-fg outline-none focus:border-accent"
                 />
                 <button
                   type="button"
                   disabled={!bulkTagInput.trim()}
                   onClick={() => void runBulk("add_tag", bulkTagInput.trim())}
-                  className="rounded bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                  className="rounded bg-accent px-2 py-1 text-caption font-medium text-white disabled:opacity-40"
                 >
                   Apply
                 </button>
               </div>
             )}
           </div>
-        )}
+      )}
 
-        {/* Trash Banner */}
-        {view === "trash" && (meta?.counts.trash ?? 0) > 0 && (
-          <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-400">
-            <span>Auto-purged after 30 days</span>
-            <button
-              type="button"
-              onClick={() => void handleEmptyTrash()}
-              className="font-medium text-rose-400 hover:text-rose-300"
-            >
-              Empty Trash
-            </button>
-          </div>
-        )}
+      {view === "trash" && trashCount > 0 && (
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-raised/60 px-3 py-2 text-caption text-fg-muted">
+          <span>Auto-purged after 30 days</span>
+          <button
+            type="button"
+            onClick={() => void handleEmptyTrash()}
+            className="hit-target inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-3 text-caption font-medium text-danger hover:bg-danger/20"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden /> Empty Trash
+          </button>
+        </div>
+      )}
 
-        {/* Note List */}
-        <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/70">
-          {isLoading ? (
-            <div className="p-6 text-center text-xs text-zinc-500">Loading notes…</div>
-          ) : notes.length === 0 ? (
-            <div className="p-8 text-center space-y-2">
-              <StickyNote className="mx-auto h-7 w-7 text-zinc-700" />
-              <p className="text-xs text-zinc-400">
-                {search || tagFilter || projectFilter
-                  ? "No notes match your filters."
-                  : view === "trash"
-                  ? "Trash is empty."
-                  : view === "archived"
-                  ? "No archived notes yet."
-                  : "No quick notes yet. Press ⌘J anywhere or click New."}
-              </p>
-            </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {isLoading ? (
+          <ListSkeleton label="Loading notes…" />
+        ) : listError ? (
+          <ErrorState
+            message={listErr instanceof Error ? listErr.message : "Could not load notes"}
+            onRetry={() => void refetchList()}
+          />
+        ) : notes.length === 0 ? (
+          search || tagFilter ? (
+            <NoResults
+              query={search.trim() || `#${tagFilter}`}
+              onClear={() => {
+                setSearch("");
+                setTagFilter("");
+              }}
+            />
+          ) : view === "trash" ? (
+            <EmptyState title="Trash is empty" />
+          ) : view === "archived" ? (
+            <EmptyState title="No archived notes yet" />
+          ) : view === "pinned" ? (
+            <EmptyState title="No pinned notes yet" />
           ) : (
-            notes.map((n, idx) => {
+            <EmptyState
+              title="No quick notes yet"
+              body={
+                <>
+                  Press <kbd className="rounded border border-line px-1.5 text-hint">⌘J</kbd> anywhere or add one here.
+                  {trashCount > 0 && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        onClick={() => setView("trash")}
+                        className="text-accent underline hover:opacity-80"
+                      >
+                        {trashCount} note{trashCount === 1 ? "" : "s"} in Trash
+                      </button>
+                    </>
+                  )}
+                </>
+              }
+              action={newButton}
+            />
+          )
+        ) : (
+          <ul className="divide-y divide-line">
+            {notes.map((n, idx) => {
               const isSelected = activeId === n.id;
               const isChecked = selectedIds.has(n.id);
               const checks = countCheckboxes(n.body);
@@ -690,289 +875,257 @@ export function QuickNotesPage({
                 .replace(/\s+/g, " ")
                 .trim();
               const colorStyle = NOTE_COLOR_STYLES[n.color] ?? NOTE_COLOR_STYLES.none;
+              const title = n.title || "Untitled note";
 
               return (
-                <div
+                <li
                   key={n.id}
-                  onClick={() => {
-                    setActiveId(n.id);
-                    onSelectNoteId?.(n.id);
-                    setMobileDetailOpen(true);
-                  }}
-                  className={`group relative cursor-pointer border-l-2 px-3 py-2.5 transition-colors ${
-                    colorStyle.border
-                  } ${
-                    isSelected
-                      ? "bg-zinc-900/95"
-                      : "hover:bg-zinc-900/50"
+                  className={`flex items-start gap-1 border-l-2 py-1 pr-3 pl-1 transition-colors ${colorStyle.border} ${
+                    isSelected ? "bg-raised" : "hover:bg-raised/50"
                   }`}
                 >
-                  <div className="flex items-start gap-2">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleSelect(n.id, idx, e.shiftKey);
-                      }}
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-opacity ${
-                        isChecked
-                          ? "border-indigo-500 bg-indigo-600 text-white opacity-100"
-                          : "border-zinc-700 bg-zinc-950 text-transparent opacity-0 group-hover:opacity-100"
-                      }`}
-                      aria-label="Select note"
-                    >
-                      <Check className="h-3 w-3" />
-                    </button>
+                  <IconButton
+                    label={`Select ${title}`}
+                    aria-pressed={isChecked}
+                    onClick={(e) => toggleSelect(n.id, idx, e.shiftKey)}
+                    className={`mt-0.5 ${isChecked ? "bg-accent text-surface hover:bg-accent" : "border border-line"}`}
+                  >
+                    <Check className={`h-3 w-3 ${isChecked ? "" : "opacity-0"}`} aria-hidden />
+                  </IconButton>
 
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          {n.pinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
-                          <span className="truncate text-xs font-semibold text-zinc-100">
-                            {n.title}
-                          </span>
-                        </div>
-                        <span className="shrink-0 text-[10px] text-zinc-500">
-                          {formatRelativeTime(n.updated_at)}
+                  <AppLink
+                    tab="quick-notes"
+                    params={{ note: n.id }}
+                    aria-current={isSelected ? "true" : undefined}
+                    onKeyDown={(e) => {
+                      if (e.key === " ") {
+                        e.preventDefault();
+                        e.currentTarget.click();
+                      }
+                    }}
+                    className="block min-w-0 flex-1 space-y-1 rounded-md py-1.5"
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {n.pinned && <Pin className="h-3 w-3 shrink-0 text-warning" aria-label="Pinned" />}
+                        <span className="truncate text-body font-semibold text-fg">{title}</span>
+                      </span>
+                      {/* Plain <time>: a focusable <Time> would nest a tab stop inside the row link. */}
+                      <time
+                        dateTime={n.updated_at}
+                        title={formatFullTime(n.updated_at)}
+                        className="shrink-0 text-caption text-fg-muted"
+                      >
+                        {formatTime(n.updated_at)}
+                      </time>
+                    </span>
+
+                    {snippet && (
+                      <span className="line-clamp-2 block text-caption leading-relaxed text-fg-muted">{snippet}</span>
+                    )}
+
+                    <span className="flex flex-wrap items-center gap-1 pt-0.5">
+                      {checks.total > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-line/90 px-1.5 py-0.5 text-caption text-fg">
+                          <CheckSquare className="h-2.5 w-2.5 text-success" aria-hidden />
+                          {checks.done}/{checks.total}
                         </span>
-                      </div>
-
-                      {snippet && (
-                        <p className="line-clamp-2 text-[11px] leading-relaxed text-zinc-400">
-                          {snippet}
-                        </p>
                       )}
-
-                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                        {checks.total > 0 && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] text-zinc-300">
-                            <CheckSquare className="h-2.5 w-2.5 text-emerald-400" />
-                            {checks.done}/{checks.total}
-                          </span>
-                        )}
-                        {n.context?.label && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-300">
-                            <FolderGit2 className="h-2.5 w-2.5" />
-                            {n.context.label}
-                          </span>
-                        )}
-                        {n.tags.slice(0, 3).map((t) => (
-                          <span
-                            key={t}
-                            className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-400"
-                          >
-                            #{t}
-                          </span>
-                        ))}
-                        {n.tags.length > 3 && (
-                          <span className="text-[10px] text-zinc-500">+{n.tags.length - 3}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                      {n.context?.label && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-accent/10 px-1.5 py-0.5 text-caption text-accent">
+                          <FolderGit2 className="h-2.5 w-2.5" aria-hidden />
+                          {n.context.label}
+                        </span>
+                      )}
+                      {n.tags.slice(0, 3).map((t) => (
+                        <span key={t} className="rounded bg-line/80 px-1.5 py-0.5 text-caption text-fg-muted">
+                          #{t}
+                        </span>
+                      ))}
+                      {n.tags.length > 3 && <span className="text-caption text-fg-muted">+{n.tags.length - 3}</span>}
+                    </span>
+                  </AppLink>
+                </li>
               );
-            })
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+
+  const trashed = Boolean(activeNote?.trashed_at);
+
+  const detailPane = notFound && activeId ? (
+    <DetailNotFound what="Note" id={activeId} onBack={() => closeView("note")} />
+  ) : !activeNote ? (
+    activeId ? (
+      <ListSkeleton label="Loading note…" />
+    ) : (
+      <EmptyState
+        title="Select a note or create a new one"
+        body={
+          <>
+            Press <kbd className="rounded border border-line px-1.5 text-hint">⌘J</kbd> from any page to capture instantly.
+          </>
+        }
+        action={
+          <button type="button" onClick={() => void handleCreateBlank()} className={BTN_PRIMARY}>
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New Quick Note
+          </button>
+        }
+      />
+    )
+  ) : (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+        <span className="text-caption text-fg-muted" aria-live="polite">
+          {saveState === "saving" ? (
+            "Saving…"
+          ) : saveState === "saved" ? (
+            "Saved"
+          ) : saveState === "error" ? (
+            "Save failed"
+          ) : (
+            <>
+              Updated <Time value={activeNote.updated_at} />
+            </>
+          )}
+        </span>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {trashed ? (
+            <>
+              <button type="button" onClick={() => void handleRestoreNote(activeNote)} className={BTN}>
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore
+              </button>
+              <button
+                type="button"
+                onClick={() => void handlePurgeNote(activeNote)}
+                className="hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-3 text-body font-medium text-danger hover:bg-danger/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete forever
+              </button>
+            </>
+          ) : (
+            <>
+              <div role="group" aria-label="Accent colour" className="mr-1 flex items-center rounded-lg border border-line bg-raised px-1">
+                {COLORS.map((c) => {
+                  const active = activeNote.color === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`Accent: ${NOTE_COLOR_STYLES[c].label}`}
+                      aria-pressed={active}
+                      onClick={async () => {
+                        await api.updateQuickNote(activeNote.id, { color: c });
+                        await invalidateAll();
+                      }}
+                      className="hit-target inline-flex items-center justify-center"
+                    >
+                      <span
+                        className={`flex h-4 w-4 items-center justify-center rounded-full ${NOTE_COLOR_STYLES[c].dot} ${
+                          active ? "ring-2 ring-fg/70" : "opacity-60"
+                        }`}
+                      >
+                        {active && <Check className="h-2.5 w-2.5 text-white" aria-hidden />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <IconButton
+                label={activeNote.pinned ? "Unpin" : "Pin to top"}
+                aria-pressed={activeNote.pinned}
+                onClick={() => void handleTogglePin(activeNote)}
+                className={`border ${activeNote.pinned ? "border-warning/40 bg-warning/15 text-warning" : "border-line bg-raised"}`}
+              >
+                <Pin className="h-3.5 w-3.5" aria-hidden />
+              </IconButton>
+
+              <IconButton
+                label={activeNote.archived ? "Unarchive" : "Archive"}
+                onClick={() => void handleToggleArchive(activeNote)}
+                className="border border-line bg-raised"
+              >
+                {activeNote.archived ? (
+                  <ArchiveRestore className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <Archive className="h-3.5 w-3.5" aria-hidden />
+                )}
+              </IconButton>
+
+              <IconButton
+                label="Move to Trash"
+                tone="danger"
+                onClick={() => void handleTrashNote(activeNote)}
+                className="border border-line bg-raised"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              </IconButton>
+            </>
           )}
         </div>
       </div>
 
-      {/* Right Detail Pane */}
-      <div
-        className={`flex min-w-0 flex-1 flex-col bg-zinc-950 ${
-          mobileDetailOpen ? "flex" : "hidden md:flex"
-        }`}
-      >
-        {!activeNote ? (
-          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center space-y-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 border border-zinc-800 text-zinc-600">
-              <StickyNote className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm font-medium text-zinc-300">Select a note or create a new one</p>
-              <p className="mt-1 text-xs text-zinc-500">
-                Press <kbd className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">⌘J</kbd> from any page to capture instantly.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleCreateBlank()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              <Plus className="h-3.5 w-3.5" /> New Quick Note
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* Top Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setMobileDetailOpen(false)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 md:hidden"
-                  aria-label="Back to list"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </button>
-                <span className="text-[11px] text-zinc-500">
-                  {saveState === "saving"
-                    ? "Saving…"
-                    : saveState === "saved"
-                    ? "Saved"
-                    : saveState === "error"
-                    ? "Save failed"
-                    : `Updated ${formatRelativeTime(activeNote.updated_at)}`}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {activeNote.trashed_at ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handleRestoreNote(activeNote)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" /> Restore
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handlePurgeNote(activeNote)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Delete Forever
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {/* Color dots */}
-                    <div className="hidden sm:flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 mr-1">
-                      {COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={async () => {
-                            await api.updateQuickNote(activeNote.id, { color: c });
-                            await invalidateAll();
-                          }}
-                          title={`Accent: ${NOTE_COLOR_STYLES[c].label}`}
-                          className={`h-3 w-3 rounded-full transition-transform ${NOTE_COLOR_STYLES[c].dot} ${
-                            activeNote.color === c
-                              ? "scale-125 ring-2 ring-white/70"
-                              : "opacity-55 hover:opacity-100"
-                          }`}
-                        />
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.updateQuickNote(activeNote.id, { pinned: !activeNote.pinned });
-                        await invalidateAll();
-                      }}
-                      title={activeNote.pinned ? "Unpin" : "Pin to top"}
-                      className={`rounded-lg border p-1.5 transition-colors ${
-                        activeNote.pinned
-                          ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                          : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-100"
-                      }`}
-                    >
-                      <Pin className="h-3.5 w-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.updateQuickNote(activeNote.id, {
-                          archived: !activeNote.archived,
-                          pinned: activeNote.archived ? activeNote.pinned : false,
-                        });
-                        await invalidateAll();
-                        showToast(activeNote.archived ? "Restored from Archive" : "Archived note");
-                      }}
-                      title={activeNote.archived ? "Unarchive" : "Archive"}
-                      className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:text-zinc-100"
-                    >
-                      {activeNote.archived ? (
-                        <ArchiveRestore className="h-3.5 w-3.5" />
-                      ) : (
-                        <Archive className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleTrashNote(activeNote)}
-                      title="Move to Trash"
-                      className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Promote / Handoff Toolbar */}
             {!activeNote.trashed_at && (
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-800/80 bg-zinc-900/40 px-4 py-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mr-1">
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-raised px-4 py-2">
+                <span className="text-caption font-semibold uppercase tracking-wider text-fg-muted mr-1">
                   Promote:
                 </span>
                 <button
                   type="button"
                   onClick={() => void handlePromoteToTask(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500/50 hover:text-indigo-200"
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
                 >
-                  <CheckSquare className="h-3 w-3 text-emerald-400" /> Task
+                  <CheckSquare className="h-3 w-3 text-success" /> Task
                 </button>
                 <button
                   type="button"
                   disabled={exporting}
                   onClick={() => void handleExportObsidian(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500/50 hover:text-indigo-200 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent disabled:opacity-50"
                 >
-                  <FileOutput className="h-3 w-3 text-amber-400" />{" "}
+                  <FileOutput className="h-3 w-3 text-warning" />{" "}
                   {exporting ? "Exporting…" : "Obsidian"}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSendToFrontdoor(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500/50 hover:text-indigo-200"
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
                 >
-                  <Bot className="h-3 w-3 text-indigo-400" /> Ask AI
+                  <Bot className="h-3 w-3 text-accent" /> Ask AI
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyMarkdown(activeNote)}
-                  className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:border-zinc-700"
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-line"
                 >
-                  <Copy className="h-3 w-3 text-zinc-400" /> Copy MD
+                  <Copy className="h-3 w-3 text-fg-muted" /> Copy MD
                 </button>
               </div>
             )}
 
-            {/* Main Scrollable Detail Body */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {/* Title */}
-              <input
-                type="text"
-                value={editTitle}
-                disabled={Boolean(activeNote.trashed_at)}
-                onChange={(e) => {
-                  setEditTitle(e.target.value);
-                  scheduleAutosave(activeNote.id, e.target.value, editBody, editManualTags);
-                }}
-                placeholder="Note title…"
-                className="w-full bg-transparent text-lg font-bold tracking-tight text-zinc-100 placeholder-zinc-600 outline-none disabled:opacity-60"
-              />
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <input
+          type="text"
+          aria-label="Note title"
+          value={editTitle}
+          disabled={trashed}
+          onChange={(e) => {
+            setEditTitle(e.target.value);
+            scheduleAutosave(activeNote.id, e.target.value, editBody, editManualTags);
+          }}
+          placeholder="Note title…"
+          className="w-full bg-transparent text-lg font-bold tracking-tight text-fg placeholder-fg-muted outline-none disabled:opacity-60"
+        />
 
               {/* Context + Promotions + Tags Strip */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {activeNote.context?.label && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] text-indigo-300">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-caption text-accent">
                     <FolderGit2 className="h-3 w-3" />
                     {activeNote.context.link ? (
                       <button
@@ -985,14 +1138,14 @@ export function QuickNotesPage({
                     ) : (
                       activeNote.context.label
                     )}
-                    {!activeNote.trashed_at && (
+                    {!trashed && (
                       <button
                         type="button"
                         onClick={async () => {
                           await api.updateQuickNote(activeNote.id, { context: null });
                           await invalidateAll();
                         }}
-                        className="ml-0.5 text-indigo-400 hover:text-indigo-200"
+                        className="ml-0.5 text-accent hover:text-accent"
                         title="Unlink context"
                       >
                         <X className="h-3 w-3" />
@@ -1004,7 +1157,7 @@ export function QuickNotesPage({
                 {activeNote.promotions.map((p, idx) => (
                   <span
                     key={`${p.kind}-${idx}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300"
+                    className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2.5 py-0.5 text-caption text-success"
                   >
                     {p.link ? (
                       <button
@@ -1020,15 +1173,11 @@ export function QuickNotesPage({
                   </span>
                 ))}
 
-                {activeNote.promotions.length > 0 && !activeNote.archived && !activeNote.trashed_at && (
+                {activeNote.promotions.length > 0 && !activeNote.archived && !trashed && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await api.updateQuickNote(activeNote.id, { archived: true, pinned: false });
-                      await invalidateAll();
-                      showToast("Archived promoted note");
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-500"
+                    onClick={() => void handleToggleArchive(activeNote, "Archived promoted note")}
+                    className="inline-flex items-center gap-1 rounded-full border border-line bg-raised px-2 py-0.5 text-caption text-fg hover:border-fg-muted"
                   >
                     <Archive className="h-2.5 w-2.5" /> Archive note
                   </button>
@@ -1039,29 +1188,25 @@ export function QuickNotesPage({
                   return (
                     <span
                       key={t}
-                      className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300"
+                      className="inline-flex items-center gap-1 rounded-full border border-line bg-raised px-2 py-0.5 text-caption text-fg"
                     >
                       <button
                         type="button"
                         onClick={() => setTagFilter(tagFilter === t ? "" : t)}
-                        className="hover:text-indigo-300"
+                        className="hover:text-accent"
                       >
                         #{t}
                       </button>
-                      {isManual && !activeNote.trashed_at && (
-                        <button
-                          type="button"
-                          onClick={() => removeManualTag(t)}
-                          className="text-zinc-500 hover:text-zinc-200"
-                        >
-                          <X className="h-2.5 w-2.5" />
-                        </button>
+                      {isManual && !trashed && (
+                        <IconButton label={`Remove tag ${t}`} onClick={() => removeManualTag(t)} className="-my-1 -mr-1.5">
+                          <X className="h-3 w-3" aria-hidden />
+                        </IconButton>
                       )}
                     </span>
                   );
                 })}
 
-                {!activeNote.trashed_at && (
+                {!trashed && (
                   <input
                     type="text"
                     value={tagInput}
@@ -1074,52 +1219,46 @@ export function QuickNotesPage({
                     }}
                     onBlur={addManualTag}
                     placeholder="+ tag"
-                    className="w-20 rounded-full border border-dashed border-zinc-700 bg-transparent px-2 py-0.5 text-[11px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-indigo-500"
+                    className="w-20 rounded-full border border-dashed border-line bg-transparent px-2 py-0.5 text-caption text-fg placeholder-fg-muted outline-none focus:border-accent"
                   />
                 )}
               </div>
 
-              {/* Editor / Preview */}
-              <QuickNoteEditor
-                value={editBody}
-                onChange={(next) => {
-                  if (activeNote.trashed_at) return;
-                  setEditBody(next);
-                  scheduleAutosave(activeNote.id, editTitle, next, editManualTags);
-                }}
-                noteId={activeNote.id}
-                mode={activeNote.trashed_at ? "preview" : editorMode}
-                onModeChange={handleModeChange}
-                showModeSwitcher={!activeNote.trashed_at}
-                minHeightClass="min-h-[22rem]"
-                availableTags={availableTags}
-                onToggleCheckbox={activeNote.trashed_at ? undefined : handleToggleCheckbox}
-                onLinkClick={onDeepLink}
-              />
-            </div>
-          </>
+        {trashed ? (
+          <div className="min-h-[22rem] p-1">
+            <QuickNoteMarkdown content={editBody} onLinkClick={onDeepLink} />
+          </div>
+        ) : (
+          <QuickNoteEditor
+            value={editBody}
+            onChange={(next) => {
+              setEditBody(next);
+              scheduleAutosave(activeNote.id, editTitle, next, editManualTags);
+            }}
+            noteId={activeNote.id}
+            mode={editorMode}
+            onModeChange={handleModeChange}
+            showModeSwitcher
+            minHeightClass="min-h-[22rem]"
+            availableTags={availableTags}
+            onToggleCheckbox={handleToggleCheckbox}
+            onLinkClick={onDeepLink}
+          />
         )}
       </div>
+    </div>
+  );
 
-      {/* Toast with optional Undo */}
-      {toast && (
-        <div className="fixed right-4 bottom-20 md:bottom-5 z-50 flex items-center gap-3 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs text-zinc-100 shadow-2xl">
-          <span>{toast.message}</span>
-          {toast.undoLabel && toast.onUndo && (
-            <button
-              type="button"
-              onClick={async () => {
-                const fn = toast.onUndo;
-                setToast(null);
-                if (fn) await fn();
-              }}
-              className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-indigo-500"
-            >
-              {toast.undoLabel}
-            </button>
-          )}
-        </div>
-      )}
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-surface">
+      <ListDetail
+        list={listPane}
+        detail={detailPane}
+        hasSelection={Boolean(activeId)}
+        onBack={() => closeView("note")}
+        listLabel="notes"
+        listWidth={384}
+      />
     </div>
   );
 }
