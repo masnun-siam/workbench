@@ -15,7 +15,7 @@ TS_HTTPS_PORT ?= 443
 PYTHON ?= $(shell for p in python3.14 python3.13 python3.12 python3.11 python3; do if command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then echo $$p; break; fi; done)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down restart status logs url build rebuild dev test https-up https-down android-build android-install android-release android-install-release android-keystore android-publish
+.PHONY: help setup up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish
 
 help:
 	@echo "Workbench Commands (make <target>)"
@@ -38,7 +38,8 @@ help:
 	@echo "  android-keystore One-time: create the release signing keystore (~/.workbench/android/release.jks)"
 	@echo "  android-publish  Build + verify release-signed APK and publish it for OTA (NOTES=\"...\" optional)"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
-	@echo "  test      Run Rust unit tests and frontend build check"
+	@echo "  test      Run Rust tests, web build, Vitest and the Playwright smoke suite (dark, every tab, 3 widths)"
+	@echo "  test-full Same as test, with the full Playwright matrix (dark and light)"
 
 setup:
 	@bash "$(CURDIR)/scripts/setup.sh"
@@ -198,9 +199,20 @@ rebuild:
 dev:
 	@cd "$(CURDIR)" && ./scripts/dev.sh
 
+# Playwright runs against web/dist (vite preview on :4174), so the build comes first.
 test:
 	@cd "$(CURDIR)/server" && cargo test
 	@cd "$(CURDIR)/web" && npm run build
+	@cd "$(CURDIR)/web" && npm test
+	@cd "$(CURDIR)/web" && npm run typecheck:e2e
+	@cd "$(CURDIR)/web" && npm run test:e2e
+
+test-full:
+	@cd "$(CURDIR)/server" && cargo test
+	@cd "$(CURDIR)/web" && npm run build
+	@cd "$(CURDIR)/web" && npm test
+	@cd "$(CURDIR)/web" && npm run typecheck:e2e
+	@cd "$(CURDIR)/web" && npm run test:e2e:full
 
 # A stale JAVA_HOME (e.g. inherited by the Workbench daemon) is ignored unless it holds a java binary.
 # Otherwise Android Studio's bundled JDK (macOS/Linux), else empty so gradlew uses java on PATH.

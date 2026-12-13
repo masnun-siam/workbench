@@ -484,6 +484,17 @@ if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules
   run npm ci
 fi
 ok "web dependencies"
+# The browser the web tests run in. A no-op when this Playwright version's Chromium is present.
+run npx playwright install chromium
+ok "Playwright Chromium (for make test)"
+if [[ "$OS" == "Linux" ]]; then
+  # Chromium's system libraries; needs root.
+  if [[ $(id -u) -eq 0 || -n "$SUDO" ]] && run $SUDO npx playwright install-deps chromium; then
+    ok "Playwright Chromium system libraries"
+  else
+    note "Couldn't install Chromium's system libraries. If make test can't start the browser, run: sudo npx playwright install-deps chromium (in web/)"
+  fi
+fi
 run npm run build
 ok "web bundle → web/dist"
 cd "$ROOT_DIR/server"
