@@ -12,11 +12,10 @@ use anyhow::{anyhow, bail};
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use uuid::Uuid;
 
 use crate::{
-    models::{ProjectRecord, RunRecord, SlackTemplateRecord},
-    services::{frontdoor, make, slack},
+    models::{ProjectRecord, SlackTemplateRecord},
+    services::{frontdoor, make, runner::make_run_record, slack},
     state::AppState,
 };
 
@@ -380,36 +379,19 @@ pub async fn execute_schedule(
         sched.prompt.clone()
     };
 
-    let run_id = Uuid::new_v4().to_string();
-    let record = RunRecord {
-        id: run_id.clone(),
-        project_id: sched.project_id.clone(),
+    let record = make_run_record(
+        sched.project_id.clone(),
         repo_path,
-        skill_id: sched.skill_id.clone(),
-        title: format!("[Scheduled] {}", sched.name),
-        prompt: full_prompt,
-        engine: sched.engine.clone(),
-        mode: "interactive".to_string(),
-        permission_mode: sched.permission_mode.clone(),
-        status: "running".to_string(),
-        provider_session_id: None,
-        issue_number: None,
-        github_repo: None,
-        batch_id: None,
-        pending_question_json: None,
-        exit_code: None,
-        created_at: now.clone(),
-        started_at: Some(now.clone()),
-        finished_at: None,
-        pty_session_id: None,
-        transcript_cursor: None,
-        activity: None,
-        pr_number: None,
-        jev_health: None,
-        idle_since: None,
-        auto_end_checked_at: None,
-        idle_nudges: 0,
-    };
+        sched.skill_id.clone(),
+        format!("[Scheduled] {}", sched.name),
+        full_prompt,
+        sched.engine.clone(),
+        sched.permission_mode.clone(),
+        None,
+        None,
+        None,
+        false,
+    );
 
     let saved = state.runner.create_and_maybe_start(record, true).await?;
     sqlx::query(
@@ -573,6 +555,7 @@ pub fn spawn_scheduler_loop(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::RunRecord;
     use chrono::TimeZone;
 
     #[test]
@@ -594,5 +577,75 @@ mod tests {
         assert_eq!(next.hour(), 18);
         assert_eq!(next.minute(), 30);
         assert_eq!(next.weekday().num_days_from_monday(), 0); // Monday
+    }
+
+    #[tokio::test]
+    async fn prompt_schedule_starts_as_fresh_run_without_resume_error() {
+        use crate::{
+            config::AppConfig,
+            db::init_pool,
+            services::runner::RunManager,
+        };
+        use tempfile::TempDir;
+
+        let tmp = TempDir::new().unwrap();
+        let db_path = tmp.path().join("sched.db");
+        let pool = init_pool(&db_path).await.unwrap();
+        let cfg = AppConfig {
+            host: "127.0.0.1".to_string(),
+            port: 14173,
+            db_path,
+            config_path: None,
+            static_dir: None,
+            bearer_token: None,
+        };
+        let mut state = AppState::new(cfg, pool.clone());
+        // Detach PTY so open_terminal_with runs through the fresh-vs-resume decision
+        // and stops right before spawning an external process.
+        state.runner = RunManager::new(pool.clone());
+
+        let sched = ScheduledRoutine {
+            id: "sched-prompt-fresh".to_string(),
+            name: "Security Check".to_string(),
+            description: String::new(),
+            kind: "prompt".to_string(),
+            skill_id: None,
+            prompt: "Run security audit".to_string(),
+            make_source: None,
+            make_target: None,
+            project_id: None,
+            engine: "claude".to_string(),
+            permission_mode: "bypass".to_string(),
+            schedule_preset: "daily".to_string(),
+            cron_expr: "45 23 * * *".to_string(),
+            enabled: 1,
+            builtin: 0,
+            last_run_at: None,
+            last_run_id: None,
+            last_status: None,
+            created_at: "2026-12-13T00:00:00Z".to_string(),
+            updated_at: "2026-12-13T00:00:00Z".to_string(),
+            slack_template_id: None,
+            slack_recipient_id: None,
+            slack_recipient_label: None,
+        };
+
+        let err = execute_schedule(&state, &sched, false)
+            .await
+            .expect_err("detached PTY should fail at launch, not succeed");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("terminal backend not available"),
+            "expected fresh run to reach PTY launch, instead got: {msg}"
+        );
+
+        let saved: RunRecord = sqlx::query_as("SELECT * FROM runs ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(
+            saved.started_at.is_none(),
+            "scheduled run must be created with started_at = None so open_terminal_with treats it as fresh"
+        );
     }
 }
