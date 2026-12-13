@@ -1,3 +1,5 @@
+// @ui-tokens
+import { SegmentedControl } from "./ui/SegmentedControl";
 import type { FrontdoorEngine, FrontdoorModel } from "../types";
 
 const MODEL_KEY = "wb.frontdoor.model";
@@ -21,6 +23,20 @@ export function loadModel(): FrontdoorModel {
   }
 }
 
+const ENGINE_OPTIONS = [
+  { value: "hermes", label: "Hermes" },
+  { value: "claude", label: "Claude" },
+];
+
+const MODEL_OPTIONS = [
+  { value: "auto", label: "Auto" },
+  { value: "haiku", label: "Haiku" },
+  { value: "sonnet", label: "Sonnet" },
+  { value: "opus", label: "Opus" },
+];
+
+const MODEL_HINT = "Auto: picks by task";
+
 export function EngineToggle({
   engine,
   onChange,
@@ -29,50 +45,51 @@ export function EngineToggle({
   onChange: (e: FrontdoorEngine) => void;
 }) {
   return (
-    <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]">
-      {(["hermes", "claude"] as const).map((e) => (
-        <button
-          key={e}
-          onClick={() => {
-            onChange(e);
-            try {
-              localStorage.setItem(ENGINE_KEY, e);
-            } catch {
-              // ignore
-            }
-          }}
-          className={`rounded-md px-2 py-1 font-medium capitalize ${
-            engine === e ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
-          }`}
-        >
-          {e}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl
+      label="Engine"
+      options={ENGINE_OPTIONS}
+      value={engine}
+      onChange={(v) => {
+        const e: FrontdoorEngine = v === "claude" ? "claude" : "hermes";
+        onChange(e);
+        try {
+          localStorage.setItem(ENGINE_KEY, e);
+        } catch {
+          // ignore
+        }
+      }}
+    />
+  );
+}
+
+/** The engine of an existing chat: fixed, not a control. */
+export function EngineBadge({ engine, className = "" }: { engine: FrontdoorEngine; className?: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded border border-line px-1.5 py-0.5 font-mono text-caption uppercase text-fg-muted ${className}`}
+    >
+      {engine === "claude" ? "claude" : "hermes"}
+    </span>
   );
 }
 
 export function ModelToggle({ model, onChange }: { model: FrontdoorModel; onChange: (m: FrontdoorModel) => void }) {
   return (
-    <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]">
-      {(["auto", "haiku", "sonnet", "opus"] as const).map((m) => (
-        <button
-          key={m}
-          onClick={() => {
-            onChange(m);
-            try {
-              localStorage.setItem(MODEL_KEY, m);
-            } catch {
-              // ignore
-            }
-          }}
-          className={`rounded-md px-2 py-1 font-medium capitalize ${
-            model === m ? "bg-zinc-700 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
-          }`}
-        >
-          {m}
-        </button>
-      ))}
-    </div>
+    <span title={MODEL_HINT}>
+      <SegmentedControl
+        label="Model (Auto: picks by task)"
+        options={MODEL_OPTIONS}
+        value={model}
+        onChange={(v) => {
+          const m: FrontdoorModel = v === "opus" || v === "sonnet" || v === "haiku" ? v : "auto";
+          onChange(m);
+          try {
+            localStorage.setItem(MODEL_KEY, m);
+          } catch {
+            // ignore
+          }
+        }}
+      />
+    </span>
   );
 }

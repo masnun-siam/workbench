@@ -1,7 +1,9 @@
+// @ui-tokens
 import { useEffect, useState } from "react";
-import { Check, Loader2, X } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { api } from "../api";
 import type { EndDonePreviewItem } from "../types";
+import { Dialog } from "./ui/Dialog";
 
 /** "End done sessions": jev judges every idle/done session first; the user can override any verdict; nothing ends until Confirm. */
 export function EndDoneModal({ onClose, onEnded }: { onClose: () => void; onEnded: () => void }) {
@@ -80,26 +82,26 @@ export function EndDoneModal({ onClose, onEnded }: { onClose: () => void; onEnde
           onClick={() => toggle(i.run_id)}
           aria-pressed={on}
           className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors ${
-            on ? "border-emerald-700/60 bg-emerald-950/30 hover:bg-emerald-950/50" : "border-zinc-800 bg-zinc-900/60 hover:bg-zinc-900"
+            on ? "border-success/60 bg-success/10 hover:bg-success/20" : "border-line bg-surface hover:bg-line/40"
           }`}
         >
           <span
             className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-              on ? "border-emerald-500 bg-emerald-600 text-white" : "border-zinc-600"
+              on ? "border-success bg-success text-white" : "border-fg-muted"
             }`}
           >
-            {on && <Check className="h-3 w-3" />}
+            {on && <Check className="h-3 w-3" aria-hidden />}
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
-              <span className="truncate text-xs font-medium text-zinc-100">{i.title}</span>
+              <span className="truncate text-caption font-medium text-fg">{i.title}</span>
               {isOverride && (
-                <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                <span className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-caption font-medium text-warning">
                   {on ? "you: end" : "you: keep"}
                 </span>
               )}
             </span>
-            <span className="block text-[11px] text-zinc-400" title={`jev ${i.confidence.toFixed(2)}`}>
+            <span className="block text-caption text-fg-muted" title={`jev ${i.confidence.toFixed(2)}`}>
               {i.reason}
             </span>
           </span>
@@ -119,7 +121,7 @@ export function EndDoneModal({ onClose, onEnded }: { onClose: () => void; onEnde
           <button
             type="button"
             onClick={() => setGroup(list, !allOn)}
-            className="text-[11px] text-zinc-400 hover:text-zinc-200"
+            className="hit-target text-caption text-fg-muted hover:text-fg"
           >
             {allOn ? "Keep all" : "End all"}
           </button>
@@ -130,51 +132,45 @@ export function EndDoneModal({ onClose, onEnded }: { onClose: () => void; onEnde
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4" onClick={onClose}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-xl flex-col rounded-t-2xl border border-zinc-800 bg-zinc-950 sm:rounded-2xl"
-      >
-        <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-          <div className="text-sm font-semibold text-zinc-100">
-            {items ? `End ${willEnd.length} of ${items.length} sessions?` : "End done sessions"}
-          </div>
-          <button onClick={onClose} className="rounded p-1 text-zinc-400 hover:bg-zinc-800">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
-          {!items && !error && (
-            <div className="flex items-center gap-2 text-zinc-400">
-              <Loader2 className="h-4 w-4 animate-spin" /> jev is checking each session...
-            </div>
-          )}
-          {error && <p className="text-rose-400">{error}</p>}
-          {outcome && <p className="text-amber-300">{outcome}</p>}
-          {items && items.length === 0 && <p className="text-zinc-400">No idle or done sessions.</p>}
-          {jevDone.length > 0 && group("jev: done", "text-emerald-400", jevDone)}
-          {jevKeep.length > 0 && group("jev: not done", "text-zinc-400", jevKeep)}
-          {items && items.length > 0 && (
-            <p className="text-[11px] text-zinc-500">
-              Tap a session to override jev{overridden > 0 ? ` (${overridden} overridden)` : ""}. Ended sessions stay in the
-              list as completed and can be resumed.
-            </p>
-          )}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-zinc-800 px-4 py-3">
-          <button onClick={onClose} className="rounded-lg px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
+    <Dialog
+      open
+      onClose={onClose}
+      variant="modal"
+      label={items ? `End ${willEnd.length} of ${items.length} sessions?` : "End done sessions"}
+      footer={
+        <>
+          <button onClick={onClose} className="hit-target rounded-lg px-3 text-caption text-fg hover:bg-line">
             Cancel
           </button>
           <button
             onClick={confirm}
             disabled={ending || willEnd.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:opacity-90 disabled:opacity-50"
           >
-            {ending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {ending && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
             Confirm{willEnd.length > 0 ? ` (end ${willEnd.length})` : ""}
           </button>
-        </div>
+        </>
+      }
+    >
+      <div className="space-y-4 px-4 py-3 text-caption">
+        {!items && !error && (
+          <div className="flex items-center gap-2 text-fg-muted">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> jev is checking each session...
+          </div>
+        )}
+        {error && <p className="text-danger">{error}</p>}
+        {outcome && <p className="text-warning">{outcome}</p>}
+        {items && items.length === 0 && <p className="text-fg-muted">No idle or done sessions.</p>}
+        {jevDone.length > 0 && group("jev: done", "text-success", jevDone)}
+        {jevKeep.length > 0 && group("jev: not done", "text-fg-muted", jevKeep)}
+        {items && items.length > 0 && (
+          <p className="text-caption text-fg-muted">
+            Tap a session to override jev{overridden > 0 ? ` (${overridden} overridden)` : ""}. Ended sessions stay in the
+            list as completed and can be resumed.
+          </p>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }

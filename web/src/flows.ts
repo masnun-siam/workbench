@@ -32,6 +32,16 @@ export interface Flow {
   steps: FlowStep[];
 }
 
+/** One-line meaning of each human gate a step can name, for the glossary and the gate tooltips. */
+export const GATE_HELP: Record<string, string> = {
+  H1: "Human gate 1: a person approves and merges the PRD pull request before the work is broken into issues.",
+  H2: "Human gate 2: a person reviews and merges the code pull request, then tells the session \"merged\".",
+  merge: "A person merges the pull request. Agents never merge.",
+  reporter: "The person who reported the bug answers the questions left on the issue; then reproduce-bug runs again.",
+  release: "A person opens the release pull request from staging to the production branch and merges it.",
+  "in this PR": "Not a separate issue: a person makes the smallest fix inside the pull request being worked on, in its own commit.",
+};
+
 export const FLOWS: Flow[] = [
   {
     id: "new-project",
@@ -89,7 +99,7 @@ export const FLOWS: Flow[] = [
     steps: [
       {
         id: "prd",
-        title: "Write the PRD: interview, PRD file, epic #E, PRD PR",
+        title: "Write the PRD: interview, PRD file, its GitHub epic, PRD PR",
         skill: "blubird:create-prd",
         args: "{idea}",
         where: "docs",

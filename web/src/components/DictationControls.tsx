@@ -1,3 +1,4 @@
+// @ui-tokens
 import {
   forwardRef,
   useCallback,
@@ -209,7 +210,7 @@ export function DictateButton({
   className = "",
 }: DictateButtonProps) {
   const iconCls = size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4";
-  const boxCls = size === "sm" ? "h-7 w-7" : "h-9 w-9";
+  const boxCls = size === "sm" ? "hit-target h-7 w-7" : "hit-target h-9 w-9";
 
   const title = dictation.isRecording
     ? "Stop dictation (Alt+M)"
@@ -222,16 +223,16 @@ export function DictateButton({
         : "Voice dictation (configure API key in Settings)";
 
   const stateCls = dictation.isRecording
-    ? "!border-rose-500/80 !bg-rose-600 !text-white shadow-sm shadow-rose-500/30 ring-2 ring-rose-500/30 hover:!bg-rose-500"
+    ? "!border-danger/80 !bg-danger !text-white shadow-sm shadow-danger/30 ring-2 ring-danger/30 hover:!bg-danger/90"
     : dictation.isBusy
-      ? "!border-amber-500/40 !bg-amber-500/15 !text-amber-300"
+      ? "!border-warning/40 !bg-warning/15 !text-warning"
       : variant === "standalone"
         ? dictation.configured
-          ? "border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-800 hover:text-zinc-100"
-          : "border border-zinc-800/70 bg-zinc-900/60 text-zinc-600 hover:border-zinc-700 hover:bg-zinc-800/80 hover:text-zinc-400"
+          ? "border border-line bg-raised text-fg-muted hover:bg-line hover:text-fg"
+          : "border border-line bg-raised/60 text-fg-muted hover:bg-line hover:text-fg"
         : dictation.configured
-          ? "border border-zinc-800/80 bg-zinc-900/85 text-zinc-400 backdrop-blur-xs hover:border-zinc-700 hover:bg-zinc-800 hover:text-zinc-100"
-          : "border border-transparent bg-transparent text-zinc-600 hover:border-zinc-800 hover:bg-zinc-900/80 hover:text-zinc-400";
+          ? "border border-line bg-raised/85 text-fg-muted backdrop-blur-xs hover:bg-line hover:text-fg"
+          : "border border-transparent bg-transparent text-fg-muted hover:border-line hover:bg-raised/80 hover:text-fg";
 
   return (
     <button
@@ -241,7 +242,7 @@ export function DictateButton({
       title={title}
       aria-label={title}
       aria-pressed={dictation.isRecording}
-      className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-40 ${boxCls} ${stateCls} ${className}`}
+      className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-40 ${boxCls} ${stateCls} ${className}`}
     >
       {dictation.isBusy ? (
         <Loader2 className={`${iconCls} animate-spin`} />
@@ -264,10 +265,10 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
     return (
       <div
         role="status"
-        className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border border-amber-500/30 bg-amber-950/35 px-3 py-2 text-xs text-amber-200 shadow-xs ${className}`}
+        className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-fg shadow-xs ${className}`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-warning" />
           <span className="min-w-0 flex-1 break-words leading-snug">{dictation.error}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -275,7 +276,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
             <button
               type="button"
               onClick={dictation.retry}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border hit-target border-warning/40 bg-warning/20 px-2.5 py-1 text-caption font-medium text-fg transition hover:bg-warning/30"
             >
               <RotateCcw className="h-3 w-3" />
               Retry
@@ -288,7 +289,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
                 dictation.clearError();
                 window.dispatchEvent(new CustomEvent("workbench:open-tab", { detail: "settings" }));
               }}
-              className="cursor-pointer rounded-md border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/25"
+              className="cursor-pointer rounded-md border hit-target border-warning/30 bg-warning/15 px-2.5 py-1 text-caption font-medium text-fg transition hover:bg-warning/25"
             >
               Open Settings
             </button>
@@ -296,7 +297,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           <button
             type="button"
             onClick={dictation.clearError}
-            className="cursor-pointer rounded-md p-1 text-amber-300/70 transition hover:bg-amber-500/15 hover:text-amber-100"
+            className="cursor-pointer hit-target inline-flex items-center justify-center rounded-md p-1 text-warning transition hover:bg-warning/15 hover:text-fg"
             aria-label="Dismiss dictation notice"
           >
             <X className="h-3.5 w-3.5" />
@@ -318,32 +319,32 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
       aria-live="polite"
       className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border px-3 py-1.5 text-xs shadow-sm ${
         isBusy
-          ? "border-amber-500/30 bg-amber-950/30 text-amber-100"
-          : "border-rose-500/35 bg-gradient-to-r from-rose-950/60 via-rose-950/35 to-zinc-900/80 text-zinc-100"
+          ? "border-warning/30 bg-warning/10 text-fg"
+          : "border-danger/35 bg-gradient-to-r from-danger/15 via-danger/10 to-raised/80 text-fg"
       } ${className}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {dictation.isRecording ? (
           <span className="inline-flex h-3.5 items-center gap-[2px] shrink-0" aria-hidden="true">
             <span
-              className="animate-voice-bar h-3 w-[2.5px] rounded-full bg-rose-400"
+              className="animate-voice-bar h-3 w-[2.5px] rounded-full bg-danger"
               style={{ animationDelay: "0ms" }}
             />
             <span
-              className="animate-voice-bar h-3.5 w-[2.5px] rounded-full bg-rose-500"
+              className="animate-voice-bar h-3.5 w-[2.5px] rounded-full bg-danger"
               style={{ animationDelay: "160ms" }}
             />
             <span
-              className="animate-voice-bar h-2.5 w-[2.5px] rounded-full bg-rose-400"
+              className="animate-voice-bar h-2.5 w-[2.5px] rounded-full bg-danger"
               style={{ animationDelay: "320ms" }}
             />
           </span>
         ) : (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-400" />
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-warning" />
         )}
         <span
-          className={`shrink-0 font-mono text-[11px] font-medium tabular-nums ${
-            isBusy ? "text-amber-300" : "text-rose-300"
+          className={`shrink-0 font-mono text-caption font-medium tabular-nums ${
+            isBusy ? "text-warning" : "text-danger"
           }`}
         >
           {dictation.phase === "connecting"
@@ -353,11 +354,11 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
               : formatElapsed(dictation.elapsedSec)}
         </span>
         {dictation.interimText ? (
-          <span className="min-w-0 flex-1 truncate italic text-zinc-200">
+          <span className="min-w-0 flex-1 truncate italic text-fg">
             {dictation.interimText}
           </span>
         ) : dictation.isRecording ? (
-          <span className="truncate text-zinc-400">
+          <span className="truncate text-fg-muted">
             {dictation.mode === "streaming" ? "Listening…" : "Recording audio…"}
           </span>
         ) : null}
@@ -367,7 +368,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           <button
             type="button"
             onClick={dictation.stop}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white shadow-xs transition hover:bg-rose-500"
+            className="hit-target inline-flex cursor-pointer items-center gap-1 rounded-md bg-danger px-2.5 py-1 text-caption font-medium text-surface shadow-xs transition hover:bg-danger/90"
           >
             <Check className="h-3 w-3" />
             Done
@@ -377,7 +378,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           type="button"
           onClick={dictation.cancel}
           title="Cancel dictation (Esc)"
-          className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+          className="cursor-pointer hit-target rounded-md px-2 py-1 text-caption text-fg-muted transition hover:bg-line hover:text-fg"
         >
           Esc
         </button>
@@ -451,9 +452,9 @@ export const VoiceTextarea = forwardRef<HTMLTextAreaElement, VoiceTextareaProps>
 
     const resolvedAlign = buttonAlign ?? (autoGrow && rows === 1 ? "bottom" : "top");
     const recordingRingCls = dictation.isRecording
-      ? "!border-rose-500/60 ring-2 ring-rose-500/15"
+      ? "!border-danger/60 ring-2 ring-danger/15"
       : dictation.isBusy
-        ? "!border-amber-500/50 ring-2 ring-amber-500/10"
+        ? "!border-warning/50 ring-2 ring-warning/10"
         : "";
     const posCls =
       resolvedAlign === "bottom"

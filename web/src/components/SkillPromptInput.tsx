@@ -1,3 +1,4 @@
+// @ui-tokens
 import {
   forwardRef,
   useCallback,
@@ -40,39 +41,44 @@ interface SkillLook {
 const LOOKS: Record<string, SkillLook> = {
   Lifecycle: {
     icon: Rocket,
-    tile: "bg-indigo-500/15 text-indigo-300 ring-indigo-400/25",
-    chip: "border-indigo-400/40 bg-indigo-500/15 text-indigo-200",
+    tile: "bg-accent/15 text-accent ring-accent/25",
+    chip: "border-accent/40 bg-accent/15 text-fg",
   },
   "Review & QA": {
     icon: ShieldCheck,
-    tile: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/25",
-    chip: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200",
+    tile: "bg-success/15 text-success ring-success/25",
+    chip: "border-success/40 bg-success/15 text-fg",
   },
   "Release & Comms": {
     icon: Megaphone,
-    tile: "bg-amber-500/15 text-amber-300 ring-amber-400/25",
-    chip: "border-amber-400/40 bg-amber-500/15 text-amber-200",
+    tile: "bg-warning/15 text-warning ring-warning/25",
+    chip: "border-warning/40 bg-warning/15 text-fg",
   },
   "Reporting & Reconcile": {
     icon: BarChart3,
-    tile: "bg-sky-500/15 text-sky-300 ring-sky-400/25",
-    chip: "border-sky-400/40 bg-sky-500/15 text-sky-200",
+    tile: "bg-line text-fg ring-fg-muted/25",
+    chip: "border-fg-muted/40 bg-line text-fg",
   },
   "Knowledge & Tasks": {
     icon: BookOpen,
-    tile: "bg-violet-500/15 text-violet-300 ring-violet-400/25",
-    chip: "border-violet-400/40 bg-violet-500/15 text-violet-200",
+    tile: "bg-danger/15 text-danger ring-danger/25",
+    chip: "border-danger/40 bg-danger/15 text-fg",
   },
 };
 
 const DEFAULT_LOOK: SkillLook = {
   icon: Sparkles,
-  tile: "bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-400/25",
-  chip: "border-fuchsia-400/40 bg-fuchsia-500/15 text-fuchsia-200",
+  tile: "bg-raised text-fg-muted ring-line",
+  chip: "border-line bg-raised text-fg",
 };
 
 export function skillLook(category: string): SkillLook {
   return LOOKS[category] ?? DEFAULT_LOOK;
+}
+
+function firstSentence(text: string): string {
+  const m = /^.*?[.!?](?=\s|$)/s.exec(text.trim());
+  return m ? m[0] : text;
 }
 
 /** The text actually sent: `/ns:skill args`. */
@@ -118,7 +124,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
   return (
     <>
       {text.slice(0, idx)}
-      <mark className="rounded-sm bg-indigo-500/25 px-px text-indigo-100">
+      <mark className="rounded-sm bg-accent/25 px-px text-fg">
         {text.slice(idx, idx + query.length)}
       </mark>
       {text.slice(idx + query.length)}
@@ -145,7 +151,7 @@ export function SkillChip({
     <span
       title={`${skill.command}\n\n${skill.description}`}
       className={`animate-pop inline-flex max-w-[16rem] items-center gap-1 rounded-md border font-sans font-medium shadow-sm shadow-black/30 ${look.chip} ${
-        size === "xs" ? "h-5 pl-1 pr-0.5 text-[11px]" : "h-6 pl-1.5 pr-1 text-xs"
+        size === "xs" ? "h-5 pl-1 pr-0.5 text-caption" : "h-6 pl-1.5 pr-1 text-caption"
       }`}
     >
       <Icon className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"} />
@@ -159,7 +165,7 @@ export function SkillChip({
           aria-label={`Remove ${skill.command}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={onRemove}
-          className="ml-0.5 grid h-4 w-4 shrink-0 place-items-center rounded opacity-60 transition hover:bg-white/10 hover:opacity-100"
+          className="ml-0.5 grid h-4 w-4 shrink-0 place-items-center rounded opacity-60 transition hover:bg-line hover:opacity-100"
         >
           <X className="h-3 w-3" />
         </button>
@@ -195,6 +201,8 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
       style,
       disabled,
       wrapperClassName = "",
+      "aria-label": ariaLabel,
+      "aria-labelledby": ariaLabelledBy,
       ...rest
     },
     forwardedRef
@@ -338,6 +346,11 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
           return;
         }
       }
+      // Picker open with no match: Enter does nothing (FR-17); Esc dismisses it, then Enter sends.
+      if (open && results.length === 0 && e.key === "Enter" && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        return;
+      }
       if (open && e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -368,17 +381,18 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
       menu = (
         <div
           role="listbox"
+          aria-label="Skills"
           style={{ ["--pop-from" as string]: placeAbove ? "4px" : "-4px" }}
-          className={`animate-pop absolute left-0 right-0 z-40 overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/95 shadow-2xl shadow-black/60 ring-1 ring-black/40 backdrop-blur-md ${
+          className={`animate-pop absolute left-0 right-0 z-40 overflow-hidden rounded-xl border border-line bg-raised shadow-2xl shadow-black/60 ring-1 ring-black/40 backdrop-blur-md ${
             placeAbove ? "bottom-full mb-2" : "top-full mt-2"
           }`}
         >
-          <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2 text-caption font-medium uppercase tracking-wider text-fg-muted">
             <span className="flex items-center gap-1.5">
-              <Sparkles className="h-3 w-3 text-indigo-400" />
+              <Sparkles className="h-3 w-3 text-accent" />
               Skills
               {token?.query && (
-                <span className="normal-case tracking-normal text-zinc-400">
+                <span className="normal-case tracking-normal text-fg-muted">
                   matching “{token.query}”
                 </span>
               )}
@@ -387,8 +401,8 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
           </div>
           <div ref={listRef} className="max-h-72 overflow-y-auto overscroll-contain p-1.5">
             {results.length === 0 ? (
-              <div className="px-3 py-6 text-center text-xs text-zinc-500">
-                No skill matches “/{token?.query}”
+              <div className="px-3 py-6 text-center text-xs text-fg-muted">
+                No skill matches — Esc to type plain text
               </div>
             ) : (
               results.map((s, idx) => {
@@ -406,7 +420,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
                     onMouseMove={() => !isActive && setActive(idx)}
                     onClick={() => pick(s)}
                     className={`group flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left font-sans transition-colors ${
-                      isActive ? "bg-zinc-800/90" : "hover:bg-zinc-800/50"
+                      isActive ? "bg-line" : "hover:bg-line/50"
                     }`}
                   >
                     <span
@@ -416,36 +430,36 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
-                        <span className="truncate font-mono text-xs text-zinc-100">
-                          <span className="text-zinc-500">/{s.namespace}:</span>
+                        <span className="truncate font-mono text-xs text-fg">
+                          <span className="text-fg-muted">/{s.namespace}:</span>
                           <Highlight text={s.name} query={token?.query ?? ""} />
                         </span>
-                        <span className="hidden shrink-0 rounded border border-zinc-700/80 px-1 py-px text-[10px] text-zinc-500 sm:inline">
+                        <span className="hidden shrink-0 rounded border border-line px-1 py-px text-caption text-fg-muted sm:inline">
                           {s.category}
                         </span>
                       </span>
                       <span
-                        className={`mt-0.5 text-[11px] leading-4 text-zinc-400 ${
+                        className={`mt-0.5 text-caption leading-4 text-fg-muted ${
                           isActive ? "line-clamp-2" : "line-clamp-1"
                         }`}
                       >
-                        {s.description}
+                        {firstSentence(s.description)}
                       </span>
                       {isActive && s.argument_hint && (
-                        <span className="mt-1 block truncate font-mono text-[10px] text-zinc-500">
+                        <span className="mt-1 block truncate font-mono text-caption text-fg-muted">
                           {s.argument_hint}
                         </span>
                       )}
                     </span>
                     {isActive && (
-                      <CornerDownLeft className="mt-1 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                      <CornerDownLeft className="mt-1 h-3.5 w-3.5 shrink-0 text-fg-muted" />
                     )}
                   </button>
                 );
               })
             )}
           </div>
-          <div className="hidden items-center gap-3 border-t border-zinc-800 px-3 py-1.5 text-[10px] text-zinc-500 sm:flex">
+          <div className="hidden items-center gap-3 border-t border-line px-3 py-1.5 text-caption text-fg-muted sm:flex">
             <Kbd>↑↓</Kbd> navigate <Kbd>↵</Kbd> or <Kbd>Tab</Kbd> select <Kbd>Esc</Kbd> close
           </div>
         </div>
@@ -474,6 +488,8 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
           disabled={disabled}
           placeholder={resolvedPlaceholder}
           role="combobox"
+          aria-label={ariaLabelledBy ? undefined : ariaLabel ?? "Prompt"}
+          aria-labelledby={ariaLabelledBy}
           aria-expanded={open}
           aria-autocomplete="list"
           style={{ ...style, textIndent: chipBox.indent || undefined }}
@@ -497,7 +513,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="rounded border border-zinc-700 bg-zinc-800 px-1 font-sans text-[10px] text-zinc-400">
+    <kbd className="rounded border border-line bg-surface px-1 font-sans text-hint text-fg-muted">
       {children}
     </kbd>
   );

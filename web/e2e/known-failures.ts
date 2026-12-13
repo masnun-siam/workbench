@@ -26,18 +26,6 @@ export function cellKey(tab: string, viewport: string, theme: string, check: Cel
 }
 
 export const KNOWN_FAILURES: Record<string, KnownFailure> = {
-  "ask 390 dark touch": { findings: ["A-40", "C-54", "G-06"], issue: 7, reason: "3 page control(s) under 44px (e.g. \"history\"); shell header icons also need #6" },
-  "ask 390 light touch": { findings: ["A-40", "C-54", "G-06"], issue: 7, reason: "3 page control(s) under 44px (e.g. \"history\"); shell header icons also need #6" },
-  "flows 768 dark touch": { findings: ["A-60", "A-67", "G-05"], issue: 7, reason: "11 page control(s) under 32px (e.g. \"Mark done\"); shell header icons also need #6" },
-  "flows 1440 dark touch": { findings: ["A-60", "A-67", "G-05"], issue: 7, reason: "11 page control(s) under 32px (e.g. \"Mark done\"); shell header icons also need #6" },
-  "flows 768 light touch": { findings: ["A-60", "A-67", "G-05"], issue: 7, reason: "11 page control(s) under 32px (e.g. \"Mark done\"); shell header icons also need #6" },
-  "flows 1440 light touch": { findings: ["A-60", "A-67", "G-05"], issue: 7, reason: "11 page control(s) under 32px (e.g. \"Mark done\"); shell header icons also need #6" },
-  "home 390 dark touch": { findings: ["A-23", "A-33", "C-54", "G-06"], issue: 7, reason: "19 page control(s) under 44px (e.g. \"Browse Issues\"); shell header icons also need #6" },
-  "home 768 dark touch": { findings: ["A-23", "A-33", "A-67", "G-05"], issue: 7, reason: "5 page control(s) under 32px (e.g. \"Refresh Pulse (bypasses 3m PR \"); shell header icons also need #6" },
-  "home 1440 dark touch": { findings: ["A-23", "A-33", "A-67", "G-05"], issue: 7, reason: "5 page control(s) under 32px (e.g. \"Refresh Pulse (bypasses 3m PR \"); shell header icons also need #6" },
-  "home 390 light touch": { findings: ["A-23", "A-33", "C-54", "G-06"], issue: 7, reason: "19 page control(s) under 44px (e.g. \"Browse Issues\"); shell header icons also need #6" },
-  "home 768 light touch": { findings: ["A-23", "A-33", "A-67", "G-05"], issue: 7, reason: "5 page control(s) under 32px (e.g. \"Refresh Pulse (bypasses 3m PR \"); shell header icons also need #6" },
-  "home 1440 light touch": { findings: ["A-23", "A-33", "A-67", "G-05"], issue: 7, reason: "5 page control(s) under 32px (e.g. \"Refresh Pulse (bypasses 3m PR \"); shell header icons also need #6" },
 };
 
 export function isKnownFailure(key: string): boolean {

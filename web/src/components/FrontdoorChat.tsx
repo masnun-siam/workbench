@@ -1,12 +1,15 @@
+// @ui-tokens
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, ChevronRight, Loader2, Send, ShieldQuestion, Square, X } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, Copy, Loader2, RotateCcw, Send, ShieldQuestion, Square, X } from "lucide-react";
 import { api, withAuthQuery } from "../api";
 import { onFrontdoorPrompt, takeFrontdoorPrompt } from "../lib/quickNoteDraft";
 import type { Confirmation, FrontdoorEngine, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { DictateButton, DictationBanner, useDictationInput } from "./DictationControls";
 import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
+import { humanizeToolName } from "../lib/humanizeToolName";
+import { useMediaQuery } from "../lib/useMediaQuery";
 
 const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
 
@@ -155,6 +158,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   const scrollerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const wasBusy = useRef(false);
+  const touch = useMediaQuery("(pointer: coarse)");
 
   const dictation = useDictationInput({
     value: input,
@@ -334,13 +338,13 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     <div className="flex h-full min-h-0 flex-col">
       <div ref={scrollerRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {hermesNeedsSetup && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-2">
-            <div className="font-medium text-amber-100">
+          <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs text-warning space-y-2">
+            <div className="font-medium text-warning">
               {!hermesStatus?.installed
                 ? "Hermes binary not found on PATH"
                 : "No free-model provider API key configured"}
             </div>
-            <p className="text-[11px] text-amber-200/80">
+            <p className="text-caption text-warning/80">
               {!hermesStatus?.installed
                 ? "Install Hermes Agent or set a binary path in Settings, or switch to Claude."
                 : "Add an OpenRouter, Gemini, NVIDIA NIM, Groq, or Cerebras key in Settings to use Hermes with automatic free-model failover."}
@@ -349,7 +353,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               {onOpenSettings && (
                 <button
                   onClick={onOpenSettings}
-                  className="rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30"
+                  className="rounded-md bg-warning/20 px-2.5 py-1 text-caption font-medium text-warning hover:bg-warning/30"
                 >
                   Open Settings
                 </button>
@@ -357,7 +361,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               {onSwitchEngine && (
                 <button
                   onClick={() => onSwitchEngine("claude")}
-                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
+                  className="rounded-md border border-line bg-raised px-2.5 py-1 text-caption font-medium text-fg hover:bg-line"
                 >
                   Use Claude
                 </button>
@@ -366,38 +370,33 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           </div>
         )}
         {!chatId && items.length === 0 && (
-          <div className="mt-8 space-y-4 text-center text-xs text-zinc-500">
+          <div className="flex min-h-full flex-col items-center justify-center space-y-4 py-6 text-center text-xs text-fg-muted">
             <div className="space-y-1">
-              <p className="text-sm font-medium text-zinc-300">Ask Workbench</p>
+              <p className="text-sm font-medium text-fg">Ask Workbench</p>
               <p>Query projects, PRs, runs, notes and tasks, or have the agent act on them.</p>
-              <p>Risky actions always wait for your Approve.</p>
+              <p>Risky actions always wait for your approval.</p>
             </div>
             <div className="mx-auto flex max-w-md flex-wrap justify-center gap-1.5">
               {[
                 {
                   label: "Morning brief",
-                  prompt: "Run my morning-brief: summarize open PRs, active or stuck runs, and today's tsk tasks.",
-                  submit: true,
+                  prompt: "Run my morning-brief: summarize open PRs, active or stuck runs, and today's tasks.",
                 },
                 {
                   label: "PRs needing me",
                   prompt: "Triage my open PRs: check CI failures, unresolved review comments, and what's ready to merge.",
-                  submit: true,
                 },
                 {
                   label: "What's blocked?",
                   prompt: "What runs are waiting for input, failed, or blocked across my projects and tasks?",
-                  submit: true,
                 },
                 {
                   label: "Slack catchup",
                   prompt: "Catch me up on recent Slack activity and anything that needs my reply.",
-                  submit: true,
                 },
                 {
                   label: "Capture task…",
                   prompt: "Add a task: ",
-                  submit: false,
                 },
               ].map((chip) => (
                 <button
@@ -405,14 +404,10 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                   type="button"
                   disabled={busy}
                   onClick={() => {
-                    if (chip.submit) {
-                      void send(chip.prompt);
-                    } else {
-                      setInput(chip.prompt);
-                      inputRef.current?.focus();
-                    }
+                    setInput(chip.prompt);
+                    inputRef.current?.focus();
                   }}
-                  className="rounded-full border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] text-zinc-300 transition hover:border-indigo-500/50 hover:bg-indigo-500/10 hover:text-indigo-200 disabled:opacity-40"
+                  className="hit-target rounded-full border border-line bg-raised px-3 text-caption text-fg transition hover:border-accent/50 hover:bg-accent/10 disabled:opacity-40"
                 >
                   {chip.label}
                 </button>
@@ -420,20 +415,20 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             </div>
           </div>
         )}
-        {items.map((it) => {
+        {items.map((it, idx) => {
           if (it.kind === "user") {
             return (
               <div key={it.key} className="flex flex-col items-end gap-0.5">
-                <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-indigo-600 px-3 py-2 text-sm text-white">
+                <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-sm text-surface">
                   {it.text}
                 </div>
                 {it.modelNote && (
-                  <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500" title="Model chosen by jev">
+                  <span className="rounded bg-line/80 px-1.5 py-0.5 font-mono text-caption text-fg-muted" title="Model chosen for this message">
                     {it.modelNote}
                   </span>
                 )}
                 {it.toolsNote && (
-                  <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500" title="Tools chosen by jev">
+                  <span className="rounded bg-line/80 px-1.5 py-0.5 font-mono text-caption text-fg-muted" title="Tools chosen for this message">
                     {it.toolsNote}
                   </span>
                 )}
@@ -443,20 +438,30 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           if (it.kind === "assistant") {
             return (
               <div key={it.key} className="space-y-1">
-                <div className="rounded-2xl rounded-bl-sm border border-zinc-800/80 bg-zinc-900/70 px-3 py-2">
+                <div className="min-w-0 rounded-2xl rounded-bl-sm border border-line/80 bg-raised/70 px-3 py-2">
                   <MarkdownContent content={it.text} compact onLinkClick={onLink} />
                 </div>
-                {it.modelBadge && (
-                  <div className="px-1 font-mono text-[10px] text-zinc-500" title="Free model that answered">
-                    {it.modelBadge}
-                  </div>
-                )}
+                <div className="flex items-center gap-1 px-1">
+                  <AssistantActions
+                    text={it.text}
+                    canRetry={!busy && previousUserText(items, idx) !== null}
+                    onRetry={() => {
+                      const prev = previousUserText(items, idx);
+                      if (prev) void send(prev);
+                    }}
+                  />
+                  {it.modelBadge && (
+                    <span className="font-mono text-caption text-fg-muted" title="Model that answered">
+                      {it.modelBadge}
+                    </span>
+                  )}
+                </div>
               </div>
             );
           }
           if (it.kind === "error") {
             return (
-              <div key={it.key} className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <div key={it.key} className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 break-words">{it.text}</span>
               </div>
@@ -471,8 +476,8 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           );
         })}
         {busy && (
-          <div className="flex items-center gap-2 text-xs text-zinc-500">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" /> Thinking…
+          <div className="flex items-center gap-2 text-xs text-fg-muted">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-success" /> Thinking…
           </div>
         )}
         {confirmations.map((c) => (
@@ -482,13 +487,13 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
       </div>
 
       {error && (
-        <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+        <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
 
-      <div className="shrink-0 space-y-1.5 border-t border-zinc-800 p-2.5 pb-safe">
+      <div className="shrink-0 space-y-1.5 border-t border-line p-2.5 pb-safe">
         <DictationBanner dictation={dictation} />
         <div className="flex items-end gap-2">
           <textarea
@@ -503,13 +508,14 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                 void send();
               }
             }}
-            placeholder={busy ? "Agent is working…" : "Ask anything (Enter to send)"}
-            className={`block max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border bg-zinc-950 px-3 py-2.5 text-base text-zinc-100 placeholder-zinc-600 outline-none transition-shadow focus:border-indigo-500 md:text-xs ${
+            aria-label="Message"
+            placeholder={busy ? "Agent is working…" : touch ? "Ask anything" : "Ask anything (Enter to send)"}
+            className={`block max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border bg-surface px-3 py-2.5 text-base text-fg text-fg-muted outline-none transition-shadow focus:border-accent md:text-xs ${
               dictation.isRecording
-                ? "border-rose-500/60 ring-2 ring-rose-500/15"
+                ? "border-danger/60 ring-2 ring-danger/15"
                 : dictation.isBusy
-                  ? "border-amber-500/50 ring-2 ring-amber-500/10"
-                  : "border-zinc-800"
+                  ? "border-warning/50 ring-2 ring-warning/10"
+                  : "border-line"
             }`}
           />
           <DictateButton
@@ -520,7 +526,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           {isBusy(run) && chatId ? (
             <button
               onClick={cancel}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-line text-fg hover:bg-line"
               aria-label="Cancel turn"
               title="Cancel turn"
             >
@@ -530,14 +536,15 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             <button
               onClick={() => void send()}
               disabled={!input.trim() || busy}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-40"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent text-surface hover:opacity-90 disabled:opacity-40"
               aria-label="Send"
+              title={busy ? "Wait for the agent to finish" : !input.trim() ? "Type a message to send" : "Send"}
             >
               <Send className="h-4 w-4" />
             </button>
           )}
         </div>
-        {hint && <p className="mt-1.5 hidden truncate px-0.5 text-[10px] text-zinc-600 md:block">{hint}</p>}
+        {hint && <p className="mt-1.5 hidden truncate px-0.5 text-caption text-fg-muted md:block">{hint}</p>}
       </div>
     </div>
   );
@@ -545,29 +552,31 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
 
 function ToolChip({ tool }: { tool: ToolInfo }) {
   const [open, setOpen] = useState(false);
-  const name = tool.name.replace(/^mcp__workbench__/, "").replace(/^mcp__/, "");
+  const name = humanizeToolName(tool.name);
+  const errorLine = tool.result?.isError ? (tool.result.text.split("\n").find((l) => l.trim()) ?? "").trim() : "";
   const inputStr = JSON.stringify(tool.input ?? {}, null, 2);
   const out = tool.result?.text ?? "";
   const images = tool.result?.images ?? [];
   return (
     <details
-      className="group rounded-lg border border-zinc-800 bg-zinc-950/60"
+      className="group rounded-lg border border-line bg-surface/60"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-[11px] [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="h-3 w-3 shrink-0 text-zinc-600 transition-transform group-open:rotate-90" />
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-caption [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-3 w-3 shrink-0 text-fg-muted transition-transform group-open:rotate-90" />
         {!tool.result ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-400" />
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-success" />
         ) : tool.result.isError ? (
-          <X className="h-3 w-3 shrink-0 text-rose-400" />
+          <X className="h-3 w-3 shrink-0 text-danger" />
         ) : (
-          <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+          <Check className="h-3 w-3 shrink-0 text-success" />
         )}
-        <span className="min-w-0 truncate font-mono text-sky-300">{name}</span>
+        <span className="min-w-0 truncate font-mono text-accent">{name}</span>
+        {errorLine && <span className="min-w-0 flex-1 truncate text-caption text-danger">{errorLine}</span>}
       </summary>
       {open && (
         <div className="space-y-1.5 px-2 pb-2">
-          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[10px] text-zinc-400">
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-raised/60 p-2 font-mono text-caption text-fg-muted">
             {inputStr}
           </pre>
           {tool.result && (
@@ -575,8 +584,8 @@ function ToolChip({ tool }: { tool: ToolInfo }) {
               {images.length > 0 && <ToolResultImages images={images} altPrefix={name} />}
               {(out || images.length === 0) && (
                 <pre
-                  className={`max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[10px] ${
-                    tool.result.isError ? "border-rose-500/30 text-rose-200" : "border-zinc-800 text-zinc-400"
+                  className={`max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-caption ${
+                    tool.result.isError ? "border-danger/30 text-danger" : "border-line text-fg-muted"
                   }`}
                 >
                   {out.length > 4000 ? `${out.slice(0, 4000)}\n… (${out.length - 4000} more chars)` : out || "(no output)"}
@@ -592,16 +601,16 @@ function ToolChip({ tool }: { tool: ToolInfo }) {
 
 const RISK_LABELS = ["Harmless", "Local, easy to undo", "Visible to others", "Hard to reverse", "Production / everyone"];
 
-/** Approve-button styling by jev risk level; a missing score keeps the plain button. */
+/** Approve-button styling by risk level; a missing score keeps the plain button. */
 function riskInfo(level: number | null | undefined) {
   if (level == null || !Number.isFinite(level)) {
-    return { label: "", button: "bg-emerald-600 hover:bg-emerald-500", confirmTwice: false };
+    return { label: "", button: "bg-success hover:opacity-90", confirmTwice: false };
   }
   const r = Math.min(4, Math.max(0, Math.round(level)));
   const label = `Risk ${r}: ${RISK_LABELS[r]}`;
-  if (r >= 3) return { label, button: "bg-rose-600 hover:bg-rose-500", confirmTwice: true };
-  if (r === 2) return { label, button: "bg-amber-600 hover:bg-amber-500", confirmTwice: false };
-  return { label, button: "bg-emerald-600 hover:bg-emerald-500", confirmTwice: false };
+  if (r >= 3) return { label, button: "bg-danger hover:opacity-90", confirmTwice: true };
+  if (r === 2) return { label, button: "bg-warning hover:opacity-90", confirmTwice: false };
+  return { label, button: "bg-success hover:opacity-90", confirmTwice: false };
 }
 
 function ConfirmationCard({
@@ -623,15 +632,15 @@ function ConfirmationCard({
     onDecide(c, true);
   };
   return (
-    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
-      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+    <div className="rounded-xl border border-warning/40 bg-warning/10 p-3">
+      <div className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-warning">
         <ShieldQuestion className="h-3.5 w-3.5" /> Needs your approval
-        <span className="ml-auto rounded bg-zinc-900 px-1.5 py-0.5 font-mono normal-case text-amber-200">{c.tool}</span>
+        <span className="ml-auto rounded bg-raised px-1.5 py-0.5 font-mono normal-case text-warning">{c.tool}</span>
       </div>
-      <p className="mt-1.5 break-words text-sm text-zinc-100 md:text-xs">{c.summary}</p>
+      <p className="mt-1.5 break-words text-sm text-fg md:text-xs">{c.summary}</p>
       <details className="mt-1.5">
-        <summary className="cursor-pointer text-[10px] text-zinc-500">Arguments</summary>
-        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10px] text-zinc-400">
+        <summary className="cursor-pointer text-caption text-fg-muted">Arguments</summary>
+        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-surface p-2 font-mono text-caption text-fg-muted">
           {JSON.stringify(c.args, null, 2)}
         </pre>
       </details>
@@ -639,7 +648,7 @@ function ConfirmationCard({
         <button
           disabled={acting}
           onClick={approve}
-          title={risk.label ? `${risk.label}${c.risk_confidence != null ? ` (jev ${c.risk_confidence.toFixed(2)})` : ""}` : undefined}
+          title={risk.label ? `${risk.label}${c.risk_confidence != null ? ` (confidence ${c.risk_confidence.toFixed(2)})` : ""}` : undefined}
           className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 md:min-h-0 ${risk.button}`}
         >
           {acting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
@@ -648,11 +657,48 @@ function ConfirmationCard({
         <button
           disabled={acting}
           onClick={() => onDecide(c, false)}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50 md:min-h-0"
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-line px-3 py-2 text-xs font-semibold text-fg hover:bg-line disabled:opacity-50 md:min-h-0"
         >
           <X className="h-3.5 w-3.5" /> Deny
         </button>
       </div>
     </div>
+  );
+}
+
+function previousUserText(items: Item[], idx: number): string | null {
+  for (let i = idx - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "user") return it.text;
+  }
+  return null;
+}
+
+function AssistantActions({ text, canRetry, onRetry }: { text: string; canRetry: boolean; onRetry: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const btn =
+    "hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40";
+  return (
+    <>
+      <button
+        type="button"
+        className={btn}
+        onClick={() => {
+          void navigator.clipboard?.writeText(text).then(
+            () => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            },
+            () => {},
+          );
+        }}
+      >
+        {copied ? <Check className="h-3 w-3" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
+        {copied ? "Copied" : "Copy"}
+      </button>
+      <button type="button" className={btn} disabled={!canRetry} onClick={onRetry}>
+        <RotateCcw className="h-3 w-3" aria-hidden /> Retry
+      </button>
+    </>
   );
 }

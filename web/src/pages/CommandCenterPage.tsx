@@ -1,16 +1,18 @@
+// @ui-tokens
 import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
-import { useFollow } from "../lib/useFollow";
 import {
   AlertCircle,
   ArrowRight,
   MessageSquare,
   Pin,
   Play,
+  PinOff,
   Send,
   Sparkles,
-  Trash2,
 } from "lucide-react";
+import { api } from "../api";
 import type {
   SkillSummary,
   Engine,
@@ -20,17 +22,32 @@ import type {
   RunRecord,
   SlackTemplate,
 } from "../types";
+import { useAgentLaunch } from "../lib/agentLaunch";
+import { formatDuration, formatFullTime, formatTime } from "../lib/format";
+import { permissionModeInfo } from "../lib/permissionMode";
+import { runDisplayState } from "../lib/runDisplayState";
+import { fillDate } from "../lib/slackText";
+import { useToast } from "../lib/toast";
 import { EngineBadge, StatusBadge } from "../components/StatusBadge";
-import SearchableSelect from "../components/SearchableSelect";
 import { HomePulseStrip } from "../components/HomePulseStrip";
 import { QuickNotesHomeWidget } from "../components/quick-notes/QuickNotesHomeWidget";
 import { ScheduledRoutinesSection } from "../components/ScheduledRoutinesSection";
 import { SkillPromptInput, composeSkillPrompt } from "../components/SkillPromptInput";
+import { SlackMrkdwnPreview } from "../components/SlackMrkdwnPreview";
 import { AgentUsageCard } from "../components/AgentUsageCard";
+import { AppLink } from "../components/ui/AppLink";
+import { Field } from "../components/ui/Field";
+import { IconButton } from "../components/ui/IconButton";
+import { PageHeader } from "../components/ui/PageHeader";
+import { PermissionModeChip } from "../components/ui/PermissionModeChip";
+import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
+import { ProjectLabel, useGlobalProject } from "../components/ui/ProjectScope";
+import { Switch } from "../components/ui/Switch";
+import { ErrorState } from "../components/ui/ListState";
 
 interface CommandCenterPageProps {
   projects: ProjectRecord[];
-  /** Global project (⌘P switcher); local selectors write back to it. */
+  /** Global project (⌘P switcher); this page only reads it, through `useGlobalProject`. */
   selectedProjectId: string;
   onSelectProjectId: (id: string) => void;
   pinnedActions: PinnedAction[];
@@ -38,6 +55,7 @@ interface CommandCenterPageProps {
   slackTemplates: SlackTemplate[];
   defaultEngine: Engine;
   defaultPermissionMode: PermissionMode;
+  /** Kept so App.tsx compiles; launches go through `useAgentLaunch` and `api.createRun` (D13). */
   onQuickRun: (params: {
     project_id?: string | null;
     skill_id?: string;
@@ -53,32 +71,57 @@ interface CommandCenterPageProps {
   onOpenQuickNote?: (noteId?: string) => void;
 }
 
+const SLACK_SHOWN = 4;
+const RUNS_SHOWN = 6;
+const EXAMPLE_SKILLS = ["/blubird:day-end-reconcile", "/blubird:weekly-review"];
+
+/** A title that is an absolute path or URL reads as its last segment. */
+function shortTitle(title: string): string {
+  const t = title.trim();
+  if (/^(\/|~\/|[A-Za-z]:[\\/]|https?:\/\/)/.test(t)) {
+    const last = t.split(/[\\/]/).filter(Boolean).pop();
+    if (last) return last;
+  }
+  return title;
+}
+
+function runDuration(r: RunRecord): string | null {
+  if (!r.started_at || !r.finished_at) return null;
+  const ms = new Date(r.finished_at).getTime() - new Date(r.started_at).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? formatDuration(ms) : null;
+}
+
+const sectionTitle = "flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fg-muted";
+const sectionLink = "hit-target inline-flex items-center text-xs text-accent hover:underline";
+
 export function CommandCenterPage({
   projects,
-  selectedProjectId,
-  onSelectProjectId,
   pinnedActions,
   runs,
   slackTemplates,
   defaultEngine,
   defaultPermissionMode,
-  onQuickRun,
   onDeletePin,
   onSelectRun,
   onTriggerSlack,
   onNavigate,
   onOpenQuickNote,
 }: CommandCenterPageProps) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const launch = useAgentLaunch();
+  const { project, projectId } = useGlobalProject();
+  // Observes App's ["runs"] query (no fetch of its own) so a failed list shows here with Retry.
+  const runsQuery = useQuery({ queryKey: ["runs"], queryFn: () => api.listRuns(), enabled: false });
   const [prompt, setPrompt] = useState("");
   const [promptSkill, setPromptSkill] = useState<SkillSummary | null>(null);
   const composedPrompt = composeSkillPrompt(promptSkill, prompt);
-  // Follows the global project; "Home directory" is a local-only override.
-  const [projectId, setProjectId] = useFollow(selectedProjectId);
+  const [homeDir, setHomeDir] = useState(false);
   const [engine, setEngine] = useState<Engine>(defaultEngine);
   const [permissionMode, setPermissionMode] =
     useState<PermissionMode>(defaultPermissionMode);
   const [launching, setLaunching] = useState(false);
-  const [actionError, setActionError] = useState("");
+  const [launchError, setLaunchError] = useState("");
   const userTouchedEngineRef = useRef(false);
   const userTouchedPermRef = useRef(false);
 
@@ -94,133 +137,203 @@ export function CommandCenterPage({
     }
   }, [defaultPermissionMode]);
 
-  const waitingRuns = runs.filter((r) => r.status === "waiting_for_input");
-  const activeRuns = runs.filter(
-    (r) => r.status === "running" || r.status === "queued"
-  );
+  const waitingRuns = runs.filter((r) => runDisplayState(r) === "needs_you");
+  const liveCount = runs.filter((r) => runDisplayState(r) === "live").length;
+  const isActive = (r: RunRecord) => {
+    const st = runDisplayState(r);
+    return st === "live" || st === "needs_you";
+  };
+  const shownRuns = [...runs.filter(isActive), ...runs.filter((r) => !isActive(r))].slice(0, RUNS_SHOWN);
+  const activeShown = shownRuns.filter(isActive);
+  const recentShown = shownRuns.filter((r) => !isActive(r));
+  const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name;
 
   const handleLaunchPrompt = async () => {
     if (!composedPrompt || launching) return;
     setLaunching(true);
-    setActionError("");
+    setLaunchError("");
     try {
-      await onQuickRun({
-        project_id: projectId || null,
-        prompt: composedPrompt,
+      const title = promptSkill?.command ?? (composedPrompt.length > 48 ? `${composedPrompt.slice(0, 48)}…` : composedPrompt);
+      const run = await launch({
+        title,
+        mode: permissionMode,
+        skillOrPrompt: composedPrompt,
+        repo: homeDir ? "Home directory" : project?.name,
         engine,
-        permission_mode: permissionMode,
+        start: async () => {
+          try {
+            const created = await api.createRun({
+              project_id: homeDir ? null : projectId || null,
+              prompt: composedPrompt,
+              engine,
+              permission_mode: permissionMode,
+            });
+            await qc.invalidateQueries({ queryKey: ["runs"] });
+            return created;
+          } catch (e) {
+            setLaunchError(e instanceof Error ? e.message : "Failed to launch run");
+            throw e;
+          }
+        },
       });
-      setPrompt("");
-      setPromptSkill(null);
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Failed to launch run");
+      if (run) {
+        setLaunchError("");
+        setPrompt("");
+        setPromptSkill(null);
+      }
     } finally {
       setLaunching(false);
     }
   };
 
-  const handleRunPinned = async (act: PinnedAction) => {
-    setActionError("");
+  const handleRunPinned = (act: PinnedAction) =>
+    launch({
+      title: act.title,
+      mode: act.permission_mode,
+      skillOrPrompt: act.skill_id,
+      args: act.default_args || undefined,
+      repo: projectName(act.project_id),
+      engine: act.engine,
+      start: async () => {
+        const created = await api.createRun({
+          project_id: act.project_id,
+          skill_id: act.skill_id,
+          prompt: act.default_args || "",
+          engine: act.engine,
+          permission_mode: act.permission_mode,
+          title: act.title,
+        });
+        await qc.invalidateQueries({ queryKey: ["runs"] });
+        return created;
+      },
+    });
+
+  const handleUnpin = async (act: PinnedAction) => {
     try {
-      await onQuickRun({
-        project_id: act.project_id,
-        skill_id: act.skill_id,
-        prompt: act.default_args || "",
-        engine: act.engine,
-        permission_mode: act.permission_mode,
-        title: act.title,
-      });
+      await onDeletePin(act.id);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Failed to run pinned action");
+      toast.error(`Could not unpin ${act.title}: ${e instanceof Error ? e.message : String(e)}`, () => handleUnpin(act));
+      return;
     }
+    toast.undo({
+      message: `Unpinned ${act.title}`,
+      onUndo: async () => {
+        await api.createPinnedAction({
+          title: act.title,
+          skill_id: act.skill_id,
+          engine: act.engine,
+          project_id: act.project_id,
+          permission_mode: act.permission_mode,
+          default_args: act.default_args ?? undefined,
+        });
+        await qc.invalidateQueries({ queryKey: ["pinned-actions"] });
+      },
+    });
   };
 
-  const handleDeletePinned = async (id: string) => {
-    setActionError("");
-    try {
-      await onDeletePin(id);
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Failed to remove pinned action");
-    }
+  const renderRun = (r: RunRecord) => {
+    const dur = runDuration(r);
+    const proj = projectName(r.project_id);
+    return (
+      <button
+        key={r.id}
+        type="button"
+        onClick={() => onSelectRun(r.id)}
+        className="hit-target flex min-h-12 w-full items-center justify-between px-3 py-3 text-left hover:bg-line/50 sm:px-4"
+      >
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <EngineBadge engine={r.engine} />
+            <StatusBadge status={r.status} activity={r.activity} hasPendingQuestion={Boolean(r.pending_question_json)} />
+            <span className="truncate text-sm font-medium text-fg">{shortTitle(r.title)}</span>
+          </div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-caption text-fg-muted">
+            {proj && <span className="truncate">{proj}</span>}
+            {proj && <span aria-hidden>·</span>}
+            {/* Plain text, not <Time>: a focusable tooltip here would be a 16px touch target inside the row (A-33). */}
+            <time dateTime={r.started_at ?? r.created_at} title={formatFullTime(r.started_at ?? r.created_at)}>
+              {formatTime(r.started_at ?? r.created_at)}
+            </time>
+            {dur && (
+              <>
+                <span aria-hidden>·</span>
+                <span>{dur}</span>
+              </>
+            )}
+          </div>
+        </div>
+        <ArrowRight className="ml-3 h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
+      </button>
+    );
   };
+
+  const slackShown = slackTemplates.slice(0, SLACK_SHOWN);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-3 sm:space-y-6 sm:p-4 md:p-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-            Command Center
-          </h1>
-          <p className="text-xs text-zinc-400">
-            Dispatch agents, answer waiting prompts, and fire daily workflows without leaving one surface.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => onNavigate("projects")}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 md:min-h-0 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
-          >
-            Browse Issues <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={() => onNavigate("skills")}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 md:min-h-0 text-xs font-semibold text-white hover:bg-indigo-500"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> All Skills
-          </button>
-        </div>
-      </div>
-
-      {/* Cross-Project Today / Pulse Strip */}
-      <HomePulseStrip
-        onSelectRun={onSelectRun}
-        onSelectProject={onSelectProjectId}
-        onNavigate={onNavigate}
+      <PageHeader
+        title="Home"
+        subtitle="Dispatch agents, answer waiting prompts, and fire daily workflows from one place."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => onNavigate("projects")}
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-xs font-medium text-fg hover:bg-line"
+            >
+              Browse Issues <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("skills")}
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden /> All Skills
+            </button>
+          </>
+        }
       />
 
+      {/* Cross-Project Today / Pulse Strip */}
+      <HomePulseStrip runs={runs} onSelectRun={onSelectRun} />
+
       {/* Quick Prompt Bar */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 sm:p-4">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-zinc-400">
-          <span>Quick Agent Prompt / Slash Command</span>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <SearchableSelect
-              value={projectId}
-              onChange={(v) => {
-                setProjectId(v);
-                if (v) onSelectProjectId(v);
-              }}
-              searchPlaceholder="Search projects…"
-              className="w-full max-w-full sm:w-auto !rounded-md !px-2 !py-1"
-              options={[
-                { value: "", label: "Home directory" },
-                ...projects.map((p) => ({ value: p.id, label: p.name, hint: p.github_repo || p.path })),
-              ]}
-            />
-            <Select
-              value={engine}
-              onChange={(e) => {
-                userTouchedEngineRef.current = true;
-                setEngine(e.target.value as Engine);
-              }}
-              className="min-h-10 min-w-0 basis-[calc(50%-0.25rem)] grow rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none sm:basis-auto sm:grow-0 md:min-h-0"
-            >
-              <option value="claude">Claude Code</option>
-              <option value="agy">Antigravity</option>
-            </Select>
-            <Select
-              value={permissionMode}
-              onChange={(e) => {
-                userTouchedPermRef.current = true;
-                setPermissionMode(e.target.value as PermissionMode);
-              }}
-              className="min-h-10 min-w-0 basis-[calc(50%-0.25rem)] grow rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none sm:basis-auto sm:grow-0 md:min-h-0"
-            >
-              <option value="accept-edits">Accept Edits</option>
-              <option value="auto">Auto</option>
-              <option value="plan">Plan</option>
-              <option value="bypass">Bypass (YOLO)</option>
-            </Select>
+      <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">
+        <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 text-xs font-medium text-fg-muted">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span id="home-prompt-label">Quick Agent Prompt / Slash Command</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <span className={`min-w-0 ${homeDir ? "opacity-50" : ""}`}>
+                <ProjectLabel />
+              </span>
+              <Switch checked={homeDir} onChange={setHomeDir} label="Run in home directory" />
+            </div>
+          </div>
+          <div className="flex w-full flex-wrap items-end gap-2 sm:w-auto">
+            <Field label="Engine" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
+              <Select
+                value={engine}
+                onChange={(e) => {
+                  userTouchedEngineRef.current = true;
+                  setEngine(e.target.value as Engine);
+                }}
+                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-xs text-fg outline-none"
+              >
+                <option value="claude">Claude</option>
+                <option value="agy" title="AGY">Antigravity</option>
+              </Select>
+            </Field>
+            <Field label="Permission mode" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
+              <PermissionModeSelect
+                aria-label={`Permission mode: ${permissionModeInfo(permissionMode)?.label ?? permissionMode}`}
+                value={permissionMode}
+                onChange={(m) => {
+                  userTouchedPermRef.current = true;
+                  setPermissionMode(m);
+                }}
+                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-xs text-fg outline-none sm:min-w-44"
+              />
+            </Field>
           </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -233,6 +346,7 @@ export function CommandCenterPage({
             autoGrow
             maxAutoGrowHeight={160}
             wrapperClassName="min-w-0 flex-1"
+            aria-labelledby="home-prompt-label"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -240,21 +354,33 @@ export function CommandCenterPage({
               }
             }}
             placeholder="Ask anything, or type / to pick a skill…"
-            className="min-h-11 w-full resize-none rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 py-3 font-mono text-xs leading-5 text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
+            className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-3 font-mono text-xs leading-5 text-fg placeholder-fg-muted outline-none focus:border-accent"
           />
-          <button
-            disabled={launching || !composedPrompt}
-            onClick={handleLaunchPrompt}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" />
-            {launching ? "Running..." : "Launch"}
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <PermissionModeChip mode={permissionMode} />
+            <button
+              type="button"
+              disabled={launching || !composedPrompt}
+              onClick={() => void handleLaunchPrompt()}
+              className="hit-target inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" aria-hidden />
+              {launching ? "Starting…" : "Launch"}
+            </button>
+          </div>
         </div>
-        {actionError && (
-          <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 flex-1">{actionError}</span>
+        {launchError && (
+          <div role="alert" className="mt-2.5 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">Could not start the run: {launchError}. Your text is kept.</span>
+            <button
+              type="button"
+              onClick={() => void handleLaunchPrompt()}
+              disabled={launching || !composedPrompt}
+              className="hit-target shrink-0 rounded-md border border-danger/40 px-2 text-xs font-medium hover:bg-danger/10 disabled:opacity-50"
+            >
+              Retry
+            </button>
           </div>
         )}
       </div>
@@ -264,30 +390,31 @@ export function CommandCenterPage({
 
       {/* Waiting For Input Banner */}
       {waitingRuns.length > 0 && (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 sm:p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
-            <AlertCircle className="h-4 w-4" />
+        <div className="rounded-xl border border-warning/35 bg-warning/10 p-3 sm:p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-warning">
+            <AlertCircle className="h-4 w-4" aria-hidden />
             {waitingRuns.length} Run{waitingRuns.length > 1 ? "s" : ""} Waiting for Your Input
           </div>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {waitingRuns.map((r) => (
               <button
                 key={r.id}
+                type="button"
                 onClick={() => onSelectRun(r.id)}
-                className="flex min-h-12 min-w-0 items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-zinc-950/70 px-3.5 py-2.5 text-left hover:bg-zinc-900"
+                className="hit-target flex min-h-12 min-w-0 items-center justify-between gap-2 rounded-lg border border-warning/30 bg-surface px-3.5 py-2.5 text-left hover:bg-raised"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     <EngineBadge engine={r.engine} />
-                    <span className="min-w-0 truncate text-xs font-medium text-zinc-100">
-                      {r.title}
+                    <span className="min-w-0 truncate text-xs font-medium text-fg">
+                      {shortTitle(r.title)}
                     </span>
                   </div>
-                  <div className="mt-1 truncate text-[11px] text-amber-200/80">
+                  <div className="mt-1 truncate text-caption text-warning">
                     Click to answer & resume
                   </div>
                 </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-amber-300" />
+                <ArrowRight className="h-4 w-4 shrink-0 text-warning" aria-hidden />
               </button>
             ))}
           </div>
@@ -303,143 +430,98 @@ export function CommandCenterPage({
         onNavigate={onNavigate}
       />
 
-      <div className="grid gap-5 sm:gap-6 lg:grid-cols-3">
-        {/* Pinned Actions */}
-        <div className="min-w-0 space-y-3 lg:col-span-2">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              <Pin className="h-3.5 w-3.5" /> Pinned Workflow Actions
-            </h2>
-            <button
-              onClick={() => onNavigate("skills")}
-              className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:text-indigo-300 md:min-h-0"
-            >
-              + Pin from Skills
-            </button>
-          </div>
-          {pinnedActions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
-              No pinned actions yet. Open <span className="text-zinc-300">Skills Catalog</span> and pin your daily workflows (e.g.{" "}
-              <code className="text-zinc-300">/blubird:day-end-reconcile</code>,{" "}
-              <code className="text-zinc-300">/blubird:weekly-review</code>).
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {pinnedActions.map((act) => (
-                <div
-                  key={act.id}
-                  className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <EngineBadge engine={act.engine} />
-                      <span className="truncate text-sm font-medium text-zinc-100">
-                        {act.title}
-                      </span>
-                    </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-zinc-500">
-                      {act.skill_id} {act.default_args || ""}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      onClick={() => handleRunPinned(act)}
-                      className="rounded-lg bg-indigo-600 p-3 text-white md:p-2 hover:bg-indigo-500"
-                      title="Run action"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDeletePinned(act.id)}
-                      className="rounded-lg p-3 text-zinc-500 md:p-2 hover:bg-zinc-800 hover:text-rose-400"
-                      title="Unpin"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Active & Recent Runs */}
-          <div className="pt-2">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Active & Recent Runs ({activeRuns.length} live)
-              </h2>
-              <button
-                onClick={() => onNavigate("runs")}
-                className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:text-indigo-300 md:min-h-0"
-              >
-                View all
-              </button>
-            </div>
-            <div className="divide-y divide-zinc-800/70 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/50">
-              {runs.slice(0, 6).map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => onSelectRun(r.id)}
-                  className="flex min-h-12 w-full items-center justify-between px-3 py-3 text-left sm:px-4 hover:bg-zinc-800/50"
-                >
-                  <div className="min-w-0">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <EngineBadge engine={r.engine} />
-                      <StatusBadge status={r.status} activity={r.activity} hasPendingQuestion={Boolean(r.pending_question_json)} />
-                      <span className="truncate text-sm font-medium text-zinc-100">
-                        {r.title}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
-                      {r.repo_path}
-                    </div>
-                  </div>
-                  <ArrowRight className="ml-3 h-4 w-4 shrink-0 text-zinc-500" />
-                </button>
-              ))}
-              {runs.length === 0 && (
-                <div className="p-6 text-center text-xs text-zinc-500">
-                  No runs yet. Launch a prompt above or dispatch issues from Projects.
-                </div>
-              )}
-            </div>
-          </div>
+      {/* Pinned Actions */}
+      <div className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className={sectionTitle}>
+            <Pin className="h-3.5 w-3.5" aria-hidden /> Pinned Workflow Actions
+          </h2>
+          <button type="button" onClick={() => onNavigate("skills")} className={sectionLink}>
+            + Pin from Skills
+          </button>
         </div>
-
-        {/* Quick Slack Actions */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              <MessageSquare className="h-3.5 w-3.5" /> Quick Slack
-            </h2>
-            <button
-              onClick={() => onNavigate("slack")}
-              className="inline-flex min-h-10 items-center text-xs text-indigo-400 hover:text-indigo-300 md:min-h-0"
-            >
-              Manage
-            </button>
+        {pinnedActions.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-line p-6 text-center text-xs text-fg-muted">
+            No pinned actions yet. Open the Skills catalog and pin your daily workflows, for example{" "}
+            {EXAMPLE_SKILLS.map((sk, i) => (
+              <span key={sk}>
+                {i > 0 && ", "}
+                <button
+                  type="button"
+                  onClick={() => onNavigate("skills")}
+                  className="hit-target inline-flex items-center font-mono text-fg underline decoration-dotted hover:text-accent"
+                >
+                  {sk}
+                </button>
+              </span>
+            ))}
+            .
           </div>
-          <div className="space-y-2.5">
-            {slackTemplates.map((tpl) => (
-              <button
-                key={tpl.id}
-                onClick={() => onTriggerSlack(tpl)}
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 text-left hover:border-emerald-500/40 hover:bg-zinc-900 transition-colors"
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {pinnedActions.map((act) => (
+              <div
+                key={act.id}
+                className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-line bg-raised p-3.5"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-zinc-100">
-                    {tpl.name}
-                  </span>
-                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                    {tpl.recipient_label || "Pick target"}
-                  </span>
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <EngineBadge engine={act.engine} />
+                    <span className="truncate text-sm font-medium text-fg">{act.title}</span>
+                  </div>
+                  <div className="mt-1 flex min-w-0 items-center gap-2">
+                    <PermissionModeChip mode={act.permission_mode} />
+                    <span className="truncate font-mono text-caption text-fg-muted">
+                      {act.skill_id} {act.default_args || ""}
+                    </span>
+                  </div>
                 </div>
-                <p className="mt-1 line-clamp-2 text-xs text-zinc-400">
-                  {tpl.body_template}
-                </p>
-              </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <IconButton label={`Run ${act.title}`} onClick={() => void handleRunPinned(act)} className="bg-accent !text-surface hover:!bg-accent/90">
+                    <Play className="h-3.5 w-3.5" aria-hidden />
+                  </IconButton>
+                  <IconButton label={`Unpin ${act.title}`} onClick={() => void handleUnpin(act)}>
+                    <PinOff className="h-3.5 w-3.5" aria-hidden />
+                  </IconButton>
+                </div>
+              </div>
             ))}
           </div>
+        )}
+      </div>
+
+      {/* Active & Recent Runs */}
+      <div className="min-w-0 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className={sectionTitle}>Active & Recent Runs ({liveCount} live)</h2>
+          <AppLink tab="runs" className={sectionLink}>
+            View all
+          </AppLink>
+        </div>
+        <div className="overflow-hidden rounded-xl border border-line bg-raised">
+          {activeShown.length > 0 && (
+            <div>
+              <div className="border-b border-line px-3 py-1.5 text-caption font-medium text-fg-muted sm:px-4">Active</div>
+              <div className="divide-y divide-line">{activeShown.map(renderRun)}</div>
+            </div>
+          )}
+          {recentShown.length > 0 && (
+            <div className={activeShown.length > 0 ? "border-t border-line" : ""}>
+              <div className="border-b border-line px-3 py-1.5 text-caption font-medium text-fg-muted sm:px-4">Recent</div>
+              <div className="divide-y divide-line">{recentShown.map(renderRun)}</div>
+            </div>
+          )}
+          {runsQuery.isError && (
+            <ErrorState
+              message={`Could not load runs: ${runsQuery.error instanceof Error ? runsQuery.error.message : String(runsQuery.error)}`}
+              onRetry={() => void runsQuery.refetch()}
+            />
+          )}
+          {runs.length === 0 && !runsQuery.isError && (
+            <div className="p-6 text-center text-xs text-fg-muted">
+              No runs yet. Launch a prompt above or dispatch issues from Projects.
+            </div>
+          )}
         </div>
       </div>
 
@@ -450,6 +532,40 @@ export function CommandCenterPage({
           else onNavigate("quick-notes");
         }}
       />
+
+      {/* Quick Slack Actions */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className={sectionTitle}>
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Quick Slack
+          </h2>
+          <button type="button" onClick={() => onNavigate("slack")} className={sectionLink}>
+            Manage{slackTemplates.length > SLACK_SHOWN ? ` (${slackTemplates.length - SLACK_SHOWN} more)` : ""}
+          </button>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {slackShown.map((tpl) => (
+            <div key={tpl.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-raised p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-sm font-medium text-fg">{tpl.name}</span>
+                {!tpl.recipient_label && (
+                  <span className="shrink-0 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-caption text-warning">
+                    No target
+                  </span>
+                )}
+              </div>
+              <SlackMrkdwnPreview text={fillDate(tpl.body_template)} className="line-clamp-3 flex-1 !text-xs" />
+              <button
+                type="button"
+                onClick={() => onTriggerSlack(tpl)}
+                className="hit-target inline-flex items-center justify-center gap-1.5 self-start rounded-lg border border-line px-3 text-xs font-medium text-fg hover:bg-line"
+              >
+                Send to {tpl.recipient_label || "a target"}…
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
