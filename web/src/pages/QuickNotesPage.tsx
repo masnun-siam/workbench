@@ -37,6 +37,7 @@ import { QuickNoteMarkdown } from "../components/quick-notes/QuickNoteMarkdown";
 import { AppLink } from "../components/ui/AppLink";
 import { Field } from "../components/ui/Field";
 import { IconButton } from "../components/ui/IconButton";
+import { formatFullTime, formatTime } from "../lib/format";
 import { DetailNotFound, ListDetail } from "../components/ui/ListDetail";
 import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -705,7 +706,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
             options={tagOptions}
             placeholder="All tags"
             searchPlaceholder="Find a tag…"
-            className="min-w-0 flex-1"
+            className="min-h-11 min-w-0 flex-1 md:min-h-0"
           />
           <ProjectScopeToggle value={projectScope} onChange={setProjectScope} />
         </div>
@@ -909,7 +910,14 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                         {n.pinned && <Pin className="h-3 w-3 shrink-0 text-warning" aria-label="Pinned" />}
                         <span className="truncate text-body font-semibold text-fg">{title}</span>
                       </span>
-                      <Time value={n.updated_at} className="shrink-0 text-caption text-fg-muted" />
+                      {/* Plain <time>: a focusable <Time> would nest a tab stop inside the row link. */}
+                      <time
+                        dateTime={n.updated_at}
+                        title={formatFullTime(n.updated_at)}
+                        className="shrink-0 text-caption text-fg-muted"
+                      >
+                        {formatTime(n.updated_at)}
+                      </time>
                     </span>
 
                     {snippet && (
@@ -1190,13 +1198,9 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                         #{t}
                       </button>
                       {isManual && !trashed && (
-                        <button
-                          type="button"
-                          onClick={() => removeManualTag(t)}
-                          className="text-fg-muted hover:text-fg"
-                        >
-                          <X className="h-2.5 w-2.5" />
-                        </button>
+                        <IconButton label={`Remove tag ${t}`} onClick={() => removeManualTag(t)} className="-my-1 -mr-1.5">
+                          <X className="h-3 w-3" aria-hidden />
+                        </IconButton>
                       )}
                     </span>
                   );

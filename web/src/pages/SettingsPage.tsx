@@ -44,6 +44,7 @@ import { EmptyState } from "../components/ui/ListState";
 import { NumberInput } from "../components/ui/NumberInput";
 import { PageHeader } from "../components/ui/PageHeader";
 import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
+import { PERMISSION_MODES } from "../lib/permissionMode";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Switch } from "../components/ui/Switch";
 import {
@@ -232,7 +233,6 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const [rootError, setRootError] = useState("");
   const [dictationKeySaved, setDictationKeySaved] = useState(false);
   const [rechecking, setRechecking] = useState(false);
-  const { data: connection } = useQuery({ queryKey: ["connection-info"], queryFn: api.connectionInfo });
   const [form, setForm] = useState<WorkbenchSettings>(settings);
   const [baseline, setBaseline] = useState<WorkbenchSettings>(settings);
   const [newRoot, setNewRoot] = useState("");
@@ -275,6 +275,12 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
 
   // The URL is the source of truth; the stored section only fills in when it has none.
   const section: string = urlSection ?? storedSection ?? "general";
+  // The daemon token is only fetched while Remote access is open (FR-18).
+  const { data: connection } = useQuery({
+    queryKey: ["connection-info"],
+    queryFn: api.connectionInfo,
+    enabled: section === "remote",
+  });
   useEffect(() => {
     if (urlSection === null && storedSection && storedSection !== "general") {
       setUrlSection(storedSection, { push: false });
@@ -567,6 +573,10 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                 <Field label="Default permission mode">
                   <PermissionModeSelect
                     value={form.default_permission_mode}
+                    // Names the trigger with its visible value too (axe label-content-name-mismatch).
+                    aria-label={`Default permission mode: ${
+                      PERMISSION_MODES.find((m) => m.value === form.default_permission_mode)?.label ?? ""
+                    }`}
                     onChange={(mode) => setForm({ ...form, default_permission_mode: mode })}
                     className={inputCls}
                   />
@@ -1124,7 +1134,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     <Select
       value={current ? current.id : ""}
       onChange={(e) => setSection(e.target.value as SectionId)}
-      aria-label="Settings section"
+      aria-label={`Settings section: ${current ? `${current.label}${sectionDirty(current) ? " ● unsaved" : ""}` : ""}`}
       className={inputCls}
     >
       {SECTIONS.map((s) => (

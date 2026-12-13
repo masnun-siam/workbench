@@ -299,7 +299,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("**", "**", "bold")}
                 title="Bold (⌘B)"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Bold className="h-3.5 w-3.5" />
               </button>
@@ -307,7 +307,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("*", "*", "italic")}
                 title="Italic (⌘I)"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Italic className="h-3.5 w-3.5" />
               </button>
@@ -315,7 +315,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("`", "`", "code")}
                 title="Inline code (⌘E)"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Code className="h-3.5 w-3.5" />
               </button>
@@ -323,7 +323,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("```\n", "\n```", "code")}
                 title="Code block (⇧⌘K)"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
               </button>
@@ -331,7 +331,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => insertLinePrefix("- [ ] ")}
                 title="Checklist (⇧⌘L)"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <CheckSquare className="h-3.5 w-3.5" />
               </button>
@@ -339,7 +339,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => insertLinePrefix("- ")}
                 title="Bullet list"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <List className="h-3.5 w-3.5" />
               </button>
@@ -347,7 +347,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("[", "](https://)", "link")}
                 title="Insert link"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Link2 className="h-3.5 w-3.5" />
               </button>
@@ -356,7 +356,7 @@ export function QuickNoteEditor({
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
                 title="Attach image (or paste / drop)"
-                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
+                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
               >
                 {uploading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
@@ -456,7 +456,7 @@ export function QuickNoteEditor({
                 className={`block w-full flex-1 resize-none bg-transparent p-3 pr-11 font-mono text-xs leading-relaxed text-fg placeholder-fg-muted outline-none ${minHeightClass}`}
               />
               <div className="absolute right-2 top-2 z-10">
-                <DictateButton dictation={dictation} size="sm" />
+                <DictateButton dictation={dictation} />
               </div>
             </div>
 
