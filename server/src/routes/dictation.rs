@@ -1,4 +1,5 @@
 use axum::{
+    body::Bytes,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         State,
@@ -17,7 +18,8 @@ use crate::{
     error::{AppError, AppResult},
     models::DictationSettings,
     services::dictation::{
-        get_provider, DictationEvent, DictationMode, MAX_BATCH_PCM_BYTES, MAX_SESSION_DURATION_SECS,
+        get_provider, DictationEvent, DictationMode, MAX_BATCH_PCM_BYTES, MAX_BATCH_WAV_BYTES,
+        MAX_SESSION_DURATION_SECS,
     },
     state::AppState,
 };
@@ -52,6 +54,7 @@ pub struct UpdateDictationSecretReq {
 #[derive(Debug, Deserialize, Default)]
 pub struct TestDictationReq {
     pub provider: Option<String>,
+    pub mode: Option<String>,
     pub model: Option<String>,
     pub base_url: Option<String>,
     pub language: Option<String>,
@@ -59,6 +62,13 @@ pub struct TestDictationReq {
     pub keyterms: Option<Vec<String>>,
     /// Optional unsaved API key to test before saving.
     pub api_key: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TranscribeResponse {
+    pub text: String,
+    pub provider: String,
+    pub model: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,7 +96,7 @@ async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
     let provider_impl = get_provider(&d.provider);
     let mode = provider_impl
         .as_ref()
-        .map(|p| p.mode().as_str().to_string())
+        .map(|p| p.effective_mode(&d).as_str().to_string())
         .unwrap_or_else(|| "streaming".to_string());
     let (active_key, _) = state.config.resolve_dictation_api_key(&d.provider);
     let configured = active_key.is_some()
@@ -138,6 +148,7 @@ pub async fn test_connection(
 
     let cfg = DictationSettings {
         provider: req.provider.unwrap_or(settings.dictation.provider),
+        mode: req.mode.unwrap_or(settings.dictation.mode),
         model: req.model.unwrap_or(settings.dictation.model),
         base_url: req.base_url.unwrap_or(settings.dictation.base_url),
         language: req.language.unwrap_or(settings.dictation.language),
@@ -172,6 +183,56 @@ pub async fn test_connection(
         Ok(msg) => Ok(Json(json!({ "ok": true, "message": msg }))),
         Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
     }
+}
+
+pub async fn transcribe(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> AppResult<Json<TranscribeResponse>> {
+    if body.len() > MAX_BATCH_WAV_BYTES {
+        return Err(AppError::BadRequest(format!(
+            "Audio payload exceeds maximum size of {} bytes (5 minutes).",
+            MAX_BATCH_WAV_BYTES
+        )));
+    }
+
+    let settings = db::get_settings(&state.pool).await?;
+    let d = settings.dictation;
+
+    let Some(provider) = get_provider(&d.provider) else {
+        return Err(AppError::BadRequest(format!(
+            "Unknown dictation provider '{}'",
+            d.provider
+        )));
+    };
+
+    let (api_key_opt, _) = state.config.resolve_dictation_api_key(&d.provider);
+    let api_key = api_key_opt.unwrap_or_default();
+    if api_key.is_empty() && !provider.allows_empty_api_key(&d) {
+        return Err(AppError::BadRequest(
+            "Dictation API key is not configured. Open Settings to add one.".to_string(),
+        ));
+    }
+
+    // Empty or header-only WAV: return empty transcript without calling upstream provider.
+    if body.len() <= 44 {
+        return Ok(Json(TranscribeResponse {
+            text: String::new(),
+            provider: d.provider,
+            model: d.model,
+        }));
+    }
+
+    let text = provider
+        .transcribe_wav(&body, &d, &api_key)
+        .await
+        .map_err(AppError::Internal)?;
+
+    Ok(Json(TranscribeResponse {
+        text,
+        provider: d.provider,
+        model: d.model,
+    }))
 }
 
 pub async fn ws_dictate(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
@@ -231,7 +292,7 @@ async fn handle_dictate_socket(socket: WebSocket, state: AppState) {
         return;
     }
 
-    let mode = provider.mode();
+    let mode = provider.effective_mode(&d);
     if !send_event(
         &mut ws_tx,
         &DictationEvent::Ready {

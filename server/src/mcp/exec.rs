@@ -168,6 +168,15 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             None => js(slack::list_templates(State(state.clone())).await)?,
         },
         "vibexp_find" => vibexp_find(state, args).await?,
+        "web_search" => {
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(6) as usize;
+            crate::services::web::search(state, &req_str(args, "query")?, limit).await?
+        }
+        "web_fetch" => {
+            let start = args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let max = args.get("max_chars").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(crate::services::web::DEFAULT_FETCH_CHARS);
+            crate::services::web::fetch(&req_str(args, "url")?, start, max).await?
+        }
         "tasks_list" => tasks_list(args).await?,
         "coordinator_status" => json!({
             "runs": coordinator_runs_with_proxy(state).await?,
@@ -187,6 +196,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "settings": js(system::get_settings(State(state.clone())).await)?,
             "github_viewer": js(prs::github_viewer().await).unwrap_or_else(|e| json!({ "error": e })),
             "pinned_actions": js(projects::list_pinned_actions(State(state.clone())).await)?,
+            "agent_usage": crate::services::agent_usage::get(false).await,
         }),
         // ---- local ----
         "notes_write" => notes_write(state, args).await?,

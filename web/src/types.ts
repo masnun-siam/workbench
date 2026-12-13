@@ -93,9 +93,11 @@ export interface VaultRagStatus {
 }
 
 export type DictationProviderId = "deepgram" | "openai_compatible";
+export type DictationMode = "streaming" | "batch";
 
 export interface DictationSettings {
   provider: DictationProviderId;
+  mode?: DictationMode;
   model: string;
   base_url: string;
   language: string;
@@ -113,7 +115,7 @@ export interface DictationStatusResponse {
   configured: boolean;
   provider: DictationProviderId;
   model: string;
-  mode: "streaming" | "batch";
+  mode: DictationMode;
   base_url: string;
   language: string;
   smart_format: boolean;
@@ -150,6 +152,34 @@ export interface JevUsagePurpose {
   output_tokens: number;
   cost_usd: number | null;
   avg_latency_ms: number | null;
+}
+
+export interface AgentUsageWindow {
+  window: "5h" | "7d";
+  used_percent: number;
+  resets_at: string | null;
+}
+
+export interface AgentUsageGroup {
+  name: string;
+  windows: AgentUsageWindow[];
+  scoped?: { label: string; used_percent: number; resets_at: string | null }[];
+}
+
+export interface AgentUsage {
+  agent: "claude" | "agy";
+  label: string;
+  groups: AgentUsageGroup[];
+  fetched_at: string | null;
+  source: "live" | "statusline" | null;
+  error: string | null;
+}
+
+export interface AgentsUsageSnapshot {
+  agents: AgentUsage[];
+  checked_at: string;
+  warning_at: number;
+  critical_at: number;
 }
 
 export interface JevUsage {

@@ -62,8 +62,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/dictate/status", get(dictation::get_status))
         .route("/api/dictate/secrets", put(dictation::update_secret))
         .route("/api/dictate/test", post(dictation::test_connection))
+        .route(
+            "/api/dictate/transcribe",
+            post(dictation::transcribe)
+                .layer(DefaultBodyLimit::max(crate::services::dictation::MAX_BATCH_WAV_BYTES)),
+        )
         .route("/ws/dictate", get(dictation::ws_dictate))
         .route("/api/jev/usage", get(system::jev_usage))
+        .route("/api/agents/usage", get(system::agents_usage))
         .route("/api/jev/route", post(jev::route))
         .route("/api/skills/suggest", post(skills::suggest_skills))
         .route("/api/vibexp/dupe-check", post(ops::vibexp_dupe_check))

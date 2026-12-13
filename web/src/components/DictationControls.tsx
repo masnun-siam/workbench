@@ -5,11 +5,12 @@ import {
   useId,
   useRef,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Check, Loader2, Mic, Square, X } from "lucide-react";
+import { AlertCircle, Check, Loader2, Mic, RotateCcw, Square, X } from "lucide-react";
 import { api } from "../api";
 import {
   dictationManager,
@@ -47,9 +48,11 @@ export interface DictationInputController {
   elapsedSec: number;
   error: string | null;
   isUnconfiguredError: boolean;
+  canRetry: boolean;
   toggle: () => void;
   stop: () => void;
   cancel: () => void;
+  retry: () => void;
   clearError: () => void;
   handleKeyDown: (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => boolean;
 }
@@ -74,7 +77,15 @@ export function useDictationInput({
   const isRecording = phase === "recording";
   const isBusy = phase === "connecting" || phase === "transcribing";
   const error = snap.errorTargetId === id ? snap.error : null;
+  const canRetry = snap.retryableTargetId === id;
   const configured = status?.configured ?? true;
+
+  // Keep DictationManager's cached mode in sync with the latest server status
+  useEffect(() => {
+    if (status?.mode) {
+      dictationManager.setCachedMode(status.mode);
+    }
+  }, [status?.mode]);
 
   // Cancel if component unmounts while actively recording
   useEffect(() => {
@@ -110,34 +121,42 @@ export function useDictationInput({
       return;
     }
 
-    void dictationManager.start(id, (finalText) => {
-      const el = inputRef?.current ?? null;
-      const { nextValue, nextCursor } = insertDictatedText(
-        valueRef.current,
-        finalText,
-        el
-      );
-      valueRef.current = nextValue;
-      onChangeRef.current(nextValue);
-      if (el && document.activeElement === el) {
-        requestAnimationFrame(() => {
-          try {
-            el.setSelectionRange(nextCursor, nextCursor);
-          } catch {
-            // ignore
-          }
-        });
-      }
-    });
+    void dictationManager.start(
+      id,
+      (finalText) => {
+        const el = inputRef?.current ?? null;
+        const { nextValue, nextCursor } = insertDictatedText(
+          valueRef.current,
+          finalText,
+          el
+        );
+        valueRef.current = nextValue;
+        onChangeRef.current(nextValue);
+        if (el && document.activeElement === el) {
+          requestAnimationFrame(() => {
+            try {
+              el.setSelectionRange(nextCursor, nextCursor);
+            } catch {
+              // ignore
+            }
+          });
+        }
+      },
+      status?.mode
+    );
   }, [disabled, id, inputRef, isActive, phase, status]);
 
   const stop = useCallback(() => dictationManager.stop(id), [id]);
   const cancel = useCallback(() => dictationManager.cancel(id), [id]);
+  const retry = useCallback(() => {
+    void dictationManager.retry(id);
+  }, [id]);
   const clearError = useCallback(() => dictationManager.clearError(id), [id]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>): boolean => {
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "m") {
+      // Match on e.code: on macOS Option+M types "µ", so e.key is never "m".
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyM") {
         e.preventDefault();
         toggle();
         return true;
@@ -164,9 +183,11 @@ export function useDictationInput({
     elapsedSec: isActive ? snap.elapsedSec : 0,
     error,
     isUnconfiguredError: Boolean(error && error.toLowerCase().includes("settings")),
+    canRetry,
     toggle,
     stop,
     cancel,
+    retry,
     clearError,
     handleKeyDown,
   };
@@ -250,6 +271,16 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           <span className="min-w-0 flex-1 break-words leading-snug">{dictation.error}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {dictation.canRetry && (
+            <button
+              type="button"
+              onClick={dictation.retry}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Retry
+            </button>
+          )}
           {dictation.isUnconfiguredError && (
             <button
               type="button"
@@ -364,6 +395,8 @@ export interface VoiceTextareaProps
   wrapperClassName?: string;
   buttonSize?: "sm" | "md";
   buttonAlign?: "top" | "bottom";
+  /** Rendered inside the textarea's own relative container, below DictationBanner. */
+  textareaOverlay?: ReactNode;
 }
 
 export const VoiceTextarea = forwardRef<HTMLTextAreaElement, VoiceTextareaProps>(
@@ -376,6 +409,7 @@ export const VoiceTextarea = forwardRef<HTMLTextAreaElement, VoiceTextareaProps>
       wrapperClassName = "",
       buttonSize = "sm",
       buttonAlign,
+      textareaOverlay,
       className = "",
       onKeyDown,
       disabled,
@@ -445,6 +479,7 @@ export const VoiceTextarea = forwardRef<HTMLTextAreaElement, VoiceTextareaProps>
             className={`block transition-shadow ${className} ${buttonSize === "md" ? "pr-12" : "pr-11"} ${recordingRingCls}`}
             {...rest}
           />
+          {textareaOverlay}
           <div className={`pointer-events-auto absolute z-10 ${posCls}`}>
             <DictateButton dictation={dictation} disabled={disabled} size={buttonSize} />
           </div>

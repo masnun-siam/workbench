@@ -1309,6 +1309,7 @@ fun SettingsScreen(
                 .onFailure { error = it.message ?: "Failed to load settings" }
             jev = runCatching { api.jevUsage() }.getOrNull()
             dictationStatus = runCatching { api.getDictationStatus() }.getOrNull()
+            dictationStatus?.mode?.let { com.workbench.mobile.audio.DictationManager.setCachedMode(it) }
             loading = false
         }
     }
@@ -1399,6 +1400,33 @@ fun SettingsScreen(
                         )
                         testResult = null
                     }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                val isOpenAiCompat = d.provider == "openai_compatible"
+                val effectiveMode = if (isOpenAiCompat) "batch" else d.mode
+                Text("Mode", color = Zinc400, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChipPill("Stream (live)", effectiveMode == "streaming") {
+                        if (!isOpenAiCompat) {
+                            settings = s.copy(dictation = d.copy(mode = "streaming"))
+                            testResult = null
+                        }
+                    }
+                    FilterChipPill("One request (after stop)", effectiveMode == "batch") {
+                        if (!isOpenAiCompat) {
+                            settings = s.copy(dictation = d.copy(mode = "batch"))
+                            testResult = null
+                        }
+                    }
+                }
+                if (isOpenAiCompat) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "OpenAI-compatible endpoints only support one-request mode.",
+                        color = Zinc500,
+                        fontSize = 10.sp
+                    )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
@@ -1519,6 +1547,7 @@ fun SettingsScreen(
                                 runCatching {
                                     api.testDictation(
                                         provider = d.provider,
+                                        mode = d.mode,
                                         model = d.model,
                                         baseUrl = d.baseUrl,
                                         language = d.language,
@@ -1563,6 +1592,9 @@ fun SettingsScreen(
                                 dictationKeyInput = ""
                             } else {
                                 dictationStatus = runCatching { api.getDictationStatus() }.getOrNull()
+                            }
+                            dictationStatus?.mode?.let {
+                                com.workbench.mobile.audio.DictationManager.setCachedMode(it)
                             }
                             updated
                         }

@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod agent_usage;
 pub mod attention;
 pub mod auto_end;
 pub mod coordinator_control;
@@ -30,3 +31,4 @@ pub mod transcript;
 pub mod tsk;
 pub mod vault_rag;
 pub mod vibexp;
+pub mod web;

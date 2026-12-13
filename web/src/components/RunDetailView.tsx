@@ -12,11 +12,11 @@ import {
 } from "lucide-react";
 import { api, withAuthQuery } from "../api";
 import { RunHealthBadge } from "./RunHealthBadge";
-import type { PendingQuestion, QuestionHint, RunEventRecord, RunRecord } from "../types";
+import type { PendingQuestion, QuestionHint, RunEventRecord, RunRecord, SkillSummary } from "../types";
 import { PtyTerminal } from "./PtyTerminal";
 import { pinToDock } from "../lib/dockStore";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
-import { VoiceTextarea } from "./DictationControls";
+import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
 import {
   buildDisplayItems,
   EventRow,
@@ -80,6 +80,8 @@ export function RunDetailView({
   const pendingRef = useRef<RunEventRecord[]>([]);
   const flushTimerRef = useRef<number | null>(null);
   const [replyText, setReplyText] = useState("");
+  const [replySkill, setReplySkill] = useState<SkillSummary | null>(null);
+  const composedReply = composeSkillPrompt(replySkill, replyText);
   const [sendingReply, setSendingReply] = useState(false);
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -250,6 +252,7 @@ export function RunDetailView({
       const updated = await api.replyRun(runId, textToSend.trim(), optionIndices);
       setRun(updated);
       setReplyText("");
+      setReplySkill(null);
       onRunUpdated();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to send reply");
@@ -660,9 +663,11 @@ export function RunDetailView({
           <div className="mb-2 text-xs text-rose-400">{error}</div>
         )}
         <div className="flex items-end gap-2">
-          <VoiceTextarea
+          <SkillPromptInput
             value={replyText}
             onValueChange={setReplyText}
+            skill={replySkill}
+            onSkillChange={setReplySkill}
             rows={1}
             autoGrow
             maxAutoGrowHeight={140}
@@ -670,7 +675,7 @@ export function RunDetailView({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void handleReply(replyText);
+                void handleReply(composedReply);
               }
             }}
             disabled={!canReply || sendingReply}
@@ -686,8 +691,8 @@ export function RunDetailView({
             className="min-h-11 w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm leading-5 text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500 disabled:opacity-50"
           />
           <button
-            disabled={!canReply || !replyText.trim() || sendingReply}
-            onClick={() => handleReply(replyText)}
+            disabled={!canReply || !composedReply || sendingReply}
+            onClick={() => handleReply(composedReply)}
             className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />

@@ -315,6 +315,12 @@ pub async fn update_settings(
             payload.dictation.provider
         )));
     }
+    if !matches!(payload.dictation.mode.as_str(), "streaming" | "batch") {
+        return Err(AppError::BadRequest(format!(
+            "Invalid dictation.mode '{}': must be 'streaming' or 'batch'",
+            payload.dictation.mode
+        )));
+    }
     if payload.dictation.model.trim().is_empty() {
         return Err(AppError::BadRequest(
             "dictation.model cannot be empty".to_string(),
@@ -325,6 +331,21 @@ pub async fn update_settings(
     state.vault_rag.wake();
     state.runner.queue_notify.notify_one();
     Ok(Json(payload))
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct AgentsUsageQuery {
+    /// `?refresh=1` polls the providers now instead of returning the cached snapshot.
+    #[serde(default)]
+    pub refresh: Option<String>,
+}
+
+/// Claude / Antigravity subscription usage (5h + 7d windows), cached and polled every 60s.
+pub async fn agents_usage(
+    axum::extract::Query(q): axum::extract::Query<AgentsUsageQuery>,
+) -> Json<crate::services::agent_usage::UsageSnapshot> {
+    let force = matches!(q.refresh.as_deref(), Some("1" | "true"));
+    Json(crate::services::agent_usage::get(force).await)
 }
 
 /// jev call counts, cache hits, errors and cost over the last 24 hours.

@@ -308,9 +308,29 @@ pub fn map_agy_step(step: &AgyStep, run_prompt: &str) -> Option<NormalizedEvent>
                 .or_else(|| pb::first_str(p, &[31, 2]))
                 .unwrap_or_default();
             let is_error = matches!(step.status, 4 | 7) || pb::first_str(p, &[31, 2]).is_some();
+            let images = agy_step_images(p);
+            let content = if images.is_empty() {
+                Value::String(output)
+            } else {
+                let mut blocks = Vec::with_capacity(images.len() + 1);
+                if !output.is_empty() {
+                    blocks.push(json!({ "type": "text", "text": output }));
+                }
+                for (media_type, data) in images {
+                    blocks.push(json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": data,
+                        }
+                    }));
+                }
+                Value::Array(blocks)
+            };
             Some(ev(
                 "tool_result",
-                json!({ "results": [{ "tool_use_id": id, "is_error": is_error, "content": output }] }),
+                json!({ "results": [{ "tool_use_id": id, "is_error": is_error, "content": content }] }),
             ))
         }
         _ => None,
@@ -392,6 +412,191 @@ fn agy_question(input: &Value) -> PendingQuestion {
         options,
         raw: Some(input.clone()),
         ..Default::default()
+    }
+}
+
+/// Cap per-image attachment size embedded into `run_events` (10 MiB raw).
+const MAX_TOOL_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+fn is_safe_image_mime(mime: &str) -> bool {
+    let Some(sub) = mime.strip_prefix("image/").or_else(|| {
+        mime.len()
+            .ge(&6)
+            .then(|| &mime[..6])
+            .filter(|p| p.eq_ignore_ascii_case("image/"))
+            .map(|_| &mime[6..])
+    }) else {
+        return false;
+    };
+    !sub.is_empty()
+        && sub
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
+}
+
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
+        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Extracts image media attachments from an agy step 132 payload (`140.2.4{1: mime, 2: bytes}`).
+fn agy_step_images(payload: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for part in pb::all_bytes(payload, &[140, 2, 4]) {
+        let Some(bytes) = pb::all_bytes(part, &[2]).into_iter().next() else {
+            continue;
+        };
+        if bytes.is_empty() || bytes.len() > MAX_TOOL_IMAGE_BYTES {
+            continue;
+        }
+        let raw_mime = pb::first_str(part, &[1]).map(|s| s.trim().to_string());
+        let mime = match raw_mime.as_deref() {
+            Some(m) if !m.is_empty() => {
+                if is_safe_image_mime(m) {
+                    m.to_ascii_lowercase()
+                } else {
+                    continue;
+                }
+            }
+            _ => match sniff_image_mime(bytes) {
+                Some(m) => m.to_string(),
+                None => continue,
+            },
+        };
+        out.push((mime, encode_base64(bytes)));
+    }
+    out
+}
+
+/// One-shot startup backfill for agy `tool_result` events ingested before image attachments
+/// (`140.2.4`) were extracted. Re-reads only the matching step from the agy conversation DB.
+pub async fn backfill_agy_tool_result_images(pool: &sqlx::SqlitePool) {
+    let Some(dir) = agy_conversations_dir() else { return };
+    let rows: Vec<(i64, String, String)> = match sqlx::query_as(
+        "SELECT e.id, r.provider_session_id, e.payload_json \
+         FROM run_events e \
+         JOIN runs r ON r.id = e.run_id \
+         WHERE r.engine = 'agy' \
+           AND r.provider_session_id IS NOT NULL \
+           AND e.event_type = 'tool_result' \
+           AND e.payload_json LIKE '%Showing binary file of type image/%' \
+           AND e.payload_json NOT LIKE '%\"base64\"%'",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    if rows.is_empty() {
+        return;
+    }
+
+    let mut by_session: std::collections::HashMap<String, Vec<(i64, String)>> =
+        std::collections::HashMap::new();
+    for (event_id, sid, payload_json) in rows {
+        let Ok(val) = serde_json::from_str::<Value>(&payload_json) else { continue };
+        let Some(tool_use_id) = val
+            .get("results")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|r| r.get("tool_use_id"))
+            .and_then(Value::as_str)
+            .map(String::from)
+        else {
+            continue;
+        };
+        by_session.entry(sid).or_default().push((event_id, tool_use_id));
+    }
+
+    let mut updated = 0usize;
+    for (sid, targets) in by_session {
+        let path = dir.join(format!("{sid}.db"));
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(mut conn) = open_ro(&path).await else { continue };
+        let steps: Vec<(i64, i64, Option<Vec<u8>>)> = match sqlx::query_as(
+            "SELECT idx, status, step_payload FROM steps WHERE step_type = 132",
+        )
+        .fetch_all(&mut conn)
+        .await
+        {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = conn.close().await;
+                continue;
+            }
+        };
+        let _ = conn.close().await;
+
+        let mut mapped_by_tool_id: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for (idx, status, payload) in steps {
+            let Some(payload) = payload else { continue };
+            let Some(tid) = pb::first_str(&payload, &[5, 4, 1]) else { continue };
+            if !targets.iter().any(|(_, want)| want == &tid) {
+                continue;
+            }
+            let step = AgyStep { idx, step_type: 132, status, payload };
+            if let Some(ev) = map_agy_step(&step, "") {
+                if let Ok(json) = serde_json::to_string(&ev.payload) {
+                    if json.contains("\"base64\"") {
+                        mapped_by_tool_id.insert(tid, json);
+                    }
+                }
+            }
+        }
+
+        for (event_id, tid) in targets {
+            if let Some(new_payload) = mapped_by_tool_id.get(&tid) {
+                if sqlx::query("UPDATE run_events SET payload_json = ? WHERE id = ?")
+                    .bind(new_payload)
+                    .bind(event_id)
+                    .execute(pool)
+                    .await
+                    .is_ok()
+                {
+                    updated += 1;
+                }
+            }
+        }
+    }
+    if updated > 0 {
+        tracing::info!(updated, "backfilled agy tool_result images");
     }
 }
 
@@ -565,9 +770,53 @@ mod tests {
         assert_eq!(ev.payload["results"][0]["tool_use_id"], "call_1");
         assert_eq!(ev.payload["results"][0]["content"], "a.txt");
 
+        // tool result with image media attachment: 140 { 2 { 1: output, 4: { 1: mime, 2: bytes } } }
+        let png_bytes = b"\x89PNG\r\n\x1a\nhello";
+        let mut media = ld(1, b"image/png");
+        media.extend(ld(2, png_bytes));
+        let mut out_msg = ld(1, b"Showing binary file of type image/png");
+        out_msg.extend(ld(4, &media));
+        let mut img_res = ld(5, &ld(4, &ld(1, b"call_img")));
+        img_res.extend(ld(140, &ld(2, &out_msg)));
+        let img_tr = AgyStep { idx: 7, step_type: 132, status: 3, payload: img_res };
+        let ev = map_agy_step(&img_tr, "").unwrap();
+        assert_eq!(ev.payload["results"][0]["tool_use_id"], "call_img");
+        let blocks = ev.payload["results"][0]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "text");
+        assert_eq!(blocks[0]["text"], "Showing binary file of type image/png");
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["source"]["type"], "base64");
+        assert_eq!(blocks[1]["source"]["media_type"], "image/png");
+        assert_eq!(blocks[1]["source"]["data"], encode_base64(png_bytes));
+
+        // tool result with non-image binary attachment (e.g. PDF) stays plain text
+        let mut pdf_media = ld(1, b"application/pdf");
+        pdf_media.extend(ld(2, b"%PDF-1.7"));
+        let mut pdf_out = ld(1, b"Showing binary file of type application/pdf");
+        pdf_out.extend(ld(4, &pdf_media));
+        let mut pdf_res = ld(5, &ld(4, &ld(1, b"call_pdf")));
+        pdf_res.extend(ld(140, &ld(2, &pdf_out)));
+        let pdf_tr = AgyStep { idx: 8, step_type: 132, status: 3, payload: pdf_res };
+        let ev = map_agy_step(&pdf_tr, "").unwrap();
+        assert_eq!(
+            ev.payload["results"][0]["content"],
+            "Showing binary file of type application/pdf"
+        );
+
         // plain answer
         let text = AgyStep { idx: 6, step_type: 15, status: 3, payload: ld(20, &ld(1, b"All done")) };
         assert_eq!(map_agy_step(&text, "").unwrap().event_type, "assistant");
+    }
+
+    #[test]
+    fn encode_base64_matches_rfc4648() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(encode_base64(b"\x89PNG\r\n\x1a\n"), "iVBORw0KGgo=");
     }
 
     #[test]

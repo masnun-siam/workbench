@@ -52,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    services::agent_usage::spawn_usage_loop();
     services::run_health::spawn_run_health_loop(pool.clone());
     services::auto_end::spawn_auto_end_loop(pool.clone(), state.runner.clone());
     services::idle_nudge::spawn_idle_nudge_loop(pool.clone(), state.runner.clone());
@@ -59,8 +60,11 @@ async fn main() -> anyhow::Result<()> {
     services::scheduler::spawn_scheduler_loop(state.clone());
     services::hermes::spawn_sync_loop(state.clone());
     services::vault_rag::spawn_vault_rag_loop(state.clone());
-    queue::spawn_queue_scheduler(pool, state.runner.clone());
+    queue::spawn_queue_scheduler(pool.clone(), state.runner.clone());
     queue::spawn_transcript_watcher(state.runner.clone());
+    tokio::spawn(async move {
+        services::transcript::backfill_agy_tool_result_images(&pool).await;
+    });
     queue::spawn_proxy_reconciler(state.clone());
 
     let app = routes::build_router(state.clone());

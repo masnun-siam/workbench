@@ -17,6 +17,8 @@ pub const PCM_SAMPLE_RATE: u32 = 16_000;
 pub const PCM_CHANNELS: u16 = 1;
 pub const MAX_SESSION_DURATION_SECS: u64 = 300;
 pub const MAX_BATCH_PCM_BYTES: usize = (PCM_SAMPLE_RATE as usize) * 2 * (MAX_SESSION_DURATION_SECS as usize);
+/// Max accepted WAV upload size for POST /api/dictate/transcribe (5 min PCM + header headroom).
+pub const MAX_BATCH_WAV_BYTES: usize = MAX_BATCH_PCM_BYTES + 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,7 +59,20 @@ pub enum DictationEvent {
 #[async_trait]
 pub trait DictationProvider: Send + Sync {
     fn id(&self) -> &'static str;
-    fn mode(&self) -> DictationMode;
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    /// Resolve effective mode given user settings. Providers that do not support streaming
+    /// always run in Batch mode regardless of the stored setting.
+    fn effective_mode(&self, cfg: &DictationSettings) -> DictationMode {
+        if self.supports_streaming() && cfg.mode != "batch" {
+            DictationMode::Streaming
+        } else {
+            DictationMode::Batch
+        }
+    }
 
     /// Whether an empty API key is permitted (e.g. local OpenAI-compatible whisper server).
     fn allows_empty_api_key(&self, _cfg: &DictationSettings) -> bool {
@@ -74,9 +89,9 @@ pub trait DictationProvider: Send + Sync {
         Err(anyhow!("Provider '{}' does not support streaming", self.id()))
     }
 
-    async fn transcribe_batch(
+    async fn transcribe_wav(
         &self,
-        _pcm16_16khz: &[u8],
+        _wav_bytes: &[u8],
         _cfg: &DictationSettings,
         _api_key: &str,
     ) -> anyhow::Result<String> {
@@ -84,6 +99,19 @@ pub trait DictationProvider: Send + Sync {
             "Provider '{}' does not support batch transcription",
             self.id()
         ))
+    }
+
+    async fn transcribe_batch(
+        &self,
+        pcm16_16khz: &[u8],
+        cfg: &DictationSettings,
+        api_key: &str,
+    ) -> anyhow::Result<String> {
+        if pcm16_16khz.is_empty() {
+            return Ok(String::new());
+        }
+        let wav_bytes = wrap_pcm16_as_wav(pcm16_16khz, PCM_SAMPLE_RATE, PCM_CHANNELS);
+        self.transcribe_wav(&wav_bytes, cfg, api_key).await
     }
 
     async fn test_connection(&self, cfg: &DictationSettings, api_key: &str) -> anyhow::Result<String>;
@@ -202,6 +230,81 @@ impl DeepgramProvider {
         Ok(url)
     }
 
+    pub fn build_http_listen_url(cfg: &DictationSettings) -> anyhow::Result<Url> {
+        let base_raw = cfg.base_url.trim();
+        let base_str = if base_raw.is_empty() {
+            "https://api.deepgram.com/v1/listen".to_string()
+        } else {
+            let trimmed = base_raw.trim_end_matches('/');
+            let http_base = if let Some(rest) = trimmed.strip_prefix("wss://") {
+                format!("https://{rest}")
+            } else if let Some(rest) = trimmed.strip_prefix("ws://") {
+                format!("http://{rest}")
+            } else {
+                trimmed.to_string()
+            };
+            if http_base.ends_with("/listen") {
+                http_base
+            } else if http_base.ends_with("/v1") {
+                format!("{http_base}/listen")
+            } else {
+                format!("{http_base}/v1/listen")
+            }
+        };
+
+        let mut url = Url::parse(&base_str)
+            .with_context(|| format!("Invalid Deepgram base URL '{base_str}'"))?;
+
+        let model = if cfg.model.trim().is_empty() {
+            "nova-3"
+        } else {
+            cfg.model.trim()
+        };
+
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("model", model);
+            pairs.append_pair(
+                "smart_format",
+                if cfg.smart_format { "true" } else { "false" },
+            );
+            if cfg.smart_format {
+                pairs.append_pair("punctuate", "true");
+            }
+
+            let lang = cfg.language.trim();
+            if !lang.is_empty() {
+                pairs.append_pair("language", lang);
+            }
+
+            for term in cfg.keyterms.iter().take(50) {
+                let t = term.trim();
+                if !t.is_empty() {
+                    pairs.append_pair("keyterm", t);
+                }
+            }
+        }
+        Ok(url)
+    }
+
+    fn extract_prerecorded_transcript(body: &str) -> String {
+        let Ok(val) = serde_json::from_str::<Value>(body) else {
+            return String::new();
+        };
+        val.get("results")
+            .and_then(|r| r.get("channels"))
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|ch| ch.get("alternatives"))
+            .and_then(|a| a.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|alt| alt.get("transcript"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    }
+
     fn build_request(url: &Url, api_key: &str) -> anyhow::Result<tokio_tungstenite::tungstenite::http::Request<()>> {
         let mut req = url
             .as_str()
@@ -220,8 +323,8 @@ impl DictationProvider for DeepgramProvider {
         "deepgram"
     }
 
-    fn mode(&self) -> DictationMode {
-        DictationMode::Streaming
+    fn supports_streaming(&self) -> bool {
+        true
     }
 
     async fn run_streaming(
@@ -340,6 +443,41 @@ impl DictationProvider for DeepgramProvider {
         Ok(())
     }
 
+    async fn transcribe_wav(
+        &self,
+        wav_bytes: &[u8],
+        cfg: &DictationSettings,
+        api_key: &str,
+    ) -> anyhow::Result<String> {
+        if wav_bytes.len() <= 44 {
+            return Ok(String::new());
+        }
+        let url = Self::build_http_listen_url(cfg)?;
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()?;
+
+        let resp = client
+            .post(url.clone())
+            .header("Authorization", format!("Token {}", api_key.trim()))
+            .header("Content-Type", "audio/wav")
+            .body(wav_bytes.to_vec())
+            .send()
+            .await
+            .with_context(|| format!("Deepgram transcription request to {} failed", url.origin().ascii_serialization()))?;
+
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(anyhow!(
+                "Deepgram returned {status}: {}",
+                body.chars().take(300).collect::<String>()
+            ));
+        }
+
+        Ok(Self::extract_prerecorded_transcript(&body))
+    }
+
     async fn test_connection(&self, cfg: &DictationSettings, api_key: &str) -> anyhow::Result<String> {
         let url = Self::build_listen_url(cfg)?;
         let req = Self::build_request(&url, api_key)?;
@@ -359,7 +497,11 @@ impl DictationProvider for DeepgramProvider {
         } else {
             cfg.model.trim()
         };
-        Ok(format!("Connected to Deepgram ({model})"))
+        let mode_label = match self.effective_mode(cfg) {
+            DictationMode::Streaming => "streaming",
+            DictationMode::Batch => "one request",
+        };
+        Ok(format!("Connected to Deepgram ({model} · {mode_label})"))
     }
 }
 
@@ -386,33 +528,28 @@ impl DictationProvider for OpenAiCompatibleProvider {
         "openai_compatible"
     }
 
-    fn mode(&self) -> DictationMode {
-        DictationMode::Batch
-    }
-
     fn allows_empty_api_key(&self, cfg: &DictationSettings) -> bool {
         is_local_base_url(&Self::resolved_base_url(cfg))
     }
 
-    async fn transcribe_batch(
+    async fn transcribe_wav(
         &self,
-        pcm16_16khz: &[u8],
+        wav_bytes: &[u8],
         cfg: &DictationSettings,
         api_key: &str,
     ) -> anyhow::Result<String> {
-        if pcm16_16khz.is_empty() {
+        if wav_bytes.len() <= 44 {
             return Ok(String::new());
         }
         let base = Self::resolved_base_url(cfg);
         let endpoint = format!("{base}/audio/transcriptions");
-        let wav_bytes = wrap_pcm16_as_wav(pcm16_16khz, PCM_SAMPLE_RATE, PCM_CHANNELS);
         let model = if cfg.model.trim().is_empty() {
             "whisper-1".to_string()
         } else {
             cfg.model.trim().to_string()
         };
 
-        let file_part = reqwest::multipart::Part::bytes(wav_bytes)
+        let file_part = reqwest::multipart::Part::bytes(wav_bytes.to_vec())
             .file_name("audio.wav")
             .mime_str("audio/wav")
             .context("Failed to build WAV multipart part")?;
@@ -503,6 +640,7 @@ mod tests {
     fn builds_deepgram_nova3_url_with_keyterms() {
         let cfg = DictationSettings {
             provider: "deepgram".to_string(),
+            mode: "streaming".to_string(),
             model: "nova-3".to_string(),
             base_url: String::new(),
             language: "multi".to_string(),
@@ -519,6 +657,49 @@ mod tests {
         assert!(s.contains("smart_format=true"));
         assert!(s.contains("keyterm=Workbench"));
         assert!(s.contains("keyterm=Frontdoor"));
+    }
+
+    #[test]
+    fn builds_deepgram_http_batch_url_from_wss_base() {
+        let cfg = DictationSettings {
+            provider: "deepgram".to_string(),
+            mode: "batch".to_string(),
+            model: "nova-3".to_string(),
+            base_url: "wss://dg.example.com/v1/listen".to_string(),
+            language: "en".to_string(),
+            smart_format: true,
+            keyterms: vec!["Workbench".to_string()],
+        };
+        let url = DeepgramProvider::build_http_listen_url(&cfg).unwrap();
+        let s = url.as_str();
+        assert!(s.starts_with("https://dg.example.com/v1/listen?"));
+        assert!(s.contains("model=nova-3"));
+        assert!(s.contains("smart_format=true"));
+        assert!(s.contains("punctuate=true"));
+        assert!(s.contains("language=en"));
+        assert!(s.contains("keyterm=Workbench"));
+        assert!(!s.contains("interim_results="));
+    }
+
+    #[test]
+    fn resolves_effective_mode_per_provider() {
+        let dg = DeepgramProvider;
+        let oai = OpenAiCompatibleProvider;
+
+        let mut cfg = DictationSettings::default();
+        assert_eq!(dg.effective_mode(&cfg), DictationMode::Streaming);
+        assert_eq!(oai.effective_mode(&cfg), DictationMode::Batch);
+
+        cfg.mode = "batch".to_string();
+        assert_eq!(dg.effective_mode(&cfg), DictationMode::Batch);
+        assert_eq!(oai.effective_mode(&cfg), DictationMode::Batch);
+    }
+
+    #[test]
+    fn extracts_deepgram_prerecorded_transcript() {
+        let body = r#"{"results":{"channels":[{"alternatives":[{"transcript":"  hello world  "}]}]}}"#;
+        assert_eq!(DeepgramProvider::extract_prerecorded_transcript(body), "hello world");
+        assert_eq!(DeepgramProvider::extract_prerecorded_transcript("{}"), "");
     }
 
     #[test]

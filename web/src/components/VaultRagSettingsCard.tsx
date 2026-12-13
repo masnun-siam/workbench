@@ -156,7 +156,7 @@ export function VaultRagSettingsCard({ form, setForm }: Props) {
         />
         Also let the Hermes front door search the vault (its models run in the cloud, so note excerpts leave this machine)
       </label>
-      <p className="text-[11px] text-zinc-500">Save settings below to apply changes.</p>
+      <p className="text-[11px] text-zinc-500">Changes apply when you save.</p>
     </div>
   );
 }

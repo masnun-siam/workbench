@@ -2,7 +2,10 @@ package com.workbench.mobile.api
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -21,6 +24,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,6 +59,7 @@ data class HealthResponse(
 @Serializable
 data class DictationSettings(
     val provider: String = "deepgram",
+    val mode: String = "streaming",
     val model: String = "nova-3",
     @SerialName("base_url") val baseUrl: String = "",
     val language: String = "en",
@@ -86,6 +92,13 @@ data class DictationTestResponse(
     val ok: Boolean = false,
     val message: String? = null,
     val error: String? = null
+)
+
+@Serializable
+data class DictationTranscribeResponse(
+    val text: String = "",
+    val provider: String = "",
+    val model: String = ""
 )
 
 @Serializable
@@ -1462,6 +1475,7 @@ class WorkbenchApi(
 
     suspend fun testDictation(
         provider: String? = null,
+        mode: String? = null,
         model: String? = null,
         baseUrl: String? = null,
         language: String? = null,
@@ -1471,6 +1485,7 @@ class WorkbenchApi(
     ): DictationTestResponse {
         val payload = buildJsonObject {
             provider?.let { put("provider", it) }
+            mode?.let { put("mode", it) }
             model?.let { put("model", it) }
             baseUrl?.let { put("base_url", it) }
             language?.let { put("language", it) }
@@ -1479,6 +1494,49 @@ class WorkbenchApi(
             apiKey?.takeIf { it.isNotBlank() }?.let { put("api_key", it) }
         }.toString()
         return post("/api/dictate/test", payload)
+    }
+
+    suspend fun transcribeDictationWav(wavBytes: ByteArray): DictationTranscribeResponse {
+        val transcribeClient = client.newBuilder()
+            .readTimeout(65, TimeUnit.SECONDS)
+            .writeTimeout(65, TimeUnit.SECONDS)
+            .callTimeout(70, TimeUnit.SECONDS)
+            .build()
+        val builder = Request.Builder()
+            .url("$cleanBase/api/dictate/transcribe")
+            .post(wavBytes.toRequestBody("audio/wav".toMediaType()))
+        if (token.isNotBlank()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        val call = transcribeClient.newCall(builder.build())
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        val text = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val msg = runCatching {
+                                json.decodeFromString<JsonObject>(text)["error"]?.toString()?.trim('"')
+                            }.getOrNull() ?: text.ifBlank { "HTTP ${resp.code}" }
+                            if (cont.isActive) {
+                                cont.resumeWithException(IOException(msg))
+                            }
+                            return
+                        }
+                        runCatching { json.decodeFromString<DictationTranscribeResponse>(text) }
+                            .onSuccess { if (cont.isActive) cont.resume(it) }
+                            .onFailure { if (cont.isActive) cont.resumeWithException(it) }
+                    }
+                }
+            })
+        }
     }
 
     fun openDictationWebSocket(listener: WebSocketListener): WebSocket {

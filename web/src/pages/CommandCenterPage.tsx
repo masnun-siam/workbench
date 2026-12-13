@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type {
+  SkillSummary,
   Engine,
   PermissionMode,
   PinnedAction,
@@ -24,7 +25,8 @@ import SearchableSelect from "../components/SearchableSelect";
 import { HomePulseStrip } from "../components/HomePulseStrip";
 import { QuickNotesHomeWidget } from "../components/quick-notes/QuickNotesHomeWidget";
 import { ScheduledRoutinesSection } from "../components/ScheduledRoutinesSection";
-import { VoiceTextarea } from "../components/DictationControls";
+import { SkillPromptInput, composeSkillPrompt } from "../components/SkillPromptInput";
+import { AgentUsageCard } from "../components/AgentUsageCard";
 
 interface CommandCenterPageProps {
   projects: ProjectRecord[];
@@ -68,6 +70,8 @@ export function CommandCenterPage({
   onOpenQuickNote,
 }: CommandCenterPageProps) {
   const [prompt, setPrompt] = useState("");
+  const [promptSkill, setPromptSkill] = useState<SkillSummary | null>(null);
+  const composedPrompt = composeSkillPrompt(promptSkill, prompt);
   // Follows the global project; "Home directory" is a local-only override.
   const [projectId, setProjectId] = useFollow(selectedProjectId);
   const [engine, setEngine] = useState<Engine>(defaultEngine);
@@ -96,17 +100,18 @@ export function CommandCenterPage({
   );
 
   const handleLaunchPrompt = async () => {
-    if (!prompt.trim() || launching) return;
+    if (!composedPrompt || launching) return;
     setLaunching(true);
     setActionError("");
     try {
       await onQuickRun({
         project_id: projectId || null,
-        prompt: prompt.trim(),
+        prompt: composedPrompt,
         engine,
         permission_mode: permissionMode,
       });
       setPrompt("");
+      setPromptSkill(null);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Failed to launch run");
     } finally {
@@ -219,9 +224,11 @@ export function CommandCenterPage({
           </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <VoiceTextarea
+          <SkillPromptInput
             value={prompt}
             onValueChange={setPrompt}
+            skill={promptSkill}
+            onSkillChange={setPromptSkill}
             rows={1}
             autoGrow
             maxAutoGrowHeight={160}
@@ -232,11 +239,11 @@ export function CommandCenterPage({
                 void handleLaunchPrompt();
               }
             }}
-            placeholder="e.g. /blubird:implement-issue 142, or /blubird:day-end-reconcile, or ask anything..."
+            placeholder="Ask anything, or type / to pick a skill…"
             className="min-h-11 w-full resize-none rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 py-3 font-mono text-xs leading-5 text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
           />
           <button
-            disabled={launching || !prompt.trim()}
+            disabled={launching || !composedPrompt}
             onClick={handleLaunchPrompt}
             className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
           >
@@ -251,6 +258,9 @@ export function CommandCenterPage({
           </div>
         )}
       </div>
+
+      {/* Agent plan usage (Claude / Antigravity, 5h + 7d) */}
+      <AgentUsageCard />
 
       {/* Waiting For Input Banner */}
       {waitingRuns.length > 0 && (

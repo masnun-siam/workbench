@@ -6,6 +6,7 @@ import { onFrontdoorPrompt, takeFrontdoorPrompt } from "../lib/quickNoteDraft";
 import type { Confirmation, FrontdoorEngine, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { DictateButton, DictationBanner, useDictationInput } from "./DictationControls";
+import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
 
 const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
 
@@ -18,21 +19,11 @@ function safeParse(json: string): Record<string, unknown> {
   }
 }
 
-function resultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((c) => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : JSON.stringify(c)))
-      .join("\n");
-  }
-  return content == null ? "" : JSON.stringify(content, null, 2);
-}
-
 interface ToolInfo {
   id?: string;
   name: string;
   input: unknown;
-  result?: { text: string; isError: boolean };
+  result?: { text: string; images: ToolResultImage[]; isError: boolean };
 }
 
 type Item =
@@ -50,14 +41,15 @@ function formatModelBadge(p: Record<string, unknown>): string | undefined {
 }
 
 function buildItems(events: RunEventRecord[]): Item[] {
-  const results = new Map<string, { text: string; isError: boolean }>();
+  const results = new Map<string, { text: string; images: ToolResultImage[]; isError: boolean }>();
   for (const ev of events) {
     if (ev.event_type !== "tool_result") continue;
     const list = safeParse(ev.payload_json).results;
     if (!Array.isArray(list)) continue;
     for (const r of list as Record<string, unknown>[]) {
       if (typeof r.tool_use_id === "string") {
-        results.set(r.tool_use_id, { text: resultText(r.content), isError: r.is_error === true });
+        const parsed = parseToolResult(r.content);
+        results.set(r.tool_use_id, { text: parsed.text, images: parsed.images, isError: r.is_error === true });
       }
     }
   }
@@ -552,11 +544,16 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
 }
 
 function ToolChip({ tool }: { tool: ToolInfo }) {
+  const [open, setOpen] = useState(false);
   const name = tool.name.replace(/^mcp__workbench__/, "").replace(/^mcp__/, "");
   const inputStr = JSON.stringify(tool.input ?? {}, null, 2);
   const out = tool.result?.text ?? "";
+  const images = tool.result?.images ?? [];
   return (
-    <details className="group rounded-lg border border-zinc-800 bg-zinc-950/60">
+    <details
+      className="group rounded-lg border border-zinc-800 bg-zinc-950/60"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1 text-[11px] [&::-webkit-details-marker]:hidden">
         <ChevronRight className="h-3 w-3 shrink-0 text-zinc-600 transition-transform group-open:rotate-90" />
         {!tool.result ? (
@@ -568,20 +565,27 @@ function ToolChip({ tool }: { tool: ToolInfo }) {
         )}
         <span className="min-w-0 truncate font-mono text-sky-300">{name}</span>
       </summary>
-      <div className="space-y-1.5 px-2 pb-2">
-        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[10px] text-zinc-400">
-          {inputStr}
-        </pre>
-        {tool.result && (
-          <pre
-            className={`max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[10px] ${
-              tool.result.isError ? "border-rose-500/30 text-rose-200" : "border-zinc-800 text-zinc-400"
-            }`}
-          >
-            {out.length > 4000 ? `${out.slice(0, 4000)}\n… (${out.length - 4000} more chars)` : out || "(no output)"}
+      {open && (
+        <div className="space-y-1.5 px-2 pb-2">
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[10px] text-zinc-400">
+            {inputStr}
           </pre>
-        )}
-      </div>
+          {tool.result && (
+            <>
+              {images.length > 0 && <ToolResultImages images={images} altPrefix={name} />}
+              {(out || images.length === 0) && (
+                <pre
+                  className={`max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[10px] ${
+                    tool.result.isError ? "border-rose-500/30 text-rose-200" : "border-zinc-800 text-zinc-400"
+                  }`}
+                >
+                  {out.length > 4000 ? `${out.slice(0, 4000)}\n… (${out.length - 4000} more chars)` : out || "(no output)"}
+                </pre>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </details>
   );
 }

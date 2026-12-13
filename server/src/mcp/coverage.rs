@@ -10,6 +10,7 @@ use super::catalog;
 pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
     ("GET /api/health", "workbench_info"),
     ("GET /api/settings", "workbench_info"),
+    ("GET /api/agents/usage", "workbench_info"),
     ("PUT /api/settings", "settings_update"),
     ("GET /api/skills", "skills_list"),
     ("GET /api/skills-meta", "skills_list"),
@@ -117,6 +118,7 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("GET /api/dictate/status", "UI-only voice dictation configuration status"),
     ("PUT /api/dictate/secrets", "UI-only voice dictation provider API key storage"),
     ("POST /api/dictate/test", "UI-only voice dictation provider connection test"),
+    ("POST /api/dictate/transcribe", "UI-only voice dictation batch audio transcription"),
     ("GET /api/jev/usage", "UI-only jev usage stats"),
     ("POST /api/projects/{id}/prs/triage", "UI-only jev review-priority hint"),
     ("POST /api/projects/{id}/prs/{number}/comment-kinds", "UI-only jev comment classification"),

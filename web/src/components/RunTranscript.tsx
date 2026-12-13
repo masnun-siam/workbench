@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import {
   Bell,
   Check,
   FileText,
   HelpCircle,
+  Image as ImageIcon,
   Loader2,
   Terminal as TerminalIcon,
   Wrench,
@@ -21,11 +23,16 @@ export const NOISE_EVENT_TYPES = new Set([
   "step_update",
 ]);
 
+export interface ToolResultImage {
+  src: string;
+  mediaType?: string;
+}
+
 export interface ToolInfo {
   id?: string;
   name: string;
   input: Record<string, unknown>;
-  result?: { text: string; isError: boolean };
+  result?: { text: string; images: ToolResultImage[]; isError: boolean };
 }
 
 export type DisplayItem =
@@ -41,24 +48,102 @@ export function safeParse(json: string): Record<string, unknown> {
   }
 }
 
-export function resultToText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((c) => {
-        if (typeof c === "string") return c;
-        if (c && typeof c === "object") {
-          const o = c as { text?: unknown; tool_name?: unknown; type?: unknown };
-          if (typeof o.text === "string") return o.text;
-          if (typeof o.tool_name === "string") return `→ ${o.tool_name}`;
-          return JSON.stringify(c);
-        }
-        return String(c);
-      })
-      .join("\n");
+const SAFE_IMAGE_MIME = /^image\/[a-z0-9.+-]+$/i;
+
+function sniffImageMime(b64: string): string {
+  if (b64.startsWith("iVBOR")) return "image/png";
+  if (b64.startsWith("/9j/")) return "image/jpeg";
+  if (b64.startsWith("R0lGOD")) return "image/gif";
+  if (b64.startsWith("UklGR")) return "image/webp";
+  if (b64.startsWith("PHN2Z")) return "image/svg+xml";
+  return "image/png";
+}
+
+function toBase64Image(data: string, rawMime: unknown): ToolResultImage {
+  if (/^data:image\//i.test(data)) {
+    return { src: data };
   }
-  if (content == null) return "";
-  return JSON.stringify(content, null, 2);
+  const mediaType =
+    typeof rawMime === "string" && SAFE_IMAGE_MIME.test(rawMime.trim())
+      ? rawMime.trim()
+      : sniffImageMime(data);
+  return { src: `data:${mediaType};base64,${data}`, mediaType };
+}
+
+export function extractImageBlock(block: unknown): ToolResultImage | null {
+  if (typeof block === "string") {
+    return /^data:image\/[a-z0-9.+-]+;base64,/i.test(block) ? { src: block } : null;
+  }
+  if (!block || typeof block !== "object") return null;
+  const o = block as Record<string, unknown>;
+
+  // Anthropic / Claude Code: { type?: "image", source: { type?: "base64"|"url", media_type?, data?, url? } }
+  if (o.source && typeof o.source === "object") {
+    const src = o.source as Record<string, unknown>;
+    if (typeof src.data === "string" && src.data.length > 0) {
+      return toBase64Image(src.data, src.media_type ?? src.mimeType ?? src.mime_type);
+    }
+    if (typeof src.url === "string" && /^https?:\/\//i.test(src.url)) {
+      return { src: src.url };
+    }
+  }
+
+  // MCP image content block: { type: "image", data: "...", mimeType: "image/png" }
+  if (o.type === "image" && typeof o.data === "string" && o.data.length > 0) {
+    return toBase64Image(o.data, o.mimeType ?? o.mime_type ?? o.media_type);
+  }
+
+  // OpenAI-style: { type: "image_url", image_url: { url: "..." } | "..." }
+  if (o.type === "image_url") {
+    const url =
+      typeof o.image_url === "string"
+        ? o.image_url
+        : o.image_url && typeof o.image_url === "object"
+          ? (o.image_url as Record<string, unknown>).url
+          : undefined;
+    if (typeof url === "string" && (/^data:image\//i.test(url) || /^https?:\/\//i.test(url))) {
+      return { src: url };
+    }
+  }
+
+  return null;
+}
+
+export function parseToolResult(content: unknown): { text: string; images: ToolResultImage[] } {
+  if (typeof content === "string") {
+    const img = extractImageBlock(content);
+    return img ? { text: "", images: [img] } : { text: content, images: [] };
+  }
+  if (Array.isArray(content)) {
+    const textParts: string[] = [];
+    const images: ToolResultImage[] = [];
+    for (const c of content) {
+      const img = extractImageBlock(c);
+      if (img) {
+        images.push(img);
+        continue;
+      }
+      if (typeof c === "string") {
+        textParts.push(c);
+      } else if (c && typeof c === "object") {
+        const o = c as { text?: unknown; tool_name?: unknown };
+        if (typeof o.text === "string") textParts.push(o.text);
+        else if (typeof o.tool_name === "string") textParts.push(`→ ${o.tool_name}`);
+        else textParts.push(JSON.stringify(c));
+      } else {
+        textParts.push(String(c));
+      }
+    }
+    return { text: textParts.join("\n"), images };
+  }
+  if (content == null) return { text: "", images: [] };
+  const img = extractImageBlock(content);
+  if (img) return { text: "", images: [img] };
+  return { text: JSON.stringify(content, null, 2), images: [] };
+}
+
+export function resultToText(content: unknown): string {
+  return parseToolResult(content).text;
 }
 
 export function firstLine(s: string, max = 140): string {
@@ -116,7 +201,7 @@ export function buildDisplayItems(events: RunEventRecord[], showRaw = false): Di
   }
 
   // Pair each tool call with its result.
-  const results = new Map<string, { text: string; isError: boolean }>();
+  const results = new Map<string, { text: string; images: ToolResultImage[]; isError: boolean }>();
   for (const ev of events) {
     if (ev.event_type !== "tool_result") continue;
     const p = safeParse(ev.payload_json);
@@ -124,8 +209,10 @@ export function buildDisplayItems(events: RunEventRecord[], showRaw = false): Di
     for (const r of list) {
       const id = typeof r.tool_use_id === "string" ? r.tool_use_id : "";
       if (id) {
+        const parsed = parseToolResult(r.content);
         results.set(id, {
-          text: resultToText(r.content),
+          text: parsed.text,
+          images: parsed.images,
           isError: r.is_error === true,
         });
       }
@@ -231,6 +318,78 @@ export function ToolGroup({
   );
 }
 
+export function ToolResultImages({
+  images,
+  altPrefix = "Tool output image",
+}: {
+  images: ToolResultImage[];
+  altPrefix?: string;
+}) {
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!lightboxSrc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxSrc(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxSrc]);
+
+  if (images.length === 0) return null;
+
+  return (
+    <>
+      <div className="space-y-2">
+        {images.map((img, i) => (
+          <div
+            key={i}
+            className="overflow-hidden rounded border border-zinc-800 bg-zinc-900/40 p-2"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxSrc(img.src)}
+              className="block max-w-full cursor-zoom-in rounded focus:outline-none focus:ring-2 focus:ring-indigo-500/60"
+              title="Click to view full size"
+            >
+              <img
+                src={img.src}
+                alt={images.length > 1 ? `${altPrefix} (${i + 1})` : altPrefix}
+                className="max-h-[480px] max-w-full rounded object-contain"
+                loading="lazy"
+              />
+            </button>
+          </div>
+        ))}
+      </div>
+      {lightboxSrc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
+          onClick={() => setLightboxSrc(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={altPrefix}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxSrc(null)}
+            className="absolute right-4 top-4 rounded-lg border border-zinc-700 bg-zinc-900/90 p-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+            aria-label="Close image preview"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <img
+            src={lightboxSrc}
+            alt={altPrefix}
+            className="max-h-[92vh] max-w-[95vw] rounded-lg object-contain shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
 function ToolRow({
   tool,
   onOpenMarkdownPath,
@@ -238,15 +397,20 @@ function ToolRow({
   tool: ToolInfo;
   onOpenMarkdownPath?: (path: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const summary = toolSummary(tool.name, tool.input);
   const mdPath = onOpenMarkdownPath ? extractToolMarkdownPath(tool.input) : null;
   const rawCommand = tool.input.command ?? tool.input.CommandLine;
   const command = typeof rawCommand === "string" ? rawCommand : "";
   const output = tool.result?.text ?? "";
+  const images = tool.result?.images ?? [];
   const trimmed = output.length > 6000 ? `${output.slice(0, 6000)}\n… (${output.length - 6000} more chars)` : output;
 
   return (
-    <details className="group">
+    <details
+      className="group"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-xs hover:bg-zinc-900/60 [&::-webkit-details-marker]:hidden">
         {!tool.result ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
@@ -259,6 +423,12 @@ function ToolRow({
           {tool.name.replace(/^mcp__/, "")}
         </span>
         <span className="min-w-0 flex-1 truncate text-zinc-300">{summary}</span>
+        {images.length > 0 && (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-400">
+            <ImageIcon className="h-3 w-3" />
+            {images.length > 1 ? images.length : "img"}
+          </span>
+        )}
         {mdPath && onOpenMarkdownPath && (
           <button
             type="button"
@@ -275,28 +445,37 @@ function ToolRow({
           </button>
         )}
       </summary>
-      <div className="space-y-2 bg-zinc-950 px-3 pb-3 pt-1">
-        {command ? (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[11px] text-zinc-300">
-            $ {command}
-          </pre>
-        ) : (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[11px] text-zinc-400">
-            {JSON.stringify(tool.input, null, 2)}
-          </pre>
-        )}
-        {tool.result && (
-          <pre
-            className={`max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[11px] ${
-              tool.result.isError
-                ? "border-rose-500/30 bg-rose-500/5 text-rose-200"
-                : "border-zinc-800 bg-zinc-900/40 text-zinc-400"
-            }`}
-          >
-            {trimmed || "(no output)"}
-          </pre>
-        )}
-      </div>
+      {open && (
+        <div className="space-y-2 bg-zinc-950 px-3 pb-3 pt-1">
+          {command ? (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[11px] text-zinc-300">
+              $ {command}
+            </pre>
+          ) : (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-[11px] text-zinc-400">
+              {JSON.stringify(tool.input, null, 2)}
+            </pre>
+          )}
+          {tool.result && (
+            <>
+              {images.length > 0 && (
+                <ToolResultImages images={images} altPrefix={summary || tool.name} />
+              )}
+              {(trimmed || images.length === 0) && (
+                <pre
+                  className={`max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-2 font-mono text-[11px] ${
+                    tool.result.isError
+                      ? "border-rose-500/30 bg-rose-500/5 text-rose-200"
+                      : "border-zinc-800 bg-zinc-900/40 text-zinc-400"
+                  }`}
+                >
+                  {trimmed || "(no output)"}
+                </pre>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </details>
   );
 }

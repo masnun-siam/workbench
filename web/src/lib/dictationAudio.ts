@@ -1,11 +1,13 @@
-import { withAuthQuery } from "../api";
+import { api, withAuthQuery } from "../api";
+import type { DictationMode } from "../types";
 
 export interface DictationAudioCallbacks {
-  onReady: (info: { mode: "streaming" | "batch"; provider: string; model: string }) => void;
+  onReady: (info: { mode: DictationMode; provider: string; model: string }) => void;
   onInterim: (text: string) => void;
   onFinal: (text: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, retryWav?: ArrayBuffer) => void;
   onDone: () => void;
+  onTranscribing?: () => void;
 }
 
 export interface ActiveAudioSession {
@@ -14,8 +16,12 @@ export interface ActiveAudioSession {
 }
 
 const TARGET_SAMPLE_RATE = 16000;
+const PCM_CHANNELS = 1;
 // ~100 ms chunks at 16 kHz = 1600 samples = 3200 bytes
 const CHUNK_SAMPLES = 1600;
+export const MAX_BATCH_DURATION_SEC = 300;
+const MAX_BATCH_PCM_BYTES = TARGET_SAMPLE_RATE * 2 * MAX_BATCH_DURATION_SEC;
+export const BATCH_UPLOAD_TIMEOUT_MS = 65_000;
 
 const WORKLET_CODE = `
 class Pcm16WorkletProcessor extends AudioWorkletProcessor {
@@ -91,18 +97,59 @@ function floatToPcm16Downsampled(input: Float32Array, inputRate: number): ArrayB
   return out.buffer;
 }
 
-export async function startDictationAudioSession(
-  callbacks: DictationAudioCallbacks
-): Promise<ActiveAudioSession> {
+export function wrapPcm16AsWav(
+  chunks: ArrayBuffer[],
+  sampleRate = TARGET_SAMPLE_RATE,
+  channels = PCM_CHANNELS
+): ArrayBuffer {
+  let dataSize = 0;
+  for (const c of chunks) dataSize += c.byteLength;
+
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  const blockAlign = channels * (bitsPerSample / 8);
+
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const out = new Uint8Array(buffer);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      view.setUint8(offset + i, s.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM format = 1
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  for (const c of chunks) {
+    out.set(new Uint8Array(c), offset);
+    offset += c.byteLength;
+  }
+  return buffer;
+}
+
+async function acquireMicStream(): Promise<MediaStream> {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     throw new Error(
       "Microphone access requires localhost or Tailscale HTTPS (secure context)."
     );
   }
 
-  let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    return await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation: true,
@@ -119,22 +166,24 @@ export async function startDictationAudioSession(
           : "Could not access microphone.";
     throw new Error(msg);
   }
+}
 
-  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = withAuthQuery(`${wsProto}//${window.location.host}/ws/dictate`);
-  const ws = new WebSocket(wsUrl);
-  ws.binaryType = "arraybuffer";
+interface MicCaptureHandle {
+  stop: () => void;
+}
 
+async function startPcm16Capture(
+  stream: MediaStream,
+  onChunk: (pcm: ArrayBuffer) => void
+): Promise<MicCaptureHandle> {
   let audioCtx: AudioContext | null = null;
   let sourceNode: MediaStreamAudioSourceNode | null = null;
   let processorNode: AudioNode | null = null;
   let workletBlobUrl: string | null = null;
-  let audioActive = false;
-  let finished = false;
-  let stopTimer: number | null = null;
+  let active = true;
 
-  const stopMicOnly = () => {
-    audioActive = false;
+  const stop = () => {
+    active = false;
     try {
       processorNode?.disconnect();
     } catch {
@@ -160,6 +209,234 @@ export async function startDictationAudioSession(
     }
   };
 
+  try {
+    const AudioCtxCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    audioCtx = new AudioCtxCtor({ sampleRate: TARGET_SAMPLE_RATE });
+    if (audioCtx.state === "suspended") {
+      await audioCtx.resume();
+    }
+    sourceNode = audioCtx.createMediaStreamSource(stream);
+
+    if (audioCtx.audioWorklet) {
+      const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
+      workletBlobUrl = URL.createObjectURL(blob);
+      await audioCtx.audioWorklet.addModule(workletBlobUrl);
+      const workletNode = new AudioWorkletNode(audioCtx, "pcm16-worklet-processor", {
+        processorOptions: {
+          targetRate: TARGET_SAMPLE_RATE,
+          chunkSize: CHUNK_SAMPLES,
+        },
+      });
+      workletNode.port.onmessage = (ev) => {
+        if (!active) return;
+        if (ev.data instanceof ArrayBuffer) {
+          onChunk(ev.data);
+        }
+      };
+      sourceNode.connect(workletNode);
+      // Connect through a silent gain node so the audio graph pulls frames without echo
+      const silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
+      workletNode.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+      processorNode = workletNode;
+    } else {
+      // Fallback for older browsers without AudioWorklet
+      const scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      const rate = audioCtx.sampleRate;
+      scriptNode.onaudioprocess = (ev) => {
+        if (!active) return;
+        const pcm = floatToPcm16Downsampled(ev.inputBuffer.getChannelData(0), rate);
+        onChunk(pcm);
+      };
+      sourceNode.connect(scriptNode);
+      const silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
+      scriptNode.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+      processorNode = scriptNode;
+    }
+
+    return { stop };
+  } catch (err) {
+    stop();
+    throw err;
+  }
+}
+
+export async function uploadDictationWav(
+  wav: ArrayBuffer,
+  signal: AbortSignal
+): Promise<string> {
+  const timeoutCtrl = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => timeoutCtrl.abort();
+  if (signal.aborted) {
+    timeoutCtrl.abort();
+  } else {
+    signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    timeoutCtrl.abort();
+  }, BATCH_UPLOAD_TIMEOUT_MS);
+
+  try {
+    const res = await api.transcribeDictation(wav, timeoutCtrl.signal);
+    return res.text ?? "";
+  } catch (err) {
+    if (timedOut) {
+      throw new Error("Transcription timed out. Tap Retry to try uploading again.");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    signal.removeEventListener("abort", onParentAbort);
+  }
+}
+
+export async function startDictationBatchSession(
+  callbacks: DictationAudioCallbacks
+): Promise<ActiveAudioSession> {
+  const stream = await acquireMicStream();
+
+  const pcmChunks: ArrayBuffer[] = [];
+  let totalBytes = 0;
+  let finished = false;
+  let stopped = false;
+  let cancelled = false;
+  let capTimer: number | null = null;
+  let uploadAbort: AbortController | null = null;
+  let micHandle: MicCaptureHandle | null = null;
+
+  const clearCapTimer = () => {
+    if (capTimer !== null) {
+      window.clearTimeout(capTimer);
+      capTimer = null;
+    }
+  };
+
+  const stopMic = () => {
+    clearCapTimer();
+    if (micHandle) {
+      micHandle.stop();
+      micHandle = null;
+    } else {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+    }
+  };
+
+  const doStop = () => {
+    if (finished || stopped) return;
+    stopped = true;
+    stopMic();
+
+    if (totalBytes === 0) {
+      finished = true;
+      callbacks.onDone();
+      return;
+    }
+
+    const wav = wrapPcm16AsWav(pcmChunks, TARGET_SAMPLE_RATE, PCM_CHANNELS);
+    pcmChunks.length = 0;
+
+    callbacks.onTranscribing?.();
+
+    const ctrl = new AbortController();
+    uploadAbort = ctrl;
+    void uploadDictationWav(wav, ctrl.signal)
+      .then((text) => {
+        if (cancelled || finished) return;
+        finished = true;
+        if (text.trim()) {
+          callbacks.onFinal(text);
+        }
+        callbacks.onDone();
+      })
+      .catch((err) => {
+        if (cancelled || finished) return;
+        finished = true;
+        const msg =
+          err instanceof Error ? err.message : "Failed to transcribe recorded audio.";
+        callbacks.onError(msg, wav);
+      });
+  };
+
+  try {
+    micHandle = await startPcm16Capture(stream, (pcm) => {
+      if (stopped || finished) return;
+      const remaining = MAX_BATCH_PCM_BYTES - totalBytes;
+      if (remaining <= 0) {
+        doStop();
+        return;
+      }
+      if (pcm.byteLength <= remaining) {
+        pcmChunks.push(pcm);
+        totalBytes += pcm.byteLength;
+      } else {
+        pcmChunks.push(pcm.slice(0, remaining));
+        totalBytes += remaining;
+      }
+      if (totalBytes >= MAX_BATCH_PCM_BYTES) {
+        doStop();
+      }
+    });
+  } catch (err) {
+    stopMic();
+    throw err;
+  }
+
+  // Enforce 5-minute cap locally: auto-stop and transcribe so nothing is lost.
+  capTimer = window.setTimeout(() => {
+    doStop();
+  }, MAX_BATCH_DURATION_SEC * 1000);
+
+  callbacks.onReady({ mode: "batch", provider: "", model: "" });
+
+  return {
+    stop: () => doStop(),
+    cancel: () => {
+      if (finished) return;
+      cancelled = true;
+      finished = true;
+      stopMic();
+      uploadAbort?.abort();
+      uploadAbort = null;
+      pcmChunks.length = 0;
+      callbacks.onDone();
+    },
+  };
+}
+
+export async function startDictationAudioSession(
+  callbacks: DictationAudioCallbacks
+): Promise<ActiveAudioSession> {
+  const stream = await acquireMicStream();
+
+  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = withAuthQuery(`${wsProto}//${window.location.host}/ws/dictate`);
+  const ws = new WebSocket(wsUrl);
+  ws.binaryType = "arraybuffer";
+
+  let micHandle: MicCaptureHandle | null = null;
+  let finished = false;
+  let stopTimer: number | null = null;
+
+  const stopMicOnly = () => {
+    if (micHandle) {
+      micHandle.stop();
+      micHandle = null;
+    } else {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+    }
+  };
+
   const finalize = () => {
     if (finished) return;
     finished = true;
@@ -180,54 +457,11 @@ export async function startDictationAudioSession(
 
   const startCapture = async () => {
     try {
-      const AudioCtxCtor =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      audioCtx = new AudioCtxCtor({ sampleRate: TARGET_SAMPLE_RATE });
-      if (audioCtx.state === "suspended") {
-        await audioCtx.resume();
-      }
-      sourceNode = audioCtx.createMediaStreamSource(stream);
-      audioActive = true;
-
-      if (audioCtx.audioWorklet) {
-        const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
-        workletBlobUrl = URL.createObjectURL(blob);
-        await audioCtx.audioWorklet.addModule(workletBlobUrl);
-        const workletNode = new AudioWorkletNode(audioCtx, "pcm16-worklet-processor", {
-          processorOptions: {
-            targetRate: TARGET_SAMPLE_RATE,
-            chunkSize: CHUNK_SAMPLES,
-          },
-        });
-        workletNode.port.onmessage = (ev) => {
-          if (!audioActive || ws.readyState !== WebSocket.OPEN) return;
-          if (ev.data instanceof ArrayBuffer) {
-            ws.send(ev.data);
-          }
-        };
-        sourceNode.connect(workletNode);
-        // Connect through a silent gain node so the audio graph pulls frames without echo
-        const silentGain = audioCtx.createGain();
-        silentGain.gain.value = 0;
-        workletNode.connect(silentGain);
-        silentGain.connect(audioCtx.destination);
-        processorNode = workletNode;
-      } else {
-        // Fallback for older browsers without AudioWorklet
-        const scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
-        const rate = audioCtx.sampleRate;
-        scriptNode.onaudioprocess = (ev) => {
-          if (!audioActive || ws.readyState !== WebSocket.OPEN) return;
-          const pcm = floatToPcm16Downsampled(ev.inputBuffer.getChannelData(0), rate);
+      micHandle = await startPcm16Capture(stream, (pcm) => {
+        if (ws.readyState === WebSocket.OPEN) {
           ws.send(pcm);
-        };
-        sourceNode.connect(scriptNode);
-        const silentGain = audioCtx.createGain();
-        silentGain.gain.value = 0;
-        scriptNode.connect(silentGain);
-        silentGain.connect(audioCtx.destination);
-        processorNode = scriptNode;
-      }
+        }
+      });
     } catch (err) {
       callbacks.onError(
         err instanceof Error ? err.message : "Failed to start audio capture"
@@ -241,7 +475,7 @@ export async function startDictationAudioSession(
     try {
       const msg = JSON.parse(ev.data) as {
         type: string;
-        mode?: "streaming" | "batch";
+        mode?: DictationMode;
         provider?: string;
         model?: string;
         text?: string;

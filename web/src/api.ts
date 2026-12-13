@@ -30,6 +30,7 @@ import type {
   GitStatusInfo,
   HealthResponse,
   JevUsage,
+  AgentsUsageSnapshot,
   CommentKind,
   PrPriority,
   SlackPrecheckResult,
@@ -71,6 +72,7 @@ import type {
   VaultRagStatus,
   AndroidStatus,
   WorkbenchSettings,
+  DictationMode,
   DictationProviderId,
   DictationStatusResponse,
   QuickNote,
@@ -158,6 +160,8 @@ export const api = {
   connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
   getSettings: () => req<WorkbenchSettings>("/api/settings"),
   jevUsage: () => req<JevUsage>("/api/jev/usage"),
+  agentsUsage: (refresh = false) =>
+    req<AgentsUsageSnapshot>(`/api/agents/usage${refresh ? "?refresh=1" : ""}`),
   prTriage: (id: string, prs: unknown[]) =>
     req<Record<string, PrPriority>>(`/api/projects/${encodeURIComponent(id)}/prs/triage`, {
       method: "POST",
@@ -205,6 +209,7 @@ export const api = {
     }),
   testDictation: (body?: {
     provider?: DictationProviderId;
+    mode?: DictationMode;
     model?: string;
     base_url?: string;
     language?: string;
@@ -216,6 +221,36 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body ?? {}),
     }),
+  transcribeDictation: async (
+    wav: ArrayBuffer,
+    signal?: AbortSignal
+  ): Promise<{ text: string; provider: string; model: string }> => {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      "Content-Type": "audio/wav",
+    };
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    const res = await fetch("/api/dictate/transcribe", {
+      method: "POST",
+      headers,
+      body: wav,
+      signal,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      let msg = `Transcription failed (${res.status})`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        if (errText) msg = errText;
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return (await res.json()) as { text: string; provider: string; model: string };
+  },
 
   frontdoorListChats: (limit = 100) =>
     req<RunRecord[]>(`/api/frontdoor/chats?limit=${limit}`),

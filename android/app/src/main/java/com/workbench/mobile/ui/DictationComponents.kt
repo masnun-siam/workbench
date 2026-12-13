@@ -165,6 +165,7 @@ fun VoiceDictationBanner(
     val state by DictationManager.state.collectAsState()
     val openSettings = LocalOpenSettings.current
     val error = if (state.errorTargetId == sessionId) state.error else null
+    val canRetry = state.retryableTargetId == sessionId
     val isActive = state.activeId == sessionId && state.phase != DictationPhase.IDLE
 
     if (error != null) {
@@ -187,6 +188,13 @@ fun VoiceDictationBanner(
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
+                if (canRetry) {
+                    TextButton(
+                        onClick = { DictationManager.retry(sessionId) }
+                    ) {
+                        Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Amber400)
+                    }
+                }
                 if (isConfigError && openSettings != null) {
                     TextButton(
                         onClick = {

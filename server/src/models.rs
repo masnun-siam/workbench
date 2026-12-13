@@ -212,6 +212,10 @@ pub struct DictationSettings {
     /// Active dictation provider: "deepgram" | "openai_compatible"
     #[serde(default = "default_dictation_provider")]
     pub provider: String,
+    /// Dictation mode: "streaming" (live WebSocket) | "batch" (single request after stop).
+    /// Providers that do not support streaming always run in effective batch mode.
+    #[serde(default = "default_dictation_mode")]
+    pub mode: String,
     /// Model identifier (e.g. "nova-3" for Deepgram, "gpt-4o-transcribe" / "whisper-1" for OpenAI-compatible).
     #[serde(default = "default_dictation_model")]
     pub model: String,
@@ -233,6 +237,10 @@ pub fn default_dictation_provider() -> String {
     "deepgram".to_string()
 }
 
+pub fn default_dictation_mode() -> String {
+    "streaming".to_string()
+}
+
 pub fn default_dictation_model() -> String {
     "nova-3".to_string()
 }
@@ -245,6 +253,7 @@ impl Default for DictationSettings {
     fn default() -> Self {
         Self {
             provider: default_dictation_provider(),
+            mode: default_dictation_mode(),
             model: default_dictation_model(),
             base_url: String::new(),
             language: default_dictation_language(),
