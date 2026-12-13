@@ -1,3 +1,4 @@
+// @ui-tokens
 import { useEffect, useRef, useState } from "react";
 import { DictateButton, DictationBanner, useDictationInput } from "../DictationControls";
 import {
@@ -272,7 +273,7 @@ export function QuickNoteEditor({
   return (
     <div
       className={`flex flex-col rounded-xl border transition-colors ${
-        dragging ? "border-indigo-500 bg-indigo-500/5" : "border-zinc-800 bg-zinc-950/60"
+        dragging ? "border-accent bg-accent/5" : "border-line bg-surface/60"
       }`}
       onDragOver={(e) => {
         if (Array.from(e.dataTransfer.types).includes("Files")) {
@@ -290,7 +291,7 @@ export function QuickNoteEditor({
       }}
     >
       {/* Compact Formatting Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-zinc-800/80 px-2 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-line/80 px-2 py-1.5">
         <div className="flex flex-wrap items-center gap-0.5">
           {mode !== "preview" && (
             <>
@@ -298,7 +299,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("**", "**", "bold")}
                 title="Bold (⌘B)"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Bold className="h-3.5 w-3.5" />
               </button>
@@ -306,7 +307,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("*", "*", "italic")}
                 title="Italic (⌘I)"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Italic className="h-3.5 w-3.5" />
               </button>
@@ -314,7 +315,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("`", "`", "code")}
                 title="Inline code (⌘E)"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Code className="h-3.5 w-3.5" />
               </button>
@@ -322,7 +323,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("```\n", "\n```", "code")}
                 title="Code block (⇧⌘K)"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
               </button>
@@ -330,7 +331,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => insertLinePrefix("- [ ] ")}
                 title="Checklist (⇧⌘L)"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <CheckSquare className="h-3.5 w-3.5" />
               </button>
@@ -338,7 +339,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => insertLinePrefix("- ")}
                 title="Bullet list"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <List className="h-3.5 w-3.5" />
               </button>
@@ -346,7 +347,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("[", "](https://)", "link")}
                 title="Insert link"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Link2 className="h-3.5 w-3.5" />
               </button>
@@ -355,10 +356,10 @@ export function QuickNoteEditor({
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
                 title="Attach image (or paste / drop)"
-                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
+                className="rounded p-1.5 text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
               >
                 {uploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                 ) : (
                   <ImagePlus className="h-3.5 w-3.5" />
                 )}
@@ -381,7 +382,7 @@ export function QuickNoteEditor({
         </div>
 
         {showModeSwitcher && onModeChange && (
-          <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[11px]">
+          <div className="inline-flex items-center rounded-lg border border-line bg-raised p-0.5 text-caption">
             {(
               [
                 { id: "edit", label: "Edit", icon: Pencil },
@@ -400,8 +401,8 @@ export function QuickNoteEditor({
                     opt.id === "split" ? "hidden sm:inline-flex" : ""
                   } ${
                     active
-                      ? "bg-zinc-800 text-zinc-100"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? "bg-line text-fg"
+                      : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   <Icon className="h-3 w-3" />
@@ -414,7 +415,7 @@ export function QuickNoteEditor({
       </div>
 
       {uploadError && (
-        <div className="border-b border-rose-500/20 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300">
+        <div className="border-b border-danger/20 bg-danger/10 px-3 py-1.5 text-xs text-danger">
           {uploadError}
         </div>
       )}
@@ -422,7 +423,7 @@ export function QuickNoteEditor({
       {/* Editor / Split / Preview Body */}
       <div
         className={`relative grid flex-1 ${
-          mode === "split" ? "grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-zinc-800" : "grid-cols-1"
+          mode === "split" ? "grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-line" : "grid-cols-1"
         }`}
       >
         {mode !== "preview" && (
@@ -452,7 +453,7 @@ export function QuickNoteEditor({
                   }
                 }}
                 placeholder={placeholder}
-                className={`block w-full flex-1 resize-none bg-transparent p-3 pr-11 font-mono text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none ${minHeightClass}`}
+                className={`block w-full flex-1 resize-none bg-transparent p-3 pr-11 font-mono text-xs leading-relaxed text-fg placeholder-fg-muted outline-none ${minHeightClass}`}
               />
               <div className="absolute right-2 top-2 z-10">
                 <DictateButton dictation={dictation} size="sm" />
@@ -460,8 +461,8 @@ export function QuickNoteEditor({
             </div>
 
             {tagQuery && matchingTags.length > 0 && (
-              <div className="absolute bottom-2 left-3 z-20 w-48 overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl">
-                <div className="border-b border-zinc-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <div className="absolute bottom-2 left-3 z-20 w-48 overflow-hidden rounded-lg border border-line bg-raised shadow-xl">
+                <div className="border-b border-line px-2 py-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">
                   Tags
                 </div>
                 {matchingTags.map((t, idx) => (
@@ -474,11 +475,11 @@ export function QuickNoteEditor({
                     }}
                     className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs ${
                       idx === tagIndex
-                        ? "bg-indigo-600/30 text-indigo-200"
-                        : "text-zinc-300 hover:bg-zinc-800"
+                        ? "bg-accent/30 text-accent"
+                        : "text-fg hover:bg-line"
                     }`}
                   >
-                    <span className="text-indigo-400">#</span>
+                    <span className="text-accent">#</span>
                     {t}
                   </button>
                 ))}
