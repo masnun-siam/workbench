@@ -56,33 +56,36 @@ export function MarkdownContent({
         rehypePlugins={[rehypeRaw, rehypeSanitize]}
         components={{
           h1: ({ children }) => (
-            <h1
+            <h2
               className={`mt-4 mb-2 font-bold tracking-tight text-zinc-100 first:mt-0 ${
                 compact ? "text-base" : "text-xl"
               }`}
             >
               {children}
-            </h1>
+            </h2>
           ),
           h2: ({ children }) => (
-            <h2
+            <h3
               className={`mt-4 mb-2 border-b border-zinc-800 pb-1 font-semibold text-zinc-100 first:mt-0 ${
                 compact ? "text-sm" : "text-base"
               }`}
             >
               {children}
-            </h2>
-          ),
-          h3: ({ children }) => (
-            <h3 className="mt-3 mb-1.5 text-sm font-semibold text-indigo-300 first:mt-0">
-              {children}
             </h3>
           ),
-          h4: ({ children }) => (
-            <h4 className="mt-3 mb-1 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+          h3: ({ children }) => (
+            <h4 className="mt-3 mb-1.5 text-sm font-semibold text-indigo-300 first:mt-0">
               {children}
             </h4>
           ),
+          h4: ({ children }) => (
+            <h5 className="mt-3 mb-1 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+              {children}
+            </h5>
+          ),
+          // Rendered headings are demoted one level, capped at h6 (D14): the page keeps the only h1.
+          h5: ({ children }) => <h6 className="mt-3 mb-1 text-xs font-semibold text-zinc-300">{children}</h6>,
+          h6: ({ children }) => <h6 className="mt-3 mb-1 text-xs font-semibold text-zinc-300">{children}</h6>,
           p: ({ children }) => (
             <p
               className={`my-2 leading-relaxed text-zinc-300 first:mt-0 last:mb-0 ${
