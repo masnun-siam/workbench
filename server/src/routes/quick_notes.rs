@@ -92,11 +92,22 @@ pub async fn restore_quick_note(
     Ok(Json(quick_notes::restore_note(&state, &id).await?))
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct PurgeQuery {
+    /// Delete only if the note is blank and never updated (else 409).
+    pub if_blank: Option<bool>,
+}
+
 pub async fn purge_quick_note(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<PurgeQuery>,
 ) -> AppResult<Json<Value>> {
-    quick_notes::purge_note(&state, &id).await?;
+    if q.if_blank.unwrap_or(false) {
+        quick_notes::purge_note_if_blank(&state, &id).await?;
+    } else {
+        quick_notes::purge_note(&state, &id).await?;
+    }
     Ok(Json(json!({ "ok": true, "id": id })))
 }
 
