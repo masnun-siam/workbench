@@ -1,11 +1,17 @@
+// @ui-tokens
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, AlertTriangle, Blocks, CheckCircle2, Loader2, Send, Sparkles, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, Send, Sparkles } from "lucide-react";
 import { api } from "../api";
 import type { SlackPrecheckFlag, SlackTemplate } from "../types";
 import { SlackRecipientPicker } from "./SlackRecipientPicker";
 import { VoiceTextarea } from "./DictationControls";
 import { BlockKitPreview } from "./BlockKitPreview";
+import { SlackMrkdwnPreview } from "./SlackMrkdwnPreview";
+import { Dialog } from "./ui/Dialog";
+import { Field } from "./ui/Field";
 import { parseBlockKit } from "../lib/blockKit";
+import { fillDate, placeholdersIn } from "../lib/slackText";
 
 interface SendSlackModalProps {
   open: boolean;
@@ -33,19 +39,25 @@ export function SendSlackModal({
   const [aiContext, setAiContext] = useState("");
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiError, setAiError] = useState("");
+  const [allowPlaceholders, setAllowPlaceholders] = useState(false);
   const kit = useMemo(() => parseBlockKit(body), [body]);
+  const missing = useMemo(() => placeholdersIn(body), [body]);
+  const { data: directory } = useQuery({
+    queryKey: ["slack-directory"],
+    queryFn: api.slackDirectory,
+    staleTime: 10 * 60_000,
+    retry: false,
+    enabled: open,
+  });
+  const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person"), [directory]);
 
   useEffect(() => {
     if (open) {
       setRequestId(crypto.randomUUID());
       setRecipientId(template?.recipient_id || "");
       setRecipientLabel(template?.recipient_label || "");
-      const today = new Date().toLocaleDateString("en-GB", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-      setBody((template?.body_template || "").replaceAll("{{date}}", today));
+      setBody(fillDate(template?.body_template || ""));
+      setAllowPlaceholders(false);
       setSentResult(null);
       setSending(false);
       setChecking(false);
@@ -56,17 +68,6 @@ export function SendSlackModal({
       setAiDrafting(false);
     }
   }, [open, template]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
 
   const handleAiDraft = async () => {
     if (!template || aiDrafting) return;
@@ -89,6 +90,7 @@ export function SendSlackModal({
     if (!recipientId.trim() || !body.trim() || sending || checking || sentResult?.status === "sent") {
       return;
     }
+    if (missing.length > 0 && !allowPlaceholders) return;
     // jev pre-send check (advisory): warn once per body, then "Send anyway". Any failure sends as before.
     if (warnedBody !== body) {
       setChecking(true);
@@ -132,199 +134,206 @@ export function SendSlackModal({
     }
   };
 
+  const blockedReason = !recipientId.trim()
+    ? "Choose a recipient to send."
+    : !body.trim()
+      ? "Write a message to send."
+      : kit.kind === "invalid"
+        ? "Fix the Block Kit JSON to send."
+        : missing.length > 0 && !allowPlaceholders
+          ? `Fill in ${missing.map((n) => `{{${n}}}`).join(", ")} or tick "Send with placeholders anyway".`
+          : aiDrafting
+            ? "Wait for the draft to finish."
+            : null;
+  const sendDisabled = sending || checking || sentResult?.status === "sent" || blockedReason !== null;
+  const to = recipientLabel.trim() || recipientId.trim();
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-[92dvh] sm:max-h-[90dvh] w-full max-w-xl animate-sheet flex-col overflow-hidden rounded-t-2xl sm:rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/60 bg-zinc-900 px-4 pt-4 pb-3 sm:border-0 sm:px-5 sm:pt-5 sm:pb-0">
-          <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-zinc-100">
-              {template ? `Preview & Send — ${template.name}` : "Compose Slack Message"}
-            </h3>
-            <p className="text-xs text-zinc-400">
-              Sent once via <code className="text-zinc-300">slackcli</code> (no auto-retry).
-            </p>
-          </div>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label={template ? `Preview and send — ${template.name}` : "Compose Slack message"}
+      footer={
+        <>
+          {blockedReason && sentResult?.status !== "sent" && (
+            <p className="mr-auto min-w-0 text-caption text-fg-muted">{blockedReason}</p>
+          )}
           <button
             onClick={onClose}
-            aria-label="Close"
-            className="shrink-0 rounded-lg p-2.5 sm:p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="hit-target rounded-lg border border-line bg-line px-3 text-xs text-fg hover:bg-line/70"
           >
-            <X className="h-4 w-4" />
+            Close
           </button>
+          <button
+            disabled={sendDisabled}
+            onClick={handleSend}
+            className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-xs font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
+          >
+            <Send aria-hidden className="h-3.5 w-3.5" />
+            {checking
+              ? "Checking..."
+              : sending
+                ? "Sending..."
+                : sentResult?.status === "sent"
+                  ? "Sent"
+                  : warnings.length > 0 && warnedBody === body
+                    ? "Send anyway"
+                    : sentResult?.status === "failed"
+                      ? "Retry send"
+                      : to
+                        ? `Confirm & send to ${to}`
+                        : "Confirm & send"}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3 p-4">
+        <p className="text-xs text-fg-muted">
+          Sent once via <code className="text-fg">slackcli</code> (no auto-retry).
+        </p>
+        <div className="rounded-lg border border-line bg-surface p-3">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-fg-muted">
+            <span>Recipient</span>
+            {recipientId && (
+              <span className="min-w-0 break-all font-mono text-success sm:truncate">
+                {recipientLabel || recipientId} ({recipientId})
+              </span>
+            )}
+          </div>
+          <div className="mt-2">
+            <SlackRecipientPicker
+              recipientId={recipientId}
+              recipientLabel={recipientLabel}
+              onChange={(id, label) => {
+                setRecipientId(id);
+                setRecipientLabel(label);
+              }}
+            />
+          </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-3 pb-3 sm:px-5 sm:pt-4 sm:pb-0">
-          <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-zinc-400">
-              <span>Recipient</span>
-              {recipientId && (
-                <span className="min-w-0 break-all font-mono text-emerald-300 sm:truncate">
-                  {recipientLabel || recipientId} ({recipientId})
-                </span>
-              )}
+        {template?.ai_skill_id && (
+          <div className="rounded-lg border border-accent/25 bg-accent/5 p-3">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-accent">
+              <Sparkles aria-hidden className="h-3.5 w-3.5" /> Draft with {template.ai_skill_id}
             </div>
-            <div className="mt-2">
-              <SlackRecipientPicker
-                recipientId={recipientId}
-                recipientLabel={recipientLabel}
-                onChange={(id, label) => {
-                  setRecipientId(id);
-                  setRecipientLabel(label);
-                }}
-              />
-            </div>
-          </div>
-
-          {template?.ai_skill_id && (
-            <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 p-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-indigo-300">
-                <Sparkles className="h-3.5 w-3.5" /> Draft with {template.ai_skill_id}
-              </div>
-              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+              <Field label="PR / issue URL or notes" className="min-w-0 flex-1">
                 <input
                   value={aiContext}
                   onChange={(e) => setAiContext(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAiDraft()}
                   placeholder="PR / issue URL or notes for the skill"
-                  className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+                  className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
                 />
-                <button
-                  onClick={handleAiDraft}
-                  disabled={aiDrafting}
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 sm:min-h-0 sm:py-2"
-                >
-                  {aiDrafting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {aiDrafting ? "Drafting… (can take a minute)" : "Draft"}
-                </button>
-              </div>
-              <p className="mt-1.5 text-[11px] text-zinc-500">
-                Runs the skill in draft mode: it reads, but cannot post. You review below before sending.
-              </p>
-              {aiError && <p className="mt-1 text-[11px] text-rose-400">{aiError}</p>}
+              </Field>
+              <button
+                onClick={handleAiDraft}
+                disabled={aiDrafting}
+                className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              >
+                {aiDrafting ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <Sparkles aria-hidden className="h-3.5 w-3.5" />}
+                {aiDrafting ? "Drafting… (can take a minute)" : "Draft"}
+              </button>
             </div>
-          )}
-
-          <div>
-            <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-              {kit.kind === "blocks" ? (
-                <>
-                  <Blocks className="h-3 w-3 text-sky-400" /> Message (Block Kit JSON)
-                </>
-              ) : (
-                "Message Preview (Slack mrkdwn)"
-              )}
-            </label>
-            <VoiceTextarea
-              rows={7}
-              value={body}
-              onValueChange={(next) => {
-                setBody(next);
-                setWarnings([]);
-                setWarnedBody(null);
-              }}
-              wrapperClassName="mt-1"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500"
-            />
+            <p className="mt-1.5 text-caption text-fg-muted">
+              Runs the skill in draft mode: it reads, but cannot post. You review below before sending.
+            </p>
+            {aiError && <p className="mt-1 text-caption text-danger">{aiError}</p>}
           </div>
+        )}
 
-          {kit.kind === "blocks" && <BlockKitPreview blocks={kit.blocks} />}
-          {kit.kind === "invalid" && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-              Block Kit JSON is invalid: {kit.error}
-            </div>
-          )}
-          {/\{\{\s*[\w.-]+\s*\}\}/.test(body) && (
-            <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              Some {"{{placeholders}}"} are still unfilled.
-            </div>
-          )}
+        <Field
+          label={kit.kind === "blocks" ? "Message (Block Kit JSON)" : "Message"}
+          help={kit.kind === "blocks" ? undefined : "Slack mrkdwn: *bold*, _italic_, <@U123> mentions."}
+        >
+          <VoiceTextarea
+            rows={7}
+            value={body}
+            placeholder="Write the message to send"
+            onValueChange={(next) => {
+              setBody(next);
+              setWarnings([]);
+              setWarnedBody(null);
+            }}
+            wrapperClassName="mt-1"
+            className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+          />
+        </Field>
 
-          {body.includes("<!here>") && (
-            <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              This message includes @here and will notify the entire channel.
+        {kit.kind === "text" && body.trim() && (
+          <div>
+            <div className="mb-1 text-caption font-medium text-fg">Preview</div>
+            <div className="rounded-lg border border-line bg-surface p-3">
+              <SlackMrkdwnPreview text={body} people={people} />
             </div>
-          )}
-
-          {warnings.length > 0 && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              <div className="flex items-center gap-2 font-medium">
-                <AlertTriangle className="h-4 w-4 shrink-0" /> Check before sending
-              </div>
-              <ul className="mt-1.5 space-y-0.5 pl-6">
-                {warnings.map((w) => (
-                  <li key={w.id} className="list-disc" title={`jev ${w.p.toFixed(2)}`}>
-                    {w.label}
-                  </li>
-                ))}
-              </ul>
+          </div>
+        )}
+        {kit.kind === "blocks" && <BlockKitPreview blocks={kit.blocks} />}
+        {kit.kind === "invalid" && (
+          <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            Block Kit JSON is invalid: {kit.error}
+          </div>
+        )}
+        {missing.length > 0 && (
+          <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+            <div className="flex items-center gap-2">
+              <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
+              <span>Unfilled placeholders: {missing.map((n) => `{{${n}}}`).join(", ")}</span>
             </div>
-          )}
+            <label className="hit-target flex items-center gap-2 text-fg">
+              <input
+                type="checkbox"
+                checked={allowPlaceholders}
+                onChange={(e) => setAllowPlaceholders(e.target.checked)}
+              />
+              Send with placeholders anyway
+            </label>
+          </div>
+        )}
 
-          {sentResult && (
-            <div
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-                sentResult.status === "sent"
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                  : "border-rose-500/30 bg-rose-500/10 text-rose-300"
-              }`}
-            >
-              {sentResult.status === "sent" ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-              ) : (
-                <AlertCircle className="h-4 w-4 shrink-0" />
-              )}
-              <span>
-                {sentResult.status === "sent"
-                  ? "Message posted to Slack."
-                  : `Failed: ${sentResult.error || "Unknown error"}`}
-              </span>
+        {body.includes("<!here>") && (
+          <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+            <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
+            This message includes @here and will notify the entire channel.
+          </div>
+        )}
+
+        {warnings.length > 0 && (
+          <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+            <div className="flex items-center gap-2 font-medium">
+              <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" /> Check before sending
             </div>
-          )}
-        </div>
+            <ul className="mt-1.5 space-y-0.5 pl-6">
+              {warnings.map((w) => (
+                <li key={w.id} className="list-disc" title={`jev ${w.p.toFixed(2)}`}>
+                  {w.label}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
-        <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-zinc-800/60 bg-zinc-900 px-4 pt-3 pb-sheet sm:mt-5 sm:flex-row sm:justify-end sm:border-0 sm:px-5 sm:pt-0 sm:pb-5">
-          <button
-            onClick={onClose}
-            className="min-h-11 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-700 sm:min-h-0 sm:w-auto"
+        {sentResult && (
+          <div
+            role="status"
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+              sentResult.status === "sent"
+                ? "border-success/30 bg-success/10 text-success"
+                : "border-danger/30 bg-danger/10 text-danger"
+            }`}
           >
-            Close
-          </button>
-          <button
-            disabled={
-              sending ||
-              checking ||
-              !recipientId.trim() ||
-              !body.trim() ||
-              kit.kind === "invalid" ||
-              aiDrafting ||
-              sentResult?.status === "sent"
-            }
-            onClick={handleSend}
-            className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 sm:min-h-0 sm:w-auto py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" />
-            {checking
-              ? "Checking..."
-              : sending
-              ? "Sending..."
-              : sentResult?.status === "sent"
-                ? "Sent"
-                : warnings.length > 0 && warnedBody === body
-                  ? "Send anyway"
-                  : sentResult?.status === "failed"
-                    ? "Retry Send"
-                    : "Confirm & Send"}
-          </button>
-        </div>
+            {sentResult.status === "sent" ? (
+              <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
+            )}
+            <span>
+              {sentResult.status === "sent" ? "Message posted to Slack." : `Failed: ${sentResult.error || "Unknown error"}`}
+            </span>
+          </div>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }

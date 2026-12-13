@@ -1,8 +1,13 @@
+// @ui-tokens
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Hash, RefreshCw, User } from "lucide-react";
 import { api } from "../api";
 import SearchableSelect, { type SearchableOption } from "./SearchableSelect";
+import { Field } from "./ui/Field";
+import { IconButton } from "./ui/IconButton";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { Time } from "./ui/Time";
 
 type Kind = "all" | "channel" | "person";
 
@@ -12,10 +17,10 @@ interface Props {
   onChange: (id: string, label: string) => void;
 }
 
-const KINDS: { id: Kind; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "channel", label: "Channels" },
-  { id: "person", label: "People" },
+const KINDS: { value: Kind; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "channel", label: "Channels" },
+  { value: "person", label: "People" },
 ];
 
 /** Pick a Slack channel or person from the cached directory, or type an ID by hand. */
@@ -70,27 +75,20 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
   };
 
   const loadError = error instanceof Error ? error.message : "";
-  const updated = data?.updated_at ? new Date(data.updated_at).toLocaleString() : null;
+  const updated = data?.updated_at ?? null;
 
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <div className="flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
-          {KINDS.map((k) => (
-            <button
-              key={k.id}
-              type="button"
-              onClick={() => setKind(k.id)}
-              aria-pressed={kind === k.id}
-              className={`min-h-9 rounded-md px-2 text-[11px] md:min-h-0 md:py-1 ${
-                kind === k.id ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {k.label}
-            </button>
-          ))}
-        </div>
-        <div className="min-w-0 flex-1">
+        <SegmentedControl
+          label="Recipient type"
+          options={KINDS}
+          value={kind}
+          onChange={(v) => setKind(v as Kind)}
+          className="shrink-0"
+        />
+        <label className="min-w-0 flex-1">
+          <span className="visually-hidden">Recipient</span>
           <SearchableSelect
             value={recipientId}
             onChange={(id) => {
@@ -104,42 +102,44 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
             searchPlaceholder="Filter by name, title or ID…"
             className="w-full"
           />
-        </div>
-        <button
-          type="button"
+        </label>
+        <IconButton
+          label="Refresh Slack directory"
           onClick={refresh}
           disabled={refreshing || data?.refreshing}
-          title={updated ? `Refresh from Slack (cached ${updated})` : "Refresh from Slack"}
-          aria-label="Refresh Slack directory"
-          className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-zinc-400 hover:text-zinc-200 disabled:opacity-50 md:min-h-0 md:py-1.5"
+          className="border border-line bg-surface"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing || data?.refreshing ? "animate-spin" : ""}`} />
-        </button>
+          <RefreshCw aria-hidden className={`h-3.5 w-3.5 ${refreshing || data?.refreshing ? "animate-spin" : ""}`} />
+        </IconButton>
       </div>
 
       {(loadError || refreshError) && (
-        <div className="flex items-start gap-1.5 text-xs text-rose-400">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <div className="flex items-start gap-1.5 text-xs text-danger">
+          <AlertCircle aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="break-words">{refreshError || loadError}</span>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-fg-muted">
         <span className="inline-flex items-center gap-1">
           {data && (
             <>
-              <Hash className="h-3 w-3" />
+              <Hash aria-hidden className="h-3 w-3" />
               {items.filter((i) => i.kind === "channel").length}
-              <User className="ml-1.5 h-3 w-3" />
+              <User aria-hidden className="ml-1.5 h-3 w-3" />
               {items.filter((i) => i.kind === "person").length}
-              {updated && <span className="ml-1.5">· cached {updated}</span>}
+              {updated && (
+                <span className="ml-1.5">
+                  · cached <Time value={updated} />
+                </span>
+              )}
             </>
           )}
         </span>
         <button
           type="button"
           onClick={() => setManual((m) => !m)}
-          className="min-h-9 text-indigo-400 hover:text-indigo-300 md:min-h-0"
+          className="hit-target rounded-md px-2 text-accent hover:bg-accent/10"
         >
           {manual ? "Hide manual ID" : "Enter ID manually"}
         </button>
@@ -147,18 +147,22 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
 
       {manual && (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <input
-            value={recipientId}
-            onChange={(e) => onChange(e.target.value, byId.get(e.target.value.trim())?.label ?? recipientLabel)}
-            placeholder="Slack ID (C… / U… / D…)"
-            className="min-h-10 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500 md:min-h-0"
-          />
-          <input
-            value={recipientLabel}
-            onChange={(e) => onChange(recipientId, e.target.value)}
-            placeholder="Label (#general)"
-            className="min-h-10 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500 md:min-h-0"
-          />
+          <Field label="Slack ID">
+            <input
+              value={recipientId}
+              onChange={(e) => onChange(e.target.value, byId.get(e.target.value.trim())?.label ?? recipientLabel)}
+              placeholder="C… / U… / D…"
+              className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+            />
+          </Field>
+          <Field label="Label">
+            <input
+              value={recipientLabel}
+              onChange={(e) => onChange(recipientId, e.target.value)}
+              placeholder="#general"
+              className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+            />
+          </Field>
         </div>
       )}
     </div>

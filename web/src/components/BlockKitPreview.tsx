@@ -1,3 +1,4 @@
+// @ui-tokens
 import type { KitBlock } from "../lib/blockKit";
 
 type TextObj = { type?: string; text?: string } | undefined;
@@ -11,17 +12,17 @@ const txt = (t: unknown): string => {
  * actions). Slack renders the real thing; this is for a sanity check before sending. */
 export function BlockKitPreview({ blocks }: { blocks: KitBlock[] }) {
   return (
-    <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-200">
+    <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-xs text-fg">
       {blocks.map((b, i) => {
         switch (b.type) {
           case "header":
             return (
-              <div key={i} className="text-sm font-bold text-zinc-50">
+              <div key={i} className="text-sm font-bold text-fg">
                 {txt(b.text)}
               </div>
             );
           case "divider":
-            return <hr key={i} className="border-zinc-800" />;
+            return <hr key={i} className="border-line" />;
           case "section": {
             const fields = Array.isArray(b.fields) ? (b.fields as unknown[]) : [];
             return (
@@ -42,14 +43,14 @@ export function BlockKitPreview({ blocks }: { blocks: KitBlock[] }) {
           case "context": {
             const els = Array.isArray(b.elements) ? (b.elements as unknown[]) : [];
             return (
-              <div key={i} className="text-[11px] text-zinc-500">
+              <div key={i} className="text-caption text-fg-muted">
                 {els.map((e) => txt(e)).filter(Boolean).join(" · ")}
               </div>
             );
           }
           case "image":
             return (
-              <div key={i} className="text-[11px] text-zinc-500">
+              <div key={i} className="text-caption text-fg-muted">
                 [image: {String(b.alt_text ?? b.image_url ?? "")}]
               </div>
             );
@@ -58,7 +59,7 @@ export function BlockKitPreview({ blocks }: { blocks: KitBlock[] }) {
             return (
               <div key={i} className="flex flex-wrap gap-1.5">
                 {els.map((e, j) => (
-                  <span key={j} className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300">
+                  <span key={j} className="rounded border border-line px-2 py-0.5 text-caption text-fg">
                     {txt((e as { text?: unknown }).text) || "button"}
                   </span>
                 ))}
@@ -67,13 +68,13 @@ export function BlockKitPreview({ blocks }: { blocks: KitBlock[] }) {
           }
           case "rich_text":
             return (
-              <div key={i} className="italic text-zinc-400">
+              <div key={i} className="italic text-fg-muted">
                 [rich text block]
               </div>
             );
           default:
             return (
-              <div key={i} className="font-mono text-[10px] text-zinc-500">
+              <div key={i} className="font-mono text-caption text-fg-muted">
                 [{b.type} block]
               </div>
             );
