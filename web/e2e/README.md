@@ -25,6 +25,8 @@ Playwright tests the last build: run `npm run build` after changing the app. Bro
 | `fixtures/shell.ts` | what every tab loads (health, settings, projects, runs, attention stream…) |
 | `fixtures/<area>.ts` | one file per area; `fixtures/tabs.ts` merges them for `shell.spec.ts` |
 | `shell.spec.ts` | every tab × viewport × theme × check (overflow, touch, axe) |
+| `theme.spec.ts` | theme before first paint, stored choice, private mode, focus ring, and axe `color-contrast` over every tab at 390 and 1440 in both themes (cells `"<tab> <viewport> <theme> contrast"`) |
+| `lazy-chunks.spec.ts` | no Mermaid, ELK, xterm or Shiki chunk on a cold load of Home, entry chunk ≤ 915,364 bytes, and each loads on demand |
 | `known-failures.ts` | cells that fail today, by audit finding and owning issue |
 
 ## Writing a spec
@@ -58,6 +60,6 @@ test("runs a make target", { tag: "@smoke" }, async ({ page }) => {
 
 ## Known failures
 
-`known-failures.ts` lists every `shell.spec.ts` cell that fails today (key `"<tab> <viewport> <theme> <check>"`), with its audit finding IDs (`docs/ux-audit-2026-12-13.md`) and the issue that fixes it (epic #1, D17). Such a cell must still fail: once it passes, the run fails until its line is deleted. An unmocked request fails a listed cell all the same.
+`known-failures.ts` lists every `shell.spec.ts` (and `theme.spec.ts` contrast) cell that fails today (key `"<tab> <viewport> <theme> <check>"`), with its audit finding IDs (`docs/ux-audit-2026-12-13.md`) and the issue that fixes it (epic #1, D17). Such a cell must still fail: once it passes, the run fails until its line is deleted. An unmocked request fails a listed cell all the same.
 
 When your change makes listed cells pass, delete their lines in the same pull request. `reason` names the other issues a cell also waits on; if the owner merges first and the cell still fails, leave the line for the next one. Add lines only where your issue says to (epic #1 D17); #11 checks the table is empty.

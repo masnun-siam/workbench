@@ -18,8 +18,10 @@ export interface KnownFailure {
 }
 
 export type CheckName = "overflow" | "touch" | "axe";
+/** Also `contrast`: `e2e/theme.spec.ts`'s axe color-contrast cells (#5); page-caused ones are listed here too (D17). */
+export type CellCheck = CheckName | "contrast";
 
-export function cellKey(tab: string, viewport: string, theme: string, check: CheckName): string {
+export function cellKey(tab: string, viewport: string, theme: string, check: CellCheck): string {
   return `${tab} ${viewport} ${theme} ${check}`;
 }
 

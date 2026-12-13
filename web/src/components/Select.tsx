@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
+import { useDialogLayer } from "./ui/Dialog";
 
 /** Shared look for every dropdown panel and row (also used by SearchableSelect). */
 export const panelCls =
@@ -27,6 +28,8 @@ interface Opt {
   value: string;
   label: string;
   disabled?: boolean;
+  /** From `<option data-hint="…">`: one line shown under the label in the list. */
+  hint?: string;
 }
 
 /** Plain text of an <option>'s children: `{a} — {b}` becomes "a — b". */
@@ -46,7 +49,9 @@ function textOf(node: ReactNode): string {
 
 function collect(children: ReactNode, out: Opt[] = []): Opt[] {
   Children.forEach(children, (c) => {
-    if (!isValidElement<{ value?: string | number; children?: ReactNode; disabled?: boolean }>(c))
+    if (
+      !isValidElement<{ value?: string | number; children?: ReactNode; disabled?: boolean; "data-hint"?: string }>(c)
+    )
       return;
     if (c.type === "option") {
       const label = textOf(c.props.children);
@@ -54,6 +59,7 @@ function collect(children: ReactNode, out: Opt[] = []): Opt[] {
         value: String(c.props.value ?? label),
         label,
         disabled: c.props.disabled,
+        hint: c.props["data-hint"],
       });
     } else {
       collect(c.props.children, out);
@@ -142,12 +148,14 @@ export default function Select({
 
   useEffect(() => {
     if (!open) return;
+    // A-34: the target can be a non-Node (window, a text selection's owner); never call contains on it.
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
+      const t = e.target;
+      if (!(t instanceof Node)) return;
       if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) close();
     };
     const onMove = (e: Event) => {
-      if (panelRef.current?.contains(e.target as Node)) return;
+      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
       place();
     };
     document.addEventListener("mousedown", onDown);
@@ -171,6 +179,15 @@ export default function Select({
     setOpen(false);
     setQuery("");
   };
+
+  // A non-modal layer: inside a Dialog, Escape closes this listbox first and keeps focus on the trigger.
+  useDialogLayer(open, {
+    onEscape: () => {
+      close();
+      buttonRef.current?.focus();
+    },
+    modal: false,
+  });
 
   const pick = (o: Opt) => {
     if (o.disabled) return;
@@ -206,11 +223,6 @@ export default function Select({
       e.preventDefault();
       const o = filtered[active];
       if (o) pick(o);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      buttonRef.current?.focus();
     } else if (e.key === "Tab") {
       close();
     } else if (!searchable && e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
@@ -257,9 +269,10 @@ export default function Select({
         pos &&
         createPortal(
           <>
-            {sheet && <div className="fixed inset-0 z-[999] bg-black/60 animate-fade" />}
+            {sheet && <div data-layer-popover="" className="fixed inset-0 z-[999] bg-black/60 animate-fade" />}
             <div
               ref={panelRef}
+              data-layer-popover=""
               tabIndex={-1}
               role="presentation"
               onKeyDown={onKeyDown}
@@ -320,9 +333,16 @@ export default function Select({
                         o.disabled ? "cursor-not-allowed opacity-40" : ""
                       }`}
                     >
-                      <span className={`min-w-0 flex-1 truncate ${isSel ? "font-medium" : ""}`}>
-                        {o.label}
-                      </span>
+                      {o.hint ? (
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className={`truncate ${isSel ? "font-medium" : ""}`}>{o.label}</span>
+                          <span className="whitespace-normal text-zinc-400">{o.hint}</span>
+                        </span>
+                      ) : (
+                        <span className={`min-w-0 flex-1 truncate ${isSel ? "font-medium" : ""}`}>
+                          {o.label}
+                        </span>
+                      )}
                       <Check
                         className={`h-3.5 w-3.5 shrink-0 text-indigo-400 ${isSel ? "" : "invisible"}`}
                       />

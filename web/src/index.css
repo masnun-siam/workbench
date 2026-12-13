@@ -19,6 +19,145 @@
   font-display: block;
 }
 
+/* ---------- Design tokens (FR-4, FR-5) ----------
+ * Semantic names for new code: bg-surface, bg-raised, border-line, text-fg,
+ * text-fg-muted, accent, danger, warning, success. They point at palette steps,
+ * so they follow the theme remap below. Files that opt in with `// @ui-tokens`
+ * on their first line may only use these (web/scripts/check-styles.mjs).
+ * Type scale: text-hint (11px, <kbd> keyboard hints only), text-caption (12px,
+ * the smallest size for any other text), text-body (14px).
+ */
+@theme {
+  --color-surface: var(--color-zinc-950);
+  --color-raised: var(--color-zinc-900);
+  --color-line: var(--color-zinc-800);
+  --color-fg: var(--color-zinc-100);
+  --color-fg-muted: var(--color-zinc-400);
+  --color-accent: var(--color-indigo-400);
+  --color-danger: var(--color-rose-400);
+  --color-warning: var(--color-amber-400);
+  --color-success: var(--color-emerald-400);
+
+  --text-hint: 11px;
+  --text-hint--line-height: 1rem;
+  --text-caption: 12px;
+  --text-caption--line-height: 1rem;
+  --text-body: 14px;
+  --text-body--line-height: 1.25rem;
+}
+
+/* ---------- Theme remap (G-34, G-19, G-20) ----------
+ * Tailwind compiles `bg-zinc-950/70` to `var(--color-zinc-950)`, so redefining
+ * the palette custom properties per theme re-colours every existing class with
+ * no page edit. These rules are unlayered, so they win over Tailwind's theme
+ * layer. Ratios are asserted in src/lib/palette.test.ts (WCAG 2.1, sRGB).
+ *
+ * Dark: zinc-500 and zinc-600 (secondary text and placeholders) are raised to
+ * pass 4.5:1 on zinc-950, 900 and 800:
+ *   zinc-500 67%: 6.6 / 5.9 / 4.9      zinc-600 65%: 6.1 / 5.5 / 4.6
+ * Both themes: the solid button steps emerald-, rose- and amber-600 take their
+ * 700 value, so white text on them passes 4.5:1 (5.2 / 5.9 / 4.9).
+ */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-zinc-500: oklch(67% 0.016 285.938);
+  --color-zinc-600: oklch(65% 0.017 285.786);
+}
+
+:root {
+  --color-emerald-600: oklch(50.8% 0.118 165.612);
+  --color-rose-600: oklch(51.4% 0.222 16.935);
+  --color-amber-600: oklch(55.5% 0.163 48.998);
+}
+
+/* Light: the zinc scale is inverted (950 is the page, 50 the strongest text);
+ * accent text steps (50–400) map to their dark shades so they keep 4.5:1 on the
+ * light surfaces; 500 and 600 (solid buttons and /10–/20 tints) keep their hue.
+ * White and black are left alone (text-white on accent buttons, bg-black/60
+ * backdrops).
+ *   zinc-500 48% on 950/900/800 (99/96.5/92%): 6.5 / 6.0 / 5.2
+ *   zinc-600 50%: 6.0 / 5.5 / 4.7    zinc-400 44.2%: 7.8 / 7.2 / 6.1
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-zinc-50: oklch(14.1% 0.005 285.823);
+  --color-zinc-100: oklch(21% 0.006 285.885);
+  --color-zinc-200: oklch(27.4% 0.006 286.033);
+  --color-zinc-300: oklch(37% 0.013 285.805);
+  --color-zinc-400: oklch(44.2% 0.017 285.786);
+  --color-zinc-500: oklch(48% 0.016 285.938);
+  --color-zinc-600: oklch(50% 0.016 285.938);
+  --color-zinc-700: oklch(84% 0.006 286.286);
+  --color-zinc-800: oklch(92% 0.004 286.32);
+  --color-zinc-900: oklch(96.5% 0.001 286.375);
+  --color-zinc-950: oklch(99% 0 0);
+
+  --color-indigo-50: oklch(25.7% 0.09 281.288);
+  --color-indigo-100: oklch(25.7% 0.09 281.288);
+  --color-indigo-200: oklch(35.9% 0.144 278.697);
+  --color-indigo-300: oklch(39.8% 0.195 277.366);
+  --color-indigo-400: oklch(45.7% 0.24 277.023);
+  --color-indigo-950: oklch(93% 0.034 272.788);
+
+  --color-violet-200: oklch(38% 0.189 293.745);
+  --color-violet-300: oklch(43.2% 0.232 292.759);
+  --color-violet-400: oklch(49.1% 0.27 292.581);
+
+  --color-fuchsia-200: oklch(40.1% 0.17 325.612);
+  --color-fuchsia-300: oklch(45.2% 0.211 324.591);
+  --color-fuchsia-400: oklch(51.8% 0.253 323.949);
+
+  --color-rose-100: oklch(27.1% 0.105 12.094);
+  --color-rose-200: oklch(41% 0.159 10.272);
+  --color-rose-300: oklch(45.5% 0.188 13.697);
+  --color-rose-400: oklch(51.4% 0.222 16.935);
+  --color-rose-950: oklch(94.1% 0.03 12.58);
+
+  --color-red-400: oklch(50.5% 0.213 27.518);
+
+  --color-amber-50: oklch(27.9% 0.077 45.635);
+  --color-amber-100: oklch(27.9% 0.077 45.635);
+  --color-amber-200: oklch(41.4% 0.112 45.904);
+  --color-amber-300: oklch(47.3% 0.137 46.201);
+  --color-amber-400: oklch(47.3% 0.137 46.201);
+  --color-amber-950: oklch(96.2% 0.059 95.617);
+
+  --color-orange-300: oklch(47% 0.157 37.304);
+  --color-orange-400: oklch(47% 0.157 37.304);
+
+  --color-emerald-200: oklch(37.8% 0.077 168.94);
+  --color-emerald-300: oklch(43.2% 0.095 166.913);
+  --color-emerald-400: oklch(43.2% 0.095 166.913);
+  --color-emerald-950: oklch(95% 0.052 163.051);
+
+  --color-sky-200: oklch(39.1% 0.09 240.876);
+  --color-sky-300: oklch(44.3% 0.11 240.79);
+  --color-sky-400: oklch(44.3% 0.11 240.79);
+
+  --color-cyan-300: oklch(45% 0.085 224.283);
+  --color-cyan-400: oklch(45% 0.085 224.283);
+}
+
+/* Touch target (FR-3): 32×32 on desktop, 44×44 on phones and coarse pointers. */
+@utility hit-target {
+  min-width: 2rem;
+  min-height: 2rem;
+  @media (max-width: 767px), (pointer: coarse) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
+@layer base {
+  /* Focus ring (G-21, B-71): every focusable element without its own override.
+   * accent on surface: 6.4:1 dark, 7.8:1 light. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
 @layer base {
   html,
   body,

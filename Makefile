@@ -38,7 +38,7 @@ help:
 	@echo "  android-keystore One-time: create the release signing keystore (~/.workbench/android/release.jks)"
 	@echo "  android-publish  Build + verify release-signed APK and publish it for OTA (NOTES=\"...\" optional)"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
-	@echo "  test      Run Rust tests, web build, Vitest and the Playwright smoke suite (dark, every tab, 3 widths)"
+	@echo "  test      Run Rust tests, web build, Vitest, the Playwright smoke suite (dark, every tab, 3 widths) and the style lint"
 	@echo "  test-full Same as test, with the full Playwright matrix (dark and light)"
 
 setup:
@@ -206,6 +206,7 @@ test:
 	@cd "$(CURDIR)/web" && npm test
 	@cd "$(CURDIR)/web" && npm run typecheck:e2e
 	@cd "$(CURDIR)/web" && npm run test:e2e
+	@node "$(CURDIR)/web/scripts/check-styles.mjs"
 
 test-full:
 	@cd "$(CURDIR)/server" && cargo test
@@ -213,6 +214,7 @@ test-full:
 	@cd "$(CURDIR)/web" && npm test
 	@cd "$(CURDIR)/web" && npm run typecheck:e2e
 	@cd "$(CURDIR)/web" && npm run test:e2e:full
+	@node "$(CURDIR)/web/scripts/check-styles.mjs"
 
 # A stale JAVA_HOME (e.g. inherited by the Workbench daemon) is ignored unless it holds a java binary.
 # Otherwise Android Studio's bundled JDK (macOS/Linux), else empty so gradlew uses java on PATH.
