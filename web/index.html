@@ -1,10 +1,27 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#09090b" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
+    <!-- Theme before first paint (FR-5). Mirrors src/lib/theme.ts; theme.test.ts runs this text. -->
+    <script id="theme-boot">
+      (function () {
+        var c = "system", d = document.documentElement;
+        try { c = localStorage.getItem("wb.theme") || "system"; } catch (e) {}
+        var t = c === "light" || c === "dark" ? c : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        d.dataset.theme = t;
+        d.style.colorScheme = t;
+        var m = document.querySelectorAll('meta[name="theme-color"],meta[name="color-scheme"]');
+        m[0].content = t === "dark" ? "#09090b" : "#fcfcfc";
+        m[1].content = t;
+      })();
+    </script>
+    <style>
+      html[data-theme="dark"] { background: #09090b; }
+      html[data-theme="light"] { background: #fcfcfc; }
+    </style>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
