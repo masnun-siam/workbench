@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { Dialog } from "./ui/Dialog";
+import { IconButton } from "./ui/IconButton";
 import type { ConnectionRoute } from "../types";
 
 interface Props {
@@ -84,16 +86,6 @@ export function ConnectMobileModal({ open, onClose }: Props) {
     };
   }, [qrPayload]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -106,14 +98,8 @@ export function ConnectMobileModal({ open, onClose }: Props) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog open={open} onClose={onClose} label="Connect Android App" hideHeader>
+      <div>
         <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
           <div className="flex items-center gap-2">
             <Smartphone className="h-4 w-4 text-indigo-400" />
@@ -122,22 +108,12 @@ export function ConnectMobileModal({ open, onClose }: Props) {
             </h2>
           </div>
           <div className="flex items-center gap-1">
-            <button
-              onClick={() => refetch()}
-              disabled={isFetching}
-              title="Refresh routes"
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
-              />
-            </button>
-            <button
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <IconButton label="Refresh routes" onClick={() => refetch()} disabled={isFetching}>
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} aria-hidden />
+            </IconButton>
+            <IconButton label="Close" onClick={onClose}>
+              <X className="h-4 w-4" aria-hidden />
+            </IconButton>
           </div>
         </div>
 
@@ -262,6 +238,6 @@ export function ConnectMobileModal({ open, onClose }: Props) {
           ) : null}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

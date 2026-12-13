@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   CheckSquare,
@@ -9,13 +9,15 @@ import {
   GitPullRequest,
   Loader2,
   MessageSquare,
-  Play,
   Search,
   Sparkles,
   StickyNote,
+  type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { openQuickCapture } from "../lib/quickNoteDraft";
+import { NAV_ITEMS } from "../lib/navItems";
+import { Dialog } from "./ui/Dialog";
 import type {
   GlobalSearchResult,
   ProjectRecord,
@@ -57,6 +59,8 @@ interface PaletteItem {
   label: string;
   sub: string;
   icon: PaletteIcon;
+  /** The sidebar icon of the section a navigation result opens (G-11). */
+  navIcon?: LucideIcon;
   badge?: string | null;
   run: () => void;
 }
@@ -159,41 +163,30 @@ export function CommandPalette({
   }, [query, open]);
 
   const routeAll = useMemo(() => {
-    const nav = (id: string, tab: string, label: string, sub: string): PaletteItem => ({
-      id,
-      group: "Navigate",
-      label,
-      sub,
-      icon: "nav",
-      run: () => {
-        saveRecent({ id, label, sub, kind: "nav", action: { type: "nav", tab } });
-        onNavigate(tab);
-      },
+    // Navigation results use the sidebar's icon and label for the same section (G-11).
+    const list: PaletteItem[] = NAV_ITEMS.map((n) => {
+      const id = `nav-${n.id}`;
+      return {
+        id,
+        group: "Navigate",
+        label: n.label,
+        sub: n.description,
+        icon: "nav" as const,
+        navIcon: n.icon,
+        run: () => {
+          saveRecent({ id, label: n.label, sub: n.description, kind: "nav", action: { type: "nav", tab: n.id } });
+          onNavigate(n.id);
+        },
+      };
     });
-
-    const list: PaletteItem[] = [
-      nav("nav-home", "home", "Command Center", "Pinned actions & active overview"),
-      nav("nav-projects", "projects", "Projects & Issues", "Browse issues & batch dispatch"),
-      nav("nav-runs", "runs", "Runs & Terminal", "Live runs, coordinator monitor & PTY"),
-      nav("nav-skills", "skills", "Skills Catalog", "All blubird, workflow & vibexp skills"),
-      nav("nav-slack", "slack", "Slack Quick Actions", "Send Good Morning, Leaving, Release Note"),
-      nav("nav-pr-review", "pr-review", "PR Review", "Manual diff review, inline comments & approve"),
-      {
-        id: "act-quick-note",
-        group: "Quick Action",
-        label: "New Quick Note (⌘J)",
-        sub: "Capture a thought, checklist, or screenshot from anywhere",
-        icon: "quick_note",
-        run: () => openQuickCapture(),
-      },
-      nav("nav-quick-notes", "quick-notes", "Quick Notes", "Scratchpad inbox, search, pin & promote"),
-      nav("nav-notes", "notes", "Notes & Meetings", "Obsidian inline review & Meeting Manager"),
-      nav("nav-flows", "flows", "Flows", "Blubird playbook flows, step by step"),
-      nav("nav-tasks", "tasks", "Tasks", "tsk board: blocks, reviews, dispatch"),
-      nav("nav-vibexp", "vibexp", "VibeXP", "Team knowledge: memories, artifacts, blueprints, feed"),
-      nav("nav-make", "make", "Make", "Run Makefile targets: make restart, build, test…"),
-      nav("nav-settings", "settings", "Settings", "Scan roots, Obsidian vault & CLI health"),
-    ];
+    list.push({
+      id: "act-quick-note",
+      group: "Quick Action",
+      label: "New Quick Note (⌘J)",
+      sub: "Capture a thought, checklist, or screenshot from anywhere",
+      icon: "quick_note",
+      run: () => openQuickCapture(),
+    });
 
     for (const s of skills) {
       list.push({
@@ -306,9 +299,10 @@ export function CommandPalette({
     return recents.map((r) => ({
       id: `recent-${r.id}`,
       group: "Recent",
-      label: r.label,
+      label: r.action.type === "nav" ? (NAV_ITEMS.find((n) => n.id === (r.action as { tab: string }).tab)?.label ?? r.label) : r.label,
       sub: r.sub,
       icon: r.kind,
+      navIcon: r.action.type === "nav" ? NAV_ITEMS.find((n) => n.id === (r.action as { tab: string }).tab)?.icon : undefined,
       run: () => {
         const a = r.action;
         if (a.type === "nav") onNavigate(a.tab);
@@ -324,7 +318,7 @@ export function CommandPalette({
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      return [...recentItems, ...routeAll.slice(0, 14)];
+      return [...recentItems, ...routeAll.slice(0, NAV_ITEMS.length + 1)];
     }
     const local = routeAll
       .filter(
@@ -374,131 +368,181 @@ export function CommandPalette({
     setActiveIdx(0);
   }, [query, items.length]);
 
-  if (!open) return null;
 
-  const renderIcon = (icon: PaletteIcon) => {
-    switch (icon) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const optionId = (idx: number) => `${listId}-opt-${idx}`;
+
+  useEffect(() => {
+    document.getElementById(optionId(activeIdx))?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const choose = (item: PaletteItem) => {
+    onClose();
+    item.run();
+  };
+
+  const renderIcon = (item: PaletteItem) => {
+    if (item.navIcon) {
+      const Icon = item.navIcon;
+      return <Icon className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />;
+    }
+    switch (item.icon) {
       case "skill":
-        return <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" />;
+        return <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" aria-hidden />;
       case "slack":
-        return <MessageSquare className="h-4 w-4 shrink-0 text-emerald-400" />;
+        return <MessageSquare className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />;
       case "project":
-        return <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" />;
+        return <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />;
       case "run":
-        return <Activity className="h-4 w-4 shrink-0 text-sky-400" />;
+        return <Activity className="h-4 w-4 shrink-0 text-sky-400" aria-hidden />;
       case "quick_note":
-        return <StickyNote className="h-4 w-4 shrink-0 text-amber-300" />;
+        return <StickyNote className="h-4 w-4 shrink-0 text-amber-300" aria-hidden />;
       case "obsidian":
-        return <FileText className="h-4 w-4 shrink-0 text-violet-400" />;
+        return <FileText className="h-4 w-4 shrink-0 text-violet-400" aria-hidden />;
       case "task":
-        return <CheckSquare className="h-4 w-4 shrink-0 text-emerald-400" />;
+        return <CheckSquare className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />;
       case "pr":
-        return <GitPullRequest className="h-4 w-4 shrink-0 text-cyan-400" />;
+        return <GitPullRequest className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden />;
       case "recent":
-        return <Clock className="h-4 w-4 shrink-0 text-zinc-400" />;
+        return <Clock className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />;
       default:
-        return <Command className="h-4 w-4 shrink-0 text-zinc-400" />;
+        return <Command className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />;
     }
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-0 pt-safe sm:p-4 sm:pt-20 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="flex h-dvh max-h-dvh w-full max-w-xl flex-col overflow-hidden border-zinc-800 bg-zinc-900 shadow-2xl sm:h-auto sm:max-h-[85dvh] sm:rounded-xl sm:border pb-safe sm:pb-0"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex shrink-0 items-center gap-3 border-b border-zinc-800 px-4 py-3">
-          {searchingRemote ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-400" />
-          ) : (
-            <Search className="h-4 w-4 shrink-0 text-zinc-400" />
-          )}
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                onClose();
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setActiveIdx((i) => (items.length ? (i + 1) % items.length : 0));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setActiveIdx((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
-              } else if (e.key === "Enter" && items[activeIdx]) {
-                e.preventDefault();
-                items[activeIdx].run();
-                onClose();
-              }
-            }}
-            placeholder="Search runs, notes, Obsidian, tasks, PRs, skills, projects…"
-            className="min-w-0 flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 outline-none"
-          />
-          <kbd className="hidden rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 sm:inline">
-            ESC
-          </kbd>
-          <button
-            type="button"
-            onClick={onClose}
-            className="-mr-2 min-h-11 shrink-0 rounded-lg px-3 text-sm font-medium text-indigo-300 hover:bg-zinc-800 sm:hidden"
-          >
-            Cancel
-          </button>
-        </div>
+  // Group consecutive results under one header (G-12); the jev pick gets its own.
+  const sections: { title: string; entries: { item: PaletteItem; idx: number }[] }[] = [];
+  items.forEach((item, idx) => {
+    const title = suggested && item.id === suggested.id ? "Suggested" : item.group;
+    const last = sections[sections.length - 1];
+    if (last && last.title === title) last.entries.push({ item, idx });
+    else sections.push({ title, entries: [{ item, idx }] });
+  });
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:max-h-[26rem] sm:flex-none">
-          {items.length === 0 ? (
-            <div className="py-8 text-center text-xs text-zinc-500">
-              {searchingRemote ? "Searching workspace…" : "No matching results"}
-            </div>
-          ) : (
-            items.map((item, idx) => (
-              <button
-                key={item.id}
-                onMouseEnter={() => setActiveIdx(idx)}
-                onClick={() => {
-                  item.run();
-                  onClose();
-                }}
-                className={`flex min-h-12 w-full items-center justify-between rounded-lg px-3 py-2 text-left sm:min-h-0 transition-colors ${
-                  idx === activeIdx ? "bg-zinc-800" : "hover:bg-zinc-800/70"
-                }`}
+  const q = query.trim();
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label="Command palette"
+      hideHeader
+      initialFocusRef={inputRef}
+      className="sm:max-w-xl!"
+    >
+      <div className="flex shrink-0 items-center gap-3 border-b border-zinc-800 px-4 py-3">
+        {searchingRemote ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-400" aria-hidden />
+        ) : (
+          <Search className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
+        )}
+        <input
+          ref={inputRef}
+          role="combobox"
+          aria-label="Search commands"
+          aria-expanded={items.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={items[activeIdx] ? optionId(activeIdx) : undefined}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveIdx((i) => (items.length ? (i + 1) % items.length : 0));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIdx((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
+            } else if (e.key === "Enter" && items[activeIdx]) {
+              e.preventDefault();
+              choose(items[activeIdx]);
+            }
+          }}
+          placeholder="Search runs, notes, Obsidian, tasks, PRs, skills, projects…"
+          className="min-w-0 flex-1 bg-transparent text-body text-zinc-100 placeholder-zinc-400 focus-visible:outline-none"
+        />
+        <kbd className="hidden rounded bg-zinc-800 px-1.5 py-0.5 text-hint text-zinc-400 sm:inline">ESC</kbd>
+        <button
+          type="button"
+          onClick={onClose}
+          className="-mr-2 min-h-11 shrink-0 rounded-lg px-3 text-body font-medium text-indigo-300 hover:bg-zinc-800 sm:hidden"
+        >
+          Cancel
+        </button>
+      </div>
+
+      <div id={listId} role="listbox" aria-label="Results" className="max-h-[60dvh] overflow-y-auto overscroll-contain p-2 sm:max-h-[26rem]">
+        {items.length === 0 ? (
+          <div className="py-8 text-center text-caption text-zinc-400">
+            {searchingRemote ? "Searching workspace…" : "No matching results"}
+          </div>
+        ) : (
+          sections.map((section, si) => (
+            <div key={`${si}-${section.title}`} role="group" aria-labelledby={`${listId}-g-${si}`} className="mb-1">
+              <div
+                id={`${listId}-g-${si}`}
+                role="presentation"
+                className="px-3 pb-1 pt-2 text-caption font-semibold uppercase tracking-wider text-zinc-400"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  {renderIcon(item.icon)}
+                {section.title}
+              </div>
+              {section.entries.map(({ item, idx }) => (
+                <div
+                  key={item.id}
+                  id={optionId(idx)}
+                  role="option"
+                  aria-selected={idx === activeIdx}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(item)}
+                  className={`flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors sm:min-h-10 ${
+                    idx === activeIdx ? "bg-zinc-800" : "hover:bg-zinc-800/70"
+                  }`}
+                >
+                  {renderIcon(item)}
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-zinc-100">
-                      {item.label}
+                    <div className="truncate text-body font-medium text-zinc-100">
+                      <Highlight text={item.label} query={q} />
                       {suggested && item.id === suggested.id && (
-                        <span
-                          className="ml-2 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-normal text-indigo-300"
-                          title={`jev ${suggested.p.toFixed(2)}`}
-                        >
-                          Suggested
+                        <span className="ml-2 text-caption font-normal text-indigo-300" title={`jev ${suggested.p.toFixed(2)}`}>
+                          {item.group}
                         </span>
                       )}
                     </div>
-                    <div className="truncate text-xs text-zinc-400">{item.sub}</div>
+                    <div className="truncate text-caption text-zinc-400">
+                      <Highlight text={item.sub} query={q} />
+                    </div>
                   </div>
                 </div>
-                <span className="ml-3 shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 border border-zinc-700/50">
-                  {item.group}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-        <div className="hidden items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-4 py-2 text-[11px] text-zinc-500 sm:flex">
-          <span className="flex items-center gap-1.5">
-            <Play className="h-3 w-3" /> ↑↓ navigate · Enter to open
-          </span>
-          <span>⇧⌘K to toggle</span>
-        </div>
+              ))}
+            </div>
+          ))
+        )}
+        {q.length >= 2 && searchingRemote && items.length > 0 && (
+          <div className="flex items-center gap-2 px-3 py-2 text-caption text-zinc-400" role="status">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Searching runs, notes and PRs…
+          </div>
+        )}
       </div>
-    </div>
+      <div className="hidden items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-4 py-2 text-caption text-zinc-400 sm:flex">
+        <span>↑↓ navigate · Enter to open</span>
+        <span>⇧⌘K to toggle</span>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The matched part of a result in bold (G-13). */
+function Highlight({ text, query }: { text: string; query: string }): ReactNode {
+  if (!query) return text;
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0) return text;
+  return (
+    <Fragment>
+      {text.slice(0, at)}
+      <strong className="font-bold text-zinc-50">{text.slice(at, at + query.length)}</strong>
+      {text.slice(at + query.length)}
+    </Fragment>
   );
 }

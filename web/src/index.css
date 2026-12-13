@@ -308,3 +308,24 @@
   animation: voice-bar 900ms ease-in-out infinite;
   transform-origin: center;
 }
+
+/* Exactly one h1 per tab (FR-6): the shell's fallback h1 (the tab label) shows only
+ * while the page renders no h1 of its own. No JS: pages adopt PageHeader in #7-#10. */
+[data-tab-panel]:has(h1:not([data-fallback-h1])) > [data-fallback-h1] {
+  display: none;
+}
+
+/* Screen-reader-only text that keeps its natural width (Tailwind's sr-only is 1px wide,
+ * which the e2e overflow check reads as clipped text). Hidden by clip-path instead. */
+@utility visually-hidden {
+  position: absolute;
+  width: auto;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+  border: 0;
+  pointer-events: none;
+}

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../../api";
+import { Dialog } from "../ui/Dialog";
 import type { QuickNote, QuickNoteColor, QuickNoteContext } from "../../types";
 import {
   clearCaptureDraft,
@@ -97,7 +98,6 @@ export function QuickCaptureModal({
       }
       setContext(currentContext);
     }
-    requestAnimationFrame(() => bodyRef.current?.focus());
   }, [open, initialDetail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist draft on edits while open
@@ -106,19 +106,6 @@ export function QuickCaptureModal({
     saveCaptureDraft({ title, body, tags, color, pinned });
   }, [open, title, body, tags, color, pinned]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
 
   const canSave = Boolean(title.trim() || body.trim());
 
@@ -213,14 +200,15 @@ export function QuickCaptureModal({
   const availableTags = (meta?.tags ?? []).map((t) => t.tag);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-[2px]"
-      onClick={onClose}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      label="Quick Note"
+      hideHeader
+      initialFocusRef={bodyRef}
+      className="pb-safe sm:max-w-2xl! sm:pb-0"
     >
-      <div
-        className="flex max-h-[92dvh] w-full sm:max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl pb-safe sm:pb-0"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex min-h-0 flex-col">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -256,10 +244,10 @@ export function QuickCaptureModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              className="hit-target flex items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
               aria-label="Close"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden />
             </button>
           </div>
         </div>
@@ -278,7 +266,7 @@ export function QuickCaptureModal({
                 }
               }}
               placeholder="Title (optional — auto-derived from first line)"
-              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-sm font-medium text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-sm font-medium text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
             />
             <button
               type="button"
@@ -312,7 +300,6 @@ export function QuickCaptureModal({
             onChange={setBody}
             mode="edit"
             showModeSwitcher={false}
-            autoFocus
             textareaRef={bodyRef}
             minHeightClass="min-h-[10rem] max-h-[40dvh]"
             availableTags={availableTags}
@@ -367,7 +354,7 @@ export function QuickCaptureModal({
               }}
               onBlur={addTagFromInput}
               placeholder="+ tag"
-              className="w-24 rounded-full border border-dashed border-zinc-700 bg-transparent px-2.5 py-0.5 text-[11px] text-zinc-200 placeholder-zinc-500 outline-none focus:border-indigo-500"
+              className="w-24 rounded-full border border-dashed border-zinc-700 bg-transparent px-2.5 py-0.5 text-caption text-zinc-200 placeholder-zinc-500 focus:border-indigo-500"
             />
           </div>
 
@@ -458,6 +445,6 @@ export function QuickCaptureModal({
           </div>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
