@@ -506,7 +506,7 @@ export function PrReviewPage({
       type="button"
       onClick={() => setTab(id)}
       aria-current={tab === id ? "true" : undefined}
-      className={`relative hit-target px-3 py-2 text-xs font-medium ${
+      className={`relative hit-target px-3 py-2 text-caption font-medium ${
         tab === id ? "text-fg" : "text-fg-muted hover:text-fg"
       }`}
     >
@@ -548,7 +548,7 @@ export function PrReviewPage({
   const detail = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {!hasRemoteRepo && activeProject ? (
-        <div className="flex h-full items-center justify-center p-6 text-center text-xs text-fg-muted">
+        <div className="flex h-full items-center justify-center p-6 text-center text-caption text-fg-muted">
           No GitHub repository configured for <span className="mx-1 font-medium text-fg">{activeProject.name}</span>. Select a
           project with a GitHub remote or <code className="mx-1">.blubird/repos.json</code>.
         </div>
@@ -572,7 +572,7 @@ export function PrReviewPage({
                   {prDetail.detail.isDraft && <span className="rounded bg-line px-1.5 text-fg-muted">Draft</span>}
                   {decision && <span className={`rounded border px-1.5 ${decision.cls}`}>{decision.text}</span>}
                 </div>
-                <h2 className="mt-1 text-base font-semibold text-fg break-words">{prDetail.detail.title}</h2>
+                <h2 className="mt-1 text-heading font-semibold text-fg break-words">{prDetail.detail.title}</h2>
                 <div className="mt-0.5 break-all font-mono text-caption text-fg-muted">
                   {prDetail.detail.headRefName} → {prDetail.detail.baseRefName}
                 </div>
@@ -618,7 +618,7 @@ export function PrReviewPage({
           {notice && (
             <div
               role="status"
-              className={`flex items-start gap-2 border-b px-4 py-2 text-xs ${
+              className={`flex items-start gap-2 border-b px-4 py-2 text-caption ${
                 notice.kind === "error" ? "border-danger/30 bg-danger/10 text-danger" : "border-success/30 bg-success/10 text-success"
               }`}
             >

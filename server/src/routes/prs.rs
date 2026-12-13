@@ -62,7 +62,7 @@ pub struct BodyReq {
     pub body: String,
 }
 
-async fn resolve_github_repo(
+pub(crate) async fn resolve_github_repo(
     state: &AppState,
     project_id: &str,
     explicit_repo: Option<&str>,

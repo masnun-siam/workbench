@@ -415,7 +415,7 @@ export function QuickNoteEditor({
       </div>
 
       {uploadError && (
-        <div className="border-b border-danger/20 bg-danger/10 px-3 py-1.5 text-xs text-danger">
+        <div className="border-b border-danger/20 bg-danger/10 px-3 py-1.5 text-caption text-danger">
           {uploadError}
         </div>
       )}
@@ -453,7 +453,7 @@ export function QuickNoteEditor({
                   }
                 }}
                 placeholder={placeholder}
-                className={`block w-full flex-1 resize-none bg-transparent p-3 pr-11 font-mono text-xs leading-relaxed text-fg placeholder-fg-muted outline-none ${minHeightClass}`}
+                className={`block w-full flex-1 resize-none bg-transparent p-3 pr-11 font-mono text-caption leading-relaxed text-fg placeholder-fg-muted outline-none ${minHeightClass}`}
               />
               <div className="absolute right-2 top-2 z-10">
                 <DictateButton dictation={dictation} />
@@ -462,7 +462,7 @@ export function QuickNoteEditor({
 
             {tagQuery && matchingTags.length > 0 && (
               <div className="absolute bottom-2 left-3 z-20 w-48 overflow-hidden rounded-lg border border-line bg-raised shadow-xl">
-                <div className="border-b border-line px-2 py-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+                <div className="border-b border-line px-2 py-1 text-caption font-semibold text-fg-muted">
                   Tags
                 </div>
                 {matchingTags.map((t, idx) => (
@@ -473,7 +473,7 @@ export function QuickNoteEditor({
                       e.preventDefault();
                       applyTagSuggestion(t);
                     }}
-                    className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs ${
+                    className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-caption ${
                       idx === tagIndex
                         ? "bg-accent/30 text-accent"
                         : "text-fg hover:bg-line"

@@ -51,14 +51,14 @@ export function PageHeader({ title, subtitle, actions, hideTitle }: PageHeaderPr
   usePageTitle(title);
   const h1 = hideTitle
     ? "visually-hidden"
-    : "visually-hidden md:static md:m-0 md:h-auto md:overflow-visible md:whitespace-normal md:[clip-path:none] md:pointer-events-auto md:text-body md:font-semibold md:text-fg";
+    : "visually-hidden md:static md:m-0 md:h-auto md:overflow-visible md:whitespace-normal md:[clip-path:none] md:pointer-events-auto md:text-title md:font-semibold md:tracking-tight md:text-fg";
   const showRow = !hideTitle || subtitle || actions;
   if (!showRow) return <h1 className="visually-hidden">{title}</h1>;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
         <h1 className={h1}>{title}</h1>
-        {subtitle && <div className="text-caption text-fg-muted">{subtitle}</div>}
+        {subtitle && <div className="mt-0.5 text-body text-fg-muted">{subtitle}</div>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>

@@ -24,7 +24,7 @@ const TERMINALS: { value: CoordinatorTerminal; label: string }[] = [
 ];
 
 const inputCls =
-  "w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent";
+  "w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-caption text-fg placeholder:text-fg-muted focus:border-accent";
 
 function TerminalSelect({
   value,
@@ -260,7 +260,7 @@ export function NewCoordinatorModal({
       <button
         onClick={() => submit(true)}
         disabled={!!busy || !source.trim() || !projectId}
-        className="hit-target inline-flex items-center gap-1 rounded-lg border border-line px-3 text-xs text-fg hover:bg-line disabled:opacity-50"
+        className="hit-target inline-flex items-center gap-1 rounded-lg border border-line px-3 text-caption text-fg hover:bg-line disabled:opacity-50"
       >
         {busy === "plan" && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Preview plan
       </button>
@@ -268,7 +268,7 @@ export function NewCoordinatorModal({
         onClick={() => submit(false)}
         disabled={!!busy || !planned}
         title={planned ? "" : "Preview the plan first"}
-        className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+        className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
       >
         {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create &amp; start
       </button>
@@ -278,7 +278,7 @@ export function NewCoordinatorModal({
   return (
     <Dialog open onClose={onClose} label="New coordinator-plus run" variant="sheet" footer={footer} className="sm:max-w-xl">
       <div>
-        <div className="space-y-3 px-4 py-3 text-xs">
+        <div className="space-y-3 px-4 py-3 text-caption">
           <label className="block space-y-1">
             <span className="text-fg-muted">Project (sessions launch here)</span>
             <Select value={projectId} onChange={(e) => setProjectId(e.target.value)} className={inputCls}>

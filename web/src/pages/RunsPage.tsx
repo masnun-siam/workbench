@@ -355,7 +355,7 @@ export function RunsPage({
         <button
           type="button"
           onClick={() => setShowNewCoord(true)}
-          className="hit-target inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-medium text-white hover:bg-accent/90"
+          className="hit-target inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden /> New
         </button>
@@ -419,7 +419,7 @@ export function RunsPage({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="space-y-2 border-b border-line p-3">
         <div className="flex items-center justify-between">
-          <span className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          <span className="text-caption font-semibold text-fg-muted">
             Terminals ({tabPtySessions.length})
             {hiddenPtyCount > 0 && (
               <span
@@ -453,7 +453,7 @@ export function RunsPage({
           <Select
             value={ptyCmd}
             onChange={(e) => setPtyCmd(e.target.value as "shell" | "claude" | "agy")}
-            className="hit-target w-full rounded-lg border border-line bg-raised px-2 py-1 text-xs text-fg"
+            className="hit-target w-full rounded-lg border border-line bg-raised px-2 py-1 text-caption text-fg"
           >
             <option value="shell">Shell</option>
             <option value="claude">Claude</option>
@@ -464,7 +464,7 @@ export function RunsPage({
           type="button"
           disabled={openingPty}
           onClick={() => openPty()}
-          className="hit-target inline-flex w-full items-center justify-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-semibold text-white hover:bg-accent/90 disabled:opacity-50"
+          className="hit-target inline-flex w-full items-center justify-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden /> New terminal
         </button>
@@ -529,7 +529,7 @@ export function RunsPage({
                       </span>
                     )}
                   </div>
-                  <div className="mt-1 truncate text-xs font-medium text-fg">
+                  <div className="mt-1 truncate text-caption font-medium text-fg">
                     {(s.run_id && runs.find((r) => r.id === s.run_id)?.title) ||
                       s.where_label ||
                       s.name ||
@@ -577,7 +577,7 @@ export function RunsPage({
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 sm:p-3">
       {activePtyId ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-raised/60 px-3 py-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-raised/60 px-3 py-1.5 text-caption">
             <div className="flex min-w-0 flex-1 items-center gap-2 font-mono">
               <span className="shrink-0 font-semibold text-accent">{activePtyId}</span>
               <span className="min-w-0 truncate text-fg-muted" title={activePty?.cwd}>
@@ -623,7 +623,7 @@ export function RunsPage({
 
           <div className="shrink-0 space-y-1">
             {ptyError && (
-              <div className="flex items-center gap-1.5 text-xs text-danger">
+              <div className="flex items-center gap-1.5 text-caption text-danger">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0 break-words">{ptyError}</span>
               </div>
@@ -635,7 +635,7 @@ export function RunsPage({
                 onKeyDown={(e) => e.key === "Enter" && handleSendToPty()}
                 aria-label="Text to send to the terminal"
                 placeholder="Send text + Enter (great on mobile)…"
-                className="hit-target min-w-0 flex-1 basis-full rounded-lg border border-line bg-raised px-3 py-1.5 text-xs text-fg placeholder:text-fg-muted focus:border-accent sm:basis-auto"
+                className="hit-target min-w-0 flex-1 basis-full rounded-lg border border-line bg-raised px-3 py-1.5 text-caption text-fg placeholder:text-fg-muted focus:border-accent sm:basis-auto"
               />
               <label className="hit-target inline-flex items-center gap-1 text-caption text-fg-muted">
                 <input
@@ -650,7 +650,7 @@ export function RunsPage({
                 type="button"
                 disabled={!ptySendText.trim()}
                 onClick={handleSendToPty}
-                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-xs font-semibold text-white hover:bg-accent/90 disabled:opacity-50"
+                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden /> Send
               </button>
@@ -658,7 +658,7 @@ export function RunsPage({
           </div>
         </>
       ) : (
-        <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line p-6 text-center text-xs text-fg-muted">
+        <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line p-6 text-center text-caption text-fg-muted">
           <span>Select a terminal to attach, or start a new one.</span>
           {ptyError && <span className="text-danger">{ptyError}</span>}
         </div>
@@ -673,7 +673,7 @@ export function RunsPage({
         label="Runs views"
         value={view}
         onChange={(v) => setViewParam(v)}
-        className="flex min-h-0 flex-1 flex-col [&>[role=tablist]]:px-3 sm:[&>[role=tablist]]:px-5 [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1"
+        className="flex min-h-0 flex-1 flex-col [&>[role=tablist]]:px-3 [&>[role=tablist]]:pt-1.5 sm:[&>[role=tablist]]:px-5 [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1"
         tabs={[
           {
             id: "runs",

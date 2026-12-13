@@ -38,7 +38,7 @@ export function QuickNoteMarkdown({
             h1: ({ children }) => (
               <h2
                 className={`mt-4 mb-2 font-bold tracking-tight text-fg first:mt-0 ${
-                  compact ? "text-sm" : "text-lg"
+                  compact ? "text-body" : "text-lg"
                 }`}
               >
                 {children}
@@ -47,25 +47,25 @@ export function QuickNoteMarkdown({
             h2: ({ children }) => (
               <h3
                 className={`mt-4 mb-2 border-b border-line pb-1 font-semibold text-fg first:mt-0 ${
-                  compact ? "text-xs" : "text-base"
+                  compact ? "text-caption" : "text-base"
                 }`}
               >
                 {children}
               </h3>
             ),
             h3: ({ children }) => (
-              <h4 className="mt-3 mb-1.5 text-sm font-semibold text-accent first:mt-0">
+              <h4 className="mt-3 mb-1.5 text-body font-semibold text-accent first:mt-0">
                 {children}
               </h4>
             ),
             // Rendered headings are demoted one level, capped at h6 (D14): the page keeps the only h1.
-            h4: ({ children }) => <h5 className="mt-3 mb-1 text-xs font-semibold text-fg">{children}</h5>,
-            h5: ({ children }) => <h6 className="mt-3 mb-1 text-xs font-semibold text-fg">{children}</h6>,
-            h6: ({ children }) => <h6 className="mt-3 mb-1 text-xs font-semibold text-fg">{children}</h6>,
+            h4: ({ children }) => <h5 className="mt-3 mb-1 text-caption font-semibold text-fg">{children}</h5>,
+            h5: ({ children }) => <h6 className="mt-3 mb-1 text-caption font-semibold text-fg">{children}</h6>,
+            h6: ({ children }) => <h6 className="mt-3 mb-1 text-caption font-semibold text-fg">{children}</h6>,
             p: ({ children }) => (
               <p
                 className={`my-2 leading-relaxed text-fg first:mt-0 last:mb-0 ${
-                  compact ? "text-xs" : "text-sm leading-6"
+                  compact ? "text-caption" : "text-body leading-6"
                 }`}
               >
                 {children}
@@ -77,7 +77,7 @@ export function QuickNoteMarkdown({
                 <ul
                   className={`my-2 space-y-1 text-fg ${
                     isTaskList ? "list-none pl-1" : "list-disc pl-5"
-                  } ${compact ? "text-xs" : "text-sm"}`}
+                  } ${compact ? "text-caption" : "text-body"}`}
                 >
                   {children}
                 </ul>
@@ -86,7 +86,7 @@ export function QuickNoteMarkdown({
             ol: ({ children }) => (
               <ol
                 className={`my-2 list-decimal space-y-1 pl-5 text-fg ${
-                  compact ? "text-xs" : "text-sm"
+                  compact ? "text-caption" : "text-body"
                 }`}
               >
                 {children}
@@ -167,7 +167,7 @@ export function QuickNoteMarkdown({
                 return <MermaidBlock chart={chart} />;
               }
               return (
-                <pre className="my-2 max-w-full overflow-x-auto rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg">
+                <pre className="my-2 max-w-full overflow-x-auto rounded-lg border border-line bg-surface p-3 font-mono text-caption text-fg">
                   {children}
                 </pre>
               );
@@ -175,7 +175,7 @@ export function QuickNoteMarkdown({
             code: ({ className, children }) => {
               const isBlock = Boolean(className);
               if (isBlock) {
-                return <code className="font-mono text-xs text-fg">{children}</code>;
+                return <code className="font-mono text-caption text-fg">{children}</code>;
               }
               return (
                 <code className="rounded bg-line/90 px-1.5 py-0.5 font-mono text-[0.85em] text-accent">
@@ -185,7 +185,7 @@ export function QuickNoteMarkdown({
             },
             table: ({ children }) => (
               <div className="my-2 overflow-x-auto rounded-lg border border-line">
-                <table className="w-full border-collapse text-left text-xs">{children}</table>
+                <table className="w-full border-collapse text-left text-caption">{children}</table>
               </div>
             ),
             th: ({ children }) => (

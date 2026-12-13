@@ -211,7 +211,7 @@ export function ProjectSwitcher({
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search projects"
             placeholder="Switch project for every section…"
-            className="min-w-0 flex-1 bg-transparent text-base text-zinc-100 placeholder-zinc-400 focus-visible:outline-none sm:text-sm"
+            className="min-w-0 flex-1 bg-transparent text-base text-zinc-100 placeholder-zinc-400 focus-visible:outline-none sm:text-body"
           />
           <kbd className="hidden rounded bg-zinc-800 px-1.5 py-0.5 text-hint text-zinc-400 sm:inline">ESC</kbd>
           <button
@@ -234,14 +234,14 @@ export function ProjectSwitcher({
               <Pin className="h-3 w-3" aria-hidden /> Pinned
             </div>
             {flat.length === 0 && (
-              <div className="py-10 text-center text-xs text-zinc-500">
+              <div className="py-10 text-center text-caption text-zinc-500">
                 {projects.length ? "No matching projects" : "No projects yet. Scan from Projects & Issues."}
               </div>
             )}
             {groups.map((g, gi) =>
               g.items.length === 0 ? null : (
                 <div key={`${gi}-${g.title}`} className="mb-2">
-                  <div className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  <div className="px-2 pb-1 pt-2 text-caption font-semibold text-zinc-500">
                     {g.title}
                   </div>
                   {g.items.map((p) => {
@@ -267,11 +267,11 @@ export function ProjectSwitcher({
                           <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" />
                         )}
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5 truncate text-sm font-medium text-zinc-100">
+                          <span className="flex items-center gap-1.5 truncate text-body font-medium text-zinc-100">
                             {p.name}
                             {p.pinned > 0 && <Pin className="h-3 w-3 shrink-0 text-zinc-400" aria-label="Pinned" />}
                           </span>
-                          <span className="block truncate text-[11px] text-zinc-500">{p.github_repo || p.path}</span>
+                          <span className="block truncate text-caption text-zinc-500">{p.github_repo || p.path}</span>
                         </span>
                         {isSelected && <Check className="h-4 w-4 shrink-0 text-indigo-400" />}
                       </button>
@@ -289,27 +289,27 @@ export function ProjectSwitcher({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h2 className="truncate text-lg font-semibold text-zinc-100">{active.name}</h2>
-                      <span className="rounded border border-zinc-700 px-1.5 py-0.5 text-[10px] uppercase text-zinc-400">
+                      <h2 className="truncate text-heading font-semibold text-zinc-100">{active.name}</h2>
+                      <span className="rounded border border-zinc-700 px-1.5 py-0.5 text-caption capitalize text-zinc-400">
                         {active.kind === "product_docs" ? "Docs repo" : "Repo"}
                       </span>
                       {active.id === selectedProjectId && (
-                        <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300">
+                        <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-caption font-semibold text-indigo-300">
                           Current
                         </span>
                       )}
                     </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-zinc-500">{active.path}</div>
+                    <div className="mt-1 truncate font-mono text-caption text-zinc-500">{active.path}</div>
                   </div>
                   <button
                     onClick={() => choose(active.id)}
-                    className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                    className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90"
                   >
                     Select <kbd className="ml-1 text-[10px] text-indigo-200">↵</kbd>
                   </button>
                 </div>
 
-                <div className="mt-4 flex flex-wrap gap-2 text-[11px]">
+                <div className="mt-4 flex flex-wrap gap-2 text-caption">
                   {active.github_repo && (
                     <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-300">
                       <Github className="h-3 w-3" /> {active.github_repo}
@@ -337,7 +337,7 @@ export function ProjectSwitcher({
                   )}
                 </div>
 
-                <div className="mt-6 mb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                <div className="mt-6 mb-2 text-caption font-semibold text-zinc-500">
                   Open with this project
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -351,8 +351,8 @@ export function ProjectSwitcher({
                       >
                         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500 group-hover:text-indigo-400" />
                         <span className="min-w-0 flex-1">
-                          <span className="block text-xs font-medium text-zinc-100">{f.label}</span>
-                          <span className="block truncate text-[11px] text-zinc-500">{f.sub}</span>
+                          <span className="block text-caption font-medium text-zinc-100">{f.label}</span>
+                          <span className="block truncate text-caption text-zinc-500">{f.sub}</span>
                         </span>
                         <kbd className="shrink-0 rounded bg-zinc-800 px-1 text-[10px] text-zinc-500">⌥{i + 1}</kbd>
                       </button>
@@ -361,12 +361,12 @@ export function ProjectSwitcher({
                 </div>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">No project highlighted</div>
+              <div className="flex flex-1 items-center justify-center text-caption text-zinc-500">No project highlighted</div>
             )}
           </div>
         </div>
 
-        <div className="hidden shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-4 py-2 text-[11px] text-zinc-500 sm:flex">
+        <div className="hidden shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-4 py-2 text-caption text-zinc-500 sm:flex">
           <span>↑↓ move · ↵ select for all sections · ⌥1–8 select &amp; open section</span>
           <span>⌘P / Ctrl+P to toggle</span>
         </div>

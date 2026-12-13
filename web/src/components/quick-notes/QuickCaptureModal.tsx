@@ -217,14 +217,14 @@ export function QuickCaptureModal({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-zinc-100">Quick Note</h2>
+                <h2 className="text-body font-semibold text-zinc-100">Quick note</h2>
                 {!navigator.onLine && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-caption font-medium text-amber-300">
                     <WifiOff className="h-2.5 w-2.5" /> Offline queue
                   </span>
                 )}
               </div>
-              <p className="hidden sm:block text-[11px] text-zinc-500">
+              <p className="hidden sm:block text-caption text-zinc-500">
                 ⌘Enter save · ⇧⌘Enter save &amp; next · Esc keeps draft
               </p>
             </div>
@@ -237,7 +237,7 @@ export function QuickCaptureModal({
                 onClose();
                 onOpenFullView();
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-caption text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
             >
               All Notes <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
@@ -266,7 +266,7 @@ export function QuickCaptureModal({
                 }
               }}
               placeholder="Title (optional — auto-derived from first line)"
-              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-sm font-medium text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
+              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-body font-medium text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
             />
             <button
               type="button"
@@ -314,7 +314,7 @@ export function QuickCaptureModal({
           {/* Context chip + tags row */}
           <div className="flex flex-wrap items-center gap-1.5">
             {context?.label && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] text-indigo-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-caption text-indigo-300">
                 <FolderGit2 className="h-3 w-3" />
                 {context.label}
                 <button
@@ -330,7 +330,7 @@ export function QuickCaptureModal({
             {tags.map((t) => (
               <span
                 key={t}
-                className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200"
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-caption text-zinc-200"
               >
                 #{t}
                 <button
@@ -359,7 +359,7 @@ export function QuickCaptureModal({
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-caption text-rose-300">
               {error}
             </div>
           )}
@@ -370,7 +370,7 @@ export function QuickCaptureModal({
               <button
                 type="button"
                 onClick={() => setShowRecent((v) => !v)}
-                className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
+                className="flex w-full items-center justify-between px-3 py-2 text-caption font-medium text-zinc-400 hover:text-zinc-200"
               >
                 <span>Recent &amp; Pinned ({recentNotes.length}) — click to open or append</span>
                 {showRecent ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -380,7 +380,7 @@ export function QuickCaptureModal({
                   {recentNotes.map((n) => (
                     <div
                       key={n.id}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-zinc-900/70"
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 text-caption hover:bg-zinc-900/70"
                     >
                       <button
                         type="button"
@@ -392,7 +392,7 @@ export function QuickCaptureModal({
                       >
                         {n.pinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
                         <span className="truncate font-medium text-zinc-200">{n.title}</span>
-                        <span className="shrink-0 text-[10px] text-zinc-500">
+                        <span className="shrink-0 text-caption text-zinc-500">
                           {formatRelativeTime(n.updated_at)}
                         </span>
                       </button>
@@ -401,7 +401,7 @@ export function QuickCaptureModal({
                           type="button"
                           disabled={appendingId === n.id}
                           onClick={() => void handleAppendToRecent(n)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-indigo-300 hover:border-indigo-500 hover:bg-indigo-500/10 disabled:opacity-50"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-caption text-indigo-300 hover:border-indigo-500 hover:bg-indigo-500/10 disabled:opacity-50"
                         >
                           <Plus className="h-3 w-3" />
                           {appendingId === n.id ? "Appending…" : "Append"}
@@ -421,7 +421,7 @@ export function QuickCaptureModal({
             type="button"
             onClick={resetForm}
             disabled={!canSave && tags.length === 0}
-            className="text-xs text-zinc-500 hover:text-zinc-300 disabled:opacity-30"
+            className="text-caption text-zinc-500 hover:text-zinc-300 disabled:opacity-30"
           >
             Clear draft
           </button>
@@ -430,7 +430,7 @@ export function QuickCaptureModal({
               type="button"
               disabled={!canSave || saving}
               onClick={() => void handleSave(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-caption font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
             >
               Save &amp; Next
             </button>
@@ -438,7 +438,7 @@ export function QuickCaptureModal({
               type="button"
               disabled={!canSave || saving}
               onClick={() => void handleSave(false)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 sm:py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 sm:py-1.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
             >
               {saving ? "Saving…" : "Save Note"}
             </button>

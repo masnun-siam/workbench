@@ -265,7 +265,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
     return (
       <div
         role="status"
-        className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-fg shadow-xs ${className}`}
+        className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-fg shadow-xs ${className}`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <AlertCircle className="h-3.5 w-3.5 shrink-0 text-warning" />
@@ -291,7 +291,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
               }}
               className="cursor-pointer rounded-md border hit-target border-warning/30 bg-warning/15 px-2.5 py-1 text-caption font-medium text-fg transition hover:bg-warning/25"
             >
-              Open Settings
+              Open settings
             </button>
           )}
           <button
@@ -317,7 +317,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
     <div
       role="status"
       aria-live="polite"
-      className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border px-3 py-1.5 text-xs shadow-sm ${
+      className={`animate-fade flex items-center justify-between gap-2.5 rounded-lg border px-3 py-1.5 text-caption shadow-sm ${
         isBusy
           ? "border-warning/30 bg-warning/10 text-fg"
           : "border-danger/35 bg-gradient-to-r from-danger/15 via-danger/10 to-raised/80 text-fg"

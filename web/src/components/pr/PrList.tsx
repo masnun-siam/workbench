@@ -166,7 +166,7 @@ export function PrList(props: Props) {
               placeholder="Search title, branch, #, author"
               aria-label="Search pull requests"
               data-pr-search
-              className="hit-target w-full rounded-lg border border-line bg-raised pl-7 pr-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
+              className="hit-target w-full rounded-lg border border-line bg-raised pl-7 pr-2 text-caption text-fg placeholder:text-fg-muted focus:border-accent"
             />
           </div>
           <div className="relative shrink-0">
@@ -338,7 +338,7 @@ export function PrList(props: Props) {
                     {formatTime(pr.updatedAt)}
                   </span>
                 </div>
-                <div className="mt-1 line-clamp-2 text-xs font-medium text-fg" title={pr.title}>
+                <div className="mt-1 line-clamp-2 text-caption font-medium text-fg" title={pr.title}>
                   {pr.title}
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-caption text-fg-muted">

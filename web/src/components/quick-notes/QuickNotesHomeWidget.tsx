@@ -28,7 +28,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fg-muted">
+        <h2 className="flex items-center gap-2 text-body font-semibold text-fg">
           <StickyNote className="h-3.5 w-3.5 text-accent" aria-hidden /> Quick Notes
         </h2>
         <div className="flex items-center gap-2">
@@ -42,7 +42,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
           <button
             type="button"
             onClick={() => onOpenNote()}
-            className="hit-target inline-flex items-center text-xs text-accent hover:underline"
+            className="hit-target inline-flex items-center text-caption text-accent hover:underline"
           >
             View all
           </button>
@@ -56,7 +56,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
           className="flex w-full items-center justify-between rounded-xl border border-dashed border-line bg-raised/40 p-4 text-left hover:border-accent/40 hover:bg-raised transition-colors"
         >
           <div>
-            <p className="text-xs font-medium text-fg">Capture your first quick note</p>
+            <p className="text-caption font-medium text-fg">Capture your first quick note</p>
             <p className="mt-0.5 text-caption text-fg-muted">
               Press ⌘J from anywhere to jot thoughts, checklists, or screenshots.
             </p>
@@ -79,7 +79,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
                     <button
                       type="button"
                       onClick={() => onOpenNote(n.id)}
-                      className="hit-target truncate text-left text-xs font-semibold text-fg after:absolute after:inset-0 after:content-['']"
+                      className="hit-target truncate text-left text-caption font-semibold text-fg after:absolute after:inset-0 after:content-['']"
                     >
                       {n.title}
                     </button>
@@ -93,7 +93,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
                   </time>
                 </div>
                 {previewLines.trim() && (
-                  <div className="pointer-events-none max-h-24 overflow-hidden text-xs [&_input]:pointer-events-auto [&_input]:relative [&_input]:z-10">
+                  <div className="pointer-events-none max-h-24 overflow-hidden text-caption [&_input]:pointer-events-auto [&_input]:relative [&_input]:z-10">
                     <QuickNoteMarkdown
                       content={previewLines}
                       compact

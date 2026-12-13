@@ -12,7 +12,7 @@ use crate::{
     db,
     error::AppResult,
     models::{SlackTemplateRecord, WorkbenchSettings},
-    routes::{make, notes, ops, projects, prs, quick_notes, runs, skills, slack, system},
+    routes::{attention, make, notes, ops, projects, prs, quick_notes, runs, schedules, skills, slack, system},
     services::coordinator_proxy,
     state::AppState,
 };
@@ -170,12 +170,35 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "vibexp_find" => vibexp_find(state, args).await?,
         "web_search" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(6) as usize;
-            crate::services::web::search(state, &req_str(args, "query")?, limit).await?
+            crate::services::web::search(&req_str(args, "query")?, limit).await?
         }
         "web_fetch" => {
             let start = args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
             let max = args.get("max_chars").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(crate::services::web::DEFAULT_FETCH_CHARS);
             crate::services::web::fetch(&req_str(args, "url")?, start, max).await?
+        }
+        "web_docs" => {
+            let tokens = args.get("tokens").and_then(Value::as_u64).map(|n| n as usize);
+            crate::services::web::docs(
+                &req_str(args, "query")?,
+                str_arg(args, "library").as_deref(),
+                str_arg(args, "backend").as_deref(),
+                tokens,
+            )
+            .await?
+        }
+        "web_code" => {
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
+            let regex = args.get("regex").and_then(Value::as_bool).unwrap_or(false);
+            crate::services::web::code(
+                &req_str(args, "query")?,
+                str_arg(args, "lang").as_deref(),
+                str_arg(args, "repo").as_deref(),
+                str_arg(args, "backend").as_deref(),
+                regex,
+                limit,
+            )
+            .await?
         }
         "tasks_list" => tasks_list(args).await?,
         "coordinator_status" => json!({
@@ -191,6 +214,14 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         },
         "meetings_list" => js(notes::list_meetings(State(state.clone()), Query(de(args)?)).await)?,
         "quick_notes_find" => quick_notes_find(state, args).await?,
+        "attention_list" => {
+            if args.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
+                js(attention::refresh_attention(State(state.clone())).await)?
+            } else {
+                js(attention::get_attention(State(state.clone()), Query(de(args)?)).await)?
+            }
+        }
+        "schedules_list" => js(schedules::list_schedules(State(state.clone())).await)?,
         "workbench_info" => json!({
             "health": js(system::get_health(State(state.clone())).await)?,
             "settings": js(system::get_settings(State(state.clone())).await)?,
@@ -224,6 +255,12 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             js(prs::rerun_failed_checks(State(state.clone()), Path((pid, n)), Json(de(args)?)).await)?
         }
         "skills_refresh" => js(skills::refresh_skills(State(state.clone())).await)?,
+        "attention_act" => match req_str(args, "action")?.as_str() {
+            "dismiss" => js(attention::dismiss_attention(State(state.clone()), Json(de(args)?)).await)?,
+            "snooze" => js(attention::snooze_attention(State(state.clone()), Json(de(args)?)).await)?,
+            "restore" => js(attention::restore_attention(State(state.clone()), Json(de(args)?)).await)?,
+            a => return Err(format!("unknown action '{a}'")),
+        },
         "slack_templates_write" => slack_templates_write(state, args).await?,
         "pinned_actions_update" => match req_str(args, "action")?.as_str() {
             "create" => {
@@ -239,6 +276,8 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         },
         // ---- outward ----
         "pr_act" => pr_act(state, args).await?,
+        "issue_act" => issue_act(state, args).await?,
+        "vibexp_write" => vibexp_write(args).await?,
         "slack_send" => {
             let mut a = args.clone();
             a["request_id"] = Value::Null;
@@ -246,6 +285,13 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         }
         "slack_react" => js(slack::react_slack(State(state.clone()), Json(de(args)?)).await)?,
         "dispatch" => dispatch_tool(state, args).await?,
+        "schedules_write" => match req_str(args, "action")?.as_str() {
+            "create" => js(schedules::create_schedule(State(state.clone()), Json(de(args)?)).await)?,
+            "update" => js(schedules::update_schedule(State(state.clone()), Path(req_str(args, "id")?), Json(de(args)?)).await)?,
+            "delete" => js(schedules::delete_schedule(State(state.clone()), Path(req_str(args, "id")?)).await)?,
+            "run_now" => js(schedules::run_schedule_now(State(state.clone()), Path(req_str(args, "id")?)).await)?,
+            a => return Err(format!("unknown action '{a}'")),
+        },
         "coordinator_control" => coordinator_control(state, args).await?,
         "make_run" => js(make::run_target(State(state.clone()), Json(de(args)?)).await)?,
         "settings_update" => settings_update(state, args).await?,
@@ -675,6 +721,28 @@ pub fn summarize(name: &str, args: &Value) -> String {
                 a => format!("Run pr_act '{a}' on {target}"),
             }
         }
+        "issue_act" => {
+            let target = match args.get("number").and_then(Value::as_i64) {
+                Some(num) => format!("issue #{num} of project {}", s("project_id")),
+                None => format!("project {}", s("project_id")),
+            };
+            match s("action").as_str() {
+                "create" => format!("Create GitHub issue in {target}: \"{}\"", clip(s("title"))),
+                "comment" => format!("Post a comment on {target}: \"{}\"", clip(s("body"))),
+                "close" => format!("Close {target}"),
+                "reopen" => format!("Reopen {target}"),
+                "edit" => format!("Edit {target}"),
+                a => format!("Run issue_act '{a}' on {target}"),
+            }
+        }
+        "vibexp_write" => match s("action").as_str() {
+            "memory_create" => format!("Create VibeXP memory \"{}\": \"{}\"", clip(s("title")), clip(s("body"))),
+            "memory_update" => format!("Update VibeXP memory {}", s("id")),
+            "artifact_create" => format!("Create VibeXP artifact '{}' (\"{}\")", s("slug"), clip(s("title"))),
+            "artifact_update" => format!("Update VibeXP artifact '{}'", s("slug")),
+            "feed_post" => format!("Post to VibeXP feed {}: \"{}\"", s("feed"), clip(s("title"))),
+            a => format!("Run vibexp_write '{a}'"),
+        },
         "slack_send" => format!(
             "Send a Slack message to {}{}: \"{}\"",
             str_arg(args, "recipient_label").unwrap_or_else(|| s("recipient_id")),
@@ -691,6 +759,13 @@ pub fn summarize(name: &str, args: &Value) -> String {
             "tsk" => format!("Dispatch tsk task {}", s("task_id")),
             "comments" => format!("Dispatch an agent to revise {} from its open comments", s("file_path")),
             k => format!("Dispatch '{k}'"),
+        },
+        "schedules_write" => match s("action").as_str() {
+            "create" => format!("Create {} schedule \"{}\" ({})", str_arg(args, "kind").unwrap_or_else(|| "skill".into()), s("name"), s("cron_expr")),
+            "update" => format!("Update schedule {}", s("id")),
+            "delete" => format!("Delete schedule {}", s("id")),
+            "run_now" => format!("Run schedule {} immediately", s("id")),
+            a => format!("Run schedules_write '{a}'"),
         },
         "coordinator_control" => match s("action").as_str() {
             "create" => format!(
@@ -805,6 +880,137 @@ async fn quick_notes_write(state: &AppState, args: &Value) -> R {
         "toggle_checkbox" => {
             let id = req_str(args, "id")?;
             js(quick_notes::toggle_quick_note_checkbox(State(state.clone()), Path(id), Json(de(args)?)).await)
+        }
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+fn str_vec(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+async fn issue_act(state: &AppState, args: &Value) -> R {
+    let pid = req_str(args, "project_id")?;
+    let repo = prs::resolve_github_repo(state, &pid, str_arg(args, "repo").as_deref())
+        .await
+        .map_err(|e| e.to_string())?;
+    match req_str(args, "action")?.as_str() {
+        "create" => {
+            let title = req_str(args, "title")?;
+            let body = args.get("body").and_then(Value::as_str).unwrap_or("");
+            let labels = str_vec(args, "labels");
+            crate::services::github::create_issue(&repo, &title, body, &labels)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        "comment" => {
+            let num = req_int(args, "number")?;
+            let body = req_str(args, "body")?;
+            crate::services::github::comment_issue(&repo, num, &body)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        "close" => {
+            let num = req_int(args, "number")?;
+            crate::services::github::close_issue(&repo, num, str_arg(args, "body").as_deref())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true, "number": num, "state": "closed" }))
+        }
+        "reopen" => {
+            let num = req_int(args, "number")?;
+            crate::services::github::reopen_issue(&repo, num, str_arg(args, "body").as_deref())
+                .await
+                .map_err(|e| e.to_string())
+        }
+        "edit" => {
+            let num = req_int(args, "number")?;
+            let add_labels = str_vec(args, "labels");
+            let remove_labels = str_vec(args, "remove_labels");
+            crate::services::github::edit_issue(
+                &repo,
+                num,
+                str_arg(args, "title").as_deref(),
+                args.get("body").and_then(Value::as_str),
+                &add_labels,
+                &remove_labels,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
+async fn vibexp_write(args: &Value) -> R {
+    let team = req_str(args, "team")?;
+    let project = str_arg(args, "project");
+    let body = req_str(args, "body")?;
+    let labels = str_vec(args, "labels");
+    match req_str(args, "action")?.as_str() {
+        "memory_create" => crate::services::vibexp::write_memory(
+            None,
+            &team,
+            project.as_deref(),
+            str_arg(args, "title").as_deref(),
+            &body,
+            &labels,
+        )
+        .await
+        .map_err(|e| e.to_string()),
+        "memory_update" => {
+            let id = req_str(args, "id")?;
+            crate::services::vibexp::write_memory(
+                Some(&id),
+                &team,
+                project.as_deref(),
+                str_arg(args, "title").as_deref(),
+                &body,
+                &labels,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
+        "artifact_create" => {
+            let slug = req_str(args, "slug")?;
+            let title = req_str(args, "title")?;
+            crate::services::vibexp::write_artifact(
+                false,
+                &slug,
+                &team,
+                project.as_deref(),
+                Some(&title),
+                str_arg(args, "description").as_deref(),
+                &body,
+                &labels,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
+        "artifact_update" => {
+            let slug = req_str(args, "slug")?;
+            crate::services::vibexp::write_artifact(
+                true,
+                &slug,
+                &team,
+                project.as_deref(),
+                str_arg(args, "title").as_deref(),
+                str_arg(args, "description").as_deref(),
+                &body,
+                &labels,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
+        "feed_post" => {
+            let feed = req_str(args, "feed")?;
+            let title = req_str(args, "title")?;
+            crate::services::vibexp::post_feed_item(&team, project.as_deref(), &feed, &title, &body)
+                .await
+                .map_err(|e| e.to_string())
         }
         a => Err(format!("unknown action '{a}'")),
     }

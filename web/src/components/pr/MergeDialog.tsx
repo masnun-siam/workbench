@@ -118,7 +118,7 @@ export function MergeDialog({ detail, repo, warnings, onCancel, onConfirm }: Pro
         )}
 
         <fieldset className="space-y-1.5">
-          <legend className="mb-1 text-caption font-medium uppercase tracking-wide text-fg-muted">Method</legend>
+          <legend className="mb-1 text-caption font-medium text-fg-muted">Method</legend>
           {METHODS.map((m) => (
             <label
               key={m.id}

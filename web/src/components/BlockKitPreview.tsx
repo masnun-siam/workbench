@@ -12,12 +12,12 @@ const txt = (t: unknown): string => {
  * actions). Slack renders the real thing; this is for a sanity check before sending. */
 export function BlockKitPreview({ blocks }: { blocks: KitBlock[] }) {
   return (
-    <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-xs text-fg">
+    <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-caption text-fg">
       {blocks.map((b, i) => {
         switch (b.type) {
           case "header":
             return (
-              <div key={i} className="text-sm font-bold text-fg">
+              <div key={i} className="text-body font-bold text-fg">
                 {txt(b.text)}
               </div>
             );

@@ -86,11 +86,11 @@ function humanizeActivity(kind: string, detail?: Record<string, unknown> | null)
   return text;
 }
 
-const INPUT = "hit-target w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg outline-none focus:border-accent";
+const INPUT = "hit-target w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-caption text-fg outline-none focus:border-accent";
 const BTN_PRIMARY =
-  "hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
+  "hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
 const BTN_SECONDARY =
-  "hit-target inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 py-1 text-xs text-fg hover:bg-line disabled:opacity-50";
+  "hit-target inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 py-1 text-caption text-fg hover:bg-line disabled:opacity-50";
 
 /** Who an open block / review waits on, normalised to {kind, name}. */
 function waitsOn(on?: string | null): { kind: "you" | "task" | "agent" | "other"; name: string } {
@@ -178,7 +178,7 @@ function TaskRow({ t, active, onClick }: { t: TskTask; active: boolean; onClick:
     >
       <div className="flex items-center gap-2">
         <span className="font-mono text-caption font-semibold text-accent">T{t.number}</span>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-fg" title={t.title}>
+        <span className="min-w-0 flex-1 truncate text-caption font-medium text-fg" title={t.title}>
           {t.title}
         </span>
         <StatusPill status={t.status} />
@@ -259,7 +259,7 @@ function TaskDetail({
 
   if (isLoading || !t) {
     return (
-      <div className="p-4 sm:p-5 text-xs text-fg-muted">
+      <div className="p-4 sm:p-5 text-caption text-fg-muted">
         {error ? (error as Error).message : "Loading task…"}
       </div>
     );
@@ -299,12 +299,12 @@ function TaskDetail({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-accent">T{t.number}</span>
+            <span className="font-mono text-caption font-semibold text-accent">T{t.number}</span>
             <StatusPill status={t.status} />
             <span className="font-mono text-caption text-fg-muted">{projectLabel(t.project)}</span>
             {t.thread && <span className="font-mono text-caption text-fg-muted">#{t.thread}</span>}
           </div>
-          <h3 className="mt-1 break-words text-sm font-semibold text-fg">{t.title}</h3>
+          <h3 className="mt-1 break-words text-body font-semibold text-fg">{t.title}</h3>
         </div>
         <div className="hidden lg:block">
           <IconButton label="Close task" onClick={onClose}>
@@ -315,7 +315,7 @@ function TaskDetail({
 
       <div className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-4">
         {err && (
-          <div className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <div className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> <span className="break-words">{err}</span>
           </div>
         )}
@@ -324,16 +324,16 @@ function TaskDetail({
         {block && (
           <div className="rounded-xl border border-warning/40 bg-warning/5 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2 text-caption text-warning">
-              <span className="font-semibold uppercase tracking-wider">Blocked · waits on {waitsOn(block.on).name}</span>
+              <span className="font-semibold">Blocked · waits on {waitsOn(block.on).name}</span>
               <span className="text-fg-muted">
                 {block.by ? `by ${block.by} ` : ""}
                 {atMs(block.at) != null && <Time value={atMs(block.at)} />}
               </span>
             </div>
-            {block.why && <div className="text-sm text-fg">{block.why}</div>}
-            {block.needs && <div className="text-xs text-fg-muted">Needs: {block.needs}</div>}
+            {block.why && <div className="text-body text-fg">{block.why}</div>}
+            {block.needs && <div className="text-caption text-fg-muted">Needs: {block.needs}</div>}
             {(block.replies ?? []).map((r, i) => (
-              <div key={i} className="rounded border border-line bg-surface/60 px-2 py-1 text-xs text-fg">
+              <div key={i} className="rounded border border-line bg-surface/60 px-2 py-1 text-caption text-fg">
                 <span className="text-fg-muted">{r.by}:</span> {r.text}
               </div>
             ))}
@@ -344,7 +344,7 @@ function TaskDetail({
                     key={o}
                     disabled={busy}
                     onClick={() => act(() => api.replyTskTask(t.number, { text: o, send, resume: true }))}
-                    className="hit-target rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1 text-xs text-warning hover:bg-warning/20 disabled:opacity-50"
+                    className="hit-target rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1 text-caption text-warning hover:bg-warning/20 disabled:opacity-50"
                     title="Answer with this option and unblock"
                   >
                     {o}
@@ -359,16 +359,16 @@ function TaskDetail({
         {review && (
           <div className="rounded-xl border border-accent/40 bg-accent/5 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2 text-caption text-accent">
-              <span className="font-semibold uppercase tracking-wider">
+              <span className="font-semibold">
                 Review round {review.round ?? 1} · on {waitsOn(review.on).name}
               </span>
               <span className="text-fg-muted">{atMs(review.at) != null && <Time value={atMs(review.at)} />}</span>
             </div>
-            {review.done && <div className="text-sm text-fg">{review.done}</div>}
+            {review.done && <div className="text-body text-fg">{review.done}</div>}
             {(review.checks ?? []).length > 0 && (
               <div className="space-y-1">
                 {review.checks!.map((c, i) => (
-                  <div key={i} className="flex items-center gap-2 text-xs">
+                  <div key={i} className="flex items-center gap-2 text-caption">
                     {c.state === "passed" ? (
                       <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden />
                     ) : c.state === "failed" ? (
@@ -391,9 +391,9 @@ function TaskDetail({
                 ))}
               </div>
             )}
-            {review.next && <div className="text-xs text-fg-muted">Next: {review.next}</div>}
+            {review.next && <div className="text-caption text-fg-muted">Next: {review.next}</div>}
             {(review.feedback ?? []).map((r, i) => (
-              <div key={i} className="rounded border border-line bg-surface/60 px-2 py-1 text-xs text-fg">
+              <div key={i} className="rounded border border-line bg-surface/60 px-2 py-1 text-caption text-fg">
                 <span className="text-fg-muted">{r.by}:</span> {r.text}
               </div>
             ))}
@@ -465,7 +465,7 @@ function TaskDetail({
                 value={t.status}
                 disabled={busy}
                 onChange={(e) => act(() => api.updateTskStatus(t.number, e.target.value))}
-                className="hit-target rounded border border-line bg-surface px-1.5 py-1 text-xs text-fg"
+                className="hit-target rounded border border-line bg-surface px-1.5 py-1 text-caption text-fg"
               >
                 {STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -484,7 +484,7 @@ function TaskDetail({
                   act(() => api.editTskTask(t.number, v ? { assignee: v } : { unassign: true })).then(() => setAssignee(null));
                 }}
                 placeholder="agent profile, me, or a name"
-                className="hit-target w-full rounded border border-line bg-surface px-1.5 py-1 text-xs text-fg"
+                className="hit-target w-full rounded border border-line bg-surface px-1.5 py-1 text-caption text-fg"
               />
             </Field>
             {t.assignee_kind && <span className="pb-2 font-mono text-caption text-fg-muted">{t.assignee_kind}</span>}
@@ -525,15 +525,15 @@ function TaskDetail({
 
         {t.notes && (
           <div>
-            <div className="mb-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">Notes</div>
-            <div className="border-l-2 border-line pl-3 text-xs">
+            <div className="mb-1 text-caption font-semibold text-fg-muted">Notes</div>
+            <div className="border-l-2 border-line pl-3 text-caption">
               <MarkdownContent content={t.notes} />
             </div>
           </div>
         )}
 
         <div>
-          <div className="mb-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          <div className="mb-1 text-caption font-semibold text-fg-muted">
             Steps {t.steps_total ? `(${t.steps_done ?? 0}/${t.steps_total})` : ""}
           </div>
           <div className="space-y-1">
@@ -542,7 +542,7 @@ function TaskDetail({
                 key={s.short_id}
                 disabled={busy}
                 onClick={() => act(() => api.updateTskStep(t.number, "toggle", s.short_id))}
-                className="hit-target flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-raised"
+                className="hit-target flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-caption hover:bg-raised"
               >
                 {s.done ? <CheckSquare className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden /> : <Square className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden />}
                 <span className={s.done ? "text-fg-muted line-through" : "text-fg"}>{s.text}</span>
@@ -563,7 +563,7 @@ function TaskDetail({
                 }}
                 aria-label="Add step"
                 placeholder="+ Add step"
-                className="hit-target min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 text-xs text-fg"
+                className="hit-target min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 text-caption text-fg"
               />
             </div>
           </div>
@@ -571,7 +571,7 @@ function TaskDetail({
 
         {(t.activity ?? []).length > 0 && (
           <div>
-            <div className="mb-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">Activity</div>
+            <div className="mb-1 text-caption font-semibold text-fg-muted">Activity</div>
             <div className="space-y-0.5 text-caption text-fg-muted">
               {t.activity!.slice(0, 25).map((a, i) => (
                 <div key={i} className="flex flex-wrap gap-x-2">
@@ -745,7 +745,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-line px-3 sm:px-6 py-3">
+      <div className="shrink-0 border-b border-line px-3 py-3 sm:px-6 md:pb-4 md:pt-6">
         <PageHeader
           title="Tasks"
           subtitle={
@@ -759,7 +759,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                 type="button"
                 aria-expanded={showFilters}
                 onClick={() => setShowFilters((v) => !v)}
-                className="hit-target inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 text-xs text-fg sm:hidden"
+                className="hit-target inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 text-caption text-fg sm:hidden"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> Filters
               </button>
@@ -771,7 +771,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                   id="tasks-thread-filter"
                   value={thread}
                   onChange={(e) => setThread(e.target.value)}
-                  className="hit-target min-w-0 flex-1 sm:flex-none rounded-lg border border-line bg-raised px-2 py-1.5 text-xs text-fg"
+                  className="hit-target min-w-0 flex-1 sm:flex-none rounded-lg border border-line bg-raised px-2 py-1.5 text-caption text-fg"
                 >
                   <option value="">All threads</option>
                   {threads.map((t) => (
@@ -881,7 +881,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                   {adding ? "Adding…" : "Add"}
                 </button>
               </div>
-              {addError && <div className="text-xs text-danger">{addError}</div>}
+              {addError && <div className="text-caption text-danger">{addError}</div>}
             </div>
           )}
 
@@ -912,7 +912,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
               <p className="text-caption text-fg-muted">Sorted by task number within each group.</p>
               {GROUPS.filter(({ key }) => grouped[key].length > 0 || key === "needs").map(({ key, label, icon: Icon, tone }) => (
                 <div key={key} className="space-y-1.5">
-                  <div className={`flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider ${tone}`}>
+                  <div className={`flex items-center gap-1.5 text-caption font-semibold ${tone}`}>
                     <Icon className="h-3.5 w-3.5" aria-hidden /> {label} ({grouped[key].length})
                   </div>
                   {grouped[key].length === 0 ? (
@@ -934,7 +934,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
               type="button"
               aria-expanded={showDone}
               onClick={() => setShowDone((v) => !v)}
-              className="hit-target inline-flex items-center gap-1 text-caption font-semibold uppercase tracking-wider text-fg-muted hover:text-fg"
+              className="hit-target inline-flex items-center gap-1 text-caption font-semibold text-fg-muted hover:text-fg"
             >
               {showDone ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
               Done ({done.data ? done.data.length : "…"})

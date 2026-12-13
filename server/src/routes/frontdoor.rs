@@ -1,6 +1,8 @@
 use axum::{
+    body::Bytes,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
     Json,
 };
 use serde::Deserialize;
@@ -16,10 +18,13 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 pub struct ChatReq {
+    #[serde(default)]
     pub message: String,
     pub engine: Option<String>,
     pub model: Option<String>,
     pub context: Option<Value>,
+    #[serde(default)]
+    pub attachments: Vec<frontdoor::Attachment>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +39,7 @@ pub async fn create_chat(State(state): State<AppState>, Json(req): Json<ChatReq>
         req.engine.as_deref(),
         req.model.as_deref(),
         req.context,
+        req.attachments,
     )
     .await?;
     Ok(Json(json!({ "chat": chat })))
@@ -51,6 +57,7 @@ pub async fn send_message(
         req.engine.as_deref(),
         req.model.as_deref(),
         req.context,
+        req.attachments,
     )
     .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true }))))
@@ -116,6 +123,160 @@ pub async fn deny(State(state): State<AppState>, Path(token): Path<String>) -> A
         tokio::spawn(async move { frontdoor::follow_up(&st, &chat, &text).await });
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchConfirmReq {
+    pub tokens: Vec<String>,
+    pub decision: String,
+}
+
+pub async fn batch_confirmations(
+    State(state): State<AppState>,
+    Json(req): Json<BatchConfirmReq>,
+) -> AppResult<Json<Value>> {
+    let approve = match req.decision.trim().to_ascii_lowercase().as_str() {
+        "approve" => true,
+        "deny" => false,
+        other => return Err(AppError::BadRequest(format!("Invalid decision '{other}': use 'approve' or 'deny'"))),
+    };
+    if req.tokens.is_empty() {
+        return Err(AppError::BadRequest("No confirmation tokens provided".into()));
+    }
+    let mut results = Vec::new();
+    let mut by_chat: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    for token in req.tokens {
+        if approve {
+            match pipeline::approve(&state, &token).await {
+                Ok((row, res)) => {
+                    let line = match res.get("error").and_then(Value::as_str) {
+                        Some(e) => format!("- Approved but failed: {}. Error: {e}", row.summary),
+                        None => format!("- Approved and executed: {}. Result: {}", row.summary, compact_result(&res)),
+                    };
+                    if let Some(chat) = row.chat_id {
+                        by_chat.entry(chat).or_default().push(line);
+                    }
+                    results.push(json!({ "token": token, "ok": true, "result": res }));
+                }
+                Err(e) => results.push(json!({ "token": token, "ok": false, "error": e.to_string() })),
+            }
+        } else {
+            match pipeline::deny(&state, &token).await {
+                Ok(row) => {
+                    if let Some(chat) = row.chat_id {
+                        by_chat.entry(chat).or_default().push(format!("- Denied: {}", row.summary));
+                    }
+                    results.push(json!({ "token": token, "ok": true }));
+                }
+                Err(e) => results.push(json!({ "token": token, "ok": false, "error": e.to_string() })),
+            }
+        }
+    }
+    for (chat, lines) in by_chat {
+        let st = state.clone();
+        let text = format!("Batch confirmation results:\n{}", lines.join("\n"));
+        tokio::spawn(async move { frontdoor::follow_up(&st, &chat, &text).await });
+    }
+    Ok(Json(json!({ "results": results })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RetryClaudeReq {
+    pub model: Option<String>,
+    pub message: Option<String>,
+    pub context: Option<Value>,
+}
+
+pub async fn retry_with_claude(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<RetryClaudeReq>>,
+) -> AppResult<Json<Value>> {
+    let req = body.map(|Json(r)| r).unwrap_or(RetryClaudeReq { model: None, message: None, context: None });
+    let chat = frontdoor::retry_with_claude(
+        &state,
+        &id,
+        req.model.as_deref(),
+        req.message.as_deref(),
+        req.context,
+    )
+    .await?;
+    Ok(Json(json!({ "chat": chat })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HandoffReq {
+    pub project_id: Option<String>,
+    pub repo_path: Option<String>,
+    pub engine: Option<String>,
+    pub permission_mode: Option<String>,
+    pub title: Option<String>,
+    pub extra_instructions: Option<String>,
+    #[serde(default)]
+    pub launch: bool,
+}
+
+pub async fn handoff_to_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<HandoffReq>,
+) -> AppResult<Json<Value>> {
+    let (default_title, prompt) = frontdoor::build_handoff_prompt(&state, &id, req.extra_instructions.as_deref()).await?;
+    let title = req.title.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or(default_title);
+    if !req.launch {
+        return Ok(Json(json!({ "title": title, "prompt": prompt })));
+    }
+    let create_req = crate::routes::runs::CreateRunReq {
+        project_id: req.project_id,
+        repo_path: req.repo_path,
+        skill_id: None,
+        title: Some(title),
+        prompt,
+        engine: req.engine,
+        permission_mode: req.permission_mode,
+        issue_number: None,
+        github_repo: None,
+        pr_number: None,
+        queue: None,
+        mode: None,
+    };
+    let Json(run) = crate::routes::runs::create_run(State(state), Json(create_req)).await?;
+    Ok(Json(json!({ "run": run })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UploadFrontdoorAssetQuery {
+    pub filename: Option<String>,
+}
+
+pub async fn upload_asset(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<UploadFrontdoorAssetQuery>,
+    bytes: Bytes,
+) -> AppResult<Json<frontdoor::Attachment>> {
+    let ct = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream");
+    let header_name = headers.get("x-filename").and_then(|v| v.to_str().ok());
+    let filename = query.filename.as_deref().or(header_name);
+    Ok(Json(frontdoor::save_asset(&state, ct, filename, &bytes)?))
+}
+
+pub async fn get_asset(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    let (ct, bytes) = frontdoor::load_asset(&state, &id)?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
+        ],
+        bytes,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

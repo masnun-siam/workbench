@@ -42,7 +42,7 @@ function varsSkeleton(tpl?: SlackTemplate): string {
 }
 
 const inputCls =
-  "hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent";
+  "hit-target w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent";
 
 /** The browser's time zone name, read from the long time format ("… (Asia/Dhaka)"). */
 const browserZone = () => formatFullTime(new Date()).match(/\(([^)]+)\)$/)?.[1] ?? "";
@@ -214,22 +214,22 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-muted">
+        <h2 className="flex items-center gap-1.5 text-body font-semibold text-fg">
           <CalendarClock aria-hidden className="h-3.5 w-3.5" /> Scheduled sends
         </h2>
         <button
           onClick={() => openForm(null)}
-          className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-xs text-accent hover:bg-accent/10"
+          className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-accent hover:bg-accent/10"
         >
           <Plus aria-hidden className="h-3 w-3" /> New schedule
         </button>
       </div>
       <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised">
         {schedules.length === 0 && (
-          <div className="p-5 text-center text-xs text-fg-muted">No scheduled Slack sends yet.</div>
+          <div className="p-5 text-center text-caption text-fg-muted">No scheduled Slack sends yet.</div>
         )}
         {schedules.map((s) => (
-          <div key={s.id} className="flex flex-col gap-2 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-4">
+          <div key={s.id} className="flex flex-col gap-2 px-3 py-2.5 text-caption sm:flex-row sm:items-center sm:justify-between sm:px-4">
             <div className="min-w-0 flex-1">
               <button onClick={() => openForm(s)} className="flex min-w-0 max-w-full items-center gap-2 text-left">
                 <span
@@ -292,14 +292,14 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
           <>
             <button
               onClick={() => setOpen(false)}
-              className="hit-target rounded-lg border border-line bg-line px-3 text-xs text-fg"
+              className="hit-target rounded-lg border border-line bg-line px-3 text-caption text-fg"
             >
               Cancel
             </button>
             <button
               disabled={busy === "save"}
               onClick={save}
-              className="hit-target rounded-lg bg-accent px-4 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              className="hit-target rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               {busy === "save" ? "Saving…" : "Save schedule"}
             </button>
@@ -388,12 +388,12 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
                     type="time"
                     value={time}
                     onChange={(e) => setTime(e.target.value)}
-                    className="hit-target rounded-lg border border-line bg-surface px-2 text-xs text-fg"
+                    className="hit-target rounded-lg border border-line bg-surface px-2 text-caption text-fg"
                   />
                 </Field>
                 {preset === "weekly" && (
                   <Field label="Day of week">
-                    <Select value={dow} onChange={(e) => setDow(e.target.value)} className="hit-target rounded-lg border border-line bg-surface px-2 text-xs text-fg">
+                    <Select value={dow} onChange={(e) => setDow(e.target.value)} className="hit-target rounded-lg border border-line bg-surface px-2 text-caption text-fg">
                       {DAY_PILLS.map((d) => (
                         <option key={d.value} value={d.value}>
                           {d.full}
@@ -428,7 +428,7 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
             Scheduled sends post without a per-send confirmation. Check the recipient.
           </p>
           {err && (
-            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
               {err}
             </div>
           )}

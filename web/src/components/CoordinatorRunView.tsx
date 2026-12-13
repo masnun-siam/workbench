@@ -237,14 +237,14 @@ function IssueCard({
                 href={`https://github.com/${repo}/issues/${issue.number}`}
                 target="_blank"
                 rel="noreferrer"
-                className="font-mono text-xs font-semibold text-accent hover:underline"
+                className="font-mono text-caption font-semibold text-accent hover:underline"
               >
                 {ref}
               </a>
             ) : (
-              <span className="font-mono text-xs font-semibold text-fg">{ref}</span>
+              <span className="font-mono text-caption font-semibold text-fg">{ref}</span>
             )}
-            <span className="min-w-0 break-words text-xs text-fg">{issue.title || ""}</span>
+            <span className="min-w-0 break-words text-caption text-fg">{issue.title || ""}</span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <StageBar stage={issue.stage} />
@@ -439,10 +439,10 @@ export function CoordinatorRunView({
       <div className="rounded-xl border border-line bg-surface/60 p-3 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 max-w-full">
-            <div className="break-words md:truncate text-sm font-semibold text-fg">
+            <div className="break-words md:truncate text-body font-semibold text-fg">
               {run.repo || run.repo_dir}
               {run.children.length > 0 && (
-                <span className="ml-2 text-xs font-normal text-fg-muted">
+                <span className="ml-2 text-caption font-normal text-fg-muted">
                   product run · {run.children.map((c) => c.name).join(", ")}
                 </span>
               )}
@@ -451,7 +451,7 @@ export function CoordinatorRunView({
               Run {run.id} · started <Time value={run.started} />
               {run.launch_path ? ` · ${run.launch_path}` : ""}
             </div>
-            {epicPrefix && <div className="mt-0.5 text-xs text-fg">Epic: {epicPrefix}</div>}
+            {epicPrefix && <div className="mt-0.5 text-caption text-fg">Epic: {epicPrefix}</div>}
           </div>
           <CoordinatorStatusBadge run={run} />
           {controls}
@@ -542,7 +542,7 @@ export function CoordinatorRunView({
         if (list.length === 0) return null;
         return (
           <div key={key} className="space-y-1.5">
-            <div className={`text-caption font-semibold uppercase tracking-wider ${tone}`}>
+            <div className={`text-caption font-semibold ${tone}`}>
               {label} ({list.length})
             </div>
             <div className="grid gap-2 xl:grid-cols-2">
@@ -556,19 +556,19 @@ export function CoordinatorRunView({
 
       {(queued.length > 0 || run.relaunch.length > 0) && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-accent">
+          <div className="flex items-center gap-1.5 text-caption font-semibold text-accent">
             <ListOrdered className="h-3.5 w-3.5" /> Queued ({queued.length + run.relaunch.length})
           </div>
           <div className="rounded-lg border border-line bg-surface/60 divide-y divide-line/60">
             {run.relaunch.map((n) => (
-              <div key={`r-${n}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+              <div key={`r-${n}`} className="flex items-center gap-2 px-2.5 py-1.5 text-caption">
                 <Rocket className="h-3 w-3 text-accent" />
                 <span className="font-mono text-fg">#{n}</span>
                 <span className="text-fg-muted">(relaunch)</span>
               </div>
             ))}
             {queued.map((q) => (
-              <div key={`${q.tag}#${q.number}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+              <div key={`${q.tag}#${q.number}`} className="flex items-center gap-2 px-2.5 py-1.5 text-caption">
                 <span className="font-mono text-fg">
                   {q.tag}#{q.number}
                 </span>
@@ -581,12 +581,12 @@ export function CoordinatorRunView({
 
       {blocked.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          <div className="text-caption font-semibold text-fg-muted">
             Blocked / not ready ({blocked.length})
           </div>
           <div className="rounded-lg border border-line bg-surface/60 divide-y divide-line/60">
             {blocked.map((q) => (
-              <div key={`${q.tag}#${q.number}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+              <div key={`${q.tag}#${q.number}`} className="flex items-center gap-2 px-2.5 py-1.5 text-caption">
                 <span className="font-mono text-fg">
                   {q.tag}#{q.number}
                 </span>
@@ -600,7 +600,7 @@ export function CoordinatorRunView({
 
       {run.push && (
         <div className="space-y-1.5">
-          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          <div className="text-caption font-semibold text-fg-muted">
             Push queue ({run.config.round_robin ? "round-robin" : "arrival order"})
           </div>
           <div className="rounded-lg border border-line bg-surface/60 p-2.5 break-words font-mono text-caption text-fg-muted space-y-0.5">
@@ -631,7 +631,7 @@ export function CoordinatorRunView({
       {/* Timeline */}
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">Timeline</div>
+          <div className="text-caption font-semibold text-fg-muted">Timeline</div>
           <div className="flex items-center gap-2 text-caption">
             <Select
               value={issueFilter}

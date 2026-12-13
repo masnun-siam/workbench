@@ -6,7 +6,6 @@ import {
   AlertCircle,
   AlertTriangle,
   Bot,
-  Hammer,
   Loader2,
   Play,
   RefreshCw,
@@ -38,7 +37,7 @@ const LONG_RUNNING = new Set(["dev", "logs", "watch", "serve"]);
 const DANGER_TARGETS = ["down", "restart", "rebuild", "android-publish"];
 
 const inputCls =
-  "hit-target w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-sm text-fg focus:border-accent md:py-2 md:text-xs";
+  "hit-target w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-body text-fg focus:border-accent md:py-2 md:text-caption";
 
 function jobDuration(j: MakeJob): string | null {
   if (!j.finished_at) return null;
@@ -225,15 +224,14 @@ export function MakePage() {
     ["restart", "rebuild", "build", "up"].includes(job.target);
 
   const primaryBtn =
-    "hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90";
+    "hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
 
   return (
     <div className="flex h-full flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* Targets */}
       <div className="shrink-0 space-y-5 p-4 sm:p-6 lg:min-h-0 lg:max-w-xl lg:flex-1 lg:shrink lg:overflow-y-auto lg:border-r lg:border-line">
-        <div className="flex items-start gap-2">
-          <Hammer className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
-          <div className="min-w-0 flex-1">
+        <div>
+          <div>
             <PageHeader
               title="Make"
               subtitle="Run Makefile targets of Workbench and your projects. Jobs keep running if you close the page."
@@ -244,7 +242,7 @@ export function MakePage() {
                     qc.invalidateQueries({ queryKey: ["make-sources"] });
                     refetchTargets();
                   }}
-                  className="hit-target inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-xs font-medium text-fg hover:bg-line"
+                  className="hit-target inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${targetsFetching ? "animate-spin" : ""}`} aria-hidden />
                   Refresh targets
@@ -355,7 +353,7 @@ export function MakePage() {
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-xs font-semibold text-fg">
+                    <span className="block font-mono text-caption font-semibold text-fg">
                       make {t.name}
                       {LONG_RUNNING.has(t.name) && (
                         <span className="ml-1.5 rounded bg-line px-1 py-0.5 font-sans text-caption font-medium text-fg-muted">
@@ -395,7 +393,7 @@ export function MakePage() {
             <div className="flex min-w-0 items-center gap-2">
               {job ? (
                 <>
-                  <span className="truncate font-mono text-xs text-fg">
+                  <span className="truncate font-mono text-caption text-fg">
                     {job.source_name}: make {job.target}
                   </span>
                   <StatusBadge status={job.status} />
@@ -404,7 +402,7 @@ export function MakePage() {
                   )}
                 </>
               ) : (
-                <span className="text-xs text-fg-muted">Run a target to see its output here.</span>
+                <span className="text-caption text-fg-muted">Run a target to see its output here.</span>
               )}
             </div>
             <div className="flex items-center gap-2">
@@ -417,7 +415,7 @@ export function MakePage() {
                 <button
                   type="button"
                   onClick={cancel}
-                  className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-3 text-xs font-medium text-danger hover:bg-danger/20"
+                  className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-3 text-caption font-medium text-danger hover:bg-danger/20"
                 >
                   <Square className="h-3 w-3" aria-hidden /> Stop
                 </button>
@@ -426,14 +424,14 @@ export function MakePage() {
           </div>
 
           {reconnecting && (
-            <div className="flex shrink-0 items-center gap-2 border-b border-warning/20 bg-warning/10 px-4 py-2 text-xs text-warning">
+            <div className="flex shrink-0 items-center gap-2 border-b border-warning/20 bg-warning/10 px-4 py-2 text-caption text-warning">
               <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
               Workbench is unreachable. Waiting for it to come back{failureCount > 1 ? ` (${failureCount})` : ""}…
             </div>
           )}
 
           {diagnosis && job?.status === "failed" && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-raised/50 px-4 py-2 text-xs">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-raised/50 px-4 py-2 text-caption">
               <span
                 className="inline-flex items-center gap-1 rounded border border-line bg-line px-1.5 py-0.5 text-caption text-fg"
                 title={`jev ${diagnosis.confidence.toFixed(2)}`}
@@ -474,7 +472,7 @@ export function MakePage() {
         {jobs.length > 0 && (
           <div className="max-h-56 shrink-0 overflow-y-auto border-t border-line">
             <div className="sticky top-0 flex items-baseline justify-between gap-2 bg-surface px-4 pt-3 pb-1.5 text-caption text-fg-muted">
-              <span className="font-semibold uppercase tracking-wider">Recent jobs</span>
+              <span className="font-semibold">Recent jobs</span>
               <span>Showing the last {jobs.length} jobs</span>
             </div>
             {jobs.map((j) => {
@@ -484,7 +482,7 @@ export function MakePage() {
                   type="button"
                   key={j.id}
                   onClick={() => setJobId(j.id)}
-                  className={`flex w-full items-center justify-between gap-3 border-l-2 px-4 py-2 text-left text-xs hover:bg-raised ${
+                  className={`flex w-full items-center justify-between gap-3 border-l-2 px-4 py-2 text-left text-caption hover:bg-raised ${
                     j.status === "failed" ? "border-danger" : "border-transparent"
                   } ${j.id === jobId ? "bg-raised" : ""}`}
                 >
@@ -514,7 +512,7 @@ export function MakePage() {
 
 function ErrorLine({ text }: { text: string }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+    <div className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
       <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
       <span className="min-w-0 break-words">{text}</span>
     </div>

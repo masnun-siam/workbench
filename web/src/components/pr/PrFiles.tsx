@@ -175,10 +175,10 @@ export function PrFiles(p: Props) {
                 } else if (e.key === "Escape") setComposer(null);
               }}
               placeholder="Comment… (⌘/Ctrl+Enter to add)"
-              className="w-full rounded-lg border border-line bg-surface p-2 text-xs text-fg focus:border-accent"
+              className="w-full rounded-lg border border-line bg-surface p-2 text-caption text-fg focus:border-accent"
             />
             <div className="mt-2 flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <button onClick={() => setComposer(null)} className="hit-target rounded-md border border-line px-2.5 py-1 text-xs text-fg-muted">
+              <button onClick={() => setComposer(null)} className="hit-target rounded-md border border-line px-2.5 py-1 text-caption text-fg-muted">
                 Cancel
               </button>
               <button
@@ -187,7 +187,7 @@ export function PrFiles(p: Props) {
                   p.onAddDraft({ ...t, body: composerText.trim() });
                   setComposer(null);
                 }}
-                className="hit-target rounded-md bg-accent px-3 py-1 text-xs font-semibold text-surface disabled:opacity-50"
+                className="hit-target rounded-md bg-accent px-3 py-1 text-caption font-semibold text-surface disabled:opacity-50"
               >
                 Add to review
               </button>
@@ -216,7 +216,7 @@ export function PrFiles(p: Props) {
   );
 
   if (p.files.length === 0) {
-    return <div className="flex flex-1 items-center justify-center p-6 text-xs text-fg-muted">No diff to display.</div>;
+    return <div className="flex flex-1 items-center justify-center p-6 text-caption text-fg-muted">No diff to display.</div>;
   }
 
   return (
@@ -295,7 +295,7 @@ export function PrFiles(p: Props) {
           </div>
         )}
 
-        <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto p-2 sm:p-3 font-mono text-xs">
+        <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto p-2 sm:p-3 font-mono text-caption">
           {outdated.length > 0 && (
             <div className="mb-3 space-y-1">
               <div className="font-sans text-caption text-fg-muted">Outdated comments on this file</div>
@@ -312,13 +312,13 @@ export function PrFiles(p: Props) {
             </div>
           )}
           {shownFile && shownFile.hunks.length === 0 ? (
-            <div className="py-12 text-center font-sans text-xs text-fg-muted">
+            <div className="py-12 text-center font-sans text-caption text-fg-muted">
               {p.ignoreWs ? "Only whitespace changes in this file." : "No textual changes (binary, rename or mode change)."}
             </div>
           ) : shownFile && p.viewed.has(shownFile.new_path) ? (
             <button
               onClick={() => p.onToggleViewed(shownFile.new_path)}
-              className="w-full rounded-xl border border-dashed border-line py-8 text-center font-sans text-xs text-fg-muted hover:text-fg-muted"
+              className="w-full rounded-xl border border-dashed border-line py-8 text-center font-sans text-caption text-fg-muted hover:text-fg-muted"
             >
               <Eye className="mx-auto mb-1 h-4 w-4" /> Marked as viewed — click to expand
             </button>
@@ -366,7 +366,7 @@ export function PrFiles(p: Props) {
                   if (!p.viewed.has(file.new_path)) p.onToggleViewed(file.new_path);
                   go(1);
                 }}
-                className="inline-flex hit-target items-center gap-1 rounded-lg border border-line bg-line px-3 py-1.5 text-xs text-fg hover:bg-line"
+                className="inline-flex hit-target items-center gap-1 rounded-lg border border-line bg-line px-3 py-1.5 text-caption text-fg hover:bg-line"
               >
                 Mark viewed & next <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -516,7 +516,7 @@ function ThreadView({
   const [collapsed, setCollapsed] = useState(false);
 
   return (
-    <div id={`thread-${thread.rootId}`} className="mx-2 sm:mx-8 my-1.5 rounded-lg border border-line bg-raised font-sans text-xs">
+    <div id={`thread-${thread.rootId}`} className="mx-2 sm:mx-8 my-1.5 rounded-lg border border-line bg-raised font-sans text-caption">
       <button
         onClick={() => setCollapsed((v) => !v)}
         className="flex w-full items-center gap-1.5 border-b border-line px-2.5 py-1.5 text-left text-caption text-fg-muted"
@@ -540,7 +540,7 @@ function ThreadView({
           {replies.map((r) => (
             <div key={r.id} className="flex items-start justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 p-2">
               <div className="min-w-0">
-                <div className="text-caption font-semibold uppercase text-warning">Pending reply</div>
+                <div className="text-caption font-semibold text-warning">Pending reply</div>
                 <div className="whitespace-pre-wrap break-words text-fg">{r.body}</div>
               </div>
               <button onClick={() => onRemoveReply(r.id)} className="shrink-0 p-1 text-fg-muted hover:text-danger" aria-label="Remove pending reply">
@@ -557,11 +557,11 @@ function ThreadView({
                 onValueChange={setText}
                 onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
                 placeholder="Reply…"
-                className="w-full rounded-md border border-line bg-surface p-2 text-xs text-fg focus:border-accent"
+                className="w-full rounded-md border border-line bg-surface p-2 text-caption text-fg focus:border-accent"
               />
               {err && <p className="mt-1 text-caption text-danger break-words">{err}</p>}
               <div className="mt-1.5 flex flex-col-reverse sm:flex-row justify-end gap-1.5">
-                <button onClick={() => setOpen(false)} className="hit-target rounded-md border border-line px-2.5 py-1 text-xs text-fg-muted">
+                <button onClick={() => setOpen(false)} className="hit-target rounded-md border border-line px-2.5 py-1 text-caption text-fg-muted">
                   Cancel
                 </button>
                 <button
@@ -571,7 +571,7 @@ function ThreadView({
                     setText("");
                     setOpen(false);
                   }}
-                  className="hit-target rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-xs text-accent disabled:opacity-50"
+                  className="hit-target rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-caption text-accent disabled:opacity-50"
                 >
                   Add to review
                 </button>
@@ -590,7 +590,7 @@ function ThreadView({
                       setBusy(false);
                     }
                   }}
-                  className="hit-target rounded-md bg-accent px-3 py-1 text-xs font-semibold text-surface disabled:opacity-50"
+                  className="hit-target rounded-md bg-accent px-3 py-1 text-caption font-semibold text-surface disabled:opacity-50"
                 >
                   {busy ? "Posting…" : "Reply now"}
                 </button>
@@ -609,9 +609,9 @@ function ThreadView({
 
 function DraftView({ draft, onRemove }: { draft: DraftInlineComment; onRemove: () => void }) {
   return (
-    <div className="mx-2 sm:mx-8 my-1.5 flex items-start justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 p-2.5 font-sans text-xs">
+    <div className="mx-2 sm:mx-8 my-1.5 flex items-start justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 p-2.5 font-sans text-caption">
       <div className="min-w-0">
-        <div className="text-caption font-semibold uppercase text-warning">
+        <div className="text-caption font-semibold text-warning">
           Pending comment ({draft.side === "LEFT" ? "old" : "new"} L{draft.line})
         </div>
         <div className="mt-0.5 whitespace-pre-wrap break-words text-fg">{draft.body}</div>

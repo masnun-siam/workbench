@@ -78,7 +78,7 @@ function AgentBlock({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapshot
   return (
     <div className="min-w-0 rounded-lg border border-line bg-surface p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold text-fg">{a.label}</span>
+        <span className="text-body font-semibold text-fg">{a.label}</span>
         <span className="text-caption text-fg-muted">
           {stale && a.fetched_at ? `as of ${ago(a.fetched_at, now)}` : a.source === "statusline" ? "from statusline" : null}
         </span>
@@ -92,7 +92,7 @@ function AgentBlock({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapshot
       <div className="space-y-3">
         {a.groups.map((g) => (
           <div key={g.name} className="space-y-1.5">
-            {a.groups.length > 1 && <div className="text-caption uppercase tracking-wider text-fg-muted">{g.name}</div>}
+            {a.groups.length > 1 && <div className="text-caption text-fg-muted">{g.name}</div>}
             <div className="grid gap-2 sm:grid-cols-2">
               {g.windows.map((w) => (
                 <UsageBar
@@ -149,9 +149,9 @@ export function AgentUsageCard() {
 
   return (
     <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">
-      <div className="mb-2.5 flex items-center justify-between gap-2 text-xs font-medium text-fg-muted">
-        <span className="inline-flex items-center gap-1.5">
-          <Gauge className="h-3.5 w-3.5" aria-hidden /> Agent plan usage
+      <div className="mb-2.5 flex items-center justify-between gap-2 text-caption font-medium text-fg-muted">
+        <span className="inline-flex items-center gap-2 text-body font-semibold text-fg">
+          <Gauge className="h-4 w-4 text-accent" aria-hidden /> Agent plan usage
           <IconButton
             label={
               snap
@@ -169,8 +169,8 @@ export function AgentUsageCard() {
           </IconButton>
         </span>
       </div>
-      {err && !snap && <div className="text-xs text-danger">Could not load usage: {err}</div>}
-      {!snap && !err && <div className="text-xs text-fg-muted">Checking limits…</div>}
+      {err && !snap && <div className="text-caption text-danger">Could not load usage: {err}</div>}
+      {!snap && !err && <div className="text-caption text-fg-muted">Checking limits…</div>}
       {snap && (
         <div className="grid items-start gap-2.5 lg:grid-cols-2">
           {snap.agents.map((a) => (

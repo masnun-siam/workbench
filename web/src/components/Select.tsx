@@ -18,7 +18,7 @@ export const panelCls =
 export const sheetCls =
   "fixed inset-x-0 bottom-0 z-[1000] flex max-h-[75dvh] animate-sheet flex-col overflow-hidden rounded-t-2xl border border-zinc-700 bg-zinc-900 pb-safe shadow-2xl";
 export const rowCls = (active: boolean, selected: boolean) =>
-  `group flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors max-sm:min-h-11 max-sm:text-sm ${
+  `group flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-caption transition-colors max-sm:min-h-11 max-sm:text-body ${
     active ? "bg-indigo-500/15 text-zinc-50" : selected ? "text-zinc-100" : "text-zinc-300"
   }`;
 export const triggerCls =
@@ -305,7 +305,7 @@ export default function Select({
                       setActive(0);
                     }}
                     placeholder="Search…"
-                    className="min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder-zinc-500 outline-none"
+                    className="min-w-0 flex-1 bg-transparent text-caption text-zinc-100 placeholder-zinc-500 outline-none"
                   />
                 </div>
               )}
@@ -315,7 +315,7 @@ export default function Select({
                 className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
               >
                 {filtered.length === 0 && (
-                  <li className="px-3 py-2 text-xs text-zinc-500">No matches</li>
+                  <li className="px-3 py-2 text-caption text-zinc-500">No matches</li>
                 )}
                 {filtered.map((o, i) => {
                   const isSel = o.value === current;

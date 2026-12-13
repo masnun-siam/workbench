@@ -140,7 +140,7 @@ function PickField({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           aria-invalid={invalid || undefined}
-          className={`w-full rounded-lg border bg-surface px-2 py-2 text-xs text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
+          className={`w-full rounded-lg border bg-surface px-2 py-2 text-caption text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
         />
       ) : (
         <SearchableSelect
@@ -385,7 +385,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
               placeholder={spec.hint}
               rows={Math.min(10, Math.max(3, value.split("\n").length + 1))}
               aria-invalid={invalid || undefined}
-              className={`w-full resize-y rounded-lg border bg-surface px-2.5 py-2 text-xs leading-relaxed text-fg outline-none focus:border-accent ${invalid ? "border-danger" : "border-line"}`}
+              className={`w-full resize-y rounded-lg border bg-surface px-2.5 py-2 text-caption leading-relaxed text-fg outline-none focus:border-accent ${invalid ? "border-danger" : "border-line"}`}
             />
             {value && (
               <div className="flex justify-end">
@@ -496,7 +496,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
             onChange={(e) => setValue(name, e.target.value)}
             placeholder={spec.hint}
             aria-invalid={invalid || undefined}
-            className={`w-full rounded-lg border bg-surface px-2 py-2 text-xs text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
+            className={`w-full rounded-lg border bg-surface px-2 py-2 text-caption text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
           />
         );
     }
@@ -544,7 +544,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
             )}
             {step.gate ? <Hand className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden /> : null}
             <div className="min-w-0 flex-1">
-              <Title className="text-sm font-normal text-fg">
+              <Title className="text-body font-normal text-fg">
                 {step.title}
                 {isNext && <span className="ml-2 rounded bg-accent/20 px-1.5 py-0.5 text-caption text-fg">next</span>}
               </Title>
@@ -594,7 +594,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
                         type="button"
                         disabled={disabled}
                         onClick={() => (missingInputs.length ? setTried((s) => ({ ...s, [key]: true })) : launch(step, t, `${key}:${t.key}`))}
-                        className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
+                        className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
                         title={t.missing ? "Not cloned at its mapped path" : missingInputs.length ? `Fill in: ${missingInputs.join(", ")}` : `Run in ${t.label}`}
                       >
                         <Play className="h-3 w-3" aria-hidden />
@@ -618,7 +618,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
                     type="button"
                     aria-pressed={(choice[key] ?? 0) === ci}
                     onClick={() => setChoice((s) => ({ ...s, [key]: ci }))}
-                    className={`hit-target inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs ${
+                    className={`hit-target inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-caption ${
                       (choice[key] ?? 0) === ci
                         ? "border-accent/50 bg-accent/15 text-accent"
                         : "border-line bg-raised text-fg-muted hover:text-fg"
@@ -645,7 +645,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
   const list = (
     <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
       {!flowParam && <PageHeader title="Flows" hideTitle />}
-      <div className="flex items-center gap-1.5 px-2 py-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+      <div className="flex items-center gap-1.5 px-2 py-1 text-caption font-semibold text-fg-muted">
         <Route className="h-3.5 w-3.5" aria-hidden /> Playbook flows
       </div>
       {FLOWS.map((f) => (
@@ -658,7 +658,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
             found?.id === f.id ? "bg-accent/15 text-accent" : "text-fg hover:bg-line"
           }`}
         >
-          <span className="mr-1.5 font-mono text-fg-muted">{f.number}</span>
+          <span className="mr-2 inline-block w-5 text-right tabular-nums text-fg-muted">{f.number}</span>
           {f.title}
         </AppLink>
       ))}

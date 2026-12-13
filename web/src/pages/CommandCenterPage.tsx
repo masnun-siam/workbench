@@ -91,8 +91,8 @@ function runDuration(r: RunRecord): string | null {
   return Number.isFinite(ms) && ms >= 0 ? formatDuration(ms) : null;
 }
 
-const sectionTitle = "flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fg-muted";
-const sectionLink = "hit-target inline-flex items-center text-xs text-accent hover:underline";
+const sectionTitle = "flex items-center gap-2 text-body font-semibold text-fg";
+const sectionLink = "hit-target inline-flex items-center text-caption text-accent hover:underline";
 
 export function CommandCenterPage({
   projects,
@@ -245,7 +245,7 @@ export function CommandCenterPage({
           <div className="flex min-w-0 items-center gap-2">
             <EngineBadge engine={r.engine} />
             <StatusBadge status={r.status} activity={r.activity} hasPendingQuestion={Boolean(r.pending_question_json)} />
-            <span className="truncate text-sm font-medium text-fg">{shortTitle(r.title)}</span>
+            <span className="truncate text-body font-medium text-fg">{shortTitle(r.title)}</span>
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-caption text-fg-muted">
             {proj && <span className="truncate">{proj}</span>}
@@ -279,16 +279,16 @@ export function CommandCenterPage({
             <button
               type="button"
               onClick={() => onNavigate("projects")}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-xs font-medium text-fg hover:bg-line"
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
             >
-              Browse Issues <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+              Browse issues <ArrowRight className="h-3.5 w-3.5" aria-hidden />
             </button>
             <button
               type="button"
               onClick={() => onNavigate("skills")}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90"
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden /> All Skills
+              <Sparkles className="h-3.5 w-3.5" aria-hidden /> All skills
             </button>
           </>
         }
@@ -299,9 +299,9 @@ export function CommandCenterPage({
 
       {/* Quick Prompt Bar */}
       <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">
-        <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 text-xs font-medium text-fg-muted">
+        <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 text-caption font-medium text-fg-muted">
           <div className="flex min-w-0 flex-col gap-1.5">
-            <span id="home-prompt-label">Quick Agent Prompt / Slash Command</span>
+            <span id="home-prompt-label" className="text-body font-semibold text-fg">Ask an agent or run a skill</span>
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <span className={`min-w-0 ${homeDir ? "opacity-50" : ""}`}>
                 <ProjectLabel />
@@ -317,7 +317,7 @@ export function CommandCenterPage({
                   userTouchedEngineRef.current = true;
                   setEngine(e.target.value as Engine);
                 }}
-                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-xs text-fg outline-none"
+                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-caption text-fg outline-none"
               >
                 <option value="claude">Claude</option>
                 <option value="agy" title="AGY">Antigravity</option>
@@ -331,7 +331,7 @@ export function CommandCenterPage({
                   userTouchedPermRef.current = true;
                   setPermissionMode(m);
                 }}
-                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-xs text-fg outline-none sm:min-w-44"
+                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-caption text-fg outline-none sm:min-w-44"
               />
             </Field>
           </div>
@@ -354,7 +354,7 @@ export function CommandCenterPage({
               }
             }}
             placeholder="Ask anything, or type / to pick a skill…"
-            className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-3 font-mono text-xs leading-5 text-fg placeholder-fg-muted outline-none focus:border-accent"
+            className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-body text-fg placeholder-fg-muted outline-none focus:border-accent"
           />
           <div className="flex shrink-0 items-center gap-2">
             <PermissionModeChip mode={permissionMode} />
@@ -362,7 +362,7 @@ export function CommandCenterPage({
               type="button"
               disabled={launching || !composedPrompt}
               onClick={() => void handleLaunchPrompt()}
-              className="hit-target inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              className="hit-target inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" aria-hidden />
               {launching ? "Starting…" : "Launch"}
@@ -370,14 +370,14 @@ export function CommandCenterPage({
           </div>
         </div>
         {launchError && (
-          <div role="alert" className="mt-2.5 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <div role="alert" className="mt-2.5 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">Could not start the run: {launchError}. Your text is kept.</span>
             <button
               type="button"
               onClick={() => void handleLaunchPrompt()}
               disabled={launching || !composedPrompt}
-              className="hit-target shrink-0 rounded-md border border-danger/40 px-2 text-xs font-medium hover:bg-danger/10 disabled:opacity-50"
+              className="hit-target shrink-0 rounded-md border border-danger/40 px-2 text-caption font-medium hover:bg-danger/10 disabled:opacity-50"
             >
               Retry
             </button>
@@ -391,7 +391,7 @@ export function CommandCenterPage({
       {/* Waiting For Input Banner */}
       {waitingRuns.length > 0 && (
         <div className="rounded-xl border border-warning/35 bg-warning/10 p-3 sm:p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-warning">
+          <div className="flex items-center gap-2 text-caption font-semibold text-warning">
             <AlertCircle className="h-4 w-4" aria-hidden />
             {waitingRuns.length} Run{waitingRuns.length > 1 ? "s" : ""} Waiting for Your Input
           </div>
@@ -406,7 +406,7 @@ export function CommandCenterPage({
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     <EngineBadge engine={r.engine} />
-                    <span className="min-w-0 truncate text-xs font-medium text-fg">
+                    <span className="min-w-0 truncate text-caption font-medium text-fg">
                       {shortTitle(r.title)}
                     </span>
                   </div>
@@ -421,7 +421,7 @@ export function CommandCenterPage({
         </div>
       )}
 
-      {/* Scheduled Routines */}
+      {/* Scheduled routines */}
       <ScheduledRoutinesSection
         projects={projects}
         defaultEngine={defaultEngine}
@@ -441,7 +441,7 @@ export function CommandCenterPage({
           </button>
         </div>
         {pinnedActions.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-line p-6 text-center text-xs text-fg-muted">
+          <div className="rounded-xl border border-dashed border-line p-6 text-center text-caption text-fg-muted">
             No pinned actions yet. Open the Skills catalog and pin your daily workflows, for example{" "}
             {EXAMPLE_SKILLS.map((sk, i) => (
               <span key={sk}>
@@ -467,7 +467,7 @@ export function CommandCenterPage({
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
                     <EngineBadge engine={act.engine} />
-                    <span className="truncate text-sm font-medium text-fg">{act.title}</span>
+                    <span className="truncate text-body font-medium text-fg">{act.title}</span>
                   </div>
                   <div className="mt-1 flex min-w-0 items-center gap-2">
                     <PermissionModeChip mode={act.permission_mode} />
@@ -490,10 +490,10 @@ export function CommandCenterPage({
         )}
       </div>
 
-      {/* Active & Recent Runs */}
+      {/* Active and recent runs */}
       <div className="min-w-0 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className={sectionTitle}>Active & Recent Runs ({liveCount} live)</h2>
+          <h2 className={sectionTitle}>Active and recent runs ({liveCount} live)</h2>
           <AppLink tab="runs" className={sectionLink}>
             View all
           </AppLink>
@@ -518,7 +518,7 @@ export function CommandCenterPage({
             />
           )}
           {runs.length === 0 && !runsQuery.isError && (
-            <div className="p-6 text-center text-xs text-fg-muted">
+            <div className="p-6 text-center text-caption text-fg-muted">
               No runs yet. Launch a prompt above or dispatch issues from Projects.
             </div>
           )}
@@ -547,18 +547,18 @@ export function CommandCenterPage({
           {slackShown.map((tpl) => (
             <div key={tpl.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-raised p-3.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-sm font-medium text-fg">{tpl.name}</span>
+                <span className="truncate text-body font-medium text-fg">{tpl.name}</span>
                 {!tpl.recipient_label && (
                   <span className="shrink-0 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-caption text-warning">
                     No target
                   </span>
                 )}
               </div>
-              <SlackMrkdwnPreview text={fillDate(tpl.body_template)} className="line-clamp-3 flex-1 !text-xs" />
+              <SlackMrkdwnPreview text={fillDate(tpl.body_template)} className="line-clamp-3 flex-1 !text-caption" />
               <button
                 type="button"
                 onClick={() => onTriggerSlack(tpl)}
-                className="hit-target inline-flex items-center justify-center gap-1.5 self-start rounded-lg border border-line px-3 text-xs font-medium text-fg hover:bg-line"
+                className="hit-target inline-flex items-center justify-center gap-1.5 self-start rounded-lg border border-line px-3 text-caption font-medium text-fg hover:bg-line"
               >
                 Send to {tpl.recipient_label || "a target"}…
               </button>

@@ -271,7 +271,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
       ) : (
         grouped.map(([category, items]) => (
           <div key={category} className="space-y-3">
-            <h2 className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+            <h2 className="text-body font-semibold text-fg">
               {category} ({items.length})
             </h2>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -309,7 +309,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
                       type="button"
                       onClick={() => onSelectToRun(skill)}
                       aria-label={`Run ${skill.command}`}
-                      className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:opacity-90"
+                      className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
                     >
                       <Play className="h-3 w-3" aria-hidden /> Run…
                     </button>

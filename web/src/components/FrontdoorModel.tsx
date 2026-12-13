@@ -66,7 +66,7 @@ export function EngineToggle({
 export function EngineBadge({ engine, className = "" }: { engine: FrontdoorEngine; className?: string }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded border border-line px-1.5 py-0.5 font-mono text-caption uppercase text-fg-muted ${className}`}
+      className={`inline-flex shrink-0 items-center rounded border border-line px-1.5 py-0.5 text-caption text-fg-muted ${className}`}
     >
       {engine === "claude" ? "claude" : "hermes"}
     </span>

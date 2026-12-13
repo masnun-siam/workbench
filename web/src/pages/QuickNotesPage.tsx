@@ -52,7 +52,7 @@ const COLORS: QuickNoteColor[] = ["none", "indigo", "amber", "emerald", "rose"];
 const BTN =
   "hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-line px-3 text-body text-fg hover:bg-line";
 const BTN_PRIMARY =
-  "hit-target inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-body font-semibold text-surface hover:opacity-90";
+  "hit-target inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
 
 function loadEditorMode(): EditorMode {
   try {
@@ -714,7 +714,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
 
       {selectedIds.size > 0 && (
           <div className="space-y-1.5 border-b border-accent/30 bg-accent/10 px-3 py-2">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-caption">
               <span className="font-medium text-accent">{selectedIds.size} selected</span>
               <button
                 type="button"
@@ -795,7 +795,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                   type="button"
                   disabled={!bulkTagInput.trim()}
                   onClick={() => void runBulk("add_tag", bulkTagInput.trim())}
-                  className="rounded bg-accent px-2 py-1 text-caption font-medium text-white disabled:opacity-40"
+                  className="rounded bg-accent px-2 py-1 text-caption font-medium text-surface disabled:opacity-40"
                 >
                   Apply
                 </button>
@@ -971,7 +971,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
         }
         action={
           <button type="button" onClick={() => void handleCreateBlank()} className={BTN_PRIMARY}>
-            <Plus className="h-3.5 w-3.5" aria-hidden /> New Quick Note
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New quick note
           </button>
         }
       />
@@ -1072,7 +1072,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
 
             {!activeNote.trashed_at && (
               <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-raised px-4 py-2">
-                <span className="text-caption font-semibold uppercase tracking-wider text-fg-muted mr-1">
+                <span className="text-caption font-semibold text-fg-muted mr-1">
                   Promote:
                 </span>
                 <button

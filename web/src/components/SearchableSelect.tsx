@@ -141,7 +141,7 @@ export default function SearchableSelect({
     }
   };
 
-  const pad = size === "sm" ? "px-3 py-2 text-sm" : "min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs";
+  const pad = size === "sm" ? "px-3 py-2 text-body" : "min-h-10 md:min-h-0 px-2.5 py-1.5 text-caption";
 
   return (
     <>
@@ -191,12 +191,12 @@ export default function SearchableSelect({
                   setActive(0);
                 }}
                 placeholder={searchPlaceholder}
-                className="min-w-0 flex-1 bg-transparent text-xs text-zinc-100 placeholder-zinc-500 outline-none"
+                className="min-w-0 flex-1 bg-transparent text-caption text-zinc-100 placeholder-zinc-500 outline-none"
               />
             </div>
             <ul ref={listRef} role="listbox" className={`min-h-0 flex-1 overflow-y-auto overscroll-contain p-1`}>
               {filtered.length === 0 && (
-                <li className="px-3 py-2 text-xs text-zinc-500">No matches</li>
+                <li className="px-3 py-2 text-caption text-zinc-500">No matches</li>
               )}
               {filtered.map((o, i) => (
                 <li
@@ -217,13 +217,13 @@ export default function SearchableSelect({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{o.label}</span>
                     {o.hint && (
-                      <span className="block truncate text-[11px] text-zinc-500">{o.hint}</span>
+                      <span className="block truncate text-caption text-zinc-500">{o.hint}</span>
                     )}
                   </span>
                 </li>
               ))}
               {hidden > 0 && (
-                <li className="px-3 py-2 text-[11px] text-zinc-500">
+                <li className="px-3 py-2 text-caption text-zinc-500">
                   {hidden} more — type to narrow down
                 </li>
               )}

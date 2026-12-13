@@ -1161,7 +1161,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           {current ? (
             <>
               <header>
-                <h2 className="text-lg font-semibold text-fg">{current.label}</h2>
+                <h2 className="text-heading font-semibold text-fg">{current.label}</h2>
                 <p className="text-caption text-fg-muted">{current.description}</p>
               </header>
               <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2 [&>*]:min-w-0">{renderSection()}</div>

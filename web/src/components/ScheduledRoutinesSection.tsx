@@ -481,9 +481,9 @@ export function ScheduledRoutinesSection({
       {/* Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <h2 className="flex items-center gap-2 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          <h2 className="flex items-center gap-2 text-body font-semibold text-fg">
             <CalendarClock className="h-3.5 w-3.5 text-accent" aria-hidden />
-            Scheduled Routines
+            Scheduled routines
           </h2>
           {schedules.length > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-caption text-fg-muted">
@@ -506,7 +506,7 @@ export function ScheduledRoutinesSection({
             onClick={openCreate}
             className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-caption font-medium text-accent transition hover:bg-accent/25"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden /> New Schedule
+            <Plus className="h-3.5 w-3.5" aria-hidden /> New schedule
           </button>
         </div>
       </div>
@@ -594,7 +594,7 @@ export function ScheduledRoutinesSection({
                       </span>
                     )}
                     {s.kind !== "make" && (
-                      <span className="uppercase tracking-wide">
+                      <span>
                         {s.engine === "hermes" ? "Hermes" : s.engine === "agy" ? "Antigravity" : "Claude"}
                       </span>
                     )}
@@ -664,7 +664,7 @@ export function ScheduledRoutinesSection({
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-caption font-semibold text-surface transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-caption font-semibold text-surface transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
               {saving ? "Saving…" : editing ? "Save Changes" : "Create Schedule"}

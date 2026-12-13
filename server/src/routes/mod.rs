@@ -233,6 +233,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/frontdoor/chats/{id}", delete(frontdoor::delete_chat))
         .route("/api/frontdoor/chats/{id}/messages", post(frontdoor::send_message))
         .route("/api/frontdoor/chats/{id}/cancel", post(frontdoor::cancel_chat))
+        .route("/api/frontdoor/chats/{id}/retry-claude", post(frontdoor::retry_with_claude))
+        .route("/api/frontdoor/chats/{id}/handoff", post(frontdoor::handoff_to_run))
+        .route(
+            "/api/frontdoor/assets",
+            post(frontdoor::upload_asset)
+                .layer(DefaultBodyLimit::max(crate::services::frontdoor::MAX_ASSET_BYTES + 4096)),
+        )
+        .route("/api/frontdoor/assets/{id}", get(frontdoor::get_asset))
         .route("/api/frontdoor/hermes/status", get(frontdoor::hermes_status))
         .route("/api/frontdoor/hermes/sync", post(frontdoor::hermes_sync))
         .route("/api/frontdoor/hermes/keys", put(frontdoor::hermes_update_keys))
@@ -244,6 +252,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/frontdoor/hermes/skills", get(frontdoor::hermes_list_skills))
         .route("/api/mcp/confirmations", get(frontdoor::list_confirmations))
+        .route("/api/mcp/confirmations/batch", post(frontdoor::batch_confirmations))
         .route("/api/mcp/confirmations/{token}/approve", post(frontdoor::approve))
         .route("/api/mcp/confirmations/{token}/deny", post(frontdoor::deny))
         .route("/api/mcp/calls", get(frontdoor::list_calls))

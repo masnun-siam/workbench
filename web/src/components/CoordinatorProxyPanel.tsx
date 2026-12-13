@@ -168,7 +168,7 @@ export function CoordinatorProxyPanel({
     <div className="rounded-xl border border-line bg-surface/60 p-3 sm:p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <ShieldCheck className="h-4 w-4 text-warning" />
-        <span className="text-xs font-semibold text-fg">Proxy owner</span>
+        <span className="text-caption font-semibold text-fg">Proxy owner</span>
         <span className="basis-full text-caption text-fg-muted">
           A Claude session that answers the coordinator's owner questions for you.
         </span>
@@ -238,7 +238,7 @@ export function CoordinatorProxyPanel({
       {view && view.decisions.length > 0 && (
         <div className="max-h-96 overflow-auto rounded-lg border border-line bg-surface/60">
           <table className="w-full text-left text-caption">
-            <thead className="sticky top-0 bg-surface text-caption uppercase tracking-wider text-fg-muted">
+            <thead className="sticky top-0 bg-surface text-caption text-fg-muted">
               <tr>
                 <th className="px-2 py-1 font-medium">When / attachment</th>
                 <th className="px-2 py-1 font-medium">Issue</th>
@@ -261,7 +261,7 @@ export function CoordinatorProxyPanel({
 
       {past.length > 0 && (
         <div className="space-y-1">
-          <div className="text-caption font-semibold uppercase tracking-wider text-fg-muted">Previous attachments</div>
+          <div className="text-caption font-semibold text-fg-muted">Previous attachments</div>
           <div className="divide-y divide-line/60 rounded-lg border border-line bg-surface/60">
             {past.map((a) => (
               <div key={a.id} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-caption">

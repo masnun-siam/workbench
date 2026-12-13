@@ -327,7 +327,7 @@ export function ToolGroup({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`hit-target flex w-full items-center gap-1.5 px-3 text-left text-caption font-semibold uppercase tracking-wider text-fg-muted hover:bg-line ${
+        className={`hit-target flex w-full items-center gap-1.5 px-3 text-left text-caption font-semibold text-fg-muted hover:bg-line ${
           open ? "border-b border-line/70" : ""
         }`}
       >
@@ -438,7 +438,7 @@ function ToolRow({
       className="group"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="flex min-h-11 lg:min-h-8 cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-xs hover:bg-line/60 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 lg:min-h-8 cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-caption hover:bg-line/60 [&::-webkit-details-marker]:hidden">
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform group-open:rotate-90" aria-hidden />
         {!tool.result ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-success" />
@@ -569,10 +569,10 @@ export function EventRow({
       if (raw.includes("<task-notification>")) return <TaskNotificationRow text={raw} />;
       return (
         <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
-          <div className="text-caption font-semibold uppercase tracking-wider text-accent">
+          <div className="text-caption font-semibold text-accent">
             {event.event_type === "user_prompt" ? "Prompt" : "Your Reply"}
           </div>
-          <div className="mt-1 whitespace-pre-wrap font-mono text-xs text-fg">
+          <div className="mt-1 whitespace-pre-wrap font-mono text-caption text-fg">
             {raw}
           </div>
         </div>
@@ -621,7 +621,7 @@ export function EventRow({
           }`}
         >
           <div
-            className={`flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider ${
+            className={`flex items-center gap-1.5 text-caption font-semibold ${
               runEnded ? "text-fg-muted" : "text-warning"
             }`}
           >
@@ -639,7 +639,7 @@ export function EventRow({
                     {q.multi_select ? " · multi-select" : ""}
                   </div>
                 )}
-                <div className="text-xs text-fg">{q.question || "Agent is waiting for input"}</div>
+                <div className="text-caption text-fg">{q.question || "Agent is waiting for input"}</div>
                 {(q.options?.length ?? 0) > 0 && (() => {
                   const hasDescriptions = q.options!.some((o) => Boolean(o.description?.trim()));
                   return hasDescriptions ? (
@@ -686,7 +686,7 @@ export function EventRow({
       const tools = Array.isArray(payload.tools) ? payload.tools : [];
       return (
         <details className="rounded-lg border border-line bg-surface/70 px-3 py-2">
-          <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-fg">
+          <summary className="flex cursor-pointer items-center gap-2 text-caption font-medium text-fg">
             <Wrench className="h-3.5 w-3.5 text-accent" />
             Tool call:{" "}
             <span className="font-mono text-accent">
@@ -713,7 +713,7 @@ export function EventRow({
     case "result":
       return (
         <div
-          className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+          className={`rounded-lg border px-3.5 py-2.5 text-caption ${
             payload.is_error
               ? "border-danger/30 bg-danger/10 text-danger"
               : "border-success/25 bg-success/10 text-success"
@@ -851,7 +851,7 @@ function TaskNotificationRow({ text }: { text: string }) {
               hasError ? "border-danger/30 bg-danger/5" : "border-accent/25 bg-accent/5"
             }`}
           >
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption font-semibold uppercase tracking-wider text-accent">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption font-semibold text-accent">
               <Bell className="h-3.5 w-3.5" />
               Task notification
               {status && (
@@ -863,7 +863,7 @@ function TaskNotificationRow({ text }: { text: string }) {
                 <span className="ml-auto font-mono font-normal normal-case tracking-normal text-fg-muted">{taskId}</span>
               )}
             </div>
-            {summary && <div className="mt-1 text-xs text-fg">{summary}</div>}
+            {summary && <div className="mt-1 text-caption text-fg">{summary}</div>}
             {events.length > 0 && (
               <div className="mt-2 space-y-1 rounded border border-line bg-surface/60 px-2.5 py-1.5">
                 {events.map((e, j) => (
@@ -884,8 +884,8 @@ function TaskNotificationRow({ text }: { text: string }) {
       })}
       {rest && (
         <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
-          <div className="text-caption font-semibold uppercase tracking-wider text-accent">Your Reply</div>
-          <div className="mt-1 whitespace-pre-wrap font-mono text-xs text-fg">{rest}</div>
+          <div className="text-caption font-semibold text-accent">Your Reply</div>
+          <div className="mt-1 whitespace-pre-wrap font-mono text-caption text-fg">{rest}</div>
         </div>
       )}
     </div>

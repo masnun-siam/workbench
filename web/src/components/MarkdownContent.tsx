@@ -118,29 +118,29 @@ export function MarkdownContent({
           h2: ({ children }) => (
             <h3
               className={`mt-4 mb-2 border-b border-line pb-1 font-semibold text-fg first:mt-0 ${
-                compact ? "text-sm" : "text-base"
+                compact ? "text-body" : "text-base"
               }`}
             >
               {children}
             </h3>
           ),
           h3: ({ children }) => (
-            <h4 className="mt-3 mb-1.5 text-sm font-semibold text-accent first:mt-0">
+            <h4 className="mt-3 mb-1.5 text-body font-semibold text-accent first:mt-0">
               {children}
             </h4>
           ),
           h4: ({ children }) => (
-            <h5 className="mt-3 mb-1 text-xs font-semibold uppercase tracking-wider text-fg">
+            <h5 className="mt-3 mb-1 text-caption font-semibold text-fg">
               {children}
             </h5>
           ),
           // Rendered headings are demoted one level, capped at h6 (D14): the page keeps the only h1.
-          h5: ({ children }) => <h6 className="mt-3 mb-1 text-xs font-semibold text-fg">{children}</h6>,
-          h6: ({ children }) => <h6 className="mt-3 mb-1 text-xs font-semibold text-fg">{children}</h6>,
+          h5: ({ children }) => <h6 className="mt-3 mb-1 text-caption font-semibold text-fg">{children}</h6>,
+          h6: ({ children }) => <h6 className="mt-3 mb-1 text-caption font-semibold text-fg">{children}</h6>,
           p: ({ children }) => (
             <p
               className={`my-2 leading-relaxed text-fg first:mt-0 last:mb-0 ${
-                compact ? "text-xs" : "text-sm leading-6"
+                compact ? "text-caption" : "text-body leading-6"
               }`}
             >
               {children}
@@ -149,7 +149,7 @@ export function MarkdownContent({
           ul: ({ children }) => (
             <ul
               className={`my-2 list-disc space-y-1 pl-5 text-fg ${
-                compact ? "text-xs" : "text-sm"
+                compact ? "text-caption" : "text-body"
               }`}
             >
               {children}
@@ -158,7 +158,7 @@ export function MarkdownContent({
           ol: ({ children }) => (
             <ol
               className={`my-2 list-decimal space-y-1 pl-5 text-fg ${
-                compact ? "text-xs" : "text-sm"
+                compact ? "text-caption" : "text-body"
               }`}
             >
               {children}
@@ -200,7 +200,7 @@ export function MarkdownContent({
               return <CodeBlock code={extractText(children.props.children).replace(/\n$/, "")} lang={lang} />;
             }
             return (
-              <pre className="my-2 max-w-full overflow-x-auto rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg">
+              <pre className="my-2 max-w-full overflow-x-auto rounded-lg border border-line bg-surface p-3 font-mono text-caption text-fg">
                 {children}
               </pre>
             );
@@ -208,7 +208,7 @@ export function MarkdownContent({
           code: ({ className, children }) => {
             const isBlock = Boolean(className);
             if (isBlock) {
-              return <code className="font-mono text-xs text-fg whitespace-pre">{children}</code>;
+              return <code className="font-mono text-caption text-fg whitespace-pre">{children}</code>;
             }
             if (onMarkdownPathClick) {
               const rawText = extractText(children).trim();
@@ -238,7 +238,7 @@ export function MarkdownContent({
           },
           table: ({ children }) => (
             <div className="my-2 overflow-x-auto rounded-lg border border-line">
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="w-full border-collapse text-left text-caption">
                 {children}
               </table>
             </div>
@@ -266,7 +266,7 @@ export function MarkdownContent({
             </details>
           ),
           summary: ({ children }) => (
-            <summary className={`cursor-pointer font-medium text-fg ${compact ? "text-xs" : "text-sm"}`}>
+            <summary className={`cursor-pointer font-medium text-fg ${compact ? "text-caption" : "text-body"}`}>
               {children}
             </summary>
           ),

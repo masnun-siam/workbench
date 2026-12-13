@@ -544,7 +544,7 @@ export function RunDetailView({
       {/* A question that was open when the run ended: greyed, nothing to answer. */}
       {pendingQuestion && !showTerminal && isTerminal && (
         <div className="mx-3 mt-3 shrink-0 rounded-xl border border-line bg-raised/40 p-3.5 opacity-70 sm:mx-5 sm:p-4">
-          <div className="flex items-center justify-between gap-2 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+          <div className="flex items-center justify-between gap-2 text-caption font-semibold text-fg-muted">
             <span>Question ({pendingQuestion.source})</span>
             <span className="normal-case tracking-normal">Run ended</span>
           </div>
@@ -560,7 +560,7 @@ export function RunDetailView({
           <div className="flex items-start gap-2.5">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold uppercase tracking-wider text-warning">
+              <div className="text-caption font-semibold text-warning">
                 Agent Waiting for Input ({pendingQuestion.source})
               </div>
               {(pendingQuestion.questions?.length ?? 0) > 1 && (
@@ -589,7 +589,7 @@ export function RunDetailView({
                   </span>
                 </div>
               )}
-              <p className="mt-1 text-sm text-fg">{pendingQuestion.question}</p>
+              <p className="mt-1 text-body text-fg">{pendingQuestion.question}</p>
               {pendingQuestion.multi_select && inTerminal && (
                 <p className="mt-0.5 text-caption text-warning/80">Pick one or more, then Next.</p>
               )}
@@ -608,7 +608,7 @@ export function RunDetailView({
                             ? setMultiPicks((p) => (p.includes(idx) ? p.filter((i) => i !== idx) : [...p, idx]))
                             : handleReply(opt.label, inTerminal ? [idx] : undefined)
                         }
-                        className={`rounded-lg border text-xs transition-colors disabled:opacity-50 ${
+                        className={`rounded-lg border text-caption transition-colors disabled:opacity-50 ${
                           hasOptionDescriptions ? "w-full px-3 py-2 text-left" : "px-3 py-1.5 font-medium"
                         } ${
                           picked
@@ -651,7 +651,7 @@ export function RunDetailView({
                           [...multiPicks].sort((a, b) => a - b)
                         )
                       }
-                      className={`${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-warning/60 bg-warning/25 px-3 py-1.5 text-xs font-semibold text-warning hover:bg-warning/35 disabled:opacity-40`}
+                      className={`${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-warning/60 bg-warning/25 px-3 py-1.5 text-caption font-semibold text-warning hover:bg-warning/35 disabled:opacity-40`}
                     >
                       Next
                     </button>
@@ -709,7 +709,7 @@ export function RunDetailView({
           )
         )}
         {agentWorking && !showRaw && (
-          <div className="flex items-center gap-2 px-1 text-xs text-success">
+          <div className="flex items-center gap-2 px-1 text-caption text-success">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             <span className="truncate">
               {currentActivity ? `Running ${currentActivity}` : "Working…"}
@@ -717,14 +717,14 @@ export function RunDetailView({
           </div>
         )}
         {terminalNeedsYou && !showRaw && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-warning">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 flex-1">The terminal is waiting for you (a permission prompt or menu).</span>
             <button
               onClick={() => setView("raw")}
               className="rounded border border-warning/40 bg-warning/20 px-2 py-0.5 font-medium hover:bg-warning/30"
             >
-              Open Raw
+              Open raw
             </button>
           </div>
         )}
@@ -744,7 +744,7 @@ export function RunDetailView({
       {/* Follow-up / Resume Reply Bar */}
       <div className={`${showTerminal ? "hidden" : ""} border-t border-line bg-surface/60 p-3 sm:p-3.5`}>
         {error && (
-          <div className="mb-2 text-xs text-danger">{error}</div>
+          <div className="mb-2 text-caption text-danger">{error}</div>
         )}
         <div className="flex items-end gap-2">
           <SkillPromptInput
@@ -778,12 +778,12 @@ export function RunDetailView({
                       ? "Waiting for current turn to finish…"
                       : "Session has no resumable session ID yet"
             }
-            className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm leading-5 text-fg placeholder-fg-muted focus:border-accent disabled:opacity-50"
+            className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-body leading-5 text-fg placeholder-fg-muted focus:border-accent disabled:opacity-50"
           />
           <button
             disabled={!canReply || !composedReply || sendingReply}
             onClick={() => handleReply(composedReply)}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-accent/90 disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 sm:px-4 py-2 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             {sendingReply ? "Sending..." : inTerminal ? "Send" : "Resume"}

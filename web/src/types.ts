@@ -1015,6 +1015,13 @@ export type McpCall = {
 export type FrontdoorEngine = "hermes" | "claude";
 export type FrontdoorModel = "auto" | "haiku" | "sonnet" | "opus";
 
+export interface FrontdoorAttachment {
+  id: string;
+  name?: string | null;
+  path: string;
+  url: string;
+}
+
 export interface HermesChainEntry {
   provider: string;
   hermes_provider: string;

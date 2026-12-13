@@ -245,6 +245,108 @@ pub async fn resolve_scope(github_repo: &str) -> anyhow::Result<Option<(String, 
     Ok(None)
 }
 
+async fn run_json_stdin(args: &[String], body: &str) -> anyhow::Result<Value> {
+    use tokio::io::AsyncWriteExt;
+    let mut full = args.to_vec();
+    full.extend(["--format".to_string(), "json".to_string()]);
+    let mut child = Command::new("vibexp")
+        .args(&full)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(body.as_bytes()).await?;
+    }
+    let out = child.wait_with_output().await?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        anyhow::bail!(
+            "vibexp {} failed: {} {}",
+            args.first().map(String::as_str).unwrap_or(""),
+            String::from_utf8_lossy(&out.stderr).trim(),
+            stdout.trim()
+        );
+    }
+    parse_json_loose(&stdout)
+}
+
+pub async fn write_memory(
+    id: Option<&str>,
+    team: &str,
+    project: Option<&str>,
+    title: Option<&str>,
+    body: &str,
+    labels: &[String],
+) -> anyhow::Result<Value> {
+    let mut args = match id {
+        Some(existing_id) => vec!["memory".into(), "update".into(), existing_id.to_string()],
+        None => vec!["memory".into(), "create".into()],
+    };
+    args.extend(scope_args(team, project));
+    args.extend(["--body-file".into(), "-".into()]);
+    if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        args.extend(["--title".into(), t.to_string()]);
+    }
+    for l in labels {
+        let trimmed = l.trim();
+        if !trimmed.is_empty() {
+            args.extend(["--label".into(), trimmed.to_string()]);
+        }
+    }
+    run_json_stdin(&args, body).await
+}
+
+pub async fn write_artifact(
+    update: bool,
+    slug: &str,
+    team: &str,
+    project: Option<&str>,
+    title: Option<&str>,
+    description: Option<&str>,
+    body: &str,
+    labels: &[String],
+) -> anyhow::Result<Value> {
+    let sub = if update { "update" } else { "create" };
+    let mut args = vec!["artifact".into(), sub.into(), slug.to_string()];
+    args.extend(scope_args(team, project));
+    args.extend(["--body-file".into(), "-".into()]);
+    if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        args.extend(["--title".into(), t.to_string()]);
+    }
+    if let Some(d) = description.map(str::trim).filter(|s| !s.is_empty()) {
+        args.extend(["--description".into(), d.to_string()]);
+    }
+    for l in labels {
+        let trimmed = l.trim();
+        if !trimmed.is_empty() {
+            args.extend(["--label".into(), trimmed.to_string()]);
+        }
+    }
+    run_json_stdin(&args, body).await
+}
+
+pub async fn post_feed_item(
+    team: &str,
+    project: Option<&str>,
+    feed: &str,
+    title: &str,
+    body: &str,
+) -> anyhow::Result<Value> {
+    let mut args = vec![
+        "feed".into(),
+        "post".into(),
+        "--feed".into(),
+        feed.to_string(),
+        "--title".into(),
+        title.to_string(),
+        "--body-file".into(),
+        "-".into(),
+    ];
+    args.extend(scope_args(team, project));
+    run_json_stdin(&args, body).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1036,6 +1036,98 @@ pub async fn close_issue(
     Ok(())
 }
 
+pub async fn create_issue(
+    github_repo: &str,
+    title: &str,
+    body: &str,
+    labels: &[String],
+) -> anyhow::Result<Value> {
+    let mut cmd = Command::new("gh");
+    cmd.args([
+        "issue",
+        "create",
+        "--repo",
+        github_repo,
+        "--title",
+        title,
+        "--body",
+        body,
+    ]);
+    for l in labels {
+        let t = l.trim();
+        if !t.is_empty() {
+            cmd.args(["--label", t]);
+        }
+    }
+    let out = cmd.output().await?;
+    if !out.status.success() {
+        anyhow::bail!("gh issue create failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let number = url.rsplit('/').next().and_then(|s| s.parse::<i64>().ok());
+    Ok(serde_json::json!({ "ok": true, "url": url, "number": number }))
+}
+
+pub async fn comment_issue(github_repo: &str, number: i64, body: &str) -> anyhow::Result<Value> {
+    let out = Command::new("gh")
+        .args(["issue", "comment", &number.to_string(), "--repo", github_repo, "--body", body])
+        .output()
+        .await?;
+    if !out.status.success() {
+        anyhow::bail!("gh issue comment #{number} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Ok(serde_json::json!({ "ok": true, "url": url, "number": number }))
+}
+
+pub async fn reopen_issue(github_repo: &str, number: i64, comment: Option<&str>) -> anyhow::Result<Value> {
+    let mut cmd = Command::new("gh");
+    cmd.args(["issue", "reopen", &number.to_string(), "--repo", github_repo]);
+    if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
+        cmd.args(["--comment", c]);
+    }
+    let out = cmd.output().await?;
+    if !out.status.success() {
+        anyhow::bail!("gh issue reopen #{number} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(serde_json::json!({ "ok": true, "number": number, "state": "open" }))
+}
+
+pub async fn edit_issue(
+    github_repo: &str,
+    number: i64,
+    title: Option<&str>,
+    body: Option<&str>,
+    add_labels: &[String],
+    remove_labels: &[String],
+) -> anyhow::Result<Value> {
+    let mut cmd = Command::new("gh");
+    cmd.args(["issue", "edit", &number.to_string(), "--repo", github_repo]);
+    if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.args(["--title", t]);
+    }
+    if let Some(b) = body {
+        cmd.args(["--body", b]);
+    }
+    for l in add_labels {
+        let t = l.trim();
+        if !t.is_empty() {
+            cmd.args(["--add-label", t]);
+        }
+    }
+    for l in remove_labels {
+        let t = l.trim();
+        if !t.is_empty() {
+            cmd.args(["--remove-label", t]);
+        }
+    }
+    let out = cmd.output().await?;
+    if !out.status.success() {
+        anyhow::bail!("gh issue edit #{number} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(serde_json::json!({ "ok": true, "number": number }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

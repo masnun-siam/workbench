@@ -221,10 +221,10 @@ function MiniRunBody({
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+              <div className="text-caption font-semibold text-amber-300">
                 Waiting for input ({pendingQuestion.source})
               </div>
-              <p className="mt-0.5 text-xs text-zinc-100">{pendingQuestion.question}</p>
+              <p className="mt-0.5 text-caption text-zinc-100">{pendingQuestion.question}</p>
               {pendingQuestion.options.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {pendingQuestion.options.map((opt, idx) => {
@@ -242,7 +242,7 @@ function MiniRunBody({
                               )
                             : void handleSend(opt.label, inTerminal ? [idx] : undefined)
                         }
-                        className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                        className={`rounded-md border px-2 py-1 text-caption font-medium transition-colors disabled:opacity-50 ${
                           picked
                             ? "border-amber-300 bg-amber-500/30 text-amber-50"
                             : "border-amber-400/30 bg-zinc-900/90 text-amber-200 hover:bg-amber-500/20"
@@ -262,7 +262,7 @@ function MiniRunBody({
                           [...multiPicks].sort((a, b) => a - b)
                         )
                       }
-                      className="rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
+                      className="rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 py-1 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
                     >
                       Next
                     </button>
@@ -277,7 +277,7 @@ function MiniRunBody({
       {/* Rich Pretty Transcript */}
       <div className="flex-1 min-w-0 overflow-y-auto px-3 py-2.5 space-y-2">
         {displayItems.length === 0 ? (
-          <div className="flex items-center gap-2 text-xs text-zinc-500">
+          <div className="flex items-center gap-2 text-caption text-zinc-500">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             Listening to run stream…
           </div>
@@ -292,7 +292,7 @@ function MiniRunBody({
         )}
 
         {agentWorking && (
-          <div className="flex items-center gap-2 px-1 text-xs text-emerald-300">
+          <div className="flex items-center gap-2 px-1 text-caption text-emerald-300">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             <span className="truncate">
               {currentActivity ? `Running ${currentActivity}` : "Working…"}
@@ -301,7 +301,7 @@ function MiniRunBody({
         )}
 
         {terminalNeedsYou && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-caption text-amber-200">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 flex-1">
               The terminal is waiting for you (a permission prompt or menu).
@@ -310,7 +310,7 @@ function MiniRunBody({
               onClick={onSwitchToRaw}
               className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
             >
-              Open Raw
+              Open raw
             </button>
           </div>
         )}
@@ -337,12 +337,12 @@ function MiniRunBody({
                   ? "Message the agent (typed into its terminal)…"
                   : "Send a message to resume this session…"
             }
-            className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+            className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
           />
           <button
             onClick={() => void handleSend()}
             disabled={sending || !reply.trim()}
-            className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3 w-3" /> {inTerminal || status === "waiting_for_input" ? "Send" : "Resume"}
           </button>
@@ -426,7 +426,7 @@ export function MiniDock({
             return (
               <div
                 key={t.id}
-                className={`group flex max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs cursor-pointer transition ${
+                className={`group flex max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-caption cursor-pointer transition ${
                   isActive
                     ? "bg-zinc-800 text-zinc-100 border border-zinc-700"
                     : "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200 border border-transparent"
@@ -463,7 +463,7 @@ export function MiniDock({
         <div className="flex shrink-0 items-center gap-1.5">
           {activeTab.kind === "run" && activeInTerminal && !collapsed && (
             <div
-              className="inline-flex overflow-hidden rounded border border-zinc-700 text-[11px]"
+              className="inline-flex overflow-hidden rounded border border-zinc-700 text-caption"
               role="radiogroup"
               aria-label="Docked run view"
             >
@@ -478,7 +478,7 @@ export function MiniDock({
                   title={v === "pretty" ? "Rendered conversation" : "Live terminal"}
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 ${
                     activeRunView === v
-                      ? "bg-indigo-600 text-white"
+                      ? "bg-accent text-surface"
                       : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
                   }`}
                 >
@@ -504,7 +504,7 @@ export function MiniDock({
               if (activeTab.kind === "run") onPopOutRun(activeTab.targetId);
               else onPopOutPty(activeTab.targetId);
             }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-caption text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
             title="Open in full Runs tab"
           >
             <ExternalLink className="h-3 w-3" />

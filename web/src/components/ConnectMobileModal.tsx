@@ -107,13 +107,13 @@ export function ConnectMobileModal({ open, onClose }: Props) {
   };
 
   return (
-    <Dialog open={open} onClose={onClose} label="Connect Android App" hideHeader>
+    <Dialog open={open} onClose={onClose} label="Connect Android app" hideHeader>
       <div>
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div className="flex items-center gap-2">
             <Smartphone className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-fg">
-              Connect Android App
+            <h2 className="text-body font-semibold text-fg">
+              Connect Android app
             </h2>
           </div>
           <div className="flex items-center gap-1">
@@ -128,18 +128,18 @@ export function ConnectMobileModal({ open, onClose }: Props) {
 
         <div className="space-y-4 p-4">
           {isLoading ? (
-            <div className="py-12 text-center text-xs text-fg-muted">
+            <div className="py-12 text-center text-caption text-fg-muted">
               Detecting LAN & Tailscale routes…
             </div>
           ) : error ? (
-            <div className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
+            <div className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-caption text-danger">
               Failed to load connection info:{" "}
               {error instanceof Error ? error.message : "Unknown error"}
             </div>
           ) : data ? (
             <>
               {data.local_only && (
-                <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
+                <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3 text-caption text-warning">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                   <div>
                     Workbench is bound to <code className="font-mono">127.0.0.1</code>{" "}
@@ -151,7 +151,7 @@ export function ConnectMobileModal({ open, onClose }: Props) {
 
               <div className="flex flex-col items-center gap-3">
                 {data.routes.length === 0 ? (
-                  <div className="flex h-56 w-56 items-center justify-center rounded-xl border border-dashed border-line bg-raised p-4 text-center text-xs text-fg-muted">
+                  <div className="flex h-56 w-56 items-center justify-center rounded-xl border border-dashed border-line bg-raised p-4 text-center text-caption text-fg-muted">
                     No LAN or Tailscale routes detected on this machine.
                   </div>
                 ) : qrDataUrl ? (
@@ -179,13 +179,13 @@ export function ConnectMobileModal({ open, onClose }: Props) {
                     </button>
                   </>
                 ) : (
-                  <div className="flex h-56 w-56 items-center justify-center rounded-xl border border-line bg-raised p-4 text-center text-xs text-fg-muted">
+                  <div className="flex h-56 w-56 items-center justify-center rounded-xl border border-line bg-raised p-4 text-center text-caption text-fg-muted">
                     Generating QR…
                   </div>
                 )}
 
                 <div className="text-center">
-                  <div className="text-xs font-medium text-fg">
+                  <div className="text-caption font-medium text-fg">
                     {data.name}
                   </div>
                   <p className="mt-0.5 text-caption text-fg-muted">
@@ -199,7 +199,7 @@ export function ConnectMobileModal({ open, onClose }: Props) {
               {data.routes.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+                    <span className="text-caption font-semibold text-fg-muted">
                       Included Routes ({data.routes.length})
                     </span>
                     {revealed && (

@@ -121,7 +121,7 @@ const inputCls =
 const secondaryBtn =
   "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body text-fg hover:bg-line disabled:cursor-not-allowed disabled:opacity-50";
 const primaryBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-body font-semibold text-surface hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
+  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50";
 
 function computeOrderedLineDiff(
   beforeText: string,
@@ -993,7 +993,7 @@ export function NotesMeetingsPage({
         body={`Set the ${source === "meetings" ? "Meetings" : "Obsidian"} folder in Settings.`}
         action={
           <AppLink tab="settings" params={{ section: "notes" }} className={secondaryBtn}>
-            Open Settings
+            Open settings
           </AppLink>
         }
       />
@@ -1096,7 +1096,7 @@ export function NotesMeetingsPage({
 
   const railBody = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b border-line px-4 py-3 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+      <div className="border-b border-line px-4 py-3 text-caption font-semibold text-fg-muted">
         Review comments ({comments.length})
       </div>
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
@@ -1112,7 +1112,7 @@ export function NotesMeetingsPage({
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="rounded bg-raised px-1.5 py-0.5 text-caption uppercase text-fg">{c.status}</span>
+              <span className="rounded bg-raised px-1.5 py-0.5 text-caption capitalize text-fg">{c.status}</span>
               <div className="flex items-center gap-1">
                 {c.status !== "resolved" && (
                   <IconButton
@@ -1584,13 +1584,13 @@ export function NotesMeetingsPage({
                   value={rawContent}
                   onValueChange={setRawContent}
                   wrapperClassName="flex min-h-0 flex-1 flex-col"
-                  className="min-h-[240px] w-full flex-1 resize-none rounded-xl border border-line bg-surface p-4 font-mono text-xs text-fg md:min-h-[320px]"
+                  className="min-h-[240px] w-full flex-1 resize-none rounded-xl border border-line bg-surface p-4 font-mono text-caption text-fg md:min-h-[320px]"
                 />
               </div>
             )}
 
             {viewMode === "diff" && (
-              <div className="overflow-hidden rounded-xl border border-line bg-surface font-mono text-xs">
+              <div className="overflow-hidden rounded-xl border border-line bg-surface font-mono text-caption">
                 {simpleDiffLines.map((row, idx) => (
                   <div
                     key={idx}

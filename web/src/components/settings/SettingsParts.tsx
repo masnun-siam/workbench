@@ -53,7 +53,7 @@ export function SettingsCard({
     <section className="space-y-4 rounded-xl border border-line bg-raised p-3 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-body font-medium text-fg">{title}</h3>
+          <h3 className="text-body font-semibold text-fg">{title}</h3>
           {description && <p className="mt-0.5 text-caption text-fg-muted">{description}</p>}
         </div>
         {actions}

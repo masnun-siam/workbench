@@ -86,7 +86,7 @@ export function CodeBlock({ code, lang }: { code: string; lang: string | null })
           <Copy className="h-3.5 w-3.5" aria-hidden />
         </IconButton>
       </div>
-      <pre className="max-w-full overflow-x-auto p-3 font-mono text-xs text-fg">
+      <pre className="max-w-full overflow-x-auto p-3 font-mono text-caption text-fg">
         <code className="whitespace-pre">
           {tokens
             ? tokens.map((line, i) => (

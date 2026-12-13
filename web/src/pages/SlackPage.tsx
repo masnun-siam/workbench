@@ -227,13 +227,13 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
           <>
             <button
               onClick={() => openEditor(null)}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-line px-3 text-xs font-medium text-fg hover:bg-line/70"
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-line px-3 text-caption font-medium text-fg hover:bg-line/70"
             >
               <Plus aria-hidden className="h-3.5 w-3.5" /> New template
             </button>
             <button
               onClick={() => onTriggerSend(null)}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-surface hover:bg-accent/90"
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-caption font-semibold text-surface hover:bg-accent/90"
             >
               <Send aria-hidden className="h-3.5 w-3.5" /> Custom message
             </button>
@@ -242,7 +242,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
       />
 
       {pageError && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
           <span className="flex items-center gap-2 min-w-0">
             <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
             <span className="truncate">{pageError}</span>
@@ -255,10 +255,10 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
 
       {/* Release note helper */}
       <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">
-        <h2 className="flex items-center gap-2 text-xs font-semibold text-accent">
-          <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0" /> Generate and post a release note
+        <h2 className="flex items-center gap-2 text-body font-semibold text-fg">
+          <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-accent" /> Generate and post a release note
         </h2>
-        <p className="mt-1 text-xs text-fg-muted">
+        <p className="mt-1 text-caption text-fg-muted">
           Paste a merged release PR URL to run your <code className="text-fg">/release-note</code> skill with full channel/CC rules.
         </p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -267,7 +267,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
               value={prUrl}
               onChange={(e) => setPrUrl(e.target.value)}
               placeholder="https://github.com/org/repo/pull/123"
-              className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+              className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
             />
           </Field>
           <div className="flex shrink-0 items-center gap-2">
@@ -275,7 +275,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
             <button
               disabled={drafting || !prUrl.trim()}
               onClick={handleReleaseDraft}
-              className="hit-target shrink-0 rounded-lg bg-accent px-4 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              className="hit-target shrink-0 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               {drafting ? "Launching..." : "Run /release-note"}
             </button>
@@ -294,7 +294,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <MessageSquare aria-hidden className="h-4 w-4 shrink-0 text-success" />
-                  <span className="truncate text-sm font-semibold text-fg">
+                  <span className="truncate text-body font-semibold text-fg">
                     {tpl.name}
                   </span>
                 </div>
@@ -325,21 +325,21 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => openEditor(tpl)}
-                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-xs text-fg-muted hover:bg-line hover:text-fg"
+                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg"
                 >
                   <Edit2 aria-hidden className="h-3 w-3" /> Edit
                 </button>
                 <button
                   onClick={() => handleDelete(tpl)}
                   aria-label={`Delete template ${tpl.name}`}
-                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-xs text-fg-muted hover:bg-line hover:text-danger"
+                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-danger"
                 >
                   <Trash2 aria-hidden className="h-3 w-3" /> Delete
                 </button>
               </div>
               <button
                 onClick={() => onTriggerSend(tpl)}
-                className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90"
+                className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
               >
                 <Send aria-hidden className="h-3 w-3" /> Preview and send
               </button>
@@ -355,14 +355,14 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
       {/* Send Audit Log */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Recent Slack sends</h2>
+          <h2 className="text-body font-semibold text-fg">Recent Slack sends</h2>
           <div className="flex items-center gap-3">
             <button
               onClick={() => setNeedsMeOnly((v) => !v)}
               disabled={!needsMe}
               aria-pressed={needsMeOnly}
               title={needsMe ? "Show only messages that look like they need a reply or action (jev)" : undefined}
-              className={`hit-target inline-flex items-center gap-1 rounded-md border px-2 text-xs disabled:opacity-60 ${
+              className={`hit-target inline-flex items-center gap-1 rounded-md border px-2 text-caption disabled:opacity-60 ${
                 needsMeOnly ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"
               }`}
             >
@@ -370,7 +370,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
             </button>
             <button
               onClick={() => refetchHistory()}
-              className="hit-target inline-flex items-center rounded-md px-2 text-xs text-accent hover:bg-accent/10"
+              className="hit-target inline-flex items-center rounded-md px-2 text-caption text-accent hover:bg-accent/10"
             >
               Refresh
             </button>
@@ -385,7 +385,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
             return (
               <div
                 key={h.id}
-                className="flex flex-col gap-1 px-3 py-2.5 text-xs sm:grid sm:grid-cols-[4.5rem_10rem_minmax(0,1fr)_auto_7rem] sm:items-center sm:gap-3 sm:px-4"
+                className="flex flex-col gap-1 px-3 py-2.5 text-caption sm:grid sm:grid-cols-[4.5rem_10rem_minmax(0,1fr)_auto_7rem] sm:items-center sm:gap-3 sm:px-4"
               >
                 <span
                   className={`w-fit rounded px-1.5 py-0.5 text-caption font-medium ${
@@ -454,14 +454,14 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
           <>
             <button
               onClick={closeEditor}
-              className="hit-target rounded-lg border border-line bg-line px-3 text-xs text-fg"
+              className="hit-target rounded-lg border border-line bg-line px-3 text-caption text-fg"
             >
               Cancel
             </button>
             <button
               disabled={saving}
               onClick={handleSave}
-              className="hit-target rounded-lg bg-accent px-4 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              className="hit-target rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               {saving ? "Saving..." : "Save template"}
             </button>
@@ -475,14 +475,14 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
                 ref={nameRef}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg"
+                className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg"
               />
             </Field>
             <Field label="Category">
               <input
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg"
+                className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg"
               />
             </Field>
           </div>
@@ -521,7 +521,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
                 value={bodyTemplate}
                 onValueChange={setBodyTemplate}
                 wrapperClassName="mt-1"
-                className="w-full rounded-lg border border-line bg-surface p-2.5 font-mono text-xs text-fg"
+                className="w-full rounded-lg border border-line bg-surface p-2.5 font-mono text-caption text-fg"
               />
             </Field>
             {!bodyTemplate.trim() && (
@@ -549,7 +549,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
             </p>
           </div>
           {formError && (
-            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
               {formError}
             </div>
           )}

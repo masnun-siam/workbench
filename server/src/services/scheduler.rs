@@ -425,7 +425,7 @@ async fn execute_frontdoor_schedule(
         "claude" => "claude",
         _ => "hermes",
     };
-    let chat = frontdoor::create_chat(state, prompt, Some(engine), None, None)
+    let chat = frontdoor::create_chat(state, prompt, Some(engine), None, None, Vec::new())
         .await
         .map_err(|e| anyhow!("Front-door chat failed: {e}"))?;
     let title = format!("[Scheduled] {}", sched.name);

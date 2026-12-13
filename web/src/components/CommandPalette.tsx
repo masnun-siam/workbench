@@ -182,7 +182,7 @@ export function CommandPalette({
     list.push({
       id: "act-quick-note",
       group: "Quick Action",
-      label: "New Quick Note (⌘J)",
+      label: "New quick note (⌘J)",
       sub: "Capture a thought, checklist, or screenshot from anywhere",
       icon: "quick_note",
       run: () => openQuickCapture(),
@@ -483,7 +483,7 @@ export function CommandPalette({
               <div
                 id={`${listId}-g-${si}`}
                 role="presentation"
-                className="px-3 pb-1 pt-2 text-caption font-semibold uppercase tracking-wider text-zinc-400"
+                className="px-3 pb-1 pt-2 text-caption font-semibold text-zinc-400"
               >
                 {section.title}
               </div>

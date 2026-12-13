@@ -160,14 +160,14 @@ export function SendSlackModal({
           )}
           <button
             onClick={onClose}
-            className="hit-target rounded-lg border border-line bg-line px-3 text-xs text-fg hover:bg-line/70"
+            className="hit-target rounded-lg border border-line bg-line px-3 text-caption text-fg hover:bg-line/70"
           >
             Close
           </button>
           <button
             disabled={sendDisabled}
             onClick={handleSend}
-            className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-xs font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
+            className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
           >
             <Send aria-hidden className="h-3.5 w-3.5" />
             {checking
@@ -188,11 +188,11 @@ export function SendSlackModal({
       }
     >
       <div className="space-y-3 p-4">
-        <p className="text-xs text-fg-muted">
+        <p className="text-caption text-fg-muted">
           Sent once via <code className="text-fg">slackcli</code> (no auto-retry).
         </p>
         <div className="rounded-lg border border-line bg-surface p-3">
-          <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-fg-muted">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-caption text-fg-muted">
             <span>Recipient</span>
             {recipientId && (
               <span className="min-w-0 break-all font-mono text-success sm:truncate">
@@ -214,7 +214,7 @@ export function SendSlackModal({
 
         {template?.ai_skill_id && (
           <div className="rounded-lg border border-accent/25 bg-accent/5 p-3">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-accent">
+            <div className="flex items-center gap-1.5 text-caption font-medium text-accent">
               <Sparkles aria-hidden className="h-3.5 w-3.5" /> Draft with {template.ai_skill_id}
             </div>
             <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -224,13 +224,13 @@ export function SendSlackModal({
                   onChange={(e) => setAiContext(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAiDraft()}
                   placeholder="PR / issue URL or notes for the skill"
-                  className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+                  className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
                 />
               </Field>
               <button
                 onClick={handleAiDraft}
                 disabled={aiDrafting}
-                className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+                className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
               >
                 {aiDrafting ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <Sparkles aria-hidden className="h-3.5 w-3.5" />}
                 {aiDrafting ? "Drafting… (can take a minute)" : "Draft"}
@@ -257,7 +257,7 @@ export function SendSlackModal({
               setWarnedBody(null);
             }}
             wrapperClassName="mt-1"
-            className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+            className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
           />
         </Field>
 
@@ -271,12 +271,12 @@ export function SendSlackModal({
         )}
         {kit.kind === "blocks" && <BlockKitPreview blocks={kit.blocks} />}
         {kit.kind === "invalid" && (
-          <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
             Block Kit JSON is invalid: {kit.error}
           </div>
         )}
         {missing.length > 0 && (
-          <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-warning">
             <div className="flex items-center gap-2">
               <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
               <span>Unfilled placeholders: {missing.map((n) => `{{${n}}}`).join(", ")}</span>
@@ -293,14 +293,14 @@ export function SendSlackModal({
         )}
 
         {body.includes("<!here>") && (
-          <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-warning">
             <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
             This message includes @here and will notify the entire channel.
           </div>
         )}
 
         {warnings.length > 0 && (
-          <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-warning">
             <div className="flex items-center gap-2 font-medium">
               <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" /> Check before sending
             </div>
@@ -317,7 +317,7 @@ export function SendSlackModal({
         {sentResult && (
           <div
             role="status"
-            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-caption ${
               sentResult.status === "sent"
                 ? "border-success/30 bg-success/10 text-success"
                 : "border-danger/30 bg-danger/10 text-danger"

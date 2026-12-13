@@ -289,8 +289,6 @@ impl AppConfig {
             "nvidia" => &["NVIDIA_API_KEY"],
             "groq" => &["GROQ_API_KEY"],
             "cerebras" => &["CEREBRAS_API_KEY"],
-            "tavily" => &["TAVILY_API_KEY"],
-            "brave" => &["BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY"],
             _ => &[],
         };
         for var in env_candidates {

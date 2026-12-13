@@ -25,7 +25,8 @@
  * so they follow the theme remap below. Files that opt in with `// @ui-tokens`
  * on their first line may only use these (web/scripts/check-styles.mjs).
  * Type scale: text-hint (11px, <kbd> keyboard hints only), text-caption (12px,
- * the smallest size for any other text), text-body (14px).
+ * the smallest size for any other text), text-body (14px), text-heading (16px,
+ * section titles), text-title (20px, the page h1).
  */
 @theme {
   --color-surface: var(--color-zinc-950);
@@ -44,6 +45,15 @@
   --text-caption--line-height: 1rem;
   --text-body: 14px;
   --text-body--line-height: 1.25rem;
+  --text-heading: 16px;
+  --text-heading--line-height: 1.5rem;
+  --text-title: 20px;
+  --text-title--line-height: 1.75rem;
+
+  /* Type (one pair): IBM Plex Sans for interface text, JetBrains Mono for machine
+   * strings (commands, paths, branches, code). System fonts stay as fallbacks. */
+  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
 /* ---------- Theme remap (G-34, G-19, G-20) ----------

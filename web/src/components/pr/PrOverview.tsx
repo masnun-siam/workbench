@@ -135,14 +135,14 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
   }, [d.reviews, d.comments]);
 
   const btn =
-    "hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs text-fg hover:bg-line disabled:opacity-50";
+    "hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption text-fg hover:bg-line disabled:opacity-50";
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="mx-auto max-w-4xl space-y-4 p-3 sm:p-5">
         {/* Merge readiness */}
         <section className="rounded-xl border border-line bg-raised/40 p-3 sm:p-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-caption">
             <ReadinessPill d={d} conflict={conflict} />
             <span className="text-fg-muted">·</span>
             <span className="inline-flex items-center gap-1 text-fg-muted">
@@ -190,7 +190,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                 onClick={() => setMergeOpen(true)}
                 disabled={busy !== null}
                 title={mergeTone === "danger" ? "Checks are failing or still running" : undefined}
-                className={`hit-target inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                className={`hit-target inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption font-semibold disabled:opacity-50 ${
                   mergeTone === "danger"
                     ? "border border-danger bg-transparent text-danger hover:bg-danger/10"
                     : "bg-accent text-surface hover:bg-accent/90"
@@ -262,7 +262,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
             ))}
           </div>
           {linked.length > 0 && (
-            <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 text-caption">
               <Link2 className="h-3.5 w-3.5 text-fg-muted" />
               <span className="text-fg-muted">Closes</span>
               {linked.map((i) => (
@@ -278,15 +278,15 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
               ))}
             </div>
           )}
-          <div className="text-sm">
-            {d.body?.trim() ? <MarkdownContent content={d.body} /> : <p className="text-xs italic text-fg-muted">No description.</p>}
+          <div className="text-body">
+            {d.body?.trim() ? <MarkdownContent content={d.body} /> : <p className="text-caption italic text-fg-muted">No description.</p>}
           </div>
         </section>
 
         {/* Checks */}
         {checks.length > 0 && (
           <section className="rounded-xl border border-line">
-            <h3 className="border-b border-line px-3 sm:px-4 py-2 text-xs font-semibold text-fg-muted">Checks</h3>
+            <h3 className="border-b border-line px-3 sm:px-4 py-2 text-caption font-semibold text-fg-muted">Checks</h3>
             <ul className="divide-y divide-line/70">
               {checks.map((c: PrCheck, i) => {
                 const st = checkState(c);
@@ -296,7 +296,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                     ? Math.max(0, Math.round((new Date(c.completedAt).getTime() - new Date(c.startedAt).getTime()) / 1000))
                     : null;
                 return (
-                  <li key={`${checkName(c)}-${i}`} className="flex items-center gap-2 px-3 sm:px-4 py-2 text-xs">
+                  <li key={`${checkName(c)}-${i}`} className="flex items-center gap-2 px-3 sm:px-4 py-2 text-caption">
                     {CHECK_ICON[st]}
                     <span className="min-w-0 flex-1 truncate text-fg">
                       {c.workflowName && c.workflowName !== checkName(c) ? (
@@ -319,12 +319,12 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
 
         {/* Conversation */}
         <section className="space-y-2">
-          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted">
+          <h3 className="flex items-center gap-1.5 text-caption font-semibold text-fg-muted">
             <MessageSquare className="h-3.5 w-3.5" /> Conversation
           </h3>
-          {timeline.length === 0 && <p className="text-xs text-fg-muted">No reviews or comments yet.</p>}
+          {timeline.length === 0 && <p className="text-caption text-fg-muted">No reviews or comments yet.</p>}
           {timeline.map((it) => (
-            <div key={it.key} className="rounded-xl border border-line bg-raised/40 p-3 text-xs">
+            <div key={it.key} className="rounded-xl border border-line bg-raised/40 p-3 text-caption">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-fg">{it.who}</span>
                 {it.kind === "review" && <ReviewStateTag state={it.state} />}
@@ -340,7 +340,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                 <Time value={it.at} className="text-caption text-fg-muted" />
               </div>
               {it.body.trim() && (
-                <div className="mt-1.5 text-sm">
+                <div className="mt-1.5 text-body">
                   <MarkdownContent content={it.body} compact />
                 </div>
               )}
@@ -352,7 +352,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
               onValueChange={setComment}
               rows={3}
               placeholder="Leave a comment on the PR (posts immediately, not part of a review)…"
-              className="w-full rounded-lg border border-line bg-surface p-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
+              className="w-full rounded-lg border border-line bg-surface p-2 text-caption text-fg placeholder:text-fg-muted focus:border-accent"
             />
             <div className="mt-1.5 flex justify-end">
               <button
@@ -367,7 +367,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                     "Comment posted."
                   )
                 }
-                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface disabled:opacity-50"
+                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" /> {busy === "comment" ? "Posting…" : "Comment"}
               </button>

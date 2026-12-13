@@ -233,7 +233,7 @@ export function ProjectSummaryPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setReleaseModal({ open: true, repoPath: codeRepos[0]?.path })}
-            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-surface hover:bg-accent transition-colors"
+            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:bg-accent/90 transition-colors"
           >
             <Rocket className="h-3.5 w-3.5" aria-hidden />
             Start release
@@ -241,7 +241,7 @@ export function ProjectSummaryPanel({
           <PermissionModeChip mode={defaultPermissionMode} />
           <button
             onClick={() => setShowCleanupModal(true)}
-            className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-3 text-xs font-medium text-fg hover:bg-line hover:text-white transition-colors"
+            className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line hover:text-white transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5 text-warning" />
             Cleanup
@@ -251,7 +251,7 @@ export function ProjectSummaryPanel({
         <button
           onClick={refreshAll}
           disabled={summaryQ.isFetching || epicsQ.isFetching || prsQ.isFetching}
-          className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-2.5 text-xs text-fg-muted hover:text-fg disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-2.5 text-caption text-fg-muted hover:text-fg disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${
@@ -265,7 +265,7 @@ export function ProjectSummaryPanel({
 
       {gitNotice && (
         <div
-          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-caption ${
             gitNotice.kind === "err"
               ? "border-danger/40 bg-danger/10 text-danger"
               : "border-success/30 bg-success/10 text-success"
@@ -278,15 +278,15 @@ export function ProjectSummaryPanel({
         </div>
       )}
 
-      {/* Top Row: Open Epics + Open PRs Snapshot */}
+      {/* Top Row: Open epics + Open PRs Snapshot */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Open Epics Card (2 cols) */}
+        {/* Open epics Card (2 cols) */}
         <section className="lg:col-span-2 rounded-xl border border-line bg-raised/50 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-accent" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-fg">
-                Open Epics
+              <h3 className="text-body font-semibold text-fg">
+                Open epics
               </h3>
               {!epicsQ.isLoading && (
                 <span className="rounded-full bg-accent/15 px-2 py-0.5 text-caption font-medium text-accent">
@@ -312,12 +312,12 @@ export function ProjectSummaryPanel({
               ))}
             </div>
           ) : epicsQ.isError ? (
-            <div className="flex items-center gap-2 text-xs text-danger">
+            <div className="flex items-center gap-2 text-caption text-danger">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span>{(epicsQ.error as Error)?.message || "Failed to load epics"}</span>
             </div>
           ) : epics.length === 0 ? (
-            <p className="text-xs text-fg-muted py-2">No open epics found for this project.</p>
+            <p className="text-caption text-fg-muted py-2">No open epics found for this project.</p>
           ) : (
             <div className="space-y-2">
               {(showAllEpics ? epics : epics.slice(0, 4)).map((epic) => {
@@ -343,7 +343,7 @@ export function ProjectSummaryPanel({
                               {epic.github_repo.split("/")[1] || epic.github_repo}
                             </span>
                           )}
-                          <span className="line-clamp-2 min-w-0 text-xs font-medium text-fg group-hover:text-white">
+                          <span className="line-clamp-2 min-w-0 text-caption font-medium text-fg group-hover:text-white">
                             {epic.title}
                           </span>
                         </div>
@@ -403,7 +403,7 @@ export function ProjectSummaryPanel({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <GitPullRequest className="h-4 w-4 text-success" />
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-fg">
+                <h3 className="text-body font-semibold text-fg">
                   Open PRs
                 </h3>
               </div>
@@ -421,7 +421,7 @@ export function ProjectSummaryPanel({
             ) : prsQ.isError ? (
               <ErrorState message="Could not load pull requests." onRetry={() => prsQ.refetch()} />
             ) : prsQ.data === undefined ? (
-              <p className="text-xs text-fg-muted">No PR data.</p>
+              <p className="text-caption text-fg-muted">No PR data.</p>
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 {(
@@ -453,14 +453,14 @@ export function ProjectSummaryPanel({
         </section>
       </div>
 
-      {/* Middle Row: Running Coordinator + Active Runs & Sessions */}
+      {/* Middle Row: Running Coordinator + Active runs and sessions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Coordinator Status Card */}
         <section className="rounded-xl border border-line bg-raised/50 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Radio className={`h-4 w-4 ${liveCoordinators.length > 0 ? "text-success" : "text-fg-muted"}`} />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-fg">
+              <h3 className="text-body font-semibold text-fg">
                 Coordinator
               </h3>
               {liveCoordinators.length > 0 && (
@@ -491,7 +491,7 @@ export function ProjectSummaryPanel({
             <Skeleton className="h-16 w-full" />
           ) : liveCoordinators.length === 0 ? (
             <div className="space-y-2">
-              <p className="text-xs text-fg-muted">No active coordinator running for this project.</p>
+              <p className="text-caption text-fg-muted">No active coordinator running for this project.</p>
               {lastDrainedCoordinator && (
                 <button
                   onClick={onOpenCoordinator}
@@ -515,7 +515,7 @@ export function ProjectSummaryPanel({
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-caption font-medium uppercase ${
+                          className={`rounded-full px-2 py-0.5 text-caption font-medium capitalize ${
                             run.loop_state === "paused"
                               ? "bg-warning/15 text-warning"
                               : "bg-success/15 text-success"
@@ -523,7 +523,7 @@ export function ProjectSummaryPanel({
                         >
                           {run.loop_state}
                         </span>
-                        <span className="text-xs font-medium text-fg truncate">
+                        <span className="text-caption font-medium text-fg truncate">
                           {run.repo || run.repo_dir}
                         </span>
                         <span className="text-caption text-fg-muted tabular-nums">
@@ -560,13 +560,13 @@ export function ProjectSummaryPanel({
           )}
         </section>
 
-        {/* Active Runs & Sessions Card */}
+        {/* Active runs and sessions Card */}
         <section className="rounded-xl border border-line bg-raised/50 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-accent" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-fg">
-                Active Runs & Sessions
+              <h3 className="text-body font-semibold text-fg">
+                Active runs and sessions
               </h3>
               <span className="rounded-full bg-line px-2 py-0.5 text-caption text-fg">
                 {activeRuns.length + activePtys.filter((p) => !p.run_id).length}
@@ -577,7 +577,7 @@ export function ProjectSummaryPanel({
           {summaryQ.isLoading ? (
             <Skeleton className="h-16 w-full" />
           ) : activeRuns.length === 0 && activePtys.length === 0 ? (
-            <p className="text-xs text-fg-muted">No active runs or terminals in this project.</p>
+            <p className="text-caption text-fg-muted">No active runs or terminals in this project.</p>
           ) : (
             <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
               {activeRuns.map((r) => (
@@ -587,7 +587,7 @@ export function ProjectSummaryPanel({
                   className="w-full flex items-center justify-between gap-2 rounded-lg border border-line bg-surface/60 hover:border-accent/40 px-3 py-2 text-left transition-colors"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium text-fg truncate">{r.title}</div>
+                    <div className="text-caption font-medium text-fg truncate">{r.title}</div>
                     <div className="text-caption text-fg-muted truncate">
                       {r.engine} · {r.activity || r.status}
                     </div>
@@ -606,7 +606,7 @@ export function ProjectSummaryPanel({
                     <div className="flex items-center gap-2 min-w-0">
                       <TerminalIcon className="h-3.5 w-3.5 text-fg-muted shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium text-fg truncate">
+                        <div className="text-caption font-medium text-fg truncate">
                           {p.name || p.command}
                         </div>
                         <div className="text-caption text-fg-muted font-mono truncate">{p.cwd}</div>
@@ -620,13 +620,13 @@ export function ProjectSummaryPanel({
         </section>
       </div>
 
-      {/* Git Status & Release Readiness Card */}
+      {/* Git status and release readiness Card */}
       <section className="rounded-xl border border-line bg-raised/50 p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FolderGit2 className="h-4 w-4 text-success" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-fg">
-              Git Status & Release Readiness
+            <h3 className="text-body font-semibold text-fg">
+              Git status and release readiness
             </h3>
             <span className="rounded-full bg-line px-2 py-0.5 text-caption text-fg-muted">
               {repos.length} {repos.length === 1 ? "repo" : "repos"}
@@ -637,7 +637,7 @@ export function ProjectSummaryPanel({
         {summaryQ.isLoading ? (
           <Skeleton className="h-20 w-full" />
         ) : repos.length === 0 ? (
-          <p className="text-xs text-fg-muted">No local repositories resolved.</p>
+          <p className="text-caption text-fg-muted">No local repositories resolved.</p>
         ) : (
           <div className="space-y-2.5">
             {repos.map((repo) => {
@@ -658,7 +658,7 @@ export function ProjectSummaryPanel({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap min-w-0">
-                      <span className="text-xs font-semibold text-fg">{repo.name}</span>
+                      <span className="text-caption font-semibold text-fg">{repo.name}</span>
                       {repo.role && (
                         <span className="rounded bg-line px-1.5 py-0.5 text-caption text-fg-muted">
                           {repo.role}
@@ -939,7 +939,7 @@ function StartReleaseModal({
     }
   };
 
-  const field = "w-full rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs text-fg";
+  const field = "w-full rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption text-fg";
 
   return (
     <Dialog
@@ -953,7 +953,7 @@ function StartReleaseModal({
           <button
             type="button"
             onClick={onClose}
-            className="hit-target rounded-lg px-3 text-xs text-fg-muted hover:bg-line"
+            className="hit-target rounded-lg px-3 text-caption text-fg-muted hover:bg-line"
           >
             Cancel
           </button>
@@ -961,7 +961,7 @@ function StartReleaseModal({
             type="button"
             onClick={handleLaunch}
             disabled={launching}
-            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-medium text-surface hover:bg-accent disabled:opacity-50"
+            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             {launching ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Rocket className="h-3.5 w-3.5" aria-hidden />}
             Start release
@@ -1002,7 +1002,7 @@ function StartReleaseModal({
         </Field>
 
         <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
-          <label className="hit-target inline-flex cursor-pointer items-center gap-2 text-xs text-fg">
+          <label className="hit-target inline-flex cursor-pointer items-center gap-2 text-caption text-fg">
             <input
               type="checkbox"
               checked={dryRun}
@@ -1016,7 +1016,7 @@ function StartReleaseModal({
             <Select
               value={engine}
               onChange={(e) => setEngine(e.target.value as Engine)}
-              className="rounded-lg border border-line bg-raised px-2 py-1 text-xs text-fg"
+              className="rounded-lg border border-line bg-raised px-2 py-1 text-caption text-fg"
             >
               <option value="claude">Claude</option>
               <option value="agy">Agy</option>
@@ -1182,7 +1182,7 @@ function ProjectCleanupModal({
       className="sm:!max-w-2xl"
       footer={
         <>
-          <div className="mr-auto text-xs text-fg-muted">
+          <div className="mr-auto text-caption text-fg-muted">
             {result
               ? "Done"
               : `${selectedCount} selected · ~${formatBytes(selectedBytes)} reclaimable`}
@@ -1190,7 +1190,7 @@ function ProjectCleanupModal({
           <button
             type="button"
             onClick={onClose}
-            className="hit-target rounded-lg px-3 text-xs text-fg-muted hover:bg-line"
+            className="hit-target rounded-lg px-3 text-caption text-fg-muted hover:bg-line"
           >
             {result ? "Close" : "Cancel"}
           </button>
@@ -1199,7 +1199,7 @@ function ProjectCleanupModal({
               type="button"
               onClick={handleRunCleanup}
               disabled={loading || running || selectedCount === 0}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-warning px-3.5 text-xs font-medium text-surface hover:bg-warning disabled:opacity-50"
+              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-warning px-3.5 text-caption font-medium text-surface hover:bg-warning disabled:opacity-50"
             >
               {running ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -1214,29 +1214,29 @@ function ProjectCleanupModal({
     >
       <div className="space-y-5 p-5">
           {loading ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-xs text-fg-muted">
+            <div className="flex items-center justify-center gap-2 py-12 text-caption text-fg-muted">
               <Loader2 className="h-4 w-4 animate-spin text-accent" />
               Scanning merged worktrees, merged-PR issues, and project caches…
             </div>
           ) : error ? (
-            <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+            <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 text-caption text-danger">
               {error}
             </div>
           ) : result ? (
             <div className="space-y-3">
               <div className="rounded-lg border border-success/30 bg-success/10 p-4 space-y-2">
-                <div className="flex items-center gap-2 text-sm font-semibold text-success">
+                <div className="flex items-center gap-2 text-body font-semibold text-success">
                   <CheckCircle2 className="h-4 w-4" />
                   Cleanup complete — reclaimed {formatBytes(result.reclaimed_bytes)}
                 </div>
-                <div className="text-xs text-fg space-y-1">
+                <div className="text-caption text-fg space-y-1">
                   <div>Worktrees removed: {result.removed_worktrees.length}</div>
                   <div>Issues closed: {result.closed_issues.length}</div>
                   <div>Caches cleaned: {result.cleaned_caches.length}</div>
                 </div>
               </div>
               {result.errors.length > 0 && (
-                <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning space-y-1">
+                <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-caption text-warning space-y-1">
                   <div className="font-semibold">Some items reported errors:</div>
                   {result.errors.map((err, idx) => (
                     <div key={idx} className="font-mono text-caption">{err}</div>
@@ -1249,12 +1249,12 @@ function ProjectCleanupModal({
               {/* 1. Merged Worktrees */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                  <h4 className="text-caption font-semibold text-fg-muted">
                     Merged Worktrees ({preview.worktrees.length})
                   </h4>
                 </div>
                 {preview.worktrees.length === 0 ? (
-                  <p className="text-xs text-fg-muted">No merged secondary worktrees found.</p>
+                  <p className="text-caption text-fg-muted">No merged secondary worktrees found.</p>
                 ) : (
                   <div className="space-y-1.5">
                     {preview.worktrees.map((w) => (
@@ -1276,7 +1276,7 @@ function ProjectCleanupModal({
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-mono text-fg">{w.branch || "(detached)"}</span>
+                              <span className="text-caption font-mono text-fg">{w.branch || "(detached)"}</span>
                               <span className="rounded bg-line px-1.5 py-0.5 text-caption text-fg-muted">
                                 {w.pr_number ? `PR #${w.pr_number} merged` : "git merged"}
                               </span>
@@ -1306,11 +1306,11 @@ function ProjectCleanupModal({
 
               {/* 2. Open Issues with Merged PRs */}
               <div className="space-y-2">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                <h4 className="text-caption font-semibold text-fg-muted">
                   Open Issues with Merged PRs ({preview.issues.length})
                 </h4>
                 {preview.issues.length === 0 ? (
-                  <p className="text-xs text-fg-muted">No open issues linked to recently merged PRs.</p>
+                  <p className="text-caption text-fg-muted">No open issues linked to recently merged PRs.</p>
                 ) : (
                   <div className="space-y-1.5">
                     {preview.issues.map((i) => {
@@ -1329,7 +1329,7 @@ function ProjectCleanupModal({
                             className="mt-0.5 rounded border-line bg-surface"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="text-xs text-fg truncate">
+                            <div className="text-caption text-fg truncate">
                               <span className="font-mono text-fg-muted">#{i.issue_number}</span> {i.issue_title}
                             </div>
                             <div className="text-caption text-success/90">
@@ -1348,11 +1348,11 @@ function ProjectCleanupModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <HardDrive className="h-3.5 w-3.5 text-fg-muted" />
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                    <h4 className="text-caption font-semibold text-fg-muted">
                       Project Libraries & Build Caches ({preview.caches.length})
                     </h4>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-caption text-fg cursor-pointer">
                     <input
                       type="checkbox"
                       disabled={savingCfg}
@@ -1392,7 +1392,7 @@ function ProjectCleanupModal({
                 )}
 
                 {preview.caches.length === 0 ? (
-                  <p className="text-xs text-fg-muted">No cleanable project-local caches detected.</p>
+                  <p className="text-caption text-fg-muted">No cleanable project-local caches detected.</p>
                 ) : (
                   <div className="space-y-1.5">
                     {preview.caches.map((c) => (
@@ -1416,7 +1416,7 @@ function ProjectCleanupModal({
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-mono text-fg">{c.label}</span>
+                              <span className="text-caption font-mono text-fg">{c.label}</span>
                               <span className="rounded bg-line px-1.5 py-0.5 text-caption text-fg-muted">
                                 {c.repo_name}
                               </span>

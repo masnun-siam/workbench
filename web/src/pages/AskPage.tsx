@@ -80,7 +80,7 @@ export function AskPage({ engine, onEngine, model, onModel, getContext, onLink, 
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className={`mx-auto w-full px-3 pt-2 sm:px-4 ${activity ? "max-w-5xl" : "max-w-3xl"}`}>
+      <div className={`mx-auto w-full px-3 pt-3 sm:px-4 md:px-6 md:pt-6 ${activity ? "max-w-5xl" : "max-w-3xl"}`}>
         <PageHeader title="Ask" />
         <Tabs
           label="Ask views"
@@ -248,7 +248,7 @@ function HistoryTab({ isActive, onNew, onOpen }: { isActive: boolean; onNew: () 
         <div className="space-y-4">
           {groups.map((g) => (
             <section key={g.label} aria-label={g.label}>
-              <h2 className="mb-1.5 px-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">{g.label}</h2>
+              <h2 className="mb-1.5 px-1 text-body font-semibold text-fg">{g.label}</h2>
               <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised/40">
                 {g.chats.map((c) => (
                   <li key={c.id} className="flex items-center">

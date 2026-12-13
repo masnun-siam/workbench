@@ -621,8 +621,8 @@ function AppShell() {
     setQuickCaptureDetail(undefined);
     setQuickCaptureOpen(true);
   };
-  const attentionLabel = "Needs Attention";
-  // Named from its content ("Needs Attention 3"), so the visible count is part of the name (A-71).
+  const attentionLabel = "Needs attention";
+  // Named from its content ("Needs attention 3"), so the visible count is part of the name (A-71).
   const attentionBadge = attentionSnapshot.total_count > 0 && (
     <span
       className={`absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-caption font-bold leading-none text-white ${
@@ -690,7 +690,7 @@ function AppShell() {
                 <span
                   aria-hidden
                   className={`absolute -right-0.5 -top-0.5 min-w-4 rounded-full px-1 text-center text-caption font-bold leading-4 ${
-                    runsBadgeTone === "amber" ? "bg-amber-500 text-zinc-950" : "bg-indigo-600 text-white"
+                    runsBadgeTone === "amber" ? "bg-amber-500 text-zinc-950" : "bg-accent text-surface"
                   }`}
                 >
                   {badge}
@@ -733,7 +733,7 @@ function AppShell() {
     >
       <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />
       <span className="min-w-0 flex-1">
-        <span className="block text-caption uppercase tracking-wider text-zinc-400">Project</span>
+        <span className="block text-caption text-zinc-400">Project</span>
         <span className="block truncate text-body font-medium text-zinc-100">
           {selectedProject?.name ?? "None selected"}
         </span>
@@ -858,7 +858,7 @@ function AppShell() {
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <div aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-caption font-bold text-white">
+            <div aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-caption font-bold text-surface">
               W
             </div>
             {wide && <span className="text-body font-semibold tracking-tight text-zinc-100">Workbench</span>}
@@ -931,7 +931,7 @@ function AppShell() {
       <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-zinc-950">
       <main id="main" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden bg-zinc-950">
         <ProjectScopeProvider value={projectScope}>
-        <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading…</div>}>
+        <Suspense fallback={<div className="p-6 text-caption text-zinc-500">Loading…</div>}>
         <TabPanel id="home" active={tab === "home"} visited={visitedTabs.has("home")} scroll>
             <CommandCenterPage
               projects={projects}
@@ -1145,7 +1145,7 @@ function AppShell() {
               />
             ) : settingsIsError ? (
               <div className="mx-auto max-w-xl p-6">
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-5 text-xs text-rose-200 space-y-3">
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-5 text-caption text-rose-200 space-y-3">
                   <div className="flex items-center gap-2 font-semibold text-rose-300">
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     Failed to load settings
@@ -1157,14 +1157,14 @@ function AppShell() {
                   </p>
                   <button
                     onClick={() => refetchSettings()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 hover:bg-rose-500/30"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1.5 text-caption font-medium text-rose-100 hover:bg-rose-500/30"
                   >
                     <RefreshCw className="h-3.5 w-3.5" /> Retry
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="flex h-full items-center justify-center p-6 text-xs text-zinc-500">
+              <div className="flex h-full items-center justify-center p-6 text-caption text-zinc-500">
                 {settingsLoading ? "Loading settings..." : "Preparing settings..."}
               </div>
             )}
@@ -1234,7 +1234,7 @@ function AppShell() {
                     <span
                       aria-hidden
                       className={`absolute -right-2.5 -top-1.5 min-w-4 rounded-full px-1 text-center text-caption font-bold leading-4 ${
-                        runsBadgeTone === "amber" ? "bg-amber-500 text-zinc-950" : "bg-indigo-600 text-white"
+                        runsBadgeTone === "amber" ? "bg-amber-500 text-zinc-950" : "bg-accent text-surface"
                       }`}
                     >
                       {badge}
@@ -1297,7 +1297,7 @@ function AppShell() {
         </nav>
         <div className="space-y-0.5 border-t border-zinc-800 p-2">
           {[
-            { label: "New Quick Note", icon: <StickyNote className="h-5 w-5 text-amber-300" aria-hidden />, run: openQuickCaptureModal },
+            { label: "New quick note", icon: <StickyNote className="h-5 w-5 text-amber-300" aria-hidden />, run: openQuickCaptureModal },
             { label: "Ask Workbench", icon: <Bot className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => setChatOpen(true) },
             { label: "Search", icon: <Search className="h-5 w-5 text-zinc-300" aria-hidden />, run: () => setPaletteOpen(true) },
             { label: "Connect Android", icon: <QrCode className="h-5 w-5 text-indigo-400" aria-hidden />, run: () => setConnectMobileOpen(true) },

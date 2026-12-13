@@ -114,7 +114,7 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
       </div>
 
       {(loadError || refreshError) && (
-        <div className="flex items-start gap-1.5 text-xs text-danger">
+        <div className="flex items-start gap-1.5 text-caption text-danger">
           <AlertCircle aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="break-words">{refreshError || loadError}</span>
         </div>
@@ -152,7 +152,7 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
               value={recipientId}
               onChange={(e) => onChange(e.target.value, byId.get(e.target.value.trim())?.label ?? recipientLabel)}
               placeholder="C… / U… / D…"
-              className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+              className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
             />
           </Field>
           <Field label="Label">
@@ -160,7 +160,7 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
               value={recipientLabel}
               onChange={(e) => onChange(recipientId, e.target.value)}
               placeholder="#general"
-              className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+              className="hit-target w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
             />
           </Field>
         </div>

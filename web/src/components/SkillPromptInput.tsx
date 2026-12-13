@@ -387,7 +387,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
             placeAbove ? "bottom-full mb-2" : "top-full mt-2"
           }`}
         >
-          <div className="flex items-center justify-between border-b border-line px-3 py-2 text-caption font-medium uppercase tracking-wider text-fg-muted">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2 text-caption font-medium text-fg-muted">
             <span className="flex items-center gap-1.5">
               <Sparkles className="h-3 w-3 text-accent" />
               Skills
@@ -401,7 +401,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
           </div>
           <div ref={listRef} className="max-h-72 overflow-y-auto overscroll-contain p-1.5">
             {results.length === 0 ? (
-              <div className="px-3 py-6 text-center text-xs text-fg-muted">
+              <div className="px-3 py-6 text-center text-caption text-fg-muted">
                 No skill matches — Esc to type plain text
               </div>
             ) : (
@@ -430,7 +430,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
-                        <span className="truncate font-mono text-xs text-fg">
+                        <span className="truncate font-mono text-caption text-fg">
                           <span className="text-fg-muted">/{s.namespace}:</span>
                           <Highlight text={s.name} query={token?.query ?? ""} />
                         </span>

@@ -31,7 +31,7 @@ export function ShortcutsHelp({ open, onClose }: { open: boolean; onClose: () =>
       <div className="space-y-4 px-4 py-3">
         {GROUPS.map((g) => (
           <section key={g.title} aria-label={g.title}>
-            <h3 className="mb-1.5 text-caption font-semibold uppercase tracking-wider text-fg-muted">{g.title}</h3>
+            <h3 className="mb-1.5 text-body font-semibold text-fg">{g.title}</h3>
             <dl className="space-y-1.5">
               {g.items.map((i) => (
                 <div key={i.keys} className="flex items-center justify-between gap-3 text-body">

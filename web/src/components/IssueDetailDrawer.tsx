@@ -287,7 +287,7 @@ export function IssueDetailDrawer({
           </section>
 
           <section>
-            <h3 className="mb-2 flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+            <h3 className="mb-2 flex items-center gap-1.5 text-body font-semibold text-fg">
               <MessageSquare className="h-3.5 w-3.5" aria-hidden />
               Comments {detail ? `(${comments.length})` : ""}
             </h3>

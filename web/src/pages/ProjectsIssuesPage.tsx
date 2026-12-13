@@ -505,7 +505,7 @@ export function ProjectsIssuesPage({
   const list = (
     <>
       <div className="flex items-center justify-between border-b border-line px-4 py-2">
-        <h2 className="text-caption font-semibold uppercase tracking-wider text-fg-muted">
+        <h2 className="text-body font-semibold text-fg">
           Projects ({projects.length})
         </h2>
         <div className="flex items-center gap-1">
@@ -862,7 +862,7 @@ export function ProjectsIssuesPage({
                   </button>
                 </div>
               ) : (
-                <h2 className="min-w-0 break-words text-lg font-semibold text-fg">{selectedProject.name}</h2>
+                <h2 className="min-w-0 break-words text-heading font-semibold text-fg">{selectedProject.name}</h2>
               )}
               {selectedProject.kind === "product_docs" && (
                 <span className={CHIP_AMBER}>Product Docs (.blubird/repos.json)</span>

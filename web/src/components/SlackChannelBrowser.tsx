@@ -99,7 +99,7 @@ export function SlackChannelBrowser() {
 
   return (
     <div className="space-y-3 rounded-xl border border-line bg-raised p-3 sm:p-4">
-      <h2 className="flex items-center gap-2 text-xs font-semibold text-accent">
+      <h2 className="flex items-center gap-2 text-body font-semibold text-fg">
         <MessagesSquare aria-hidden className="h-3.5 w-3.5" /> Channels and threads
       </h2>
       <SlackChannelSearch onSelect={selectChannel} selectedId={channel?.id} />
@@ -107,7 +107,7 @@ export function SlackChannelBrowser() {
       {channel && (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2 text-caption">
               {thread && (
                 <button
                   onClick={() => setThread(null)}
@@ -123,7 +123,7 @@ export function SlackChannelBrowser() {
             </div>
             <button
               onClick={() => conv.refetch()}
-              className="hit-target inline-flex items-center gap-1 text-xs text-accent hover:text-accent"
+              className="hit-target inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
             >
               <RefreshCw aria-hidden className={`h-3 w-3 ${conv.isFetching ? "animate-spin" : ""}`} /> Refresh
             </button>
@@ -131,7 +131,7 @@ export function SlackChannelBrowser() {
 
           <div className="max-h-[420px] divide-y divide-line overflow-y-auto rounded-lg border border-line bg-surface">
             {conv.isLoading && (
-              <div className="flex items-center gap-2 p-4 text-xs text-fg-muted">
+              <div className="flex items-center gap-2 p-4 text-caption text-fg-muted">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading…
               </div>
             )}
@@ -142,10 +142,10 @@ export function SlackChannelBrowser() {
               />
             )}
             {!conv.isLoading && !conv.error && messages.length === 0 && (
-              <div className="p-4 text-xs text-fg-muted">No messages.</div>
+              <div className="p-4 text-caption text-fg-muted">No messages.</div>
             )}
             {messages.map((m) => (
-              <div key={m.ts} className="group px-3 py-2 text-xs">
+              <div key={m.ts} className="group px-3 py-2 text-caption">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="truncate font-medium text-fg">
                     {m.user_name || m.user || (m.is_bot ? "bot" : "unknown")}
@@ -191,7 +191,7 @@ export function SlackChannelBrowser() {
                           onClick={() => react(m, r.name)}
                           disabled={reactingKey !== null}
                           title={`:${r.name}:`}
-                          className="rounded-md px-1 text-sm hover:bg-line disabled:opacity-40"
+                          className="rounded-md px-1 text-body hover:bg-line disabled:opacity-40"
                         >
                           {reactingKey === `${m.ts}:${r.name}` ? "…" : r.glyph}
                         </button>
@@ -220,12 +220,12 @@ export function SlackChannelBrowser() {
               }}
               aria-label={thread ? "Reply in thread" : `Message ${channel.label}`}
               placeholder={thread ? "Reply in thread… (⌘↵ to send)" : `Message ${channel.label}… (⌘↵ to send)`}
-              className="min-w-0 flex-1 rounded-lg border border-line bg-surface p-2 text-xs text-fg placeholder:text-fg-muted outline-none focus:border-accent"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-surface p-2 text-caption text-fg placeholder:text-fg-muted outline-none focus:border-accent"
             />
             <button
               onClick={sendReply}
               disabled={sending || !reply.trim()}
-              className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-xs font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
+              className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
               {sending ? "Sending…" : thread ? "Reply" : "Send"}

@@ -215,15 +215,15 @@ export function AttentionDrawer({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} label="Needs Attention" hideHeader variant="drawer">
+    <Dialog open={open} onClose={onClose} label="Needs attention" hideHeader variant="drawer">
       <div className="flex h-full min-h-0 flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
           <div className="flex items-center gap-2">
             <Bell className="h-4 w-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Needs Attention</h2>
+            <h2 className="text-body font-semibold text-zinc-100">Needs attention</h2>
             {snapshot.total_count > 0 && (
-              <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+              <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-caption font-medium text-indigo-300">
                 {snapshot.total_count}
               </span>
             )}
@@ -239,12 +239,12 @@ export function AttentionDrawer({
         </div>
 
         {/* Notification controls bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-900/40 px-4 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-900/40 px-4 py-2 text-caption">
           <div className="flex items-center gap-2">
             {perm === "granted" ? (
               <button
                 onClick={() => updatePrefs({ desktopEnabled: !prefs.desktopEnabled })}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 border text-[11px] transition ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 border text-caption transition ${
                   prefs.desktopEnabled
                     ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
                     : "border-zinc-700 bg-zinc-900 text-zinc-400"
@@ -256,7 +256,7 @@ export function AttentionDrawer({
             ) : perm !== "unsupported" ? (
               <button
                 onClick={handleEnableDesktop}
-                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-[11px] text-indigo-300 hover:bg-indigo-500/25"
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-caption text-indigo-300 hover:bg-indigo-500/25"
               >
                 <Bell className="h-3 w-3" />
                 Enable desktop alerts
@@ -278,7 +278,7 @@ export function AttentionDrawer({
           {snapshot.snoozed_count > 0 && (
             <button
               onClick={() => setShowSnoozed((v) => !v)}
-              className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-2"
+              className="text-caption text-zinc-400 hover:text-zinc-200 underline underline-offset-2"
             >
               {showSnoozed ? "Hide snoozed" : `Show snoozed (${snapshot.snoozed_count})`}
             </button>
@@ -290,8 +290,8 @@ export function AttentionDrawer({
           {displayedItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <CheckCircle2 className="h-9 w-9 text-emerald-500/70 mb-2" />
-              <p className="text-sm font-medium text-zinc-200">All clear</p>
-              <p className="mt-1 text-xs text-zinc-500 max-w-[260px]">
+              <p className="text-body font-medium text-zinc-200">All clear</p>
+              <p className="mt-1 text-caption text-zinc-500 max-w-[260px]">
                 No runs waiting for input, stalled coordinators, failing PRs, or blocked tasks.
               </p>
             </div>
@@ -319,7 +319,7 @@ export function AttentionDrawer({
                       onClick={() => handleJump(item)}
                       className="flex-1 text-left group"
                     >
-                      <div className="flex items-center gap-1.5 text-[11px]">
+                      <div className="flex items-center gap-1.5 text-caption">
                         {item.severity === "urgent" ? (
                           <AlertCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                         ) : item.kind.startsWith("pr_") ? (
@@ -329,18 +329,18 @@ export function AttentionDrawer({
                         )}
                         <span className="font-medium text-zinc-300">{kindLabel(item.kind)}</span>
                         {item.project_name && (
-                          <span className="truncate rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          <span className="truncate rounded bg-zinc-800 px-1.5 py-0.5 text-caption text-zinc-400">
                             {item.project_name}
                           </span>
                         )}
-                        <span className="ml-auto text-[10px] text-zinc-500 shrink-0">
+                        <span className="ml-auto text-caption text-zinc-500 shrink-0">
                           {relativeTime(item.timestamp)}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs font-medium text-zinc-100 group-hover:text-indigo-300 line-clamp-1">
+                      <p className="mt-1 text-caption font-medium text-zinc-100 group-hover:text-indigo-300 line-clamp-1">
                         {item.title}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-zinc-400 line-clamp-2">
+                      <p className="mt-0.5 text-caption text-zinc-400 line-clamp-2">
                         {item.subtitle}
                       </p>
                     </button>
@@ -361,12 +361,12 @@ export function AttentionDrawer({
                         }}
                         placeholder="Type reply to agent…"
                         autoFocus
-                        className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500"
+                        className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500"
                       />
                       <button
                         onClick={() => void handleInlineReply(item)}
                         disabled={isBusy || !replyText.trim()}
-                        className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
                       >
                         <Send className="h-3 w-3" />
                       </button>
@@ -374,7 +374,7 @@ export function AttentionDrawer({
                   )}
 
                   {/* Action row */}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-caption">
                     {item.kind === "run_waiting" && item.run_id && (
                       <button
                         onClick={() => {

@@ -8,6 +8,7 @@ import type {
   FlowContext,
   Confirmation,
   McpCall,
+  FrontdoorAttachment,
   FrontdoorEngine,
   FrontdoorModel,
   HermesMemory,
@@ -278,15 +279,81 @@ export const api = {
 
   frontdoorListChats: (limit = 100) =>
     req<RunRecord[]>(`/api/frontdoor/chats?limit=${limit}`),
-  frontdoorCreateChat: (body: { message: string; engine?: FrontdoorEngine; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
+  frontdoorCreateChat: (body: {
+    message: string;
+    engine?: FrontdoorEngine;
+    model?: FrontdoorModel;
+    context?: Record<string, unknown>;
+    attachments?: FrontdoorAttachment[];
+  }) =>
     req<{ chat: RunRecord }>("/api/frontdoor/chats", { method: "POST", body: JSON.stringify(body) }),
-  frontdoorSend: (id: string, body: { message: string; engine?: FrontdoorEngine; model?: FrontdoorModel; context?: Record<string, unknown> }) =>
+  frontdoorSend: (
+    id: string,
+    body: {
+      message: string;
+      engine?: FrontdoorEngine;
+      model?: FrontdoorModel;
+      context?: Record<string, unknown>;
+      attachments?: FrontdoorAttachment[];
+    }
+  ) =>
     req<{ ok: boolean }>(`/api/frontdoor/chats/${encodeURIComponent(id)}/messages`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
   frontdoorCancel: (id: string) =>
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  frontdoorRetryWithClaude: (
+    id: string,
+    body?: { model?: FrontdoorModel; message?: string; context?: Record<string, unknown> }
+  ) =>
+    req<{ chat: RunRecord }>(`/api/frontdoor/chats/${encodeURIComponent(id)}/retry-claude`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  frontdoorHandoff: (
+    id: string,
+    body: {
+      project_id?: string;
+      repo_path?: string;
+      engine?: string;
+      permission_mode?: string;
+      title?: string;
+      extra_instructions?: string;
+      launch?: boolean;
+    }
+  ) =>
+    req<{ title?: string; prompt?: string; run?: RunRecord }>(
+      `/api/frontdoor/chats/${encodeURIComponent(id)}/handoff`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  frontdoorUploadAsset: async (file: File | Blob): Promise<FrontdoorAttachment> => {
+    const token = getStoredToken();
+    const filename = file instanceof File && file.name ? file.name : "pasted-image.png";
+    const sp = new URLSearchParams({ filename });
+    const headers: Record<string, string> = {
+      "Content-Type": file.type || "image/png",
+      "X-Filename": filename,
+    };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch(`/api/frontdoor/assets?${sp}`, {
+      method: "POST",
+      headers,
+      body: file,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      let msg = `Upload failed (${res.status})`;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        if (errText) msg = errText;
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return (await res.json()) as FrontdoorAttachment;
+  },
   frontdoorDelete: (id: string) =>
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}`, { method: "DELETE" }),
   hermesStatus: () => req<HermesStatus>("/api/frontdoor/hermes/status"),
@@ -306,6 +373,11 @@ export const api = {
     req<{ result: unknown }>(`/api/mcp/confirmations/${encodeURIComponent(token)}/approve`, { method: "POST" }),
   mcpDeny: (token: string) =>
     req<unknown>(`/api/mcp/confirmations/${encodeURIComponent(token)}/deny`, { method: "POST" }),
+  mcpBatchConfirm: (tokens: string[], decision: "approve" | "deny") =>
+    req<{ results: Array<{ token: string; ok: boolean; error?: string }> }>("/api/mcp/confirmations/batch", {
+      method: "POST",
+      body: JSON.stringify({ tokens, decision }),
+    }),
   mcpCalls: (
     params: {
       limit?: number;

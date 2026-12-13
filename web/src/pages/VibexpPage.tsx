@@ -91,7 +91,7 @@ function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: st
     <div className="flex h-full flex-col overflow-hidden">
       <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0 flex-1 self-center">
-          <div className="font-mono text-caption uppercase tracking-wider text-fg-muted">{kind}</div>
+          <div className="text-caption capitalize text-fg-muted">{kind}</div>
           <h2 className="truncate text-body font-semibold text-fg">{body ? itemTitle(body) : id}</h2>
         </div>
         <IconButton label="Close" onClick={onClose}>
@@ -134,7 +134,7 @@ function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: st
             </div>
             {relations && relations.length > 0 && (
               <div>
-                <div className="mb-1 flex items-center gap-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+                <div className="mb-1 flex items-center gap-1 text-caption font-semibold text-fg-muted">
                   <Link2 className="h-3 w-3" aria-hidden /> Relations
                 </div>
                 <div className="space-y-0.5 font-mono text-caption text-fg-muted">
@@ -252,7 +252,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
       body: wrap
         ? `Writes this session's learnings, guidelines and reports to VibeXP in ${target}.`
         : `Rewrites and archives existing memories and artifacts in VibeXP for ${target}.`,
-      confirmLabel: wrap ? "Run Wrap" : "Run Consolidate",
+      confirmLabel: wrap ? "Run wrap" : "Run Consolidate",
       onConfirm: () => startRun(skill),
     });
   };
@@ -296,7 +296,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
   const helper = "text-caption text-fg-muted";
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="max-h-[60dvh] shrink-0 space-y-3 overflow-y-auto border-b border-line px-3 py-3 sm:px-6 lg:max-h-none">
+      <div className="max-h-[60dvh] shrink-0 space-y-3 overflow-y-auto border-b border-line px-3 py-3 sm:px-6 md:pb-4 md:pt-6 lg:max-h-none">
         <PageHeader
           title="VibeXP"
           subtitle="The team's knowledge base. Prime before a task, wrap after it."
@@ -560,7 +560,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
               body="Artifacts are runbooks, reports and design docs. /vibexp:wrap publishes them at the end of a session."
               action={
                 <button type="button" onClick={() => writeLaunch("vibexp:wrap")} className={btn}>
-                  Run Wrap
+                  Run wrap
                 </button>
               }
             />

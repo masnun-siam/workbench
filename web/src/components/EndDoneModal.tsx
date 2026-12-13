@@ -115,7 +115,7 @@ export function EndDoneModal({ onClose, onEnded }: { onClose: () => void; onEnde
     return (
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <div className={`font-semibold uppercase tracking-wider ${tone}`}>
+          <div className={`font-semibold ${tone}`}>
             {label} ({list.length})
           </div>
           <button

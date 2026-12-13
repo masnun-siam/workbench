@@ -1,10 +1,10 @@
 // @ui-tokens
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, ChevronRight, Copy, Loader2, RotateCcw, Send, ShieldQuestion, Square, X } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Check, ChevronRight, Copy, ImagePlus, Loader2, RotateCcw, Send, ShieldQuestion, Sparkles, Square, Terminal, X } from "lucide-react";
 import { api, withAuthQuery } from "../api";
 import { onFrontdoorPrompt, takeFrontdoorPrompt } from "../lib/quickNoteDraft";
-import type { Confirmation, FrontdoorEngine, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
+import type { Confirmation, FrontdoorAttachment, FrontdoorEngine, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { DictateButton, DictationBanner, useDictationInput } from "./DictationControls";
 import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
@@ -30,10 +30,68 @@ interface ToolInfo {
 }
 
 type Item =
-  | { kind: "user"; key: string; text: string; modelNote?: string; toolsNote?: string }
+  | { kind: "user"; key: string; text: string; attachments?: FrontdoorAttachment[]; modelNote?: string; toolsNote?: string }
   | { kind: "assistant"; key: string; text: string; modelBadge?: string }
   | { kind: "tools"; key: string; tools: ToolInfo[] }
   | { kind: "error"; key: string; text: string };
+
+interface Recipe {
+  command: string;
+  label: string;
+  description: string;
+  prompt: string;
+}
+
+const BUILTIN_RECIPES: Recipe[] = [
+  {
+    command: "/morning-brief",
+    label: "Morning brief",
+    description: "Summarize open PRs, active runs, attention alerts, and today's tasks",
+    prompt: "Run my morning-brief: summarize open PRs, active or stuck runs, attention alerts, and today's tasks.",
+  },
+  {
+    command: "/attention",
+    label: "Needs attention",
+    description: "Check the Needs Attention inbox right now",
+    prompt: "Check attention_list (with refresh=true) and tell me what needs my attention right now, grouped by urgency.",
+  },
+  {
+    command: "/pr-triage",
+    label: "PRs needing me",
+    description: "Check CI failures, review comments, and merge-ready PRs",
+    prompt: "Triage my open PRs: check CI failures, unresolved review comments, and what's ready to merge.",
+  },
+  {
+    command: "/slack-catchup",
+    label: "Slack catchup",
+    description: "Recent Slack activity and messages needing a reply",
+    prompt: "Catch me up on recent Slack activity and anything that needs my reply.",
+  },
+  {
+    command: "/task-capture",
+    label: "Capture task…",
+    description: "Create a new tsk task",
+    prompt: "Add a task: ",
+  },
+  {
+    command: "/schedule",
+    label: "Schedule brief…",
+    description: "Create or list scheduled front-door briefs and routines",
+    prompt: "Schedule a front-door routine: ",
+  },
+  {
+    command: "/docs",
+    label: "Lookup docs…",
+    description: "Search library/API documentation via ketch docs",
+    prompt: "Look up docs using web_docs: ",
+  },
+  {
+    command: "/code",
+    label: "Search code…",
+    description: "Search open-source code examples via ketch code",
+    prompt: "Search open-source code using web_code: ",
+  },
+];
 
 function formatModelBadge(p: Record<string, unknown>): string | undefined {
   const m = typeof p.model_used === "string" && p.model_used.trim() ? p.model_used.trim() : undefined;
@@ -60,15 +118,18 @@ function buildItems(events: RunEventRecord[]): Item[] {
   for (const ev of events) {
     const p = safeParse(ev.payload_json);
     switch (ev.event_type) {
-      case "user_message":
+      case "user_message": {
+        const rawAtts = Array.isArray(p.attachments) ? (p.attachments as FrontdoorAttachment[]) : [];
         out.push({
           kind: "user",
           key: `u${ev.seq}`,
           text: String(p.text ?? ""),
+          attachments: rawAtts.length > 0 ? rawAtts : undefined,
           modelNote: typeof p.model_reason === "string" && p.model_reason ? p.model_reason : undefined,
           toolsNote: typeof p.tools_reason === "string" && p.tools_reason ? p.tools_reason : undefined,
         });
         break;
+      }
       case "assistant":
       case "assistant_delta": {
         const text = String(p.text ?? "");
@@ -153,6 +214,17 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [actingToken, setActingToken] = useState<string | null>(null);
+  const [batchActing, setBatchActing] = useState(false);
+  const [batchArmed, setBatchArmed] = useState(false);
+  const [attachments, setAttachments] = useState<FrontdoorAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [escalating, setEscalating] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffProjectId, setHandoffProjectId] = useState("");
+  const [handoffEngine, setHandoffEngine] = useState<"claude" | "agy">("claude");
+  const [handoffExtra, setHandoffExtra] = useState("");
+  const [handoffLaunching, setHandoffLaunching] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const seen = useRef(new Set<number>());
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -249,6 +321,42 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     retry: false,
   });
 
+  const { data: hermesSkills = [] } = useQuery({
+    queryKey: ["hermes-skills"],
+    queryFn: () => api.hermesListSkills(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const { data: projects = [] } = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.listProjects(),
+    enabled: handoffOpen,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const recipes = useMemo<Recipe[]>(() => {
+    const seenCmds = new Set(BUILTIN_RECIPES.map((r) => r.command));
+    const dynamic: Recipe[] = hermesSkills
+      .filter((s) => s.name && !seenCmds.has(`/${s.name}`))
+      .map((s) => ({
+        command: `/${s.name}`,
+        label: s.name.replace(/[-_]+/g, " "),
+        description: s.description || `Run Hermes skill ${s.name}`,
+        prompt: `Run the ${s.name} skill`,
+      }));
+    return [...BUILTIN_RECIPES, ...dynamic];
+  }, [hermesSkills]);
+
+  const slashQuery = input.startsWith("/") && !input.includes("\n") && !input.includes(" ") ? input.toLowerCase() : null;
+  const slashMatches = useMemo(() => {
+    if (!slashQuery) return [];
+    return recipes.filter(
+      (r) => r.command.toLowerCase().startsWith(slashQuery) || r.label.toLowerCase().includes(slashQuery.slice(1))
+    );
+  }, [slashQuery, recipes]);
+
   const hermesNeedsSetup =
     effectiveEngine === "hermes" &&
     hermesStatus != null &&
@@ -280,7 +388,8 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
 
   const send = async (overrideMessage?: string) => {
     const message = (overrideMessage ?? input).trim();
-    if (!message || busy) return;
+    const pendingAttachments = overrideMessage ? [] : attachments;
+    if ((!message && pendingAttachments.length === 0) || busy) return;
     setSending(true);
     setError("");
     try {
@@ -289,6 +398,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           message,
           model: effectiveEngine === "claude" ? model : undefined,
           context: getContext(),
+          attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
         });
         setRun((prev) => (prev ? { ...prev, status: "running" } : prev));
       } else {
@@ -297,14 +407,101 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           engine,
           model: engine === "claude" ? model : undefined,
           context: getContext(),
+          attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
         });
         onChatCreated(chat);
       }
-      setInput("");
+      if (!overrideMessage) {
+        setInput("");
+        setAttachments([]);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to send");
     } finally {
       setSending(false);
+    }
+  };
+
+  const uploadFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (list.length === 0) return;
+    setUploading(true);
+    setError("");
+    try {
+      const uploaded = await Promise.all(list.map((f) => api.frontdoorUploadAsset(f)));
+      setAttachments((prev) => [...prev, ...uploaded]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Image upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const retryWithClaude = async (messageOverride?: string) => {
+    if (!chatId || escalating) return;
+    setEscalating(true);
+    setError("");
+    try {
+      const { chat } = await api.frontdoorRetryWithClaude(chatId, {
+        model,
+        message: messageOverride,
+        context: getContext(),
+      });
+      onSwitchEngine?.("claude");
+      onChatCreated(chat);
+      qc.invalidateQueries({ queryKey: ["fd-chats"] });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to retry with Claude");
+    } finally {
+      setEscalating(false);
+    }
+  };
+
+  const launchHandoff = async () => {
+    if (!chatId || handoffLaunching) return;
+    setHandoffLaunching(true);
+    setError("");
+    try {
+      const res = await api.frontdoorHandoff(chatId, {
+        project_id: handoffProjectId || undefined,
+        engine: handoffEngine,
+        extra_instructions: handoffExtra.trim() || undefined,
+        launch: true,
+      });
+      setHandoffOpen(false);
+      setHandoffExtra("");
+      if (res.run?.id) {
+        onLink(`/?tab=runs&run=${encodeURIComponent(res.run.id)}`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Handoff failed");
+    } finally {
+      setHandoffLaunching(false);
+    }
+  };
+
+  const decideBatch = async (approve: boolean) => {
+    if (confirmations.length === 0 || batchActing) return;
+    const hasHighRisk = confirmations.some((c) => c.risk_level != null && Math.round(c.risk_level) >= 3);
+    if (approve && hasHighRisk && !batchArmed) {
+      setBatchArmed(true);
+      return;
+    }
+    setBatchActing(true);
+    setBatchArmed(false);
+    setError("");
+    try {
+      await api.mcpBatchConfirm(
+        confirmations.map((c) => c.token),
+        approve ? "approve" : "deny"
+      );
+      qc.invalidateQueries({ queryKey: ["fd-confirmations", chatId] });
+      if (chatId) api.getRun(chatId).then(setRun).catch(() => {});
+      qc.invalidateQueries({ queryKey: ["mcp-calls"] });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Batch action failed");
+    } finally {
+      setBatchActing(false);
     }
   };
 
@@ -338,7 +535,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     <div className="flex h-full min-h-0 flex-col">
       <div ref={scrollerRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {hermesNeedsSetup && (
-          <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-xs text-warning space-y-2">
+          <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-caption text-warning space-y-2">
             <div className="font-medium text-warning">
               {!hermesStatus?.installed
                 ? "Hermes binary not found on PATH"
@@ -355,7 +552,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                   onClick={onOpenSettings}
                   className="rounded-md bg-warning/20 px-2.5 py-1 text-caption font-medium text-warning hover:bg-warning/30"
                 >
-                  Open Settings
+                  Open settings
                 </button>
               )}
               {onSwitchEngine && (
@@ -370,39 +567,19 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           </div>
         )}
         {!chatId && items.length === 0 && (
-          <div className="flex min-h-full flex-col items-center justify-center space-y-4 py-6 text-center text-xs text-fg-muted">
+          <div className="flex min-h-full flex-col items-center justify-center space-y-4 py-6 text-center text-caption text-fg-muted">
             <div className="space-y-1">
-              <p className="text-sm font-medium text-fg">Ask Workbench</p>
+              <p className="text-body font-medium text-fg">Ask Workbench</p>
               <p>Query projects, PRs, runs, notes and tasks, or have the agent act on them.</p>
               <p>Risky actions always wait for your approval.</p>
             </div>
             <div className="mx-auto flex max-w-md flex-wrap justify-center gap-1.5">
-              {[
-                {
-                  label: "Morning brief",
-                  prompt: "Run my morning-brief: summarize open PRs, active or stuck runs, and today's tasks.",
-                },
-                {
-                  label: "PRs needing me",
-                  prompt: "Triage my open PRs: check CI failures, unresolved review comments, and what's ready to merge.",
-                },
-                {
-                  label: "What's blocked?",
-                  prompt: "What runs are waiting for input, failed, or blocked across my projects and tasks?",
-                },
-                {
-                  label: "Slack catchup",
-                  prompt: "Catch me up on recent Slack activity and anything that needs my reply.",
-                },
-                {
-                  label: "Capture task…",
-                  prompt: "Add a task: ",
-                },
-              ].map((chip) => (
+              {recipes.slice(0, 8).map((chip) => (
                 <button
-                  key={chip.label}
+                  key={chip.command}
                   type="button"
                   disabled={busy}
+                  title={chip.description}
                   onClick={() => {
                     setInput(chip.prompt);
                     inputRef.current?.focus();
@@ -419,8 +596,27 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           if (it.kind === "user") {
             return (
               <div key={it.key} className="flex flex-col items-end gap-0.5">
-                <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-sm text-surface">
-                  {it.text}
+                <div className="max-w-[85%] space-y-2 whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-body text-surface">
+                  {it.attachments && it.attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {it.attachments.map((att) => (
+                        <a
+                          key={att.id}
+                          href={withAuthQuery(att.url)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block overflow-hidden rounded-lg border border-surface/30"
+                        >
+                          <img
+                            src={withAuthQuery(att.url)}
+                            alt={att.name ?? "Attachment"}
+                            className="h-20 w-20 object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  {it.text && <div>{it.text}</div>}
                 </div>
                 {it.modelNote && (
                   <span className="rounded bg-line/80 px-1.5 py-0.5 font-mono text-caption text-fg-muted" title="Model chosen for this message">
@@ -441,13 +637,18 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                 <div className="min-w-0 rounded-2xl rounded-bl-sm border border-line/80 bg-raised/70 px-3 py-2">
                   <MarkdownContent content={it.text} compact onLinkClick={onLink} />
                 </div>
-                <div className="flex items-center gap-1 px-1">
+                <div className="flex flex-wrap items-center gap-1 px-1">
                   <AssistantActions
                     text={it.text}
                     canRetry={!busy && previousUserText(items, idx) !== null}
                     onRetry={() => {
                       const prev = previousUserText(items, idx);
                       if (prev) void send(prev);
+                    }}
+                    canEscalate={effectiveEngine === "hermes" && !!chatId && !busy && !escalating}
+                    onEscalate={() => {
+                      const prev = previousUserText(items, idx) ?? undefined;
+                      void retryWithClaude(prev);
                     }}
                   />
                   {it.modelBadge && (
@@ -461,9 +662,22 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           }
           if (it.kind === "error") {
             return (
-              <div key={it.key} className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span className="min-w-0 break-words">{it.text}</span>
+              <div key={it.key} className="space-y-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0 break-words">{it.text}</span>
+                </div>
+                {effectiveEngine === "hermes" && chatId && (
+                  <button
+                    type="button"
+                    disabled={escalating || busy}
+                    onClick={() => void retryWithClaude(previousUserText(items, idx) ?? undefined)}
+                    className="inline-flex items-center gap-1 rounded-md border border-danger/30 bg-surface px-2 py-1 text-caption font-medium text-fg hover:bg-raised disabled:opacity-40"
+                  >
+                    {escalating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-accent" />}
+                    Retry with Claude
+                  </button>
+                )}
               </div>
             );
           }
@@ -476,41 +690,216 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           );
         })}
         {busy && (
-          <div className="flex items-center gap-2 text-xs text-fg-muted">
+          <div className="flex items-center gap-2 text-caption text-fg-muted">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-success" /> Thinking…
           </div>
         )}
+        {confirmations.length >= 2 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/15 px-3 py-2 text-caption">
+            <span className="font-semibold text-warning">{confirmations.length} actions waiting for approval</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={batchActing}
+                onClick={() => void decideBatch(true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-success px-2.5 py-1 text-caption font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {batchActing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                {batchArmed ? "Click again — includes high risk" : `Approve all (${confirmations.length})`}
+              </button>
+              <button
+                type="button"
+                disabled={batchActing}
+                onClick={() => void decideBatch(false)}
+                className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-caption font-semibold text-fg hover:bg-raised disabled:opacity-50"
+              >
+                <X className="h-3 w-3" /> Deny all
+              </button>
+            </div>
+          </div>
+        )}
         {confirmations.map((c) => (
-          <ConfirmationCard key={c.token} c={c} acting={actingToken === c.token} onDecide={decide} />
+          <ConfirmationCard key={c.token} c={c} acting={actingToken === c.token || batchActing} onDecide={decide} />
         ))}
         <div ref={bottomRef} />
       </div>
 
       {error && (
-        <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
 
       <div className="shrink-0 space-y-1.5 border-t border-line p-2.5 pb-safe">
+        {chatId && items.length > 0 && (
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <button
+              type="button"
+              onClick={() => setHandoffOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption text-fg-muted hover:bg-line hover:text-fg"
+              title="Promote this conversation into a coding agent run"
+            >
+              <Terminal className="h-3 w-3" /> Hand off to Run
+            </button>
+            {effectiveEngine === "hermes" && (
+              <button
+                type="button"
+                disabled={escalating || busy}
+                onClick={() => void retryWithClaude()}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40"
+                title="Escalate this conversation to a Claude chat"
+              >
+                {escalating ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowUpRight className="h-3 w-3" />}
+                Escalate to Claude
+              </button>
+            )}
+          </div>
+        )}
+        {handoffOpen && chatId && (
+          <div className="space-y-2 rounded-xl border border-line bg-raised p-2.5 text-caption">
+            <div className="flex items-center justify-between font-medium text-fg">
+              <span>Hand off conversation to Agent Run</span>
+              <button type="button" onClick={() => setHandoffOpen(false)} className="text-fg-muted hover:text-fg">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={handoffProjectId}
+                onChange={(e) => setHandoffProjectId(e.target.value)}
+                className="min-w-[10rem] flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-caption text-fg"
+              >
+                <option value="">Default workspace</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <select
+                value={handoffEngine}
+                onChange={(e) => setHandoffEngine(e.target.value as "claude" | "agy")}
+                className="rounded-lg border border-line bg-surface px-2 py-1 text-caption text-fg"
+              >
+                <option value="claude">Claude</option>
+                <option value="agy">Antigravity</option>
+              </select>
+            </div>
+            <input
+              type="text"
+              value={handoffExtra}
+              onChange={(e) => setHandoffExtra(e.target.value)}
+              placeholder="Optional extra instructions for the coding agent…"
+              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-caption text-fg outline-none focus:border-accent"
+            />
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHandoffOpen(false)}
+                className="rounded-lg border border-line px-2.5 py-1 text-caption text-fg-muted hover:bg-line"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={handoffLaunching}
+                onClick={() => void launchHandoff()}
+                className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-caption font-semibold text-surface hover:opacity-90 disabled:opacity-40"
+              >
+                {handoffLaunching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Terminal className="h-3 w-3" />}
+                Start Run
+              </button>
+            </div>
+          </div>
+        )}
+        {slashMatches.length > 0 && (
+          <div className="max-h-44 overflow-y-auto rounded-xl border border-line bg-raised p-1 shadow-lg">
+            {slashMatches.map((r) => (
+              <button
+                key={r.command}
+                type="button"
+                onClick={() => {
+                  setInput(r.prompt);
+                  inputRef.current?.focus();
+                }}
+                className="flex w-full items-baseline justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-caption hover:bg-accent/10"
+              >
+                <span className="font-mono font-semibold text-accent">{r.command}</span>
+                <span className="min-w-0 flex-1 truncate text-fg-muted">{r.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {attachments.map((att) => (
+              <div key={att.id} className="relative overflow-hidden rounded-lg border border-line bg-raised">
+                <img src={withAuthQuery(att.url)} alt={att.name ?? "Attachment"} className="h-14 w-14 object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  className="absolute right-0.5 top-0.5 rounded-full bg-surface/90 p-0.5 text-fg hover:bg-danger hover:text-white"
+                  aria-label="Remove attachment"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <DictationBanner dictation={dictation} />
         <div className="flex items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) void uploadFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={busy || uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted hover:bg-raised hover:text-fg disabled:opacity-40"
+            aria-label="Attach image"
+            title="Attach image (or paste screenshot)"
+          >
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
+          </button>
           <textarea
             ref={inputRef}
             value={input}
             rows={1}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const imgFiles = items
+                .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+                .map((it) => it.getAsFile())
+                .filter((f): f is File => f !== null);
+              if (imgFiles.length > 0) {
+                e.preventDefault();
+                void uploadFiles(imgFiles);
+              }
+            }}
             onKeyDown={(e) => {
               if (dictation.handleKeyDown(e)) return;
+              if (slashMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) {
+                e.preventDefault();
+                setInput(slashMatches[0].prompt);
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void send();
               }
             }}
             aria-label="Message"
-            placeholder={busy ? "Agent is working…" : touch ? "Ask anything" : "Ask anything (Enter to send)"}
-            className={`block max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border bg-surface px-3 py-2.5 text-base text-fg text-fg-muted outline-none transition-shadow focus:border-accent md:text-xs ${
+            placeholder={busy ? "Agent is working…" : touch ? "Ask anything" : "Ask anything (/ for recipes, Enter to send)"}
+            className={`block max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border bg-surface px-3 py-2.5 text-base text-fg text-fg-muted outline-none transition-shadow focus:border-accent md:text-caption ${
               dictation.isRecording
                 ? "border-danger/60 ring-2 ring-danger/15"
                 : dictation.isBusy
@@ -535,10 +924,10 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           ) : (
             <button
               onClick={() => void send()}
-              disabled={!input.trim() || busy}
+              disabled={(!input.trim() && attachments.length === 0) || busy}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent text-surface hover:opacity-90 disabled:opacity-40"
               aria-label="Send"
-              title={busy ? "Wait for the agent to finish" : !input.trim() ? "Type a message to send" : "Send"}
+              title={busy ? "Wait for the agent to finish" : !input.trim() && attachments.length === 0 ? "Type a message to send" : "Send"}
             >
               <Send className="h-4 w-4" />
             </button>
@@ -633,11 +1022,11 @@ function ConfirmationCard({
   };
   return (
     <div className="rounded-xl border border-warning/40 bg-warning/10 p-3">
-      <div className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-warning">
+      <div className="flex items-center gap-1.5 text-caption font-semibold text-warning">
         <ShieldQuestion className="h-3.5 w-3.5" /> Needs your approval
         <span className="ml-auto rounded bg-raised px-1.5 py-0.5 font-mono normal-case text-warning">{c.tool}</span>
       </div>
-      <p className="mt-1.5 break-words text-sm text-fg md:text-xs">{c.summary}</p>
+      <p className="mt-1.5 break-words text-body text-fg md:text-caption">{c.summary}</p>
       <details className="mt-1.5">
         <summary className="cursor-pointer text-caption text-fg-muted">Arguments</summary>
         <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-surface p-2 font-mono text-caption text-fg-muted">
@@ -649,7 +1038,7 @@ function ConfirmationCard({
           disabled={acting}
           onClick={approve}
           title={risk.label ? `${risk.label}${c.risk_confidence != null ? ` (confidence ${c.risk_confidence.toFixed(2)})` : ""}` : undefined}
-          className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 md:min-h-0 ${risk.button}`}
+          className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-caption font-semibold text-white disabled:opacity-50 md:min-h-0 ${risk.button}`}
         >
           {acting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
           {armed ? "Click again to approve — high risk" : risk.label ? `Approve · ${risk.label}` : "Approve"}
@@ -657,7 +1046,7 @@ function ConfirmationCard({
         <button
           disabled={acting}
           onClick={() => onDecide(c, false)}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-line px-3 py-2 text-xs font-semibold text-fg hover:bg-line disabled:opacity-50 md:min-h-0"
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-line px-3 py-2 text-caption font-semibold text-fg hover:bg-line disabled:opacity-50 md:min-h-0"
         >
           <X className="h-3.5 w-3.5" /> Deny
         </button>
@@ -674,7 +1063,19 @@ function previousUserText(items: Item[], idx: number): string | null {
   return null;
 }
 
-function AssistantActions({ text, canRetry, onRetry }: { text: string; canRetry: boolean; onRetry: () => void }) {
+function AssistantActions({
+  text,
+  canRetry,
+  onRetry,
+  canEscalate,
+  onEscalate,
+}: {
+  text: string;
+  canRetry: boolean;
+  onRetry: () => void;
+  canEscalate?: boolean;
+  onEscalate?: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   const btn =
     "hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40";
@@ -699,6 +1100,11 @@ function AssistantActions({ text, canRetry, onRetry }: { text: string; canRetry:
       <button type="button" className={btn} disabled={!canRetry} onClick={onRetry}>
         <RotateCcw className="h-3 w-3" aria-hidden /> Retry
       </button>
+      {canEscalate && onEscalate && (
+        <button type="button" className={btn} onClick={onEscalate}>
+          <Sparkles className="h-3 w-3" aria-hidden /> Retry with Claude
+        </button>
+      )}
     </>
   );
 }

@@ -196,7 +196,7 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-accent" aria-hidden />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg">Pulse</h2>
+          <h2 className="text-body font-semibold text-fg">Pulse</h2>
           {!isLoading && (
             <span title={PULSE_TOTAL_HELP} className="rounded-full bg-line px-2 py-0.5 text-caption text-fg-muted">
               {totalSignals === 0 ? "All clear" : `${totalSignals} active`}
@@ -219,7 +219,7 @@ export function HomePulseStrip({ runs, onSelectRun }: HomePulseStripProps) {
           ))}
         </div>
       ) : totalSignals === 0 ? (
-        <div className="flex items-center gap-2 rounded-lg border border-success/20 bg-success/10 px-3 py-2 text-xs text-success">
+        <div className="flex items-center gap-2 rounded-lg border border-success/20 bg-success/10 px-3 py-2 text-caption text-success">
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
           Clean slate — no waiting runs, failing/ready PRs, dirty repos, or blocked tasks.
         </div>

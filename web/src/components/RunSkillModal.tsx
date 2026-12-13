@@ -152,7 +152,7 @@ export function RunSkillModal({
         type="button"
         disabled={submitting}
         onClick={handleRun}
-        className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-body font-semibold text-surface hover:opacity-90 disabled:opacity-50 max-sm:flex-1"
+        className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50 max-sm:flex-1"
       >
         <Play className="h-3.5 w-3.5" aria-hidden />
         {submitting ? "Launching…" : "Run now"}

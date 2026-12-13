@@ -52,7 +52,7 @@ export function SlackChannelSearch({ onSelect, selectedId, placeholder = "Search
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={placeholder}
-          aria-label="Search channels" className="hit-target w-full rounded-lg border border-line bg-surface pl-8 pr-8 text-xs text-fg placeholder:text-fg-muted outline-none focus:border-accent"
+          aria-label="Search channels" className="hit-target w-full rounded-lg border border-line bg-surface pl-8 pr-8 text-caption text-fg placeholder:text-fg-muted outline-none focus:border-accent"
         />
         {search.isFetching && (
           <Loader2 aria-hidden className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-fg-muted" />

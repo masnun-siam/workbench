@@ -3,7 +3,7 @@ use tokio::process::Command;
 use crate::models::CliToolStatus;
 
 pub async fn check_cli_tools() -> Vec<CliToolStatus> {
-    let tools = ["claude", "agy", "hc", "gh", "slackcli", "obsidian", "vibexp", "tsk", "jev"];
+    let tools = ["claude", "agy", "hc", "gh", "slackcli", "obsidian", "vibexp", "tsk", "jev", "ketch"];
     let mut handles = Vec::with_capacity(tools.len());
 
     for name in tools {

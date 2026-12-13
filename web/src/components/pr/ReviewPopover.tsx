@@ -76,7 +76,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="inline-flex hit-target items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface hover:bg-accent disabled:opacity-50"
+        className="inline-flex hit-target items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
         title="Submit review (r)"
       >
         Review
@@ -85,7 +85,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
       </button>
       {open && (
         <div role="dialog" aria-label="Finish your review" className="absolute right-0 top-full z-30 mt-1 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[70vh] max-sm:overflow-y-auto rounded-xl border border-line bg-surface p-3 shadow-2xl">
-          <div className="mb-2 text-xs font-semibold text-fg">Finish your review</div>
+          <div className="mb-2 text-caption font-semibold text-fg">Finish your review</div>
           <VoiceTextarea
             autoFocus
             rows={4}
@@ -95,7 +95,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit) submit();
             }}
             placeholder="Leave a summary (optional for approve)…"
-            className="w-full rounded-lg border border-line bg-raised p-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
+            className="w-full rounded-lg border border-line bg-raised p-2 text-caption text-fg placeholder:text-fg-muted focus:border-accent"
           />
           <div className="mt-2 space-y-1">
             {EVENTS.map((ev) => {
@@ -103,7 +103,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
               return (
                 <label
                   key={ev.id}
-                  className={`flex items-start gap-2 rounded-lg p-1.5 text-xs ${blocked ? "opacity-40" : "cursor-pointer hover:bg-raised"}`}
+                  className={`flex items-start gap-2 rounded-lg p-1.5 text-caption ${blocked ? "opacity-40" : "cursor-pointer hover:bg-raised"}`}
                 >
                   <input type="radio" name="review-event" disabled={blocked} checked={event === ev.id} onChange={() => setEvent(ev.id)} className="mt-0.5" />
                   <span>
@@ -121,7 +121,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
             <button
               onClick={submit}
               disabled={!canSubmit}
-              className="inline-flex hit-target items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface disabled:opacity-50"
+              className="inline-flex hit-target items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" aria-hidden /> {busy ? "Submitting…" : "Submit review"}
             </button>

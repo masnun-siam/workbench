@@ -40,7 +40,7 @@ export function UnlockScreen({ onUnlocked }: { onUnlocked: () => void }) {
         className="w-full max-w-sm space-y-4 rounded-2xl border border-line bg-raised p-6 shadow-2xl"
       >
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-white">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-surface">
             <KeyRound className="h-4 w-4" aria-hidden />
           </div>
           <h1 className="text-body font-semibold">Unlock Workbench</h1>
@@ -98,7 +98,7 @@ export function UnlockScreen({ onUnlocked }: { onUnlocked: () => void }) {
         <button
           type="submit"
           disabled={!value.trim() || busy}
-          className="flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-accent py-2 text-caption font-semibold text-white hover:opacity-90 disabled:opacity-50 md:min-h-9"
+          className="flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-accent py-2 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50 md:min-h-9"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           Unlock
