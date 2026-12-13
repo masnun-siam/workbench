@@ -21,7 +21,7 @@ Put `// @ui-tokens` on the first line of a file to opt in to the style lint (`we
 | Need | Use |
 | :--- | :--- |
 | Modal, drawer or phone sheet | `Dialog` (`variant`, `initialFocusRef`, `viewKey`, `footer`): focus in and trapped, background `inert`, innermost Escape, focus return |
-| A popover, menu or tooltip in the Escape order | `useDialogLayer(open, { onEscape, modal: false })`; mark portaled panels `data-layer-popover` so a `Dialog` leaves them usable |
+| A popover, menu or tooltip in the Escape order | `useDialogLayer(open, { onEscape, modal: false })`; mark portaled panels `data-layer-popover` so a `Dialog` leaves them usable. The hook only orders Escape: inert and the focus trap come from `Dialog`, which ref-counts inert so nested dialogs can close in any order |
 | Overflow menu | `Menu` |
 | Confirm an action | `useConfirm()(opts)` from `lib/confirm.tsx`: one queued dialog, error + Retry, `danger`, `requireTick` |
 | Toast, Undo, error with Retry | `useToast()` from `lib/toast.tsx`: `info`, `error`, `undo` |

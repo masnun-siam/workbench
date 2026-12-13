@@ -120,6 +120,33 @@ describe("Dialog", () => {
     if (how !== "open=false") expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("closing an outer dialog while an inner one is open keeps the page inert under the inner one", () => {
+    function Nested() {
+      const [outer, setOuter] = useState(true);
+      const [inner, setInner] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOuter(false)} data-testid="close-outer">x</button>
+          <Dialog open={outer} onClose={() => setOuter(false)} label="Outer">
+            <button onClick={() => setInner(true)}>Open inner</button>
+          </Dialog>
+          <Dialog open={inner} onClose={() => setInner(false)} label="Inner">
+            <input aria-label="Inner field" />
+          </Dialog>
+        </>
+      );
+    }
+    const { container } = render(<Nested />);
+    fireEvent.click(screen.getByText("Open inner"));
+    expect(container).toHaveAttribute("inert");
+    // The outer one closes first (as a viewKey change would do).
+    fireEvent.click(screen.getByTestId("close-outer"));
+    expect(screen.getByRole("dialog", { name: "Inner" })).toBeInTheDocument();
+    expect(container).toHaveAttribute("inert");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(container).not.toHaveAttribute("inert");
+  });
+
   it("does not close on a press inside the panel", () => {
     render(<Harness />);
     openIt();

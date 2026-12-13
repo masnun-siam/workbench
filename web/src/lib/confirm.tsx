@@ -36,9 +36,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => queueRef.current.forEach((p) => p.resolve(false)), []);
 
   const current = queue[0];
+  // Answers one confirmation once: a second Cancel in the same tick must not drop the next one.
+  const answered = useRef(new Set<number>());
   const done = (ok: boolean) => {
-    setQueue((q) => q.slice(1));
-    current.resolve(ok);
+    if (answered.current.has(current.id)) return;
+    answered.current.add(current.id);
+    const { id, resolve } = current;
+    setQueue((q) => q.filter((p) => p.id !== id));
+    resolve(ok);
   };
 
   return (

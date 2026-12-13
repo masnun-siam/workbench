@@ -1,3 +1,4 @@
+// @ui-tokens
 import { useEffect, useState, type ComponentType } from "react";
 
 type Impl = ComponentType<{ sessionId: string }>;
@@ -15,7 +16,7 @@ function loadImpl(): Promise<Impl> {
   return implPromise;
 }
 
-const frame = "h-full w-full rounded-lg border border-zinc-800 bg-zinc-950";
+const frame = "h-full w-full rounded-lg border border-line bg-surface";
 
 /** Same export and props as before; MiniDock, RunDetailView and RunsPage need no change. */
 export function PtyTerminal({ sessionId }: { sessionId: string }) {
@@ -38,15 +39,15 @@ export function PtyTerminal({ sessionId }: { sessionId: string }) {
   if (failed) {
     return (
       <div role="alert" className={`${frame} flex flex-col items-center justify-center gap-2 p-4 text-center`}>
-        <p className="text-sm text-zinc-200">The terminal could not load.</p>
-        <p className="break-words text-xs text-zinc-400">{failed}</p>
+        <p className="text-body text-fg">The terminal could not load.</p>
+        <p className="break-words text-caption text-fg-muted">{failed}</p>
         <button
           type="button"
           onClick={() => {
             setFailed(null);
             setAttempt((n) => n + 1);
           }}
-          className="min-h-10 rounded-lg border border-zinc-700 px-3 text-sm text-zinc-100 hover:bg-zinc-800"
+          className="hit-target rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
         >
           Retry
         </button>
@@ -55,7 +56,7 @@ export function PtyTerminal({ sessionId }: { sessionId: string }) {
   }
   return (
     <div className={`${frame} flex items-center justify-center`}>
-      <span role="status" className="text-xs text-zinc-400">
+      <span role="status" className="text-caption text-fg-muted">
         Loading terminal…
       </span>
     </div>

@@ -16,6 +16,7 @@ import { IconButton } from "./IconButton";
 
 interface Layer {
   onEscape: () => void;
+  modal: boolean;
 }
 
 const stack: Layer[] = [];
@@ -57,9 +58,11 @@ function subscribeStack(l: () => void) {
 }
 
 /**
- * Registers an open overlay in the Escape order. `modal: false` (popovers, menus,
- * tooltips) takes part in the Escape order only; `Dialog` adds inert and the focus
- * trap for modal layers. `isTop` is true only for the innermost open layer.
+ * Registers an open overlay in the Escape order; `isTop` is true only for the
+ * innermost open layer. The hook itself never sets inert or traps focus: `Dialog`
+ * does both for its own (modal) layer. Popovers, menus and tooltips pass
+ * `modal: false` to say so; the flag is part of the contract (epic #1 D20) and
+ * is kept on the layer for readers of the stack.
  */
 export function useDialogLayer(
   open: boolean,
@@ -71,7 +74,7 @@ export function useDialogLayer(
 
   useLayoutEffect(() => {
     if (!open) return;
-    const l: Layer = { onEscape: () => onEscape.current() };
+    const l: Layer = { onEscape: () => onEscape.current(), modal: opts.modal ?? true };
     layer.current = l;
     push(l);
     return () => {
@@ -96,6 +99,36 @@ function focusables(root: HTMLElement): HTMLElement[] {
 
 /** Elements that stay usable under a modal: toasts and portaled non-modal popovers. */
 const KEEP_LIVE = "[data-toast-region], [data-layer-popover]";
+
+// How many open dialogs hold each element inert, so closing an outer dialog while an
+// inner one is still open does not wake the page under the inner one.
+const inertHolds = new Map<Element, number>();
+
+function inertBackground(wrapper: HTMLElement | null): Element[] {
+  const held: Element[] = [];
+  for (const el of Array.from(document.body.children)) {
+    if (el === wrapper || el.matches(KEEP_LIVE) || el.tagName === "SCRIPT" || el.tagName === "STYLE") continue;
+    const holds = inertHolds.get(el) ?? 0;
+    // Inert for a reason of its own (not one of ours): leave it alone.
+    if (holds === 0 && el.hasAttribute("inert")) continue;
+    inertHolds.set(el, holds + 1);
+    el.setAttribute("inert", "");
+    held.push(el);
+  }
+  return held;
+}
+
+function releaseInert(held: Element[]) {
+  for (const el of held) {
+    const holds = (inertHolds.get(el) ?? 1) - 1;
+    if (holds > 0) {
+      inertHolds.set(el, holds);
+    } else {
+      inertHolds.delete(el);
+      el.removeAttribute("inert");
+    }
+  }
+}
 
 export type DialogVariant = "modal" | "drawer" | "sheet";
 
@@ -164,13 +197,7 @@ export function Dialog({
     if (!open) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const wrapper = wrapperRef.current;
-    const inerted: Element[] = [];
-    for (const el of Array.from(document.body.children)) {
-      if (el === wrapper || el.matches(KEEP_LIVE) || el.hasAttribute("inert")) continue;
-      if (el.tagName === "SCRIPT" || el.tagName === "STYLE") continue;
-      el.setAttribute("inert", "");
-      inerted.push(el);
-    }
+    const inerted = inertBackground(wrapper);
     const panel = panelRef.current;
     const target =
       initialFocusRef?.current ??
@@ -179,7 +206,7 @@ export function Dialog({
       panel;
     target?.focus();
     return () => {
-      inerted.forEach((el) => el.removeAttribute("inert"));
+      releaseInert(inerted);
       if (opener && opener.isConnected) opener.focus();
       else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     };

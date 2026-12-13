@@ -159,6 +159,21 @@ describe("confirm()", () => {
     await expect(second).resolves.toBe(true);
   });
 
+  it("two Cancel presses in one tick answer only the open confirmation, not the queued one", async () => {
+    setup();
+    const first = ask({ title: "First" });
+    const second = ask({ title: "Second" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    act(() => {
+      cancel.click();
+      cancel.click();
+    });
+    await expect(first).resolves.toBe(false);
+    expect(screen.getByRole("dialog", { name: "Second" })).toBeInTheDocument();
+    fireEvent.click(confirmBtn());
+    await expect(second).resolves.toBe(true);
+  });
+
   it("unmounting the provider while open resolves false", async () => {
     const { unmount } = setup();
     const result = ask();
