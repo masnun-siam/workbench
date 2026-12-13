@@ -123,14 +123,25 @@ pub struct CallsQuery {
     pub limit: Option<i64>,
     pub client: Option<String>,
     pub chat_id: Option<String>,
+    /// `ok`, `error`, `denied`, `needs_confirmation` or `pending` (alias).
+    pub status: Option<String>,
 }
 
 pub async fn list_calls(State(state): State<AppState>, Query(q): Query<CallsQuery>) -> AppResult<Json<Vec<confirm::McpCall>>> {
+    let status = match q.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => Some(confirm::call_status_filter(v).ok_or_else(|| {
+            AppError::BadRequest(format!(
+                "unknown status '{v}' (use ok, error, denied, needs_confirmation or pending)"
+            ))
+        })?),
+        None => None,
+    };
     let rows = confirm::list_calls(
         &state.pool,
         q.limit.unwrap_or(100),
         q.client.as_deref().filter(|s| !s.is_empty()),
         q.chat_id.as_deref().filter(|s| !s.is_empty()),
+        status,
     )
     .await?;
     Ok(Json(rows))

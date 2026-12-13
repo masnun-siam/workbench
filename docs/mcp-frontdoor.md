@@ -61,7 +61,7 @@ claude -p <message+context> --output-format stream-json --verbose \
 - `GET /api/mcp/confirmations?chat_id=&status=pending` → `Confirmation[]`
 - `POST /api/mcp/confirmations/{token}/approve` → executes the tool server-side, marks executed, logs to `mcp_calls` (confirmed=1), returns `{result}`; if the confirmation has a chat_id, automatically sends a follow-up turn to that chat: `Approved and executed: <summary>. Result: <compact result>` (skip if a turn is running; then just return).
 - `POST /api/mcp/confirmations/{token}/deny` → marks denied; same follow-up with "Denied: <summary>".
-- `GET /api/mcp/calls?limit=&client=&chat_id=` → audit rows.
+- `GET /api/mcp/calls?limit=&client=&chat_id=&status=` → audit rows. `status` is `ok`, `error`, `denied` or `needs_confirmation` (`pending` is an alias of `needs_confirmation`); anything else is `400`.
 - `mcp_make_allowlist` is part of existing `/api/settings`.
 
 Types:
