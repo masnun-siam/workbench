@@ -1,27 +1,36 @@
-import { useEffect, useState } from "react";
+// @ui-tokens
+import { useEffect, useRef, useState } from "react";
 import Select from "../components/Select";
 import { VoiceTextarea } from "../components/DictationControls";
-import { useFollow } from "../lib/useFollow";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   BookOpen,
   Brain,
-  ChevronLeft,
   FileText,
   Link2,
   MessageSquareText,
   RefreshCw,
   Rss,
   Search,
-  Sparkles,
   Wand2,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import type { Engine, PermissionMode, ProjectRecord, VibexpKind } from "../types";
-import SearchableSelect from "../components/SearchableSelect";
 import { MarkdownContent } from "../components/MarkdownContent";
+import { Dialog } from "../components/ui/Dialog";
+import { Field } from "../components/ui/Field";
+import { IconButton } from "../components/ui/IconButton";
+import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { PermissionModeChip } from "../components/ui/PermissionModeChip";
+import { ProjectLabel, ProjectScopeToggle } from "../components/ui/ProjectScope";
+import { Tabs } from "../components/ui/Tabs";
+import { useAgentLaunch } from "../lib/agentLaunch";
+import { useConfirm } from "../lib/confirm";
+import { formatTime } from "../lib/format";
+import { previewText } from "./vibexpPreview";
 
 interface VibexpPageProps {
   projects: ProjectRecord[];
@@ -63,6 +72,10 @@ function itemBody(it: Item): string {
   return str(it.text) || str(it.content) || str(it.body) || str(it.excerpt) || str(it.description);
 }
 
+const btn = "hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line disabled:opacity-50";
+const btnPrimary = "hit-target inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
+const badge = "rounded border border-line bg-raised px-1.5 py-0.5 text-caption text-fg-muted";
+
 function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: string; team: string; project: string | null; onClose: () => void }) {
   const isFeed = kind === "feed";
   const q = useQuery({
@@ -76,58 +89,55 @@ function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: st
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-start justify-between gap-2 border-b border-zinc-800 px-3 py-2 sm:px-4 sm:py-3">
-        <button onClick={onClose} className="-ml-1 inline-flex min-h-10 shrink-0 items-center gap-1 rounded px-2 text-xs text-zinc-300 hover:bg-zinc-800 lg:hidden">
-          <ChevronLeft className="h-4 w-4" /> Back
-        </button>
+      <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0 flex-1 self-center">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">{kind}</div>
-          <div className="truncate text-sm font-semibold text-zinc-100">{body ? itemTitle(body) : id}</div>
+          <div className="font-mono text-caption uppercase tracking-wider text-fg-muted">{kind}</div>
+          <h2 className="truncate text-body font-semibold text-fg">{body ? itemTitle(body) : id}</h2>
         </div>
-        <button onClick={onClose} className="hidden rounded p-1 text-zinc-400 hover:bg-zinc-800 lg:block" aria-label="Close">
-          <X className="h-4 w-4" />
-        </button>
+        <IconButton label="Close" onClick={onClose}>
+          <X className="h-4 w-4" aria-hidden />
+        </IconButton>
       </div>
-      <div className="min-w-0 flex-1 space-y-3 overflow-y-auto break-words p-3 sm:p-4">
-        {q.isLoading && <div className="text-xs text-zinc-500">Loading…</div>}
-        {q.isError && <div className="text-xs text-rose-400">{(q.error as Error).message}</div>}
+      <div className="min-w-0 flex-1 space-y-3 overflow-y-auto break-words p-4">
+        {q.isLoading && <div className="text-caption text-fg-muted">Loading…</div>}
+        {q.isError && <ErrorState message={(q.error as Error).message} onRetry={() => q.refetch()} />}
         {isFeed && data && (
           <div className="space-y-2">
             {((data.items as Item[]) ?? []).map((it, i) => (
-              <div key={i} className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5">
-                <div className="flex justify-between gap-2 text-[11px] text-zinc-500">
-                  <span className="font-semibold text-zinc-200">{itemTitle(it)}</span>
-                  <span>{str(it.created_at).slice(0, 16).replace("T", " ")}</span>
+              <div key={i} className="rounded-lg border border-line bg-surface p-2.5">
+                <div className="flex justify-between gap-2 text-caption text-fg-muted">
+                  <span className="font-semibold text-fg">{itemTitle(it)}</span>
+                  <span>{formatTime(str(it.created_at))}</span>
                 </div>
-                <div className="mt-1 text-xs">
+                <div className="mt-1 text-caption">
                   <MarkdownContent content={itemBody(it)} compact />
                 </div>
               </div>
             ))}
-            {((data.items as Item[]) ?? []).length === 0 && <div className="text-xs text-zinc-500">No items.</div>}
+            {((data.items as Item[]) ?? []).length === 0 && <div className="text-caption text-fg-muted">No items.</div>}
           </div>
         )}
         {!isFeed && body && (
           <>
-            <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-zinc-500">
-              {str(body.status) && <span className="rounded bg-zinc-800 px-1.5 py-0.5">{str(body.status)}</span>}
+            <div className="flex flex-wrap gap-1.5 font-mono text-caption text-fg-muted">
+              {str(body.status) && <span className={badge}>{str(body.status)}</span>}
               {Array.isArray(body.labels) &&
                 (body.labels as string[]).map((l) => (
-                  <span key={l} className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-300">
+                  <span key={l} className={badge}>
                     {l}
                   </span>
                 ))}
-              {str(body.updated_at) && <span>updated {str(body.updated_at).slice(0, 10)}</span>}
+              {str(body.updated_at) && <span>updated {formatTime(str(body.updated_at))}</span>}
             </div>
-            <div className="text-xs">
+            <div className="text-caption">
               <MarkdownContent content={itemBody(body)} />
             </div>
             {relations && relations.length > 0 && (
               <div>
-                <div className="mb-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  <Link2 className="h-3 w-3" /> Relations
+                <div className="mb-1 flex items-center gap-1 text-caption font-semibold uppercase tracking-wider text-fg-muted">
+                  <Link2 className="h-3 w-3" aria-hidden /> Relations
                 </div>
-                <div className="space-y-0.5 font-mono text-[11px] text-zinc-400">
+                <div className="space-y-0.5 font-mono text-caption text-fg-muted">
                   {relations.map((r, i) => (
                     <div key={i}>
                       {str(r.relation_type ?? r.type)} → {str(r.to_type)} {str(r.to_title ?? r.to_id)}
@@ -143,9 +153,9 @@ function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: st
   );
 }
 
-export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, defaultEngine, defaultPermissionMode, onLaunchRun }: VibexpPageProps) {
-  // Follows the global project; "No project (team-wide)" is a local-only override.
-  const [wbProjectId, setWbProjectId] = useFollow(selectedProjectId);
+export function VibexpPage({ projects, selectedProjectId, defaultEngine, defaultPermissionMode }: VibexpPageProps) {
+  // Follows the global project; the Workbench project is changed from the shell, not here.
+  const wbProjectId = selectedProjectId;
   const [team, setTeam] = useState<string>("");
   const [vxProject, setVxProject] = useState<string>("");
   const [kind, setKind] = useState<VibexpKind>("memory");
@@ -160,6 +170,10 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
   const [dupeBusy, setDupeBusy] = useState(false);
   const [dupeErr, setDupeErr] = useState("");
   const [dupes, setDupes] = useState<{ candidates: Item[]; jev: boolean } | null>(null);
+  const confirm = useConfirm();
+  const agentLaunch = useAgentLaunch();
+  const queryClient = useQueryClient();
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const status = useQuery({ queryKey: ["vibexp-status"], queryFn: api.getVibexpStatus });
   const teams = useQuery({ queryKey: ["vibexp-teams"], queryFn: api.vibexpTeams, enabled: status.data?.authenticated === true });
@@ -199,6 +213,7 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
 
   const wbProject = projects.find((p) => p.id === wbProjectId);
   const teamName = str((teams.data?.items ?? []).find((t) => str(t.id) === team)?.name);
+  const vxProjectName = str((vxProjects.data?.items ?? []).find((p) => str(p.id) === vxProject)?.name);
   const createVxProject = async () => {
     if (!wbProjectId || !team) return;
     setCreating(true);
@@ -212,20 +227,45 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
       setCreating(false);
     }
   };
-  const launch = async (skill: "vibexp:prime" | "vibexp:wrap" | "vibexp:onboard" | "vibexp:consolidate") => {
+
+  const runTitle = (skill: string) => `/${skill}${wbProject ? ` · ${wbProject.name}` : ""}`;
+  const startRun = async (skill: string) => {
+    const run = await api.createRun({
+      project_id: wbProjectId || null,
+      skill_id: skill,
+      prompt: "",
+      engine: defaultEngine,
+      permission_mode: defaultPermissionMode,
+      title: runTitle(skill),
+    });
+    queryClient.invalidateQueries({ queryKey: ["runs"] });
+    return run;
+  };
+  const target = `${teamName || "the team"}${vxProjectName ? ` / ${vxProjectName}` : ""}`;
+  // Wrap and Consolidate write to the team's knowledge base: always confirmed, in every mode.
+  const writeLaunch = async (skill: "vibexp:wrap" | "vibexp:consolidate") => {
     setLaunchErr("");
-    try {
-      await onLaunchRun({
-        project_id: wbProjectId || null,
-        skill_id: skill,
-        prompt: "",
-        engine: defaultEngine,
-        permission_mode: defaultPermissionMode,
-        title: `/${skill}${wbProject ? ` · ${wbProject.name}` : ""}`,
-      });
-    } catch (e) {
-      setLaunchErr(e instanceof Error ? e.message : "Failed to launch");
-    }
+    const wrap = skill === "vibexp:wrap";
+    await confirm({
+      title: `Run /${skill}${wbProject ? ` for ${wbProject.name}` : ""}`,
+      target,
+      body: wrap
+        ? `Writes this session's learnings, guidelines and reports to VibeXP in ${target}.`
+        : `Rewrites and archives existing memories and artifacts in VibeXP for ${target}.`,
+      confirmLabel: wrap ? "Run Wrap" : "Run Consolidate",
+      onConfirm: () => startRun(skill),
+    });
+  };
+  const readLaunch = async (skill: "vibexp:prime" | "vibexp:onboard") => {
+    setLaunchErr("");
+    await agentLaunch({
+      title: runTitle(skill),
+      mode: defaultPermissionMode,
+      skillOrPrompt: `/${skill}`,
+      repo: wbProject?.name,
+      engine: defaultEngine,
+      start: () => startRun(skill),
+    });
   };
 
   const checkDupes = async () => {
@@ -246,149 +286,159 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
   const rows: Item[] = activeQuery ? (search.data?.items ?? []) : (list.data?.items ?? []);
   const loading = activeQuery ? search.isLoading : list.isLoading;
   const err = (activeQuery ? search.error : list.error) as Error | null;
+  const refetchList = () => (activeQuery ? search.refetch() : list.refetch());
+  const kindLabel = KINDS.find((k) => k.key === kind)?.label ?? "";
+  const clearSearch = () => {
+    setActiveQuery("");
+    setQuery("");
+  };
 
+  const helper = "text-caption text-fg-muted";
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className={`${open ? "hidden lg:block" : ""} shrink-0 space-y-3 overflow-y-auto border-b border-zinc-800 px-3 py-3 sm:px-6 max-h-[60dvh] lg:max-h-none`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
-              <Sparkles className="h-4 w-4 text-indigo-400" /> VibeXP
-            </h1>
-            <p className="text-xs text-zinc-400">
-              The team's knowledge base. Prime before a task, wrap after it.
-            </p>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px]">
-            {status.data?.authenticated ? (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+      <div className="max-h-[60dvh] shrink-0 space-y-3 overflow-y-auto border-b border-line px-3 py-3 sm:px-6 lg:max-h-none">
+        <PageHeader
+          title="VibeXP"
+          subtitle="The team's knowledge base. Prime before a task, wrap after it."
+          actions={
+            status.data?.authenticated ? (
+              <span className="rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-caption text-success">
                 {status.data.name || status.data.email}
               </span>
             ) : (
-              <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300">
+              <span className="rounded-full border border-danger/30 bg-danger/10 px-2 py-0.5 text-caption text-danger">
                 {status.isLoading ? "checking…" : "Not signed in: run /vibexp:install"}
               </span>
-            )}
+            )
+          }
+        />
+        <h2 className="visually-hidden">Scope and actions</h2>
+
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1">
+            <div className="text-caption font-medium text-fg">Workbench project</div>
+            <div className="hit-target flex items-center">
+              <ProjectLabel />
+            </div>
+          </div>
+          <Field label="Team" className="min-w-0 basis-[calc(50%-0.375rem)] grow sm:basis-auto sm:grow-0">
+            <Select
+              value={team}
+              onChange={(e) => {
+                setTeam(e.target.value);
+                setVxProject("");
+              }}
+              className="hit-target min-w-0 rounded-lg border border-line bg-raised px-2 text-caption text-fg sm:max-w-full"
+            >
+              {(teams.data?.items ?? []).map((t) => (
+                <option key={str(t.id)} value={str(t.id)}>
+                  {str(t.name)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="VibeXP project" className="min-w-0 basis-[calc(50%-0.375rem)] grow sm:basis-auto sm:grow-0">
+            <Select
+              value={vxProject}
+              onChange={(e) => setVxProject(e.target.value)}
+              className="hit-target min-w-0 rounded-lg border border-line bg-raised px-2 text-caption text-fg sm:max-w-full"
+            >
+              <option value="">All projects</option>
+              {(vxProjects.data?.items ?? []).map((p) => (
+                <option key={str(p.id)} value={str(p.id)}>
+                  {str(p.name)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <IconButton
+            label="Re-match the project by its git remote"
+            className="border border-line bg-raised"
+            onClick={() => wbProjectId && api.vibexpScope(wbProjectId, true).then(() => scope.refetch())}
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+          </IconButton>
+          {kind === "feed" ? (
+            <p className={helper}>Team feed — all projects in {teamName || "the team"}</p>
+          ) : (
+            <ProjectScopeToggle
+              value={vxProject ? "project" : "all"}
+              onChange={(v) => setVxProject(v === "project" ? scope.data?.project_id || "" : "")}
+            />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div className="flex max-w-[16rem] flex-col gap-1">
+            <button type="button" onClick={() => readLaunch("vibexp:prime")} className={btnPrimary}>
+              <Wand2 className="h-3.5 w-3.5" aria-hidden /> Prime
+            </button>
+            <span className={helper}>Loads the team's knowledge for a task in this project.</span>
+          </div>
+          <div className="flex max-w-[16rem] flex-col gap-1">
+            <button type="button" onClick={() => writeLaunch("vibexp:wrap")} className={btn}>
+              Wrap
+            </button>
+            <span className={helper}>Writes the session's learnings back to VibeXP.</span>
+          </div>
+          <div className="flex max-w-[16rem] flex-col gap-1">
+            <button type="button" onClick={() => writeLaunch("vibexp:consolidate")} className={btn}>
+              Consolidate
+            </button>
+            <span className={helper}>Merges duplicates and archives stale entries.</span>
+          </div>
+          <div className="hit-target flex items-center">
+            <PermissionModeChip mode={defaultPermissionMode} />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchableSelect
-            value={wbProjectId}
-            onChange={(v) => {
-              setWbProjectId(v);
-              if (v) onSelectProjectId(v);
-            }}
-            size="sm"
-            className="w-full sm:w-52"
-            searchPlaceholder="Workbench project…"
-            options={[{ value: "", label: "No project (team-wide)" }, ...projects.map((p) => ({ value: p.id, label: p.name, hint: p.github_repo || p.path }))]}
-          />
-          <Select
-            value={team}
-            onChange={(e) => {
-              setTeam(e.target.value);
-              setVxProject("");
-            }}
-            className="min-h-10 min-w-0 basis-[calc(50%-0.25rem)] grow rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200 sm:basis-auto sm:grow-0 sm:max-w-full md:min-h-0"
-          >
-            {(teams.data?.items ?? []).map((t) => (
-              <option key={str(t.id)} value={str(t.id)}>
-                {str(t.name)}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={vxProject}
-            onChange={(e) => setVxProject(e.target.value)}
-            className="min-h-10 min-w-0 basis-[calc(50%-0.25rem)] grow rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200 sm:basis-auto sm:grow-0 sm:max-w-full md:min-h-0"
-          >
-            <option value="">All projects</option>
-            {(vxProjects.data?.items ?? []).map((p) => (
-              <option key={str(p.id)} value={str(p.id)}>
-                {str(p.name)}
-              </option>
-            ))}
-          </Select>
-          <button
-            onClick={() => wbProjectId && api.vibexpScope(wbProjectId, true).then(() => scope.refetch())}
-            className="rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 text-zinc-400 md:p-1.5 hover:text-zinc-200"
-            title="Re-match the project by its git remote"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-          <div className="hidden flex-1 sm:block" />
-          <button
-            onClick={() => launch("vibexp:prime")}
-            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 min-h-10 px-3 py-1.5 text-xs md:min-h-0 md:px-2.5 font-semibold text-white hover:bg-indigo-500"
-            title="Load the team's knowledge for a task in this project"
-          >
-            <Wand2 className="h-3.5 w-3.5" /> Prime
-          </button>
-          <button
-            onClick={() => launch("vibexp:wrap")}
-            className="rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 px-3 py-1.5 text-xs md:min-h-0 md:px-2.5 text-zinc-200 hover:bg-zinc-700"
-            title="Write the session's learnings back"
-          >
-            Wrap
-          </button>
-          <button
-            onClick={() => launch("vibexp:consolidate")}
-            className="rounded-lg border border-zinc-700 bg-zinc-800 min-h-10 px-3 py-1.5 text-xs md:min-h-0 md:px-2.5 text-zinc-400 hover:bg-zinc-700"
-          >
-            Consolidate
-          </button>
-        </div>
-
         {notMapped && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <AlertCircle className="h-3.5 w-3.5" />
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-warning">
+            <AlertCircle className="h-3.5 w-3.5" aria-hidden />
             {scope.data?.reason === "no-github-repo"
               ? "This project has no GitHub remote, so it can't be matched to a VibeXP project."
               : `No VibeXP project has git_url ${scope.data?.github_repo}. Showing the team.`}
             {scope.data?.reason === "no-match" && (
               <>
                 <button
+                  type="button"
                   disabled={creating || !team || !wbProjectId}
                   onClick={createVxProject}
-                  className="rounded border border-amber-500/40 bg-amber-500/20 px-2 py-0.5 font-semibold hover:bg-amber-500/30 disabled:opacity-50"
+                  className="hit-target rounded border border-warning/40 bg-warning/20 px-2 font-semibold hover:bg-warning/30 disabled:opacity-50"
                   title="Create a VibeXP project in the selected team with this repo as its git_url"
                 >
                   {creating ? "Creating…" : `Create VibeXP project in ${teamName || "team"}`}
                 </button>
-                <button onClick={() => launch("vibexp:onboard")} className="rounded border border-amber-500/40 px-2 py-0.5 hover:bg-amber-500/20">
+                <button type="button" onClick={() => readLaunch("vibexp:onboard")} className="hit-target rounded border border-warning/40 px-2 hover:bg-warning/20">
                   Run /vibexp:onboard
                 </button>
               </>
             )}
           </div>
         )}
-        {launchErr && <div className="text-xs text-rose-400">{launchErr}</div>}
+        {launchErr && <div className="text-caption text-danger">{launchErr}</div>}
 
         <div>
-          <button onClick={() => setDupeOpen((v) => !v)} className="text-[11px] text-zinc-400 hover:text-zinc-200">
+          <button type="button" aria-expanded={dupeOpen} onClick={() => setDupeOpen((v) => !v)} className={btn}>
             {dupeOpen ? "Hide duplicate check" : "Check for duplicates"}
           </button>
           {dupeOpen && (
-            <div className="mt-2 space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+            <div className="mt-2 space-y-2 rounded-lg border border-line bg-raised p-3">
               <VoiceTextarea
                 rows={3}
+                aria-label="Text to check for duplicates"
                 value={dupeText}
                 onValueChange={setDupeText}
                 placeholder="Paste a fact, rule or decision to see whether the knowledge base already covers it…"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-500"
+                className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-caption text-fg placeholder-fg-muted outline-none focus:border-accent"
               />
-              <button
-                disabled={dupeBusy || !team || !dupeText.trim()}
-                onClick={checkDupes}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-              >
+              <button type="button" disabled={dupeBusy || !team || !dupeText.trim()} onClick={checkDupes} className={btnPrimary}>
                 {dupeBusy ? "Checking…" : "Check"}
               </button>
-              {dupeErr && <div className="text-xs text-rose-400">{dupeErr}</div>}
-              {dupes && dupes.candidates.length === 0 && <div className="text-xs text-zinc-500">No similar entries found.</div>}
+              {dupeErr && <div className="text-caption text-danger">{dupeErr}</div>}
+              {dupes && dupes.candidates.length === 0 && <div className="text-caption text-fg-muted">No similar entries found.</div>}
               {dupes && !dupes.jev && dupes.candidates.length > 0 && (
-                <div className="text-[11px] text-zinc-500">jev unavailable: showing search matches without scores.</div>
+                <div className="text-caption text-fg-muted">jev unavailable: showing search matches without scores.</div>
               )}
               {dupes?.candidates.map((c, i) => {
                 const k = (str(c.type) || "memory") as VibexpKind;
@@ -397,20 +447,21 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
                 return (
                   <button
                     key={`${id}-${i}`}
+                    type="button"
                     onClick={() => setOpen({ kind: k, id })}
-                    className="flex w-full min-w-0 items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-2 text-left hover:bg-zinc-900"
+                    className="flex w-full min-w-0 items-start gap-2 rounded-lg border border-line bg-surface p-2 text-left hover:bg-raised"
                   >
                     <span
                       title={p == null ? "unscored" : `jev ${p.toFixed(2)}`}
-                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                        p != null && p >= 0.75 ? "bg-amber-500/20 text-amber-300" : "bg-zinc-800 text-zinc-400"
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-caption ${
+                        p != null && p >= 0.75 ? "bg-warning/20 text-warning" : "bg-line text-fg-muted"
                       }`}
                     >
                       {p == null ? "–" : `${Math.round(p * 100)}%`}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold text-zinc-100">{itemTitle(c)}</span>
-                      <span className="line-clamp-2 text-[11px] text-zinc-400">{itemBody(c).slice(0, 200)}</span>
+                      <span className="block truncate text-caption font-semibold text-fg">{itemTitle(c)}</span>
+                      <span className="line-clamp-2 text-caption text-fg-muted">{previewText(itemBody(c), itemTitle(c)).slice(0, 200)}</span>
                     </span>
                   </button>
                 );
@@ -420,109 +471,129 @@ export function VibexpPage({ projects, selectedProjectId, onSelectProjectId, def
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="-mx-3 flex max-w-[100vw] gap-1 overflow-x-auto px-3 scrollbar-none sm:mx-0 sm:max-w-none sm:flex-wrap sm:overflow-visible sm:px-0">
-            {KINDS.map(({ key, label, icon: Icon, hint }) => (
-              <button
-                key={key}
-                title={hint}
-                onClick={() => {
-                  setKind(key);
-                  setActiveQuery("");
-                  setQuery("");
-                }}
-                className={`inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-3 py-1 text-xs md:min-h-0 md:px-2.5 ${
-                  kind === key && !activeQuery ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" /> {label}
-              </button>
-            ))}
+          <div className="relative min-w-0 max-w-full">
+            <Tabs
+              label="Knowledge kind"
+              value={kind}
+              onChange={(id) => {
+                setKind(id as VibexpKind);
+                clearSearch();
+              }}
+              tabs={KINDS.map(({ key, label, icon: Icon, hint }) => ({
+                id: key,
+                label: (
+                  <span className="inline-flex items-center gap-1" title={hint}>
+                    <Icon className="h-3.5 w-3.5" aria-hidden /> {label}
+                  </span>
+                ),
+              }))}
+            />
+            <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent md:hidden" />
           </div>
           <div className="hidden flex-1 sm:block" />
-          <div className="flex w-full items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 sm:w-auto">
-            <Search className="h-3.5 w-3.5 text-zinc-500" />
+          <div className="flex w-full items-center gap-1 rounded-lg border border-line bg-raised px-2 sm:w-auto">
+            <Search className="h-3.5 w-3.5 text-fg-muted" aria-hidden />
             <input
+              ref={searchRef}
               value={query}
+              aria-label="Semantic search"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && setActiveQuery(query.trim())}
               placeholder="Semantic search…"
-              className="min-w-0 flex-1 bg-transparent py-2.5 text-xs sm:w-56 sm:flex-none md:py-1.5 text-zinc-100 outline-none"
+              className="hit-target min-w-0 flex-1 bg-transparent text-caption text-fg outline-none placeholder:text-fg-muted sm:w-56 sm:flex-none"
             />
             {activeQuery && (
-              <button
-                className="p-2 md:p-0"
-                aria-label="Clear search"
+              <IconButton
+                label="Clear search"
                 onClick={() => {
-                  setActiveQuery("");
-                  setQuery("");
+                  clearSearch();
+                  searchRef.current?.focus();
                 }}
               >
-                <X className="h-3 w-3 text-zinc-500" />
-              </button>
+                <X className="h-3 w-3" aria-hidden />
+              </IconButton>
             )}
           </div>
         </div>
       </div>
 
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        <div className={`${open ? "hidden lg:block" : ""} min-w-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6`}>
-          {!team && <div className="text-xs text-zinc-500">Pick a team.</div>}
-          {loading && <div className="text-xs text-zinc-500">Loading…</div>}
-          {err && <div className="text-xs text-rose-400">{err.message}</div>}
-          <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-            {rows.map((it, i) => {
-              const k = activeQuery ? ((str(it.type) || "memory") as VibexpKind) : kind;
-              const id = activeQuery ? (k === "memory" ? str(it.id) : str(it.slug) || str(it.id)) : itemKey(kind, it);
-              return (
-                <button
-                  key={`${id}-${i}`}
-                  onClick={() => setOpen({ kind: k, id })}
-                  className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 text-left hover:bg-zinc-900"
-                >
-                  <div className="flex items-center gap-2">
-                    {activeQuery && <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">{k}</span>}
-                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-100">{itemTitle(it)}</span>
-                    {typeof it.score === "number" && <span className="font-mono text-[10px] text-zinc-500">{(it.score as number).toFixed(2)}</span>}
-                  </div>
-                  <div className="mt-1 line-clamp-3 text-[11px] text-zinc-400">{itemBody(it).slice(0, 300)}</div>
-                  <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-[10px] text-zinc-600">
-                    {str(it.project_name) && <span>{str(it.project_name)}</span>}
-                    {str(it.status) && <span>{str(it.status)}</span>}
-                    {str(it.updated_at) && <span>{str(it.updated_at).slice(0, 10)}</span>}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-          {!loading && team && rows.length === 0 && !err && (
-            <div className="text-xs text-zinc-500">
-              {activeQuery ? "No matches." : `No ${KINDS.find((k) => k.key === kind)?.label.toLowerCase()} here yet.`}
-            </div>
-          )}
-          {!activeQuery && list.data && list.data.total_pages > 1 && (
-            <div className="mt-4 flex items-center gap-2 text-xs text-zinc-400">
-              <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className="min-h-10 rounded border border-zinc-800 px-3 py-1 disabled:opacity-40 md:min-h-0 md:px-2">
-                Prev
-              </button>
-              <span>
-                Page {page} / {list.data.total_pages}
-              </span>
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6">
+        {!team && <div className="text-caption text-fg-muted">Pick a team.</div>}
+        {loading && <div className="text-caption text-fg-muted">Loading…</div>}
+        {err && <ErrorState message={err.message} onRetry={() => refetchList()} />}
+        <h2 className="visually-hidden">{activeQuery ? `Search results for ${activeQuery}` : kindLabel}</h2>
+        <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+          {rows.map((it, i) => {
+            const k = activeQuery ? ((str(it.type) || "memory") as VibexpKind) : kind;
+            const id = activeQuery ? (k === "memory" ? str(it.id) : str(it.slug) || str(it.id)) : itemKey(kind, it);
+            const title = itemTitle(it);
+            const preview = previewText(itemBody(it), title).slice(0, 300);
+            return (
               <button
-                disabled={page >= list.data.total_pages}
-                onClick={() => setPage((p) => p + 1)}
-                className="min-h-10 rounded border border-zinc-800 px-3 py-1 disabled:opacity-40 md:min-h-0 md:px-2"
+                key={`${id}-${i}`}
+                type="button"
+                aria-label={`${k}: ${title}`}
+                onClick={() => setOpen({ kind: k, id })}
+                className="min-w-0 rounded-lg border border-line bg-raised p-3 text-left hover:bg-line"
               >
-                Next
+                <div className="flex items-center gap-2">
+                  {activeQuery && <span className={`${badge} font-mono`}>{k}</span>}
+                  <span className="min-w-0 flex-1 truncate text-caption font-semibold text-fg">{title}</span>
+                  {typeof it.score === "number" && <span className="font-mono text-caption text-fg-muted">{(it.score as number).toFixed(2)}</span>}
+                </div>
+                {preview && <div className="mt-1 line-clamp-3 text-caption text-fg-muted">{preview}</div>}
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-fg-muted">
+                  {str(it.project_name) && <span>{str(it.project_name)}</span>}
+                  {str(it.status) && <span className={badge}>{str(it.status)}</span>}
+                  {str(it.updated_at) && <span>{formatTime(str(it.updated_at))}</span>}
+                </div>
               </button>
-            </div>
-          )}
+            );
+          })}
         </div>
-        {open && team && (
-          <div className="w-full min-w-0 lg:w-[32rem] shrink-0 border-l border-zinc-800 bg-zinc-950/60">
-            <Detail key={`${open.kind}-${open.id}`} kind={open.kind} id={open.id} team={team} project={vxProject || null} onClose={() => setOpen(null)} />
+        {!loading && team && rows.length === 0 && !err &&
+          (activeQuery ? (
+            <NoResults query={activeQuery} onClear={clearSearch} />
+          ) : kind === "artifact" ? (
+            <EmptyState
+              title="No artifacts here yet"
+              body="Artifacts are runbooks, reports and design docs. /vibexp:wrap publishes them at the end of a session."
+              action={
+                <button type="button" onClick={() => writeLaunch("vibexp:wrap")} className={btn}>
+                  Run Wrap
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState title={`No ${kindLabel.toLowerCase()} here yet`} />
+          ))}
+        {!activeQuery && list.data && list.data.total_pages > 1 && (
+          <div className="mt-4 flex items-center gap-2 text-caption text-fg-muted">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className={btn}>
+              Prev
+            </button>
+            <span>
+              Page {page} / {list.data.total_pages}
+            </span>
+            <button type="button" disabled={page >= list.data.total_pages} onClick={() => setPage((p) => p + 1)} className={btn}>
+              Next
+            </button>
           </div>
         )}
       </div>
+
+      <Dialog
+        open={Boolean(open && team)}
+        onClose={() => setOpen(null)}
+        label={open ? `${open.kind} details` : "Details"}
+        hideHeader
+        variant="drawer"
+        viewKey={`${kind}|${team}|${vxProject}`}
+      >
+        {open && team && (
+          <Detail key={`${open.kind}-${open.id}`} kind={open.kind} id={open.id} team={team} project={vxProject || null} onClose={() => setOpen(null)} />
+        )}
+      </Dialog>
     </div>
   );
 }
