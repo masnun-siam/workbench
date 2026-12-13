@@ -195,7 +195,7 @@ Works on **macOS, Linux, and WSL** (idempotent — re-run any time and it skips 
 | `make build` | Build `web/dist` and optimized Rust release binary |
 | `make rebuild` | Build release artifacts and restart the daemon |
 | `make dev` | Run hot-reload dev servers (`./scripts/dev.sh`) |
-| `make test` | Run Rust tests, the web build, Vitest and the Playwright smoke suite (dark theme, every tab, 390/768/1440) |
+| `make test` | Run Rust tests, the web build, Vitest, the Playwright smoke suite (dark theme, every tab, 390/768/1440) and the style lint (`web/scripts/check-styles.mjs`) |
 | `make test-full` | Same as `make test`, with the full Playwright matrix (dark and light) |
 
 Web tests live next to the code (`web/src/**/*.test.ts(x)`, Vitest + Testing Library) and in `web/e2e/` (Playwright + axe against `vite preview` of the build on port 4174, every `/api/**` request mocked). See [`web/e2e/README.md`](web/e2e/README.md) for how to add a spec.
