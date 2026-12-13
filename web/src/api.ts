@@ -160,6 +160,12 @@ export function withAuthQuery(url: string): string {
   return `${url}${sep}token=${encodeURIComponent(token)}`;
 }
 
+function pulseQuery(scope: "pinned" | "all", projectId?: string | null): string {
+  const qs = new URLSearchParams({ scope });
+  if (projectId) qs.set("project_id", projectId);
+  return qs.toString();
+}
+
 export const api = {
   health: () => req<HealthResponse>("/api/health"),
   connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
@@ -287,11 +293,19 @@ export const api = {
     req<{ result: unknown }>(`/api/mcp/confirmations/${encodeURIComponent(token)}/approve`, { method: "POST" }),
   mcpDeny: (token: string) =>
     req<unknown>(`/api/mcp/confirmations/${encodeURIComponent(token)}/deny`, { method: "POST" }),
-  mcpCalls: (params: { limit?: number; client?: string; chat_id?: string } = {}) => {
+  mcpCalls: (
+    params: {
+      limit?: number;
+      client?: string;
+      chat_id?: string;
+      status?: "ok" | "error" | "needs_confirmation" | "denied";
+    } = {},
+  ) => {
     const qs = new URLSearchParams();
     if (params.limit) qs.set("limit", String(params.limit));
     if (params.client) qs.set("client", params.client);
     if (params.chat_id) qs.set("chat_id", params.chat_id);
+    if (params.status) qs.set("status", params.status);
     return req<McpCall[]>(`/api/mcp/calls?${qs.toString()}`);
   },
 
@@ -881,10 +895,11 @@ export const api = {
     }),
 
   // ---- Home Pulse ----
-  getPulse: (scope: "pinned" | "all" = "pinned") =>
-    req<PulseSnapshot>(`/api/pulse?scope=${scope}`),
-  refreshPulse: (scope: "pinned" | "all" = "pinned") =>
-    req<PulseSnapshot>(`/api/pulse/refresh?scope=${scope}`, { method: "POST" }),
+  /** `projectId` limits the snapshot to one project (D11); otherwise `scope` decides. */
+  getPulse: (scope: "pinned" | "all" = "pinned", projectId?: string | null) =>
+    req<PulseSnapshot>(`/api/pulse?${pulseQuery(scope, projectId)}`),
+  refreshPulse: (scope: "pinned" | "all" = "pinned", projectId?: string | null) =>
+    req<PulseSnapshot>(`/api/pulse/refresh?${pulseQuery(scope, projectId)}`, { method: "POST" }),
 
   // ---- Scheduled Routines ----
   listSchedules: () => req<ScheduledRoutine[]>("/api/schedules"),
