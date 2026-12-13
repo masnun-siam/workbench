@@ -130,6 +130,10 @@ pub async fn list_notes_tree(
         return Err(AppError::BadRequest("scope=content is only available for the Obsidian source".into()));
     }
 
+    if let Some(f) = q.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        notes::check_subfolder_syntax(f).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    }
+
     let root = match source {
         "meetings" => PathBuf::from(&settings.meeting_manager_folder),
         "project" => {

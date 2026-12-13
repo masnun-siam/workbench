@@ -298,6 +298,10 @@ async fn notes_tree_folder_filter_and_escapes() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(rel_paths(&v), ["Projects/p.md", "Projects/sub/q.md"]);
 
+    // Rejected even when the source root is not configured.
+    let (st, _) = get_json(&app, "/api/notes/tree?source=project&project_id=missing&folder=../x", None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
     let abs = urlencoding(&outside.to_string_lossy());
     for bad in ["../outside".to_string(), abs, "link".to_string(), "Projects/../../outside".to_string(), ".stversions".to_string()] {
         let (st, v) = get_json(&app, &format!("/api/notes/tree?source=obsidian&folder={bad}"), None).await;

@@ -832,7 +832,7 @@ pub fn interpret_slackcli_search(
                 v.pointer("/error/message")
                     .or_else(|| v.get("error"))
                     .and_then(Value::as_str)
-                    .map(|m| m.trim().chars().take(200).collect::<String>())
+                    .map(|m| m.trim().trim_end_matches('.').chars().take(200).collect::<String>())
             })
             .filter(|m| !m.is_empty());
         match reason {

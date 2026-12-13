@@ -233,9 +233,25 @@ pub fn top_level_folders(root: &Path) -> Vec<String> {
 /// Rejects absolute paths, `..`, hidden or skipped folders, missing folders and
 /// symlinks that lead outside the root.
 pub fn resolve_subfolder(root: &Path, folder: &str) -> anyhow::Result<PathBuf> {
+    let rel = check_subfolder_syntax(folder)?;
+    let f = rel.to_string_lossy().to_string();
+    let croot = root.canonicalize()?;
+    let target = root
+        .join(&rel)
+        .canonicalize()
+        .map_err(|_| anyhow::anyhow!("folder '{f}' does not exist"))?;
+    if !target.starts_with(&croot) || !target.is_dir() {
+        anyhow::bail!("folder '{f}' is outside the source root");
+    }
+    Ok(root.join(rel))
+}
+
+/// The checks of [`resolve_subfolder`] that need no file system: a relative
+/// path of plain, non-hidden, non-skipped names.
+pub fn check_subfolder_syntax(folder: &str) -> anyhow::Result<PathBuf> {
     let f = folder.trim().trim_matches('/');
     let rel = Path::new(f);
-    if f.is_empty() || rel.is_absolute() {
+    if f.is_empty() || Path::new(folder.trim()).is_absolute() {
         anyhow::bail!("folder must be a path relative to the source root");
     }
     for c in rel.components() {
@@ -249,15 +265,7 @@ pub fn resolve_subfolder(root: &Path, folder: &str) -> anyhow::Result<PathBuf> {
             _ => anyhow::bail!("folder must be a path relative to the source root"),
         }
     }
-    let croot = root.canonicalize()?;
-    let target = root
-        .join(rel)
-        .canonicalize()
-        .map_err(|_| anyhow::anyhow!("folder '{f}' does not exist"))?;
-    if !target.starts_with(&croot) || !target.is_dir() {
-        anyhow::bail!("folder '{f}' is outside the source root");
-    }
-    Ok(root.join(rel))
+    Ok(rel.to_path_buf())
 }
 
 pub fn list_markdown_files(root: &Path, query: Option<&str>, limit: usize) -> Vec<NoteEntry> {
