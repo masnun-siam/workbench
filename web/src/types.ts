@@ -759,7 +759,10 @@ export interface NoteEntry {
   meeting_date?: string | null;
   meeting_time?: string | null;
   meeting_title?: string | null;
+  /** Content search: the best snippet. Otherwise the first lines. */
   preview: string;
+  /** Frontmatter `title` (#4), when the note has one. */
+  title?: string | null;
 }
 
 export interface NoteVariant {
@@ -1434,4 +1437,11 @@ export interface PulseSnapshot {
     reason: string;
   }[];
   updated_at: string;
+}
+
+/** `GET /api/notes/tree?envelope=true` (#4, D1). `mode` is `keyword` when content search fell back to full text. */
+export interface NotesTreeEnvelope {
+  entries: NoteEntry[];
+  folders: string[];
+  mode: "files" | "semantic" | "keyword";
 }
