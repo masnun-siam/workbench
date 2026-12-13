@@ -56,6 +56,26 @@ export interface VaultRagLastRun {
   error?: string | null;
 }
 
+export interface AndroidPublished {
+  version_code: number;
+  version_name: string;
+  sha256: string;
+  size: number;
+  notes: string;
+  published_at: string;
+}
+
+export interface AndroidDevice {
+  version_code: number;
+  version_name: string;
+  checked_at: string;
+}
+
+export interface AndroidStatus {
+  published: AndroidPublished | null;
+  device: AndroidDevice | null;
+}
+
 export interface VaultRagStatus {
   enabled: boolean;
   vault_path: string;

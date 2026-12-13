@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
+import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
 import { AlertCircle, CheckCircle2, Key, Loader2, Mic, Plus, Save, Trash2, XCircle } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "../api";
@@ -668,6 +669,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-xs text-zinc-100 sm:py-2"
         />
       </div>
+
+      {/* Android OTA updates */}
+      <AndroidUpdatesCard />
 
       {/* CLI Health */}
       <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5 space-y-3">

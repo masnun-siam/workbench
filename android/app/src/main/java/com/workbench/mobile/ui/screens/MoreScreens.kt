@@ -55,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1576,6 +1577,7 @@ fun SettingsScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
             ) { Text(if (saving) "Saving…" else "Save Settings") }
         }
+        item { AppUpdatesSection(api = api, onToast = onToast) }
         jev?.let { j ->
             item {
                 SectionLabel("Jev 24h Usage")
@@ -1596,5 +1598,79 @@ fun SettingsScreen(
             }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+
+@Composable
+private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val st by com.workbench.mobile.update.UpdateManager.state.collectAsState()
+    var canInstall by remember { mutableStateOf(com.workbench.mobile.update.UpdateManager.canRequestInstalls(ctx)) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                canInstall = com.workbench.mobile.update.UpdateManager.canRequestInstalls(ctx)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    SectionLabel("App updates")
+    WbCard {
+        val um = com.workbench.mobile.update.UpdateManager
+        Text(
+            "Installed: v${um.installedVersionName(ctx)} (${um.installedVersionCode(ctx)})",
+            color = Zinc100, fontSize = 12.sp
+        )
+        Text(
+            "Latest: " + (st.latestName?.let { "v$it (${st.latestCode})" } ?: "unknown"),
+            color = Zinc400, fontSize = 12.sp
+        )
+        Text(
+            "Last check: " + if (st.lastCheckMs > 0L) {
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                    .format(java.util.Date(st.lastCheckMs))
+            } else "never",
+            color = Zinc400, fontSize = 12.sp
+        )
+        if (st.status.isNotBlank()) {
+            Text(
+                st.status,
+                color = if (st.status.startsWith("Failed")) Rose400 else Zinc200,
+                fontSize = 12.sp
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        if (!canInstall) {
+            OutlinedButton(
+                onClick = {
+                    ctx.startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:${ctx.packageName}")
+                        )
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Allow installing updates", fontSize = 12.sp) }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+        Button(
+            onClick = {
+                scope.launch {
+                    com.workbench.mobile.update.UpdateManager.check(
+                        ctx, manual = true, baseUrl = api.baseUrl, token = api.token
+                    )
+                    onToast(com.workbench.mobile.update.UpdateManager.state.value.status)
+                }
+            },
+            enabled = !st.working,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+        ) { Text(if (st.working) "Working…" else "Check for updates") }
     }
 }

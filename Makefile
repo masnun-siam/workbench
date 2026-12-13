@@ -15,7 +15,7 @@ TS_HTTPS_PORT ?= 443
 PYTHON ?= $(shell for p in python3.14 python3.13 python3.12 python3.11 python3; do if command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then echo $$p; break; fi; done)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down restart status logs url build rebuild dev test https-up https-down android-build android-install android-release android-install-release
+.PHONY: help setup up down restart status logs url build rebuild dev test https-up https-down android-build android-install android-release android-install-release android-keystore android-publish
 
 help:
 	@echo "Workbench Commands (make <target>)"
@@ -35,6 +35,8 @@ help:
 	@echo "  android-install Build and install the Android APK via adb"
 	@echo "  android-release Build the minified release APK (android/app/build/outputs/apk/release/app-release.apk)"
 	@echo "  android-install-release Build and install the release APK via adb"
+	@echo "  android-keystore One-time: create the release signing keystore (~/.workbench/android/release.jks)"
+	@echo "  android-publish  Build + verify release-signed APK and publish it for OTA (NOTES=\"...\" optional)"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
 	@echo "  test      Run Rust unit tests and frontend build check"
 
@@ -224,3 +226,26 @@ android-release:
 
 android-install-release: android-release
 	@adb $(if $(ADB_SERIAL),-s "$(ADB_SERIAL)") install -r "$(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
+
+android-keystore:
+	@KS="$(HOME)/.workbench/android/release.jks"; \
+	if [ -e "$$KS" ]; then echo "Refusing to overwrite existing keystore: $$KS"; exit 1; fi; \
+	mkdir -p "$$(dirname "$$KS")"; \
+	KT="keytool"; [ -x "$(ANDROID_JAVA_HOME)/bin/keytool" ] && KT="$(ANDROID_JAVA_HOME)/bin/keytool"; \
+	echo "Creating release keystore at $$KS (you will be prompted for a password)"; \
+	"$$KT" -genkeypair -v -keystore "$$KS" -alias workbench -keyalg RSA -keysize 4096 -validity 10000 || exit 1; \
+	echo ""; \
+	echo "Add these lines to $(CURDIR)/android/local.properties (gitignored):"; \
+	echo "  workbench.release.storeFile=$$KS"; \
+	echo "  workbench.release.storePassword=<the password you just entered>"; \
+	echo "  workbench.release.keyAlias=workbench"; \
+	echo "  workbench.release.keyPassword=<the key password (same as store password if you were not asked separately)>"; \
+	echo ""; \
+	echo "WARNING: back up $$KS and its passwords somewhere safe. If you lose them, installed apps"; \
+	echo "can never be updated in place (a different key forces an uninstall)."
+
+android-publish: android-release
+	@JAVA_HOME="$(ANDROID_JAVA_HOME)" \
+	ANDROID_HOME="$${ANDROID_HOME:-$(DEFAULT_ANDROID_HOME)}" \
+	NOTES='$(subst ','\'',$(NOTES))' \
+	bash "$(CURDIR)/scripts/android-publish.sh"

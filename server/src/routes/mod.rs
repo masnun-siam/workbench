@@ -1,3 +1,4 @@
+pub mod android;
 pub mod attention;
 pub mod dictation;
 pub mod frontdoor;
@@ -110,6 +111,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/notes/comments", get(notes::list_comments).post(notes::create_comment))
         .route("/api/notes/comments/{id}", patch(notes::update_comment).delete(notes::delete_comment))
         .route("/api/notes/comments/dispatch", post(notes::dispatch_comments))
+        .route("/api/android/latest", get(android::latest))
+        .route("/api/android/apk", get(android::apk))
+        .route("/api/android/report", post(android::report))
+        .route("/api/android/status", get(android::status))
         .route("/api/vault-rag/search", get(vault_rag::search))
         .route("/api/vault-rag/status", get(vault_rag::status))
         .route("/api/vault-rag/reindex", post(vault_rag::reindex))
