@@ -55,12 +55,20 @@
  * Dark: zinc-500 and zinc-600 (secondary text and placeholders) are raised to
  * pass 4.5:1 on zinc-950, 900 and 800:
  *   zinc-500 67%: 6.6 / 5.9 / 4.9      zinc-600 65%: 6.1 / 5.5 / 4.6
+ * Both themes: the solid button steps emerald-, rose- and amber-600 take their
+ * 700 value, so white text on them passes 4.5:1 (5.2 / 5.9 / 4.9).
  */
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
   --color-zinc-500: oklch(67% 0.016 285.938);
   --color-zinc-600: oklch(65% 0.017 285.786);
+}
+
+:root {
+  --color-emerald-600: oklch(50.8% 0.118 165.612);
+  --color-rose-600: oklch(51.4% 0.222 16.935);
+  --color-amber-600: oklch(55.5% 0.163 48.998);
 }
 
 /* Light: the zinc scale is inverted (950 is the page, 50 the strongest text);

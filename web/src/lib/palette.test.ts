@@ -27,8 +27,10 @@ const tailwind = parsePalette(
   readFileSync(resolve(__dirname, "../../node_modules/tailwindcss/theme.css"), "utf8"),
 );
 const indexCss = readFileSync(resolve(__dirname, "../index.css"), "utf8");
-const dark = { ...tailwind, ...parsePalette(block(indexCss, ':root[data-theme="dark"]')) };
-const light = { ...tailwind, ...parsePalette(block(indexCss, ':root[data-theme="light"]')) };
+const shared = parsePalette(block(indexCss, ":root"));
+const dark = { ...tailwind, ...shared, ...parsePalette(block(indexCss, ':root[data-theme="dark"]')) };
+const light = { ...tailwind, ...shared, ...parsePalette(block(indexCss, ':root[data-theme="light"]')) };
+const WHITE: Oklch = [100, 0, 0];
 
 /** OKLCH → linear sRGB (Björn Ottosson's matrices), clamped to the gamut. */
 function linear([l, c, h]: Oklch): number[] {
@@ -90,6 +92,12 @@ describe.each([
   it("borders on zinc-500 and zinc-600 stay visible (3:1) on the page surface", () => {
     expect(contrast(palette["zinc-500"], palette["zinc-950"])).toBeGreaterThanOrEqual(3);
     expect(contrast(palette["zinc-600"], palette["zinc-950"])).toBeGreaterThanOrEqual(3);
+  });
+
+  it("white text passes 4.5:1 on the solid button steps (indigo, violet, emerald, rose, amber 600)", () => {
+    for (const hue of ["indigo", "violet", "emerald", "rose", "amber"]) {
+      expect(contrast(WHITE, palette[`${hue}-600`]), `white on ${hue}-600`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("the focus ring (accent = indigo-400) has 3:1 on the surface", () => {
