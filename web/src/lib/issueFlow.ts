@@ -75,3 +75,44 @@ export function nextStepFor(issue: GitHubIssue): IssueNextStep {
   }
   return { board, verdict: "ok", skill: "blubird:implement-issue", label: "Implement", where: "code", reason: "Refined and Ready." };
 }
+
+/** Narrows issues by an optional epic and a free-text query on number (leading `#` ignored), title or repo. */
+export function filterIssues<T extends Pick<GitHubIssue, "number" | "title" | "github_repo">>(
+  issues: T[],
+  query: string,
+  epicFilter?: { child_numbers: number[]; github_repo: string } | null
+): T[] {
+  let base = issues;
+  if (epicFilter) {
+    const children = new Set(epicFilter.child_numbers);
+    const repo = epicFilter.github_repo.toLowerCase();
+    base = base.filter((i) => children.has(i.number) && i.github_repo.toLowerCase() === repo);
+  }
+  const q = query.trim().toLowerCase().replace(/^#/, "");
+  if (!q) return base;
+  return base.filter(
+    (i) =>
+      String(i.number).includes(q) ||
+      i.title.toLowerCase().includes(q) ||
+      i.github_repo.toLowerCase().includes(q)
+  );
+}
+
+/** The `issue` URL value: `owner/repo#123` (epic #1 D31). */
+export function formatIssueParam(repo: string, number: number): string {
+  return `${repo}#${number}`;
+}
+
+/** Parses `owner/repo#123`, or a bare `123` against the project's primary repo; null when malformed. */
+export function parseIssueParam(
+  value: string | null | undefined,
+  defaultRepo: string | null | undefined
+): { repo: string; number: number } | null {
+  if (!value) return null;
+  const m = /^(?:([\w.-]+\/[\w.-]+)#)?(\d+)$/.exec(value.trim());
+  if (!m) return null;
+  const repo = m[1] ?? defaultRepo;
+  const number = Number(m[2]);
+  if (!repo || !Number.isSafeInteger(number) || number <= 0) return null;
+  return { repo, number };
+}

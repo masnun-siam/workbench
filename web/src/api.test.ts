@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { bootstrapTokenFromUrl, getStoredToken, setStoredToken, withAuthQuery } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, bootstrapTokenFromUrl, getStoredToken, setStoredToken, withAuthQuery } from "./api";
 
 const KEY = "workbench_bearer_token";
 
@@ -49,5 +49,27 @@ describe("withAuthQuery", () => {
     setStoredToken("a b&c");
     expect(withAuthQuery("/api/x")).toBe("/api/x?token=a%20b%26c");
     expect(withAuthQuery("/api/x?y=1")).toBe("/api/x?y=1&token=a%20b%26c");
+  });
+});
+
+describe("projectIssuesPage", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const stub = (headers: Record<string, string>) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([{ number: 1 }]), { status: 200, headers }))
+    );
+
+  it("reports truncated when X-Result-Truncated is true", async () => {
+    stub({ "X-Result-Truncated": "true" });
+    const res = await api.projectIssuesPage("p1");
+    expect(res.truncated).toBe(true);
+    expect(res.issues).toHaveLength(1);
+  });
+
+  it("reports not truncated without the header", async () => {
+    stub({});
+    expect((await api.projectIssuesPage("p1", { state: "open" })).truncated).toBe(false);
   });
 });
