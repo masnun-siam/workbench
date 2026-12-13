@@ -287,3 +287,47 @@ pub async fn run_schedule_now(
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     Ok(Json(json!({ "ok": true, "id": run_or_job_id, "kind": sched.kind })))
 }
+
+#[cfg(test)]
+mod repro_tests {
+    use crate::{
+        routes::tests::test_app,
+        services::scheduler::{self, ScheduledRoutine},
+    };
+
+    fn minimal_routine() -> ScheduledRoutine {
+        ScheduledRoutine {
+            id: "sched-min".to_string(),
+            name: "Min".to_string(),
+            description: String::new(),
+            kind: "prompt".to_string(),
+            skill_id: None,
+            prompt: "hi".to_string(),
+            make_source: None,
+            make_target: None,
+            project_id: None,
+            engine: "claude".to_string(),
+            permission_mode: "accept-edits".to_string(),
+            schedule_preset: "daily".to_string(),
+            cron_expr: "0 0 * * *".to_string(),
+            enabled: 0,
+            builtin: 0,
+            last_run_at: None,
+            last_run_id: None,
+            last_status: None,
+            created_at: "2026-12-13T00:00:00Z".to_string(),
+            updated_at: "2026-12-13T00:00:00Z".to_string(),
+            slack_template_id: None,
+            slack_recipient_id: None,
+            slack_recipient_label: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn run_now_prompt_schedule_repro() {
+        let (_tmp, state, _app) = test_app(None).await;
+        let sched = minimal_routine();
+        let res = scheduler::execute_schedule(&state, &sched, false).await;
+        assert!(res.is_ok(), "execute_schedule failed: {res:?}");
+    }
+}
