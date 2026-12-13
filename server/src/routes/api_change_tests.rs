@@ -748,3 +748,17 @@ async fn slack_search_route_returns_empty_list_or_plain_502() {
     assert_eq!(st, StatusCode::BAD_GATEWAY);
     assert_eq!(v, json!({ "error": "Slack search failed. Check that slackcli is signed in." }));
 }
+
+#[tokio::test]
+async fn project_issues_route_has_no_truncation_header_for_untruncated_list() {
+    let (tmp, state, app) = test_app(None).await;
+    insert_project(&state, &tmp, "norepo", None, "2026-01-01T00:00:00Z").await;
+    let res = send(&app, Method::GET, "/api/projects/norepo/issues", None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get("x-result-truncated").is_none());
+    assert_eq!(json_body(res).await, json!([]));
+    match pipeline::invoke(&state, "external", "issues_list", json!({ "project_id": "norepo" })).await {
+        Outcome::Ok(v) => assert_eq!(v, json!([])),
+        other => panic!("expected [], got {other:?}"),
+    }
+}
