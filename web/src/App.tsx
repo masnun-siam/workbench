@@ -1062,7 +1062,6 @@ function AppShell() {
             <NotesMeetingsPage
               projects={projects}
               selectedProjectId={selectedProjectId}
-              onSelectProjectId={onPageSelectProject}
               defaultEngine={defaultEngine}
               defaultPermissionMode={defaultPerm}
               onRunCreated={(runId) => {
