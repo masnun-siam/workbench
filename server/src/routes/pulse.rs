@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::{
-    error::AppResult,
+    error::{AppError, AppResult},
     models::{ProjectRecord, RunRecord},
     services::{github, projects, tsk},
     state::AppState,
@@ -27,6 +27,8 @@ const CACHE_TTL: Duration = Duration::from_secs(180);
 pub struct PulseQuery {
     #[serde(default = "default_scope")]
     pub scope: String,
+    /// Limit the snapshot to this one project (epic #1 D11); wins over `scope`.
+    pub project_id: Option<String>,
 }
 
 fn default_scope() -> String {
@@ -74,6 +76,9 @@ pub struct PulseBlockedTask {
 #[derive(Debug, Clone, Serialize)]
 pub struct PulseSnapshot {
     pub scope: String,
+    /// Echo of the `project_id` the snapshot is limited to, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub waiting_runs: Vec<PulseWaitingRun>,
     pub prs: Vec<PulsePrItem>,
     pub dirty_repos: Vec<PulseDirtyRepo>,
@@ -90,6 +95,13 @@ struct CachedPulse {
 }
 
 static PULSE_CACHE: OnceLock<Mutex<HashMap<String, CachedPulse>>> = OnceLock::new();
+
+/// When each cached Pulse entry was fetched, by key (tests only).
+#[cfg(test)]
+pub(crate) async fn cache_fetched_at(key: &str) -> Option<Instant> {
+    let cache = PULSE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    cache.lock().await.get(key).map(|c| c.fetched_at)
+}
 
 fn pr_checks_failed(rollup: Option<&Value>) -> bool {
     let Some(Value::Array(arr)) = rollup else {
@@ -113,8 +125,14 @@ fn pr_checks_failed(rollup: Option<&Value>) -> bool {
     })
 }
 
-async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<PulseSnapshot> {
+async fn compute_pulse(
+    state: &AppState,
+    scope: &str,
+    project_id: Option<&str>,
+    force: bool,
+) -> AppResult<PulseSnapshot> {
     let norm_scope = if scope == "all" { "all" } else { "pinned" };
+    let project_id = project_id.map(str::trim).filter(|p| !p.is_empty());
 
     let all_projects: Vec<ProjectRecord> =
         sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, name ASC")
@@ -124,14 +142,39 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
         .iter()
         .map(|p| (p.id.clone(), p.name.clone()))
         .collect();
+    let only: Option<ProjectRecord> = match project_id {
+        Some(id) => Some(
+            all_projects
+                .iter()
+                .find(|p| p.id == id)
+                .cloned()
+                .ok_or_else(|| AppError::NotFound("Project not found".into()))?,
+        ),
+        None => None,
+    };
+    // One project's results never share a cache entry with `pinned` or `all`.
+    let cache_key = match &only {
+        Some(p) => format!("project:{}", p.id),
+        None => norm_scope.to_string(),
+    };
+    let echo_id = only.as_ref().map(|p| p.id.clone());
 
     // Always fetch waiting runs fresh from SQLite (<1ms).
-    let runs: Vec<RunRecord> = sqlx::query_as(
-        "SELECT * FROM runs WHERE status = 'waiting_for_input' AND mode != 'frontdoor' ORDER BY created_at DESC LIMIT 20",
-    )
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    let runs: Vec<RunRecord> = match &only {
+        Some(p) => sqlx::query_as(
+            "SELECT * FROM runs WHERE status = 'waiting_for_input' AND mode != 'frontdoor' AND project_id = ? ORDER BY created_at DESC LIMIT 20",
+        )
+        .bind(&p.id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default(),
+        None => sqlx::query_as(
+            "SELECT * FROM runs WHERE status = 'waiting_for_input' AND mode != 'frontdoor' ORDER BY created_at DESC LIMIT 20",
+        )
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default(),
+    };
     let waiting_runs: Vec<PulseWaitingRun> = runs
         .into_iter()
         .map(|r| PulseWaitingRun {
@@ -145,10 +188,11 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
     let cache = PULSE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if !force {
         let guard = cache.lock().await;
-        if let Some(hit) = guard.get(norm_scope) {
+        if let Some(hit) = guard.get(&cache_key) {
             if hit.fetched_at.elapsed() < CACHE_TTL {
                 return Ok(PulseSnapshot {
                     scope: norm_scope.to_string(),
+                    project_id: echo_id,
                     waiting_runs,
                     prs: hit.prs.clone(),
                     dirty_repos: hit.dirty_repos.clone(),
@@ -159,12 +203,14 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
         }
     }
 
-    let mut target_projects: Vec<ProjectRecord> = if norm_scope == "pinned" {
+    let mut target_projects: Vec<ProjectRecord> = if let Some(p) = &only {
+        vec![p.clone()]
+    } else if norm_scope == "pinned" {
         all_projects.iter().filter(|p| p.pinned > 0).cloned().collect()
     } else {
         all_projects.clone()
     };
-    if target_projects.is_empty() && norm_scope == "pinned" {
+    if target_projects.is_empty() && norm_scope == "pinned" && only.is_none() {
         target_projects = all_projects.iter().take(6).cloned().collect();
     }
 
@@ -232,8 +278,9 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
         }
     }
 
+    let task_project = only.as_ref().map(|p| p.name.clone());
     let tsk_handle = tokio::spawn(async move {
-        let tasks = tsk::list_tasks_filtered("open", None, None)
+        let tasks = tsk::list_tasks_filtered("open", task_project.as_deref(), None)
             .await
             .unwrap_or_default();
         let mut out = Vec::new();
@@ -261,6 +308,9 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
                 .unwrap_or("Blocked task")
                 .to_string();
             let project = t.get("project").and_then(Value::as_str).map(|s| s.to_string());
+            if task_project.is_some() && project != task_project {
+                continue;
+            }
             let reason = t
                 .get("blocked_reason")
                 .or_else(|| t.get("waiting_on"))
@@ -297,7 +347,7 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
     {
         let mut guard = cache.lock().await;
         guard.insert(
-            norm_scope.to_string(),
+            cache_key,
             CachedPulse {
                 prs: prs.clone(),
                 dirty_repos: dirty_repos.clone(),
@@ -310,6 +360,7 @@ async fn compute_pulse(state: &AppState, scope: &str, force: bool) -> AppResult<
 
     Ok(PulseSnapshot {
         scope: norm_scope.to_string(),
+        project_id: echo_id,
         waiting_runs,
         prs,
         dirty_repos,
@@ -339,12 +390,12 @@ pub async fn get_pulse(
     State(state): State<AppState>,
     Query(q): Query<PulseQuery>,
 ) -> AppResult<Json<PulseSnapshot>> {
-    Ok(Json(compute_pulse(&state, &q.scope, false).await?))
+    Ok(Json(compute_pulse(&state, &q.scope, q.project_id.as_deref(), false).await?))
 }
 
 pub async fn refresh_pulse(
     State(state): State<AppState>,
     Query(q): Query<PulseQuery>,
 ) -> AppResult<Json<PulseSnapshot>> {
-    Ok(Json(compute_pulse(&state, &q.scope, true).await?))
+    Ok(Json(compute_pulse(&state, &q.scope, q.project_id.as_deref(), true).await?))
 }
