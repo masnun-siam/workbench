@@ -144,17 +144,20 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
       <PageHeader
         title={title}
         subtitle={
-          <>
-            Auto-discovered from your installed <code className="text-fg">blubird</code>,{" "}
-            <code className="text-fg">workflow</code> and <code className="text-fg">vibexp</code> plugins.
-          </>
+          <span className="flex items-center justify-between gap-2">
+            <span>
+              Auto-discovered from your installed <code className="text-fg">blubird</code>,{" "}
+              <code className="text-fg">workflow</code> and <code className="text-fg">vibexp</code> plugins.
+            </span>
+            {compactHeader && (
+              <IconButton label="Refresh" onClick={handleRefresh} disabled={refreshing}>
+                {refreshIcon}
+              </IconButton>
+            )}
+          </span>
         }
         actions={
-          compactHeader ? (
-            <IconButton label="Refresh" onClick={handleRefresh} disabled={refreshing}>
-              {refreshIcon}
-            </IconButton>
-          ) : (
+          compactHeader ? undefined : (
             <button
               type="button"
               onClick={handleRefresh}

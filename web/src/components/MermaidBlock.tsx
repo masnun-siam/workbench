@@ -115,7 +115,7 @@ export function MermaidBlock({ chart }: MermaidBlockProps) {
         <div className="mb-2 flex items-center justify-between gap-2 text-xs text-amber-400">
           <span>Mermaid render error</span>
         </div>
-        <p className="mb-2 font-mono text-[11px] text-amber-300/80 whitespace-pre-wrap break-words">
+        <p className="mb-2 font-mono text-caption text-amber-300/80 whitespace-pre-wrap break-words">
           {error}
         </p>
         <pre className="max-w-full overflow-x-auto rounded border border-zinc-800 bg-zinc-900/60 p-2 font-mono text-xs text-zinc-300">
@@ -128,13 +128,13 @@ export function MermaidBlock({ chart }: MermaidBlockProps) {
   return (
     <div className="my-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+        <span className="text-caption font-medium uppercase tracking-wider text-zinc-500">
           mermaid
         </span>
         <button
           type="button"
           onClick={() => setShowSource((v) => !v)}
-          className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 transition-colors"
+          className="rounded px-1.5 py-0.5 text-caption text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 transition-colors"
         >
           {showSource ? "Diagram" : "Source"}
         </button>

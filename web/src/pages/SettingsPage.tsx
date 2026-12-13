@@ -800,8 +800,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   />
                 </Field>
                 <Field label="Keyterms / vocabulary hints" help="Comma separated.">
-                  <input
-                    type="text"
+                  <textarea
+                    rows={3}
                     value={keytermsText}
                     onChange={(e) => {
                       const txt = e.target.value;
@@ -823,17 +823,19 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           <>
             <Card title="Paths">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="Obsidian vault path">
+                <Field label="Obsidian vault path" className="sm:col-span-2">
                   <input
                     value={form.obsidian_vault_path}
+                    title={form.obsidian_vault_path}
                     onChange={(e) => setForm({ ...form, obsidian_vault_path: e.target.value })}
                     placeholder="/Users/you/Documents/Vault"
                     className={monoInputCls}
                   />
                 </Field>
-                <Field label="Meeting Manager export folder">
+                <Field label="Meeting Manager export folder" className="sm:col-span-2">
                   <input
                     value={form.meeting_manager_folder}
+                    title={form.meeting_manager_folder}
                     onChange={(e) => setForm({ ...form, meeting_manager_folder: e.target.value })}
                     placeholder="/Users/you/Documents/Vault/Meetings"
                     className={monoInputCls}

@@ -80,6 +80,11 @@ export default function SearchableSelect({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // The panel mounts only once `pos` is set, so the first open needs this second pass (C-06).
+  useLayoutEffect(() => {
+    if (open && pos) inputRef.current?.focus();
+  }, [open, pos !== null]);
+
   useEffect(() => {
     if (!open) return;
     // A-34: the target can be a non-Node (window); never call contains on it.
@@ -141,7 +146,7 @@ export default function SearchableSelect({
     }
   };
 
-  const pad = size === "sm" ? "px-3 py-2 text-sm" : "min-h-10 md:min-h-0 px-2.5 py-1.5 text-xs";
+  const pad = size === "sm" ? "px-3 py-2 text-sm" : "min-h-11 md:min-h-0 px-2.5 py-1.5 text-xs";
 
   return (
     <>
@@ -217,13 +222,13 @@ export default function SearchableSelect({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{o.label}</span>
                     {o.hint && (
-                      <span className="block truncate text-[11px] text-zinc-500">{o.hint}</span>
+                      <span className="block truncate text-caption text-zinc-500">{o.hint}</span>
                     )}
                   </span>
                 </li>
               ))}
               {hidden > 0 && (
-                <li className="px-3 py-2 text-[11px] text-zinc-500">
+                <li className="px-3 py-2 text-caption text-zinc-500">
                   {hidden} more — type to narrow down
                 </li>
               )}

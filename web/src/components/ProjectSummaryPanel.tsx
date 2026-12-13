@@ -1,4 +1,5 @@
 // @ui-tokens
+import { useConfirm } from "../lib/confirm";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -164,6 +165,8 @@ export function ProjectSummaryPanel({
     prsQ.refetch();
   };
 
+  const confirm = useConfirm();
+
   const runGitAction = async (
     repo: RepoSummaryInfo,
     action: "fetch" | "pull" | "checkout" | "prune_worktrees",
@@ -186,6 +189,18 @@ export function ProjectSummaryPanel({
     } finally {
       setGitBusyKey(null);
     }
+  };
+
+  /** Pull, prune and branch switch change a real repo: name the action and the repo first (FR-8). */
+  const confirmGitAction = async (repo: RepoSummaryInfo, action: "pull" | "checkout" | "prune_worktrees", branch?: string) => {
+    const what =
+      action === "pull"
+        ? { title: "Pull", body: "Runs git pull --ff-only and updates the working tree.", confirmLabel: "Pull" }
+        : action === "checkout"
+          ? { title: `Switch to ${branch}`, body: `Runs git checkout ${branch}; the working tree changes branch.`, confirmLabel: "Switch branch" }
+          : { title: "Prune worktrees", body: "Runs git worktree prune and removes stale worktree records.", confirmLabel: "Prune" };
+    const ok = await confirm({ ...what, target: repo.name });
+    if (ok) await runGitAction(repo, action, branch);
   };
 
   const openRepoTerminal = async (repo: RepoSummaryInfo) => {
@@ -426,16 +441,16 @@ export function ProjectSummaryPanel({
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    { label: "Total open", value: prStats.total, tone: "text-fg", zero: "text-fg" },
-                    { label: "Ready to merge", value: prStats.readyToMerge, tone: "text-success", zero: "text-fg-muted" },
-                    { label: "Awaiting review", value: prStats.awaitingReview, tone: "text-warning", zero: "text-fg-muted" },
-                    { label: "CI failing", value: prStats.failing, tone: "text-danger", zero: "text-fg-muted" },
+                    { label: "Total open", value: prStats.total, tone: "text-fg", zero: "text-fg", filter: undefined },
+                    { label: "Ready to merge", value: prStats.readyToMerge, tone: "text-success", zero: "text-fg-muted", filter: "ready-to-merge" },
+                    { label: "Awaiting review", value: prStats.awaitingReview, tone: "text-warning", zero: "text-fg-muted", filter: "awaiting-review" },
+                    { label: "CI failing", value: prStats.failing, tone: "text-danger", zero: "text-fg-muted", filter: "ci-failing" },
                   ] as const
                 ).map((tile) => (
-                  // PR Review's `filter` key (awaiting-review, ci-failing, ready-to-merge) lands with #9; until then the tiles open it unfiltered.
                   <AppLink
                     key={tile.label}
                     tab="pr-review"
+                    params={tile.filter ? { filter: tile.filter } : undefined}
                     className="block rounded-lg border border-line bg-surface/60 p-2.5 hover:border-line"
                   >
                     <div className={`text-lg font-semibold tabular-nums ${tile.value > 0 ? tile.tone : tile.zero}`}>
@@ -479,7 +494,7 @@ export function ProjectSummaryPanel({
               </button>
               <button
                 onClick={onOpenCoordinator}
-                className="inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
+                className="hit-target inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
               >
                 Open
                 <ArrowUpRight className="h-3 w-3" />
@@ -495,7 +510,7 @@ export function ProjectSummaryPanel({
               {lastDrainedCoordinator && (
                 <button
                   onClick={onOpenCoordinator}
-                  className="w-full text-left rounded-lg border border-line/80 bg-surface/50 px-3 py-2 text-caption text-fg-muted hover:border-line"
+                  className="hit-target w-full text-left rounded-lg border border-line/80 bg-surface/50 px-3 py-2 text-caption text-fg-muted hover:border-line"
                 >
                   Last run: <span className="text-fg font-mono">{lastDrainedCoordinator.id}</span> ·{" "}
                   {lastDrainedCoordinator.loop_state} ·{" "}
@@ -714,7 +729,7 @@ export function ProjectSummaryPanel({
                           <button
                             onClick={() => setReleaseModal({ open: true, repoPath: repo.path })}
                             aria-label={`Start release for ${repo.name}`}
-                            className="hit-target inline-flex items-center gap-1 rounded-md bg-accent/80 hover:bg-accent px-2 text-caption font-medium text-surface"
+                            className="hit-target inline-flex items-center gap-1 rounded-md bg-accent hover:bg-accent/90 px-2 text-caption font-medium text-surface"
                           >
                             <Rocket className="h-3 w-3" aria-hidden />
                             Start release
@@ -742,7 +757,7 @@ export function ProjectSummaryPanel({
                         Fetch
                       </button>
                       <button
-                        onClick={() => runGitAction(repo, "pull")}
+                        onClick={() => void confirmGitAction(repo, "pull")}
                         disabled={gitBusyKey !== null}
                         className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
                         title="git pull --ff-only"
@@ -773,17 +788,18 @@ export function ProjectSummaryPanel({
                           onChange={(b) => {
                             if (dirty > 0 || gitBusyKey !== null) return;
                             if (b && b !== git?.branch) {
-                              runGitAction(repo, "checkout", b);
+                              void confirmGitAction(repo, "checkout", b);
                             }
                           }}
                           options={repo.branches.map((b) => ({ value: b, label: b }))}
                           placeholder={busyCheckout ? "Switching…" : "Switch branch"}
                           size="xs"
+                          className="hit-target"
                         />
                       </div>
 
                       <button
-                        onClick={() => runGitAction(repo, "prune_worktrees")}
+                        onClick={() => void confirmGitAction(repo, "prune_worktrees")}
                         disabled={gitBusyKey !== null}
                         className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
                         title="git worktree prune"

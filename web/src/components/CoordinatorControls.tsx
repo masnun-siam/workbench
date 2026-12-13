@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Loader2, Pause, Play, Plus } from "lucide-react";
 import { api } from "../api";
 import { Dialog } from "./ui/Dialog";
+import { useConfirm } from "../lib/confirm";
 import { PermissionModeChip } from "./ui/PermissionModeChip";
 import type {
   CoordinatorRunSummary,
@@ -90,7 +91,19 @@ export function CoordinatorRunControls({
     setPausePicker(false);
     act(() => api.pauseCoordinatorRun(run.repo_dir, run.id, mode));
   };
-  const resume = () => act(() => api.resumeCoordinatorRun(run.repo_dir, run.id, terminal));
+  const confirm = useConfirm();
+  // FR-8: Resume restarts the coordinator's agent sessions; its permission mode is not known to
+  // the UI, so it is always confirmed rather than one click away.
+  const resume = () =>
+    void confirm({
+      title: "Resume coordinator run",
+      target: `Run ${run.id}`,
+      body: "Restarts the coordinator and its issue sessions in the chosen terminal.",
+      details: [{ label: "Terminal", value: TERMINALS.find((t) => t.value === terminal)?.label ?? terminal }],
+      confirmLabel: "Resume",
+      focusCancel: true,
+      onConfirm: () => act(() => api.resumeCoordinatorRun(run.repo_dir, run.id, terminal)),
+    });
 
   return (
     <div className="flex shrink-0 flex-col items-end gap-1">

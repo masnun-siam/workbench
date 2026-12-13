@@ -369,11 +369,9 @@ export function MakePage() {
                         Stops Workbench
                       </span>
                     )}
-                    {desc && (
-                      <span className="mt-0.5 block text-caption leading-snug text-fg-muted [overflow-wrap:anywhere]">
-                        {desc}
-                      </span>
-                    )}
+                    <span className="mt-0.5 block text-caption leading-snug text-fg-muted [overflow-wrap:anywhere]">
+                      {desc || "No description"}
+                    </span>
                   </span>
                 </button>
               );

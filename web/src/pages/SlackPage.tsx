@@ -355,7 +355,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
       {/* Send Audit Log */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Recent Slack sends</h2>
+          <h2 className="text-xs font-semibold text-accent">Recent Slack sends</h2>
           <div className="flex items-center gap-3">
             <button
               onClick={() => setNeedsMeOnly((v) => !v)}

@@ -1,4 +1,5 @@
 // @ui-tokens
+import { Tooltip } from "./ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Gauge, Info, RefreshCw } from "lucide-react";
 import { api } from "../api";
@@ -48,7 +49,8 @@ function UsageBar({
   const sev = severity(pct, snap);
   const resetLabel = resetsIn(w.resets_at, now);
   return (
-    <div className="min-w-0" title={w.resets_at ? formatFullTime(w.resets_at) : undefined}>
+    <Tooltip content={w.resets_at ? formatFullTime(w.resets_at) : null}>
+    <div className="min-w-0">
       <div className="mb-1 flex items-baseline justify-between gap-2 text-caption">
         <span className="font-medium text-fg-muted">{w.window === "5h" ? "5-hour" : "7-day"}</span>
         <span className={stale ? "text-fg-muted" : sev.text}>
@@ -70,6 +72,7 @@ function UsageBar({
         />
       </div>
     </div>
+    </Tooltip>
   );
 }
 

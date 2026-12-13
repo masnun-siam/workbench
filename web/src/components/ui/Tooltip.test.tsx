@@ -24,6 +24,19 @@ describe("Tooltip", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("does not show on a focus moved by code before any key press (dialog initial focus)", () => {
+    render(
+      <Tooltip content="Tip">
+        <button>Target</button>
+      </Tooltip>,
+    );
+    fireEvent.pointerDown(document.body);
+    const btn = screen.getByText("Target");
+    act(() => btn.focus());
+    act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("shows on focus and on a long-press", () => {
     render(
       <Tooltip content="Tip">
@@ -31,6 +44,7 @@ describe("Tooltip", () => {
       </Tooltip>,
     );
     const btn = screen.getByText("Target");
+    fireEvent.keyDown(document, { key: "Tab" });
     act(() => btn.focus());
     act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS));
     expect(screen.getByRole("tooltip")).toBeInTheDocument();

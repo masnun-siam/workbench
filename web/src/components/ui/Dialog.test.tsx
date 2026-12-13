@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Dialog, useDialogLayer } from "./Dialog";
+import { TOOLTIP_DELAY_MS } from "./Tooltip";
 
 function Harness({
   withField = true,
@@ -51,6 +52,22 @@ function escape(target: Element = document.activeElement ?? document.body) {
 }
 
 describe("Dialog", () => {
+  it("opened from the keyboard, its Close button does not pop a tooltip, so one Escape closes it", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Harness withField={false} />);
+      fireEvent.keyDown(document, { key: "Enter" });
+      openIt();
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+      act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS + 50));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      escape();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("has role dialog, aria-modal and is labelled by its heading", () => {
     render(<Harness />);
     openIt();
@@ -152,6 +169,42 @@ describe("Dialog", () => {
     openIt();
     fireEvent.mouseDown(screen.getByRole("dialog"));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("returns focus to a disabled opener once it is enabled again", async () => {
+    function Busy() {
+      const [open, setOpen] = useState(false);
+      const [busy, setBusy] = useState(false);
+      return (
+        <main>
+          <button disabled={busy} onClick={() => setOpen(true)}>
+            Launch
+          </button>
+          <button onClick={() => setBusy(false)}>Finish</button>
+          <Dialog
+            open={open}
+            onClose={() => {
+              setBusy(true);
+              setOpen(false);
+            }}
+            label="Confirm launch"
+          >
+            <button>Go</button>
+          </Dialog>
+        </main>
+      );
+    }
+    render(<Busy />);
+    const opener = screen.getByText("Launch");
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.click(screen.getByText("Finish"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(opener).toHaveFocus();
   });
 
   it("falls back to no focus (without throwing) when the opener is gone", () => {

@@ -6,6 +6,7 @@ import { useDialogLayer } from "../ui/Dialog";
 import { PermissionModeChip } from "../ui/PermissionModeChip";
 import { PermissionModeSelect } from "../ui/PermissionModeSelect";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Tooltip } from "../ui/Tooltip";
 
 export interface PrAgent {
   id: string;
@@ -135,31 +136,31 @@ export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, open
   return (
     <div ref={ref} className="relative flex items-center gap-1.5">
       <PermissionModeChip mode={picked ? opts.permission_mode : defaultPermissionMode} />
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => {
-          if (open) close(false);
-          else {
-            setOpen(true);
-            setPicked(null);
-          }
-        }}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs text-fg hover:bg-line"
-        title="Run an agent on this PR (g)"
-      >
-        <Bot className="h-3.5 w-3.5 text-fg-muted" aria-hidden /> Run agent <ChevronDown className="h-3 w-3" aria-hidden />
-        {suggestion && !open && (
-          <span
-            role="img"
-            className="h-1.5 w-1.5 rounded-full bg-accent"
-            aria-label={`Suggested: ${suggested?.label ?? suggestion.kind}`}
-            title={`Suggested: ${suggested?.label ?? suggestion.kind}`}
-          />
-        )}
-      </button>
+      <Tooltip content="Run an agent on this PR (g)">
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => {
+            if (open) close(false);
+            else {
+              setOpen(true);
+              setPicked(null);
+            }
+          }}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-xs text-fg hover:bg-line"
+        >
+          <Bot className="h-3.5 w-3.5 text-fg-muted" aria-hidden /> Run agent <ChevronDown className="h-3 w-3" aria-hidden />
+          {suggestion && !open && (
+            <span
+              role="img"
+              className="h-1.5 w-1.5 rounded-full bg-accent"
+              aria-label={`Suggested: ${suggested?.label ?? suggestion.kind}`}
+            />
+          )}
+        </button>
+      </Tooltip>
       {open && (
         <div
           ref={panelRef}
@@ -182,9 +183,9 @@ export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, open
                   <span className="block text-xs text-fg">
                     {a.label}
                     {suggestion?.kind === a.id && (
-                      <span className="ml-1.5 rounded bg-accent/20 px-1 text-caption text-accent" title={`Suggested for this PR (confidence ${suggestion.confidence.toFixed(2)})`}>
-                        suggested
-                      </span>
+                      <Tooltip content={`Suggested for this PR (confidence ${suggestion.confidence.toFixed(2)})`}>
+                        <span className="ml-1.5 rounded bg-accent/20 px-1 text-caption text-accent">suggested</span>
+                      </Tooltip>
                     )}
                   </span>
                   <span className="block text-caption text-fg-muted">{a.hint}</span>

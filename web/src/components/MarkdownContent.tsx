@@ -93,6 +93,15 @@ function isInlineMarkdownPath(text: string): boolean {
   return spaceCount <= 2;
 }
 
+/** Edge shadows that show only on the side with more to scroll to (local cover, fixed shadow). */
+const TABLE_SCROLL_CUE = [
+  "linear-gradient(to right, var(--color-surface), var(--color-surface)) left center / 1.5rem 100% no-repeat local",
+  "linear-gradient(to left, var(--color-surface), var(--color-surface)) right center / 1.5rem 100% no-repeat local",
+  "linear-gradient(to right, color-mix(in srgb, var(--color-fg) 22%, transparent), transparent) left center / 0.75rem 100% no-repeat scroll",
+  "linear-gradient(to left, color-mix(in srgb, var(--color-fg) 22%, transparent), transparent) right center / 0.75rem 100% no-repeat scroll",
+  "var(--color-surface)",
+].join(", ");
+
 export function MarkdownContent({
   content,
   compact = false,
@@ -222,7 +231,7 @@ export function MarkdownContent({
                       onMarkdownPathClick(rawText);
                     }}
                     title="Open in Markdown Preview"
-                    className="inline-flex items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[0.85em] text-accent underline decoration-accent/50 hover:bg-accent/25 hover:text-fg break-words align-baseline cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 font-mono text-caption text-accent underline decoration-accent/50 hover:bg-accent/25 hover:text-fg break-words align-baseline cursor-pointer"
                   >
                     <FileText className="inline h-3 w-3 shrink-0" />
                     <span>{children}</span>
@@ -231,13 +240,19 @@ export function MarkdownContent({
               }
             }
             return (
-              <code className="rounded bg-raised px-1.5 py-0.5 font-mono text-[0.85em] text-accent break-words">
+              <code className="rounded bg-raised px-1.5 py-0.5 font-mono text-caption text-accent break-words">
                 {children}
               </code>
             );
           },
           table: ({ children }) => (
-            <div className="my-2 overflow-x-auto rounded-lg border border-line">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Table, scrolls sideways"
+              className="my-2 max-w-full overflow-x-auto rounded-lg border border-line bg-surface"
+              style={{ background: TABLE_SCROLL_CUE }}
+            >
               <table className="w-full border-collapse text-left text-xs">
                 {children}
               </table>
