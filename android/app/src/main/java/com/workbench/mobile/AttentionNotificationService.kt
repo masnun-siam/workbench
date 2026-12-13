@@ -7,9 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,7 +56,16 @@ class AttentionNotificationService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(STATUS_NOTIFICATION_ID, buildStatusNotification("Connecting to Workbench…"))
+        ServiceCompat.startForeground(
+            this,
+            STATUS_NOTIFICATION_ID,
+            buildStatusNotification("Connecting to Workbench…"),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+        )
         if (sseJob?.isActive != true) {
             sseJob = serviceScope.launch { runSseLoop() }
         }
@@ -242,6 +253,12 @@ class AttentionNotificationService : Service() {
             } else {
                 context.startService(intent)
             }
+        }
+
+        /** Starts the listener if the user hasn't turned background alerts off. Safe from receivers. */
+        fun startIfEnabled(context: Context) {
+            if (!ProfileStore(context).isBgNotificationsEnabled()) return
+            runCatching { start(context) }
         }
 
         fun stop(context: Context) {

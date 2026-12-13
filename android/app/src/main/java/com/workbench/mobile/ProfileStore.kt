@@ -73,7 +73,7 @@ class ProfileStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_SWITCH, enabled).apply()
     }
 
-    fun isBgNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_BG_NOTIFICATIONS, false)
+    fun isBgNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_BG_NOTIFICATIONS, true)
 
     fun setBgNotificationsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BG_NOTIFICATIONS, enabled).apply()
