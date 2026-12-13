@@ -23,12 +23,7 @@ pub struct MakeSource {
 }
 
 fn state_dir(state: &AppState) -> PathBuf {
-    state
-        .config
-        .db_path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."))
+    make::state_dir_for(&state.config.db_path)
 }
 
 async fn resolve_source(state: &AppState, id: &str) -> AppResult<MakeSource> {
@@ -109,7 +104,7 @@ pub async fn list_jobs(State(state): State<AppState>, Query(q): Query<JobsQuery>
 }
 
 pub async fn get_job(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    let job = make::load_job(&state_dir(&state), &id, true)?
+    let job = make::load_job(&state_dir(&state), &id, true, state.config.bearer_token.as_deref())?
         .ok_or_else(|| AppError::NotFound("Job not found".into()))?;
     Ok(Json(json!(job)))
 }
@@ -119,13 +114,22 @@ pub async fn cancel_job(State(state): State<AppState>, Path(id): Path<String>) -
     Ok(Json(json!({ "cancelled": cancelled })))
 }
 
+/// What a diagnosis is asked about: the target and the (masked) log of a
+/// failed job. `None` when the job did not fail.
+pub fn diagnosis_input(state: &AppState, id: &str) -> AppResult<Option<(String, String)>> {
+    let job = make::load_job(&state_dir(state), id, true, state.config.bearer_token.as_deref())?
+        .ok_or_else(|| AppError::NotFound("Job not found".into()))?;
+    if job.status != "failed" {
+        return Ok(None);
+    }
+    Ok(Some((job.meta.target, job.output.unwrap_or_default())))
+}
+
 /// jev diagnosis of a failed job: kind + suggested action. `diagnosis: null` when jev is off/unsure.
 pub async fn job_diagnosis(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Value>> {
-    let job = make::load_job(&state_dir(&state), &id, true)?.ok_or_else(|| AppError::NotFound("Job not found".into()))?;
-    if job.status != "failed" {
+    let Some((target, log)) = diagnosis_input(&state, &id)? else {
         return Ok(Json(json!({ "diagnosis": null })));
-    }
-    let log = job.output.unwrap_or_default();
-    let d = make::diagnose(&state.pool, &job.meta.target, &log).await;
+    };
+    let d = make::diagnose(&state.pool, &target, &log).await;
     Ok(Json(json!({ "diagnosis": d })))
 }
