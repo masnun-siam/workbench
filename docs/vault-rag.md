@@ -52,3 +52,7 @@ Semantic + lexical search over the Obsidian vault, exposed to the front door as 
 - Never restart the daemon on :4173. Run an isolated instance from `server/`:
   `HOME=<tmp> ./target/debug/workbench-server --host 127.0.0.1 --port 4199 --static-dir ../web/dist` with settings pointing at the real vault, and check `/api/vault-rag/status` and `/api/vault-rag/search?q=…`.
 - Owner's 10-question check set: right note in top 3 for ≥ 8.
+
+## Notes tree content search
+
+`GET /api/notes/tree?source=obsidian&scope=content&q=…` answers `q` from this index (one entry per note, best first, at most 50, notes inside dot-folders left out) through `vault_rag::search_capped`. It returns `409 {"error":"vault index unavailable"}` when `vault_rag_enabled` is off, the vault path is not a folder, or the index holds no notes. With `envelope=true` the response is `{entries, folders, mode}`, where `mode` is `semantic` (hybrid search) or `keyword` (Ollama unavailable, FTS only). `notes_search` keeps its cap of 25.

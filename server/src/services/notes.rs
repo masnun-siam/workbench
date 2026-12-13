@@ -20,6 +20,9 @@ pub struct NoteEntry {
     pub meeting_time: Option<String>,
     pub meeting_title: Option<String>,
     pub preview: String,
+    /// Frontmatter `title`, when the note has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,7 +208,65 @@ pub fn ensure_path_in_roots(target: &Path, roots: &[PathBuf]) -> anyhow::Result<
     )
 }
 
+/// True for a directory the note listings never show: the skip list, or any
+/// dot-folder below the walk root (the root itself may sit under one).
+fn is_hidden_listing_dir(entry: &DirEntry) -> bool {
+    should_skip(entry)
+        || (entry.depth() > 0 && entry.file_type().is_dir() && entry.file_name().to_string_lossy().starts_with('.'))
+}
+
+/// Top-level folders of `root` that the listings show (not dot-folders, not
+/// the skip list), sorted case-insensitively.
+pub fn top_level_folders(root: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut out: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && !is_skipped_dir_name(n))
+        .collect();
+    out.sort_by_key(|a| a.to_lowercase());
+    out
+}
+
+/// Checks a `folder` filter (relative to `root`) and returns its absolute path.
+/// Rejects absolute paths, `..`, hidden or skipped folders, missing folders and
+/// symlinks that lead outside the root.
+pub fn resolve_subfolder(root: &Path, folder: &str) -> anyhow::Result<PathBuf> {
+    let f = folder.trim().trim_matches('/');
+    let rel = Path::new(f);
+    if f.is_empty() || rel.is_absolute() {
+        anyhow::bail!("folder must be a path relative to the source root");
+    }
+    for c in rel.components() {
+        match c {
+            Component::Normal(n) => {
+                let n = n.to_string_lossy();
+                if n.starts_with('.') || is_skipped_dir_name(&n) {
+                    anyhow::bail!("folder '{f}' is not listed");
+                }
+            }
+            _ => anyhow::bail!("folder must be a path relative to the source root"),
+        }
+    }
+    let croot = root.canonicalize()?;
+    let target = root
+        .join(rel)
+        .canonicalize()
+        .map_err(|_| anyhow::anyhow!("folder '{f}' does not exist"))?;
+    if !target.starts_with(&croot) || !target.is_dir() {
+        anyhow::bail!("folder '{f}' is outside the source root");
+    }
+    Ok(root.join(rel))
+}
+
 pub fn list_markdown_files(root: &Path, query: Option<&str>, limit: usize) -> Vec<NoteEntry> {
+    list_markdown_files_in(root, None, query, limit)
+}
+
+/// [`list_markdown_files`] limited to `folder` (an absolute path inside
+/// `root`, from [`resolve_subfolder`]); paths stay relative to `root`.
+pub fn list_markdown_files_in(root: &Path, folder: Option<&Path>, query: Option<&str>, limit: usize) -> Vec<NoteEntry> {
     if !root.is_dir() {
         return Vec::new();
     }
@@ -215,11 +276,14 @@ pub fn list_markdown_files(root: &Path, query: Option<&str>, limit: usize) -> Ve
         .filter(|s| !s.is_empty());
 
     let mut items = Vec::new();
-    let walker = WalkDir::new(root)
-        .max_depth(6)
+    let start = folder.unwrap_or(root);
+    // Keep the depth limit relative to the source root.
+    let depth_used = start.strip_prefix(root).map(|p| p.components().count()).unwrap_or(0);
+    let walker = WalkDir::new(start)
+        .max_depth(6usize.saturating_sub(depth_used))
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !should_skip(e));
+        .filter_entry(|e| !is_hidden_listing_dir(e));
 
     for entry in walker.flatten() {
         let path = entry.path();
@@ -263,7 +327,7 @@ pub fn list_markdown_files(root: &Path, query: Option<&str>, limit: usize) -> Ve
             .unwrap_or_default();
 
         let (meeting_date, meeting_time, meeting_title) = parse_meeting_filename(&name);
-        let preview = read_preview(path);
+        let (preview, title) = read_preview_and_title(path);
         let abs = path
             .canonicalize()
             .unwrap_or_else(|_| path.to_path_buf())
@@ -281,6 +345,7 @@ pub fn list_markdown_files(root: &Path, query: Option<&str>, limit: usize) -> Ve
             meeting_time,
             meeting_title,
             preview,
+            title,
         });
     }
 
@@ -347,11 +412,35 @@ pub fn split_frontmatter(raw: &str) -> (String, String) {
     (String::new(), trimmed.to_string())
 }
 
-fn read_preview(path: &Path) -> String {
+/// Frontmatter `title` (a non-empty string), if any.
+pub fn frontmatter_title(frontmatter: &str) -> Option<String> {
+    if frontmatter.trim().is_empty() {
+        return None;
+    }
+    match serde_yaml::from_str::<serde_yaml::Value>(frontmatter) {
+        Ok(serde_yaml::Value::Mapping(m)) => m
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty()),
+        _ => None,
+    }
+}
+
+pub fn read_preview_and_title(path: &Path) -> (String, Option<String>) {
     let Ok(raw) = std::fs::read_to_string(path) else {
-        return String::new();
+        return (String::new(), None);
     };
-    let (_fm, body) = split_frontmatter(&raw);
+    let (fm, body) = split_frontmatter(&raw);
+    (preview_of(&body), frontmatter_title(&fm))
+}
+
+#[cfg(test)]
+fn read_preview(path: &Path) -> String {
+    read_preview_and_title(path).0
+}
+
+fn preview_of(body: &str) -> String {
     let mut preview_lines = Vec::new();
 
     for line in body.lines() {

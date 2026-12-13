@@ -441,7 +441,10 @@ async fn make_list(state: &AppState, args: &Value) -> R {
 async fn notes_find(state: &AppState, args: &Value) -> R {
     match req_str(args, "mode")?.as_str() {
         "tree" | "search" => {
-            let mut v = js(notes::list_notes_tree(State(state.clone()), Query(de(args)?)).await)?;
+            // The tool keeps the plain file listing: no envelope, content scope or folder.
+            let mut q: notes::NotesTreeQuery = de(args)?;
+            (q.envelope, q.scope, q.folder) = (None, None, None);
+            let mut v = js(notes::list_notes_tree(State(state.clone()), Query(q)).await)?;
             add_links(&mut v, |m| m.get("path").and_then(Value::as_str).map(link_note));
             Ok(v)
         }
