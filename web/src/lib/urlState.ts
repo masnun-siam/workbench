@@ -48,7 +48,7 @@ export const TAB_KEYS: Record<TabId, readonly string[]> = {
   runs: ["view", "run"],
   skills: [],
   slack: [],
-  "pr-review": ["pr", "view", "file"],
+  "pr-review": ["pr", "repo", "view", "file", "filter"],
   "quick-notes": ["note"],
   notes: ["source", "path", "q", "folder"],
   tasks: ["task"],

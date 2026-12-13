@@ -1,23 +1,11 @@
+// @ui-tokens
+import { formatTime } from "../../lib/format";
 import type { DiffFile, DiffHunk, DiffLine, GitHubPr, PrCheck, PrDetailResponse, RunRecord } from "../../types";
 
 /* ---------- time ---------- */
 
-export function timeAgo(iso?: string | null): string {
-  if (!iso) return "";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return "";
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-  if (s < 60) return "just now";
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24);
-  if (d < 30) return `${d}d ago`;
-  const mo = Math.round(d / 30);
-  if (mo < 12) return `${mo}mo ago`;
-  return `${Math.round(mo / 12)}y ago`;
-}
+/** Kept for `IssueDetailDrawer`; new code renders `<Time>` instead. */
+export const timeAgo = (iso?: string | null): string => formatTime(iso);
 
 /* ---------- CI checks ---------- */
 
@@ -74,12 +62,12 @@ export function summarizeChecks(checks?: PrCheck[] | null): ChecksSummary {
 }
 
 export const CHECK_DOT: Record<CheckState | "none", string> = {
-  pass: "bg-emerald-400",
-  fail: "bg-rose-400",
-  pending: "bg-amber-400",
-  skipped: "bg-zinc-600",
-  neutral: "bg-zinc-500",
-  none: "bg-zinc-700",
+  pass: "bg-success",
+  fail: "bg-danger",
+  pending: "bg-warning",
+  skipped: "bg-line",
+  neutral: "bg-line",
+  none: "bg-line",
 };
 
 /* ---------- review decision ---------- */
@@ -87,11 +75,11 @@ export const CHECK_DOT: Record<CheckState | "none", string> = {
 export function reviewDecisionLabel(d?: string | null): { text: string; cls: string } | null {
   switch (d) {
     case "APPROVED":
-      return { text: "Approved", cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" };
+      return { text: "Approved", cls: "border-success/30 bg-success/10 text-success" };
     case "CHANGES_REQUESTED":
-      return { text: "Changes requested", cls: "border-rose-500/30 bg-rose-500/10 text-rose-300" };
+      return { text: "Changes requested", cls: "border-danger/30 bg-danger/10 text-danger" };
     case "REVIEW_REQUIRED":
-      return { text: "Review required", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" };
+      return { text: "Review required", cls: "border-warning/30 bg-warning/10 text-warning" };
     default:
       return null;
   }
@@ -337,18 +325,18 @@ export function langFromPath(path: string): string | null {
 /* ---------- jev hints ---------- */
 
 export const PRIORITY_CHIP: Record<number, { text: string; cls: string }> = {
-  0: { text: "can wait", cls: "border-zinc-700 bg-zinc-800/60 text-zinc-500" },
-  1: { text: "normal", cls: "border-zinc-700 bg-zinc-800/60 text-zinc-400" },
-  2: { text: "soon", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" },
-  3: { text: "urgent", cls: "border-rose-500/30 bg-rose-500/10 text-rose-300" },
+  0: { text: "can wait", cls: "border-line bg-line/60 text-fg-muted" },
+  1: { text: "normal", cls: "border-line bg-line/60 text-fg-muted" },
+  2: { text: "soon", cls: "border-warning/30 bg-warning/10 text-warning" },
+  3: { text: "urgent", cls: "border-danger/30 bg-danger/10 text-danger" },
 };
 
 export const KIND_CHIP: Record<string, string> = {
-  blocking: "border-rose-500/30 bg-rose-500/10 text-rose-300",
-  question: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-  suggestion: "border-indigo-500/30 bg-indigo-500/10 text-indigo-300",
-  nit: "border-zinc-700 bg-zinc-800 text-zinc-400",
-  praise: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+  blocking: "border-danger/30 bg-danger/10 text-danger",
+  question: "border-accent/30 bg-accent/10 text-accent",
+  suggestion: "border-accent/30 bg-accent/10 text-accent",
+  nit: "border-line bg-line text-fg-muted",
+  praise: "border-success/30 bg-success/10 text-success",
 };
 
 export const KIND_MIN_CONFIDENCE = 0.6;
@@ -399,4 +387,91 @@ export function conversationComments(d: PrDetailResponse["detail"]) {
     out.push({ id: `c${c.id || i}`, author: c.author?.login || "user", body: c.body, context: "comment" });
   });
   return out;
+}
+
+/* ---------- merge ---------- */
+
+/** Merge button tone (C-23): red outline while any check is failing or still running, else indigo. */
+export function mergeButtonTone(detail: { statusCheckRollup?: PrCheck[] | null }): "danger" | "accent" {
+  const s = summarizeChecks(detail.statusCheckRollup);
+  return s.fail > 0 || s.pending > 0 ? "danger" : "accent";
+}
+
+/** "Merge with 14 failing checks" / "… 2 pending checks"; null when nothing fails or runs. */
+export function mergeTickLabel(detail: { statusCheckRollup?: PrCheck[] | null }): string | null {
+  const s = summarizeChecks(detail.statusCheckRollup);
+  const parts: string[] = [];
+  if (s.fail > 0) parts.push(`${s.fail} failing`);
+  if (s.pending > 0) parts.push(`${s.pending} pending`);
+  if (parts.length === 0) return null;
+  return `Merge with ${parts.join(" and ")} check${s.fail + s.pending === 1 ? "" : "s"}`;
+}
+
+/* ---------- list filters in the URL (D31) ---------- */
+
+export interface PrFilterFlags {
+  mine: boolean;
+  reviewRequested: boolean;
+  hideDrafts: boolean;
+  awaitingReview: boolean;
+  ciFailing: boolean;
+  readyToMerge: boolean;
+}
+
+export const EMPTY_FILTER_FLAGS: PrFilterFlags = {
+  mine: false,
+  reviewRequested: false,
+  hideDrafts: false,
+  awaitingReview: false,
+  ciFailing: false,
+  readyToMerge: false,
+};
+
+const FILTER_KEYS: [string, keyof PrFilterFlags][] = [
+  ["mine", "mine"],
+  ["review-requested", "reviewRequested"],
+  ["hide-drafts", "hideDrafts"],
+  ["awaiting-review", "awaitingReview"],
+  ["ci-failing", "ciFailing"],
+  ["ready-to-merge", "readyToMerge"],
+];
+
+/** `?filter=mine,hide-drafts` to flags; unknown values are ignored. */
+export function filterFromParam(param: string | null | undefined): PrFilterFlags {
+  const out = { ...EMPTY_FILTER_FLAGS };
+  for (const v of (param ?? "").split(",")) {
+    const hit = FILTER_KEYS.find(([k]) => k === v.trim());
+    if (hit) out[hit[1]] = true;
+  }
+  return out;
+}
+
+/** Flags to the `filter` value, or null (key removed) when none is on. */
+export function filterToParam(flags: PrFilterFlags): string | null {
+  const v = FILTER_KEYS.filter(([, f]) => flags[f]).map(([k]) => k);
+  return v.length ? v.join(",") : null;
+}
+
+/*
+ * Same predicates as the Projects stat tiles (`ProjectSummaryPanel.tsx`, not exported
+ * there), so `?filter=` shows the PRs the tile counted.
+ */
+export function prCiFailing(pr: GitHubPr): boolean {
+  const rollup = pr.statusCheckRollup;
+  if (!Array.isArray(rollup)) return false;
+  return rollup.some((c) => {
+    const concl = String(c.conclusion || "").toUpperCase();
+    const state = String(c.state || "").toUpperCase();
+    return concl === "FAILURE" || concl === "ERROR" || concl === "TIMED_OUT" || state === "FAILURE" || state === "ERROR";
+  });
+}
+
+const isOpenPr = (pr: GitHubPr) => !pr.state || pr.state === "OPEN";
+
+export function prReadyToMerge(pr: GitHubPr): boolean {
+  return isOpenPr(pr) && !pr.isDraft && pr.reviewDecision === "APPROVED" && !prCiFailing(pr) && pr.mergeable !== "CONFLICTING";
+}
+
+export function prAwaitingReview(pr: GitHubPr): boolean {
+  return isOpenPr(pr) && !pr.isDraft && pr.reviewDecision !== "APPROVED" && !prReadyToMerge(pr);
 }

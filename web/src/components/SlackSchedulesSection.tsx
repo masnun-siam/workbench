@@ -1,14 +1,26 @@
-import { useMemo, useState } from "react";
+// @ui-tokens
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Play, Plus, Trash2, X } from "lucide-react";
+import { CalendarClock, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import type { ScheduledRoutine, SlackTemplate } from "../types";
 import { SlackRecipientPicker } from "./SlackRecipientPicker";
+import Select from "./Select";
+import { Dialog } from "./ui/Dialog";
+import { Field } from "./ui/Field";
+import { IconButton } from "./ui/IconButton";
+import { NumberInput } from "./ui/NumberInput";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { Switch } from "./ui/Switch";
+import { Time } from "./ui/Time";
+import { useConfirm } from "../lib/confirm";
+import { formatFullTime } from "../lib/format";
+import { placeholdersIn } from "../lib/slackText";
+import { useToast } from "../lib/toast";
 import {
   DAY_PILLS,
   buildCron,
   formatHumanCadence,
-  formatShortTime,
   parseTimeFromCron,
   type Preset,
 } from "./ScheduledRoutinesSection";
@@ -24,18 +36,25 @@ const PRESETS: { value: Preset; label: string }[] = [
 /** `{"name": ""}` skeleton for a template's placeholders ({{date}} is automatic). */
 function varsSkeleton(tpl?: SlackTemplate): string {
   if (!tpl || tpl.ai_skill_id) return "";
-  const names = [...new Set([...tpl.body_template.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].map((m) => m[1]))].filter((n) => n !== "date");
+  const names = placeholdersIn(tpl.body_template);
   if (names.length === 0) return "";
   return JSON.stringify(Object.fromEntries(names.map((n) => [n, ""])), null, 2);
 }
 
 const inputCls =
-  "mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-zinc-100 outline-none focus:border-indigo-500 sm:py-1.5";
+  "hit-target w-full rounded-lg border border-line bg-surface px-3 text-xs text-fg outline-none placeholder:text-fg-muted focus:border-accent";
+
+/** The browser's time zone name, read from the long time format ("… (Asia/Dhaka)"). */
+const browserZone = () => formatFullTime(new Date()).match(/\(([^)]+)\)$/)?.[1] ?? "";
+
+type FieldKey = "name" | "extra" | "recipient";
 
 /** Recurring Slack sends (scheduled_routines kind=slack). The server fills `{{date}}`, drafts
  * with the template's AI skill when it has one, and sends once per tick. */
 export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[] }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
   const { data: all = [] } = useQuery({ queryKey: ["schedules"], queryFn: api.listSchedules, refetchInterval: 60_000 });
   const schedules = useMemo(() => all.filter((s) => s.kind === "slack"), [all]);
   const tplName = (id?: string | null) => templates.find((t) => t.id === id)?.name;
@@ -52,15 +71,21 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
   const [dow, setDow] = useState("1");
   const [dom, setDom] = useState("1");
   const [rawCron, setRawCron] = useState("30 9 * * 1-5");
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [err, setErr] = useState("");
+  const [fieldErr, setFieldErr] = useState<{ key: FieldKey; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const extraRef = useRef<HTMLTextAreaElement>(null);
+  const recipientRef = useRef<HTMLDivElement>(null);
 
   const selectedTpl = templates.find((t) => t.id === templateId);
   const refresh = () => qc.invalidateQueries({ queryKey: ["schedules"] });
+  const errFor = (key: FieldKey) => (fieldErr?.key === key ? fieldErr.message : null);
 
   const openForm = (s: ScheduledRoutine | null) => {
     setErr("");
+    setFieldErr(null);
     setEditing(s);
     if (s) {
       const t = parseTimeFromCron(s.cron_expr);
@@ -77,7 +102,7 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
       setEnabled(s.enabled > 0);
     } else {
       const standup = templates.find((t) => t.id === "tpl-standup");
-      setName(standup ? "Daily standup" : "");
+      setName("");
       setTemplateId(standup?.id || "");
       setRecipientId("");
       setRecipientLabel("");
@@ -87,16 +112,26 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
       setDow("1");
       setDom("1");
       setRawCron("30 9 * * 1-5");
-      setEnabled(true);
+      // A new schedule starts paused: nothing posts until the user turns it on.
+      setEnabled(false);
     }
     setOpen(true);
   };
 
+  const invalid = (key: FieldKey, message: string) => {
+    setFieldErr({ key, message });
+    if (key === "name") nameRef.current?.focus();
+    else if (key === "extra") extraRef.current?.focus();
+    else recipientRef.current?.querySelector<HTMLElement>("button[aria-haspopup]")?.focus();
+  };
+
   const save = async () => {
-    if (!name.trim()) return setErr("Name is required.");
-    if (!templateId && !extra.trim()) return setErr("Pick a template or write a message.");
-    if (!templateId && !recipientId) return setErr("Pick a recipient.");
-    if (selectedTpl && !recipientId && !selectedTpl.recipient_id) return setErr("This template has no default recipient; pick one.");
+    if (!name.trim()) return invalid("name", "Name is required.");
+    if (!templateId && !extra.trim()) return invalid("extra", "Pick a template or write a message.");
+    if (!templateId && !recipientId) return invalid("recipient", "Pick a recipient.");
+    if (selectedTpl && !recipientId && !selectedTpl.recipient_id)
+      return invalid("recipient", "This template has no default recipient; pick one.");
+    setFieldErr(null);
     const cron_expr = buildCron(preset, time, dow, dom, rawCron);
     const body = {
       name: name.trim(),
@@ -123,18 +158,52 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
     }
   };
 
-  const act = async (id: string, fn: () => Promise<unknown>) => {
-    setBusy(id);
+  const toggle = async (s: ScheduledRoutine) => {
+    const next = !s.enabled;
+    const set = async (value: boolean) => {
+      await api.updateSchedule(s.id, { enabled: value });
+      refresh();
+    };
+    setBusy(s.id);
     try {
-      await fn();
+      await set(next);
+      toast.undo({
+        message: next ? `Enabled "${s.name}"` : `Paused "${s.name}"`,
+        onUndo: () => set(!next).catch((e) => toast.error(e instanceof Error ? e.message : String(e), () => set(!next))),
+      });
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : String(e));
+      toast.error(e instanceof Error ? e.message : String(e), () => toggle(s));
     } finally {
       setBusy(null);
       refresh();
-      qc.invalidateQueries({ queryKey: ["slack-history"] });
     }
   };
+
+  const sendNow = (s: ScheduledRoutine) =>
+    confirm({
+      title: "Send now",
+      target: s.name,
+      body: `Posts "${tplName(s.slack_template_id) ?? "the custom message"}" to ${s.slack_recipient_label || "the template's default recipient"} right now.`,
+      confirmLabel: "Send now",
+      onConfirm: async () => {
+        await api.runScheduleNow(s.id);
+        refresh();
+        qc.invalidateQueries({ queryKey: ["slack-history"] });
+      },
+    });
+
+  const remove = (s: ScheduledRoutine) =>
+    confirm({
+      title: "Delete schedule",
+      target: s.name,
+      body: "The schedule stops and is removed. Messages already sent stay in Slack.",
+      confirmLabel: "Delete schedule",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteSchedule(s.id);
+        refresh();
+      },
+    });
 
   const extraHint = !selectedTpl
     ? "Message body ({{date}} is filled in)."
@@ -145,200 +214,226 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          <CalendarClock className="h-3.5 w-3.5" /> Scheduled Sends
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-muted">
+          <CalendarClock aria-hidden className="h-3.5 w-3.5" /> Scheduled sends
         </h2>
         <button
           onClick={() => openForm(null)}
-          className="inline-flex min-h-10 items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300 md:min-h-0"
+          className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-xs text-accent hover:bg-accent/10"
         >
-          <Plus className="h-3 w-3" /> New schedule
+          <Plus aria-hidden className="h-3 w-3" /> New schedule
         </button>
       </div>
-      <div className="divide-y divide-zinc-800/70 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/40">
+      <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-raised">
         {schedules.length === 0 && (
-          <div className="p-5 text-center text-xs text-zinc-500">No scheduled Slack sends yet.</div>
+          <div className="p-5 text-center text-xs text-fg-muted">No scheduled Slack sends yet.</div>
         )}
         {schedules.map((s) => (
           <div key={s.id} className="flex flex-col gap-2 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-4">
-            <button onClick={() => openForm(s)} className="min-w-0 flex-1 text-left">
-              <div className="flex items-center gap-2">
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.enabled ? "bg-emerald-400" : "bg-zinc-600"}`} />
-                <span className="truncate font-medium text-zinc-200">{s.name}</span>
-                <span className="truncate text-zinc-500">
+            <div className="min-w-0 flex-1">
+              <button onClick={() => openForm(s)} className="flex min-w-0 max-w-full items-center gap-2 text-left">
+                <span
+                  aria-hidden
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.enabled ? "bg-success" : "bg-fg-muted"}`}
+                />
+                <span className="truncate font-medium text-fg">{s.name}</span>
+                <span className="truncate text-fg-muted">
                   {tplName(s.slack_template_id) ?? "Custom message"} → {s.slack_recipient_label || "template default"}
                 </span>
-              </div>
-              <div className="mt-0.5 pl-3.5 text-[11px] text-zinc-500">
+              </button>
+              <div className="mt-0.5 pl-3.5 text-caption text-fg-muted">
                 {formatHumanCadence(s.schedule_preset, s.cron_expr)}
-                {s.enabled > 0 && s.next_run_at && ` · next ${formatShortTime(s.next_run_at)}`}
+                {s.enabled > 0 && s.next_run_at ? (
+                  <>
+                    {" · next "}
+                    <Time value={s.next_run_at} />
+                  </>
+                ) : (
+                  s.enabled > 0 || " · paused"
+                )}
                 {s.last_status && (
-                  <span className={s.last_status === "sent" ? " text-emerald-400" : " text-rose-400"}>
+                  <span className={s.last_status === "sent" ? " text-success" : " text-danger"}>
                     {" "}· last {s.last_status.slice(0, 80)}
                   </span>
                 )}
               </div>
-            </button>
+            </div>
             <div className="flex shrink-0 items-center gap-1">
               <button
                 disabled={busy !== null}
-                onClick={() => act(s.id, () => api.updateSchedule(s.id, { enabled: !s.enabled }))}
-                className="min-h-10 rounded-md px-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 md:min-h-0 md:py-0.5"
+                onClick={() => toggle(s)}
+                className="hit-target rounded-md px-2 text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
               >
                 {s.enabled ? "Pause" : "Enable"}
               </button>
               <button
                 disabled={busy !== null}
-                onClick={() => window.confirm(`Send "${s.name}" to Slack now?`) && act(s.id, () => api.runScheduleNow(s.id))}
+                onClick={() => sendNow(s)}
                 title="Send now"
-                className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-emerald-400 hover:bg-zinc-800 md:min-h-0 md:py-0.5"
+                aria-label={`Send "${s.name}" now`}
+                className="hit-target inline-flex items-center justify-center gap-1 rounded-md px-2 text-success hover:bg-line disabled:opacity-50"
               >
-                <Play className="h-3 w-3" /> {busy === s.id ? "…" : "Now"}
+                <Play aria-hidden className="h-3 w-3" /> Now
               </button>
-              <button
-                disabled={busy !== null}
-                onClick={() => window.confirm(`Delete schedule "${s.name}"?`) && act(s.id, () => api.deleteSchedule(s.id))}
-                aria-label="Delete"
-                className="min-h-10 rounded-md px-2 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400 md:min-h-0 md:py-0.5"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
+              <IconButton label={`Delete schedule "${s.name}"`} tone="danger" disabled={busy !== null} onClick={() => remove(s)}>
+                <Trash2 aria-hidden className="h-3 w-3" />
+              </IconButton>
             </div>
           </div>
         ))}
       </div>
 
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4 animate-fade"
-          onClick={() => setOpen(false)}
-        >
-          <div
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-zinc-800 bg-zinc-900 px-4 pt-3 pb-sheet animate-sheet sm:max-h-[90dvh] sm:rounded-xl sm:p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-zinc-100">{editing ? "Edit scheduled send" : "New scheduled send"}</h3>
-              <button onClick={() => setOpen(false)} className="-mr-2 p-2.5 sm:mr-0 sm:p-0" aria-label="Close">
-                <X className="h-4 w-4 text-zinc-400" />
-              </button>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        variant="sheet"
+        label={editing ? "Edit scheduled send" : "New scheduled send"}
+        footer={
+          <>
+            <button
+              onClick={() => setOpen(false)}
+              className="hit-target rounded-lg border border-line bg-line px-3 text-xs text-fg"
+            >
+              Cancel
+            </button>
+            <button
+              disabled={busy === "save"}
+              onClick={save}
+              className="hit-target rounded-lg bg-accent px-4 text-xs font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+            >
+              {busy === "save" ? "Saving…" : "Save schedule"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-4">
+          <Field label="Name" required error={errFor("name")}>
+            <input
+              ref={nameRef}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Weekday standup"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Template">
+            <Select
+              value={templateId}
+              onChange={(e) => {
+                setTemplateId(e.target.value);
+                setExtra(varsSkeleton(templates.find((t) => t.id === e.target.value)));
+              }}
+              className={inputCls}
+            >
+              <option value="">— Custom message —</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                  {t.ai_skill_id ? ` (AI: ${t.ai_skill_id})` : ""}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <div ref={recipientRef}>
+            <div className="mb-1 text-caption font-medium text-fg">
+              Recipient{selectedTpl?.recipient_label ? ` (default: ${selectedTpl.recipient_label})` : ""}
             </div>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs text-zinc-400">Name *</label>
-                <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400">Template</label>
-                <select
-                  value={templateId}
-                  onChange={(e) => {
-                    setTemplateId(e.target.value);
-                    setExtra(varsSkeleton(templates.find((t) => t.id === e.target.value)));
-                  }}
-                  className={inputCls}
-                >
-                  <option value="">— Custom message —</option>
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                      {t.ai_skill_id ? ` (AI: ${t.ai_skill_id})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-zinc-400">
-                  Recipient{" "}
-                  <span className="text-zinc-600">
-                    {selectedTpl?.recipient_label ? `(default: ${selectedTpl.recipient_label})` : ""}
-                  </span>
-                </label>
-                <SlackRecipientPicker
-                  recipientId={recipientId}
-                  recipientLabel={recipientLabel}
-                  onChange={(id, label) => {
-                    setRecipientId(id);
-                    setRecipientLabel(label);
-                  }}
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400">{selectedTpl ? "Vars / AI context" : "Message *"}</label>
-                <textarea
-                  rows={4}
-                  value={extra}
-                  onChange={(e) => setExtra(e.target.value)}
-                  className={`${inputCls} font-mono`}
-                />
-                <p className="mt-1 text-[11px] text-zinc-500">{extraHint}</p>
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400">Cadence</label>
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.value}
-                      type="button"
-                      onClick={() => setPreset(p.value)}
-                      className={`min-h-9 rounded-md border px-2.5 text-xs md:min-h-0 md:py-1 ${
-                        preset === p.value ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200" : "border-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                {preset === "cron" ? (
-                  <input value={rawCron} onChange={(e) => setRawCron(e.target.value)} placeholder="30 9 * * 1-5" className={`${inputCls} font-mono`} />
-                ) : (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100" />
-                    {preset === "weekly" && (
-                      <select value={dow} onChange={(e) => setDow(e.target.value)} className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100">
-                        {DAY_PILLS.map((d) => (
-                          <option key={d.value} value={d.value}>
-                            {d.full}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    {preset === "monthly" && (
-                      <input
-                        type="number"
-                        min={1}
-                        max={28}
-                        value={dom}
-                        onChange={(e) => setDom(e.target.value)}
-                        className="w-20 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-                      />
-                    )}
-                  </div>
+            <SlackRecipientPicker
+              recipientId={recipientId}
+              recipientLabel={recipientLabel}
+              onChange={(id, label) => {
+                setRecipientId(id);
+                setRecipientLabel(label);
+              }}
+            />
+            {errFor("recipient") && (
+              <p role="alert" className="mt-1 text-caption text-danger">
+                {errFor("recipient")}
+              </p>
+            )}
+          </div>
+          <Field
+            label={selectedTpl ? "Variables / extra context" : "Message"}
+            required={!selectedTpl}
+            help={extraHint}
+            error={errFor("extra")}
+          >
+            <textarea
+              ref={extraRef}
+              rows={4}
+              value={extra}
+              onChange={(e) => setExtra(e.target.value)}
+              className={`${inputCls} py-2 font-mono`}
+            />
+          </Field>
+          <div className="space-y-2">
+            <SegmentedControl
+              label="Cadence"
+              options={PRESETS}
+              value={preset}
+              onChange={(v) => setPreset(v as Preset)}
+              className="flex-wrap"
+            />
+            {preset === "cron" ? (
+              <Field
+                label="Cron expression"
+                help="Five fields: minute hour day-of-month month day-of-week. For example 30 9 * * 1-5 is 09:30 on weekdays."
+              >
+                <input value={rawCron} onChange={(e) => setRawCron(e.target.value)} placeholder="30 9 * * 1-5" className={`${inputCls} font-mono`} />
+              </Field>
+            ) : (
+              <div className="flex flex-wrap items-end gap-2">
+                <Field label="Time">
+                  <input
+                    type="time"
+                    value={time}
+                    onChange={(e) => setTime(e.target.value)}
+                    className="hit-target rounded-lg border border-line bg-surface px-2 text-xs text-fg"
+                  />
+                </Field>
+                {preset === "weekly" && (
+                  <Field label="Day of week">
+                    <Select value={dow} onChange={(e) => setDow(e.target.value)} className="hit-target rounded-lg border border-line bg-surface px-2 text-xs text-fg">
+                      {DAY_PILLS.map((d) => (
+                        <option key={d.value} value={d.value}>
+                          {d.full}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                {preset === "monthly" && (
+                  <NumberInput
+                    label="Day of month"
+                    value={Number(dom) || null}
+                    min={1}
+                    max={28}
+                    onChange={(v) => setDom(String(v ?? 1))}
+                    className="w-28"
+                  />
                 )}
               </div>
-              <label className="flex items-center gap-2 text-xs text-zinc-300">
-                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
-              </label>
-              <p className="text-[11px] text-amber-300/80">
-                Scheduled sends post without a per-send confirmation. Check the recipient.
-              </p>
-              {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{err}</div>}
-            </div>
-            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button onClick={() => setOpen(false)} className="min-h-11 rounded-lg border border-zinc-700 bg-zinc-800 px-3 text-xs text-zinc-200 sm:min-h-0 sm:py-1.5">
-                Cancel
-              </button>
-              <button
-                disabled={busy === "save"}
-                onClick={save}
-                className="min-h-11 rounded-lg bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 sm:min-h-0 sm:py-1.5"
-              >
-                {busy === "save" ? "Saving…" : "Save schedule"}
-              </button>
-            </div>
+            )}
+            <p className="text-caption text-fg-muted">
+              Runs in the server's local time zone{browserZone() ? ` (this browser is in ${browserZone()})` : ""}.
+            </p>
           </div>
+          <Switch
+            label="Enabled"
+            checked={enabled}
+            onChange={setEnabled}
+            description={editing ? undefined : "New schedules start paused."}
+          />
+          <p className="text-caption text-warning">
+            Scheduled sends post without a per-send confirmation. Check the recipient.
+          </p>
+          {err && (
+            <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+              {err}
+            </div>
+          )}
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }

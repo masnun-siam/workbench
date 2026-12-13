@@ -1,6 +1,8 @@
+// @ui-tokens
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Send } from "lucide-react";
 import { VoiceTextarea } from "../DictationControls";
+import { useDialogLayer } from "../ui/Dialog";
 
 export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
@@ -25,6 +27,15 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const close = (returnFocus: boolean) => {
+    setOpen(false);
+    if (returnFocus) triggerRef.current?.focus();
+  };
+
+  // Escape closes only the innermost layer; focus returns to the Review button.
+  useDialogLayer(open, { onEscape: () => close(true), modal: false });
 
   useEffect(() => {
     if (openSignal) setOpen(true);
@@ -32,16 +43,11 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
 
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    const outside = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
+    document.addEventListener("mousedown", outside);
+    return () => document.removeEventListener("mousedown", outside);
   }, [open]);
 
   const needsBody = event === "REQUEST_CHANGES" || (event === "COMMENT" && queued === 0);
@@ -54,7 +60,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
       if (ok) {
         setBody("");
         setEvent("COMMENT");
-        setOpen(false);
+        close(true);
       }
     } finally {
       setBusy(false);
@@ -64,19 +70,22 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
   return (
     <div ref={ref} className="relative">
       <button
+        ref={triggerRef}
+        type="button"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="inline-flex min-h-10 md:min-h-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+        aria-haspopup="dialog"
+        className="inline-flex hit-target items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface hover:bg-accent disabled:opacity-50"
         title="Submit review (r)"
       >
         Review
-        {queued > 0 && <span className="rounded-full bg-white/20 px-1.5 text-[10px]">{queued}</span>}
-        <ChevronDown className="h-3 w-3" />
+        {queued > 0 && <span className="rounded-full bg-surface/20 px-1.5 text-caption">{queued}</span>}
+        <ChevronDown className="h-3 w-3" aria-hidden />
       </button>
       {open && (
-        <div className="absolute right-0 z-30 mt-1 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[70vh] max-sm:overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 shadow-2xl">
-          <div className="mb-2 text-xs font-semibold text-zinc-100">Finish your review</div>
+        <div role="dialog" aria-label="Finish your review" className="absolute right-0 top-full z-30 mt-1 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[70vh] max-sm:overflow-y-auto rounded-xl border border-line bg-surface p-3 shadow-2xl">
+          <div className="mb-2 text-xs font-semibold text-fg">Finish your review</div>
           <VoiceTextarea
             autoFocus
             rows={4}
@@ -86,7 +95,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSubmit) submit();
             }}
             placeholder="Leave a summary (optional for approve)…"
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-indigo-500"
+            className="w-full rounded-lg border border-line bg-raised p-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent"
           />
           <div className="mt-2 space-y-1">
             {EVENTS.map((ev) => {
@@ -94,27 +103,27 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
               return (
                 <label
                   key={ev.id}
-                  className={`flex items-start gap-2 rounded-lg p-1.5 text-xs ${blocked ? "opacity-40" : "cursor-pointer hover:bg-zinc-900"}`}
+                  className={`flex items-start gap-2 rounded-lg p-1.5 text-xs ${blocked ? "opacity-40" : "cursor-pointer hover:bg-raised"}`}
                 >
                   <input type="radio" name="review-event" disabled={blocked} checked={event === ev.id} onChange={() => setEvent(ev.id)} className="mt-0.5" />
                   <span>
-                    <span className="block text-zinc-100">{ev.label}</span>
-                    <span className="block text-[10px] text-zinc-500">{blocked ? "Not allowed on your own PR" : ev.hint}</span>
+                    <span className="block text-fg">{ev.label}</span>
+                    <span className="block text-caption text-fg-muted">{blocked ? "Not allowed on your own PR" : ev.hint}</span>
                   </span>
                 </label>
               );
             })}
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-[10px] text-zinc-500">
+            <span className="text-caption text-fg-muted">
               {queued} pending item{queued === 1 ? "" : "s"}
             </span>
             <button
               onClick={submit}
               disabled={!canSubmit}
-              className="inline-flex min-h-10 md:min-h-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              className="inline-flex hit-target items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface disabled:opacity-50"
             >
-              <Send className="h-3.5 w-3.5" /> {busy ? "Submitting…" : "Submit review"}
+              <Send className="h-3.5 w-3.5" aria-hidden /> {busy ? "Submitting…" : "Submit review"}
             </button>
           </div>
         </div>
