@@ -118,12 +118,11 @@ impl RunManager {
 
     async fn open_terminal_with(self: &Arc<Self>, run_id: &str, prompt: Option<&str>) -> anyhow::Result<RunRecord> {
         use crate::services::pty::{interactive_argv, resume_argv, PtyLaunch};
-        let pty = self.pty()?;
         let run = self.load(run_id).await?;
 
         if self.terminal_alive(&run).await {
             if let (Some(p), Some(sid)) = (prompt, run.pty_session_id.as_deref()) {
-                pty.send_text(sid, p, false).await?;
+                self.pty()?.send_text(sid, p, false).await?;
                 self.reset_idle_nudges(&run.id).await;
             }
             return Ok(run);
@@ -152,6 +151,7 @@ impl RunManager {
             (resume_argv(&run.engine, &sid, &run.permission_mode, prompt), "terminal_resumed")
         };
 
+        let pty = self.pty()?;
         let launch = PtyLaunch {
             argv,
             command_label: run.engine.clone(),
