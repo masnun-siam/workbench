@@ -10,6 +10,7 @@ import {
   type RefObject,
   type TextareaHTMLAttributes,
 } from "react";
+import { Tooltip } from "./ui/Tooltip";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Check, Loader2, Mic, RotateCcw, Square, X } from "lucide-react";
 import { api } from "../api";
@@ -235,11 +236,11 @@ export function DictateButton({
           : "border border-transparent bg-transparent text-fg-muted hover:border-line hover:bg-raised/80 hover:text-fg";
 
   return (
+    <Tooltip content={title} describe={false}>
     <button
       type="button"
       onClick={dictation.toggle}
       disabled={disabled || dictation.phase === "transcribing"}
-      title={title}
       aria-label={title}
       aria-pressed={dictation.isRecording}
       className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-40 ${boxCls} ${stateCls} ${className}`}
@@ -252,6 +253,7 @@ export function DictateButton({
         <Mic className={iconCls} />
       )}
     </button>
+    </Tooltip>
   );
 }
 
@@ -374,14 +376,15 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
             Done
           </button>
         )}
-        <button
-          type="button"
-          onClick={dictation.cancel}
-          title="Cancel dictation (Esc)"
-          className="cursor-pointer hit-target rounded-md px-2 py-1 text-caption text-fg-muted transition hover:bg-line hover:text-fg"
-        >
-          Esc
-        </button>
+        <Tooltip content="Cancel dictation (Esc)">
+          <button
+            type="button"
+            onClick={dictation.cancel}
+            className="cursor-pointer hit-target rounded-md px-2 py-1 text-caption text-fg-muted transition hover:bg-line hover:text-fg"
+          >
+            Esc
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

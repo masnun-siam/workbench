@@ -1,5 +1,6 @@
 // @ui-tokens
 import { SegmentedControl } from "./ui/SegmentedControl";
+import { Tooltip } from "./ui/Tooltip";
 import type { FrontdoorEngine, FrontdoorModel } from "../types";
 
 const MODEL_KEY = "wb.frontdoor.model";
@@ -75,7 +76,8 @@ export function EngineBadge({ engine, className = "" }: { engine: FrontdoorEngin
 
 export function ModelToggle({ model, onChange }: { model: FrontdoorModel; onChange: (m: FrontdoorModel) => void }) {
   return (
-    <span title={MODEL_HINT}>
+    <Tooltip content={MODEL_HINT}>
+    <span className="max-w-full">
       <SegmentedControl
         label="Model (Auto: picks by task)"
         options={MODEL_OPTIONS}
@@ -91,5 +93,6 @@ export function ModelToggle({ model, onChange }: { model: FrontdoorModel; onChan
         }}
       />
     </span>
+    </Tooltip>
   );
 }

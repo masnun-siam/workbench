@@ -140,14 +140,14 @@ function PickField({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           aria-invalid={invalid || undefined}
-          className={`w-full rounded-lg border bg-surface px-2 py-2 text-xs text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
+          className={`hit-target w-full rounded-lg border bg-surface px-2 py-2 text-xs text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
         />
       ) : (
         <SearchableSelect
           value={value}
           onChange={onChange}
           size="sm"
-          className={`w-full ${invalid ? "rounded-lg ring-1 ring-danger" : ""}`}
+          className={`hit-target w-full ${invalid ? "rounded-lg ring-1 ring-danger" : ""}`}
           placeholder={loading ? "Loading…" : placeholder}
           options={options}
         />
@@ -496,7 +496,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
             onChange={(e) => setValue(name, e.target.value)}
             placeholder={spec.hint}
             aria-invalid={invalid || undefined}
-            className={`w-full rounded-lg border bg-surface px-2 py-2 text-xs text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
+            className={`hit-target w-full rounded-lg border bg-surface px-2 py-2 text-xs text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
           />
         );
     }
