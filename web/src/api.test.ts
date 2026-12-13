@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { bootstrapTokenFromUrl, getStoredToken, setStoredToken, withAuthQuery } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bootstrapTokenFromUrl, getStoredToken, setStoredToken, verifyToken, withAuthQuery } from "./api";
 
 const KEY = "workbench_bearer_token";
 
@@ -49,5 +49,34 @@ describe("withAuthQuery", () => {
     setStoredToken("a b&c");
     expect(withAuthQuery("/api/x")).toBe("/api/x?token=a%20b%26c");
     expect(withAuthQuery("/api/x?y=1")).toBe("/api/x?y=1&token=a%20b%26c");
+  });
+});
+
+describe("verifyToken", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+  const respond = (status: number) => {
+    globalThis.fetch = vi.fn(async () => new Response("{}", { status })) as typeof fetch;
+  };
+
+  it("maps 200 to ok, 401 to rejected and a network error to unreachable", async () => {
+    respond(200);
+    expect(await verifyToken("t")).toBe("ok");
+    respond(401);
+    expect(await verifyToken("t")).toBe("rejected");
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+    expect(await verifyToken("t")).toBe("unreachable");
+  });
+
+  it("sends the typed token without storing it", async () => {
+    respond(200);
+    setStoredToken("");
+    await verifyToken(" typed ");
+    expect(globalThis.fetch).toHaveBeenCalledWith("/api/health", { headers: { Authorization: "Bearer typed" } });
+    expect(getStoredToken()).toBe("");
   });
 });
