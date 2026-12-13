@@ -26,6 +26,15 @@ interface TriggerProps {
   "aria-describedby"?: string;
 }
 
+/** Keyboard focus only: a dialog focusing its close button after a click shows no tooltip. */
+function focusVisible(el: Element): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
 export interface TooltipProps {
   content: ReactNode;
   /** One element that accepts the trigger handlers (a button, `<time>`, …). */
@@ -93,7 +102,9 @@ export function Tooltip({ content, children, describe = true }: TooltipProps) {
     },
     onFocus: (e: React.FocusEvent) => {
       p.onFocus?.(e);
-      if (Date.now() - lastTouch.current > 1000) schedule(e.currentTarget, TOOLTIP_DELAY_MS);
+      if (Date.now() - lastTouch.current > 1000 && focusVisible(e.currentTarget)) {
+        schedule(e.currentTarget, TOOLTIP_DELAY_MS);
+      }
     },
     onBlur: (e: React.FocusEvent) => {
       p.onBlur?.(e);
