@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+// @ui-tokens
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
 import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
@@ -8,13 +9,18 @@ import {
   AlertCircle,
   Bot,
   CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
   Key,
   Loader2,
   Mic,
   NotebookPen,
   Plus,
+  RefreshCw,
   Save,
   SlidersHorizontal,
+  Smartphone,
   Stethoscope,
   Trash2,
   Undo2,
@@ -24,6 +30,32 @@ import {
 } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "../api";
 import { dictationManager } from "../lib/dictationManager";
+import { cliVersion } from "../lib/cliVersion";
+import { formatNumber } from "../lib/format";
+import { useConfirm } from "../lib/confirm";
+import { useToast } from "../lib/toast";
+import { useThemeChoice, type ThemeChoice } from "../lib/theme";
+import { useUrlParam } from "../lib/urlState";
+import { useMediaQuery } from "../lib/useMediaQuery";
+import { AppLink } from "../components/ui/AppLink";
+import { Field } from "../components/ui/Field";
+import { IconButton } from "../components/ui/IconButton";
+import { EmptyState } from "../components/ui/ListState";
+import { NumberInput } from "../components/ui/NumberInput";
+import { PageHeader } from "../components/ui/PageHeader";
+import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Switch } from "../components/ui/Switch";
+import {
+  Callout,
+  SaveHint,
+  SettingsCard as Card,
+  dangerBtn,
+  inputCls,
+  monoInputCls,
+  primaryBtn,
+  secondaryBtn,
+} from "../components/settings/SettingsParts";
 import type {
   DictationMode,
   DictationProviderId,
@@ -32,7 +64,6 @@ import type {
   Engine,
   HealthResponse,
   JevUsage,
-  PermissionMode,
   WorkbenchSettings,
 } from "../types";
 
@@ -46,7 +77,15 @@ const DEFAULT_DICTATION: DictationSettings = {
   keyterms: [],
 };
 
-type SectionId = "general" | "notes" | "assistant" | "automation" | "dictation" | "remote" | "diagnostics";
+type SectionId =
+  | "general"
+  | "notes"
+  | "assistant"
+  | "automation"
+  | "dictation"
+  | "remote"
+  | "app-updates"
+  | "diagnostics";
 
 interface SectionDef {
   id: SectionId;
@@ -117,6 +156,13 @@ const SECTIONS: SectionDef[] = [
     keys: [],
   },
   {
+    id: "app-updates",
+    label: "App updates",
+    icon: Smartphone,
+    description: "The Android app: what is published and what the phone is running.",
+    keys: [],
+  },
+  {
     id: "diagnostics",
     label: "Diagnostics",
     icon: Stethoscope,
@@ -127,19 +173,44 @@ const SECTIONS: SectionDef[] = [
 
 const SECTION_STORAGE_KEY = "workbench.settings.section";
 
-function loadSection(): SectionId {
+function loadStoredSection(): SectionId | null {
   try {
     const v = localStorage.getItem(SECTION_STORAGE_KEY);
-    if (v && SECTIONS.some((s) => s.id === v)) return v as SectionId;
+    if (v && SECTIONS.some((x) => x.id === v)) return v as SectionId;
   } catch {
     /* storage unavailable */
   }
-  return "general";
+  return null;
 }
 
-const inputCls =
-  "mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 disabled:cursor-not-allowed disabled:opacity-50 sm:py-2";
-const monoInputCls = `${inputCls} font-mono`;
+const CLI_INFO: Record<string, string> = {
+  claude: "Claude Code, the default agent engine.",
+  agy: "Antigravity, the alternative agent engine.",
+  hc: "Runs and tracks agent sessions.",
+  gh: "GitHub CLI for issues and pull requests.",
+  slackcli: "Reads and posts Slack messages.",
+  obsidian: "Obsidian CLI for vault search.",
+  vibexp: "VibeXP team knowledge CLI.",
+  tsk: "Task tracker used to dispatch work.",
+  jev: "Fast model calls for needs-you detection and triage.",
+};
+
+const ROOT_FORMAT = /^(\/|~\/|~$|[A-Za-z]:[\\/])/;
+
+/** 10080 → "7 days", 120 → "2 hours"; empty under an hour. */
+function minutesEquivalent(n: number): string | undefined {
+  if (n < 60) return undefined;
+  const units: [number, string][] = [[1440, "day"], [60, "hour"]];
+  for (const [size, name] of units) {
+    if (n >= size) {
+      const v = Math.round((n / size) * 10) / 10;
+      return `= ${v} ${name}${v === 1 ? "" : "s"}`;
+    }
+  }
+  return undefined;
+}
+
+const maskedToken = (t: string) => `••••••${t.slice(-4)}`;
 
 interface SettingsPageProps {
   settings: WorkbenchSettings;
@@ -149,9 +220,19 @@ interface SettingsPageProps {
 
 export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [themeChoice, setThemeChoice] = useThemeChoice();
+  const wide = useMediaQuery("(min-width: 1024px)");
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [section, setSectionState] = useState<SectionId>(loadSection);
+  const [urlSection, setUrlSection] = useUrlParam("section");
+  const [storedSection] = useState(loadStoredSection);
+  const [revealToken, setRevealToken] = useState(false);
+  const [rootError, setRootError] = useState("");
+  const [dictationKeySaved, setDictationKeySaved] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const { data: connection } = useQuery({ queryKey: ["connection-info"], queryFn: api.connectionInfo });
   const [form, setForm] = useState<WorkbenchSettings>(settings);
   const [baseline, setBaseline] = useState<WorkbenchSettings>(settings);
   const [newRoot, setNewRoot] = useState("");
@@ -192,14 +273,25 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     resetFromSettings(settings);
   }, [settings, resetFromSettings]);
 
-  const setSection = (id: SectionId) => {
-    setSectionState(id);
+  // The URL is the source of truth; the stored section only fills in when it has none.
+  const section: string = urlSection ?? storedSection ?? "general";
+  useEffect(() => {
+    if (urlSection === null && storedSection && storedSection !== "general") {
+      setUrlSection(storedSection, { push: false });
+    }
+  }, [urlSection, storedSection, setUrlSection]);
+
+  const rememberSection = (id: SectionId) => {
     scrollRef.current?.scrollTo({ top: 0 });
     try {
       localStorage.setItem(SECTION_STORAGE_KEY, id);
     } catch {
       /* storage unavailable */
     }
+  };
+  const setSection = (id: SectionId) => {
+    setUrlSection(id);
+    rememberSection(id);
   };
 
   const changedKeys = useMemo(() => {
@@ -234,6 +326,16 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   };
 
   const handleSave = useCallback(async () => {
+    const model = (f: WorkbenchSettings) => f.vault_rag_model ?? "embeddinggemma";
+    if (model(form) !== model(baseline)) {
+      const ok = await confirm({
+        title: "Change embedding model",
+        target: model(form),
+        body: "Changing the model re-embeds the whole vault, which can take a while.",
+        confirmLabel: "Save and re-embed",
+      });
+      if (!ok) return;
+    }
     setSaving(true);
     setSavedFlash(false);
     setErrorMsg("");
@@ -267,7 +369,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     } finally {
       setSaving(false);
     }
-  }, [token, form, dictationApiKeyInput, dictation.provider, qc, onSaved]);
+  }, [token, form, baseline, confirm, dictationApiKeyInput, dictation.provider, qc, onSaved]);
 
   const handleDiscard = () => {
     resetFromSettings(baseline);
@@ -296,13 +398,25 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   }, [dirty, saving, handleSave]);
 
   const handleSaveDictationKey = async (apiKey: string | null) => {
+    if (apiKey === null) {
+      const ok = await confirm({
+        title: "Remove stored key",
+        target: dictation.provider === "openai_compatible" ? "Provider API key" : "Deepgram API key",
+        body: "The key is deleted from ~/.workbench/config.toml. An environment variable, if set, keeps working.",
+        confirmLabel: "Remove stored key",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setSavingDictationKey(true);
     setDictationTestMsg(null);
+    setDictationKeySaved(false);
     try {
       const nextStatus = await api.updateDictationSecret(dictation.provider, apiKey);
       setDictationStatus(nextStatus);
       setDictationApiKeyInput("");
       qc.invalidateQueries({ queryKey: ["dictation-status"] });
+      setDictationKeySaved(true);
       setDictationTestMsg({
         ok: true,
         text: apiKey ? "API key saved to ~/.workbench/config.toml (0600)" : "Stored API key cleared",
@@ -320,6 +434,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const handleTestDictation = async () => {
     setTestingDictation(true);
     setDictationTestMsg(null);
+    setDictationKeySaved(false);
     try {
       const res = await api.testDictation({
         provider: dictation.provider,
@@ -347,23 +462,98 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
 
   const addRoot = () => {
     const trimmed = newRoot.trim();
-    if (!trimmed || form.workspace_roots.includes(trimmed)) return;
+    if (!trimmed) return;
+    if (!ROOT_FORMAT.test(trimmed)) {
+      setRootError("Use an absolute path, such as /Users/name/Projects, or one starting with ~/.");
+      return;
+    }
+    if (form.workspace_roots.includes(trimmed)) {
+      setRootError("This folder is already listed.");
+      return;
+    }
+    setRootError("");
     setForm((f) => ({ ...f, workspace_roots: [...f.workspace_roots, trimmed] }));
     setNewRoot("");
   };
 
-  const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+  const removeRoot = (r: string) =>
+    confirm({
+      title: "Remove workspace root",
+      target: r,
+      body: "Projects under it stop being scanned after you save.",
+      confirmLabel: "Remove",
+      danger: true,
+      onConfirm: () => setForm((f) => ({ ...f, workspace_roots: f.workspace_roots.filter((x) => x !== r) })),
+    });
+
+  const copyToken = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.info("Token copied");
+    } catch {
+      toast.error("Clipboard permission denied");
+    }
+  };
+
+  const recheck = async () => {
+    setRechecking(true);
+    try {
+      await qc.invalidateQueries({ queryKey: ["health"] });
+    } finally {
+      setRechecking(false);
+    }
+  };
+
+  const current = SECTIONS.find((x) => x.id === section);
   const isOpenAI = dictation.provider === "openai_compatible";
   const effectiveMode: DictationMode = isOpenAI ? "batch" : (dictation.mode ?? "streaming");
   const providerKey = dictationStatus?.keys?.[dictation.provider];
 
+  const steppers = (
+    key: "auto_end_idle_minutes" | "idle_nudge_minutes",
+    fallback: number,
+    min: number,
+    max: number,
+    label: string,
+    disabled: boolean
+  ) => {
+    const v = form[key] ?? fallback;
+    return (
+      <NumberInput
+        label={label}
+        value={v}
+        min={min}
+        max={max}
+        unit={`minutes${minutesEquivalent(v) ? ` (${minutesEquivalent(v)})` : ""}`}
+        help={`${min} to ${formatNumber(max)}`}
+        disabled={disabled}
+        onChange={(n) => n !== null && setForm({ ...form, [key]: n })}
+      />
+    );
+  };
+
   const renderSection = () => {
-    switch (section) {
+    switch (section as SectionId) {
       case "general":
         return (
           <>
+            <Card title="Appearance" description="How Workbench looks in this browser.">
+              <Field label="Theme" help="Saved on this device, applies immediately.">
+                <Select
+                  value={themeChoice}
+                  onChange={(e) => setThemeChoice(e.target.value as ThemeChoice)}
+                  className={inputCls}
+                >
+                  <option value="dark">Dark</option>
+                  <option value="light">Light</option>
+                  <option value="system">System</option>
+                </Select>
+              </Field>
+              <SaveHint mode="immediate" />
+            </Card>
+
             <Card title="Agent defaults" description="Used when starting a run without picking these explicitly.">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Default engine">
                   <Select
                     value={form.default_engine}
@@ -375,77 +565,78 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   </Select>
                 </Field>
                 <Field label="Default permission mode">
-                  <Select
+                  <PermissionModeSelect
                     value={form.default_permission_mode}
-                    onChange={(e) =>
-                      setForm({ ...form, default_permission_mode: e.target.value as PermissionMode })
-                    }
-                    className={inputCls}
-                  >
-                    <option value="accept-edits">Accept Edits</option>
-                    <option value="auto">Auto</option>
-                    <option value="plan">Plan (Read-only)</option>
-                    <option value="bypass">Bypass (YOLO)</option>
-                  </Select>
-                </Field>
-                <Field label="Max parallel runs" hint="1 to 8">
-                  <input
-                    type="number"
-                    min={1}
-                    max={8}
-                    value={form.max_parallel}
-                    onChange={(e) =>
-                      setForm({ ...form, max_parallel: Math.max(1, Number(e.target.value) || 1) })
-                    }
+                    onChange={(mode) => setForm({ ...form, default_permission_mode: mode })}
                     className={inputCls}
                   />
                 </Field>
+                {form.default_permission_mode === "bypass" && (
+                  <div className="sm:col-span-2">
+                    <Callout tone="warning">
+                      Bypass lets agents edit files and run commands without asking. Use it only for projects you
+                      trust.
+                    </Callout>
+                  </div>
+                )}
+                <NumberInput
+                  label="Max parallel runs"
+                  value={form.max_parallel}
+                  min={1}
+                  max={8}
+                  help="1 to 8"
+                  onChange={(n) => n !== null && setForm({ ...form, max_parallel: n })}
+                />
               </div>
+              <SaveHint mode="bar" />
             </Card>
 
             <Card title="Workspace scan roots" description="Folders searched for git repositories on the Projects page.">
               {form.workspace_roots.length > 0 ? (
-                <div className="space-y-2">
+                <ul className="space-y-2">
                   {form.workspace_roots.map((r) => (
-                    <div
+                    <li
                       key={r}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-1 font-mono text-caption text-fg"
                     >
                       <span className="min-w-0 flex-1 truncate" title={r}>
                         {r}
                       </span>
-                      <button
-                        onClick={() =>
-                          setForm({ ...form, workspace_roots: form.workspace_roots.filter((x) => x !== r) })
-                        }
-                        className="shrink-0 p-2.5 text-zinc-500 hover:text-rose-400 md:p-0"
-                        aria-label={`Remove ${r}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                      <IconButton label={`Remove ${r}`} tone="danger" onClick={() => void removeRoot(r)}>
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      </IconButton>
+                    </li>
                   ))}
-                </div>
+                </ul>
               ) : (
-                <p className="text-xs text-zinc-500">No roots yet.</p>
+                <p className="text-caption text-fg-muted">No roots yet.</p>
               )}
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  value={newRoot}
-                  onChange={(e) => setNewRoot(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && addRoot()}
-                  placeholder="/Users/you/Projects"
-                  aria-label="New scan root"
-                  className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600"
-                />
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                <Field
+                  label="New scan root"
+                  help="An absolute path or one starting with ~/. Projects under it are found on the next scan."
+                  error={rootError || null}
+                  className="min-w-0 flex-1"
+                >
+                  <input
+                    value={newRoot}
+                    onChange={(e) => {
+                      setNewRoot(e.target.value);
+                      setRootError("");
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && addRoot()}
+                    className={monoInputCls}
+                  />
+                </Field>
                 <button
                   onClick={addRoot}
                   disabled={!newRoot.trim()}
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-700 disabled:opacity-40 sm:min-h-0"
+                  className={`${secondaryBtn} sm:mt-5`}
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add root
+                  <Plus className="h-3.5 w-3.5" aria-hidden /> Add root
                 </button>
               </div>
+              <SaveHint mode="bar" />
             </Card>
           </>
         );
@@ -458,10 +649,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               actions={
                 dictationStatus && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                      dictationStatus.configured
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-amber-500/15 text-amber-300"
+                    className={`rounded-full px-2 py-0.5 text-caption font-medium ${
+                      dictationStatus.configured ? "bg-success/15 text-success" : "bg-warning/15 text-warning"
                     }`}
                   >
                     {dictationStatus.configured
@@ -490,22 +679,14 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     <option value="openai_compatible">OpenAI-compatible (OpenAI / Groq / local Whisper)</option>
                   </Select>
                 </Field>
-                <Field
-                  label="Mode"
-                  group
-                  hint={
-                    isOpenAI
-                      ? "OpenAI-compatible endpoints only support one request."
-                      : effectiveMode === "streaming"
-                        ? "Text appears live while you speak."
-                        : "Audio is sent once after you stop; often more accurate."
-                  }
-                >
-                  <Segmented<DictationMode>
+                <div className="space-y-1">
+                  <span className="block text-caption font-medium text-fg">Mode</span>
+                  <SegmentedControl
+                    label="Mode"
                     value={effectiveMode}
                     disabled={isOpenAI}
                     onChange={(mode) => {
-                      setDictation({ mode });
+                      setDictation({ mode: mode as DictationMode });
                       setDictationTestMsg(null);
                     }}
                     options={[
@@ -513,7 +694,14 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                       { value: "batch", label: "One request" },
                     ]}
                   />
-                </Field>
+                  <p className="text-caption text-fg-muted">
+                    {isOpenAI
+                      ? "OpenAI-compatible endpoints only support one request."
+                      : effectiveMode === "streaming"
+                        ? "Text appears live while you speak."
+                        : "Audio is sent once after you stop; often more accurate."}
+                  </p>
+                </div>
                 <Field label="Model">
                   <input
                     type="text"
@@ -523,15 +711,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     className={monoInputCls}
                   />
                 </Field>
-                <Field
-                  label="Language"
-                  hint={
-                    <>
-                      <code className="text-zinc-400">en</code>, <code className="text-zinc-400">multi</code>{" "}
-                      (code-switching), or an ISO code.
-                    </>
-                  }
-                >
+                <Field label="Language" help="en, multi (code-switching), or an ISO code.">
                   <input
                     type="text"
                     value={dictation.language}
@@ -541,12 +721,13 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   />
                 </Field>
               </div>
-              <Toggle
+              <Switch
                 checked={dictation.smart_format}
                 onChange={(v) => setDictation({ smart_format: v })}
                 label="Smart formatting"
                 description="Punctuation, capitalization and numbers."
               />
+              <SaveHint mode="bar" />
             </Card>
 
             <Card
@@ -564,13 +745,13 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   onChange={(e) => setDictationApiKeyInput(e.target.value)}
                   placeholder={providerKey?.configured ? "Enter a new key to replace the stored one…" : "Paste API key…"}
                   aria-label="Dictation API key"
-                  className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-600"
+                  className={`min-w-0 flex-1 ${monoInputCls}`}
                 />
                 <button
                   type="button"
                   onClick={() => handleSaveDictationKey(dictationApiKeyInput.trim())}
                   disabled={savingDictationKey || !dictationApiKeyInput.trim()}
-                  className="rounded-lg bg-zinc-800 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+                  className={primaryBtn}
                 >
                   Save key
                 </button>
@@ -579,26 +760,22 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     type="button"
                     onClick={() => handleSaveDictationKey(null)}
                     disabled={savingDictationKey}
-                    className="rounded-lg border border-zinc-800 px-2.5 py-2 text-xs text-zinc-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-40"
+                    className={dangerBtn}
                   >
-                    Clear
+                    Remove stored key
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleTestDictation}
-                  disabled={testingDictation}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-40"
-                >
-                  {testingDictation && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <button type="button" onClick={handleTestDictation} disabled={testingDictation} className={secondaryBtn}>
+                  {testingDictation && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
                   Test connection
                 </button>
               </div>
               {dictationTestMsg && (
-                <p className={`text-[11px] ${dictationTestMsg.ok ? "text-emerald-400" : "text-rose-400"}`}>
+                <p className={`text-caption ${dictationTestMsg.ok ? "text-success" : "text-danger"}`}>
                   {dictationTestMsg.text}
                 </p>
               )}
+              <SaveHint mode="immediate" saved={dictationKeySaved} />
             </Card>
 
             <Card title="Advanced" description="Endpoint override and vocabulary hints.">
@@ -612,7 +789,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     className={monoInputCls}
                   />
                 </Field>
-                <Field label="Keyterms / vocabulary hints" hint="Comma separated.">
+                <Field label="Keyterms / vocabulary hints" help="Comma separated.">
                   <input
                     type="text"
                     value={keytermsText}
@@ -626,6 +803,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   />
                 </Field>
               </div>
+              <SaveHint mode="bar" />
             </Card>
           </>
         );
@@ -651,17 +829,16 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     className={monoInputCls}
                   />
                 </Field>
-                <div className="sm:col-span-2">
-                  <Field label="Quick Notes export folder" hint="Relative to the vault.">
-                    <input
-                      value={form.quick_notes_obsidian_inbox ?? "Inbox"}
-                      onChange={(e) => setForm({ ...form, quick_notes_obsidian_inbox: e.target.value })}
-                      placeholder="Inbox"
-                      className={monoInputCls}
-                    />
-                  </Field>
-                </div>
+                <Field label="Quick Notes export folder" help="Relative to the vault." className="sm:col-span-2">
+                  <input
+                    value={form.quick_notes_obsidian_inbox ?? "Inbox"}
+                    onChange={(e) => setForm({ ...form, quick_notes_obsidian_inbox: e.target.value })}
+                    placeholder="Inbox"
+                    className={monoInputCls}
+                  />
+                </Field>
               </div>
+              <SaveHint mode="bar" />
             </Card>
             <VaultRagSettingsCard form={form} setForm={setForm} />
           </>
@@ -674,20 +851,22 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               title="MCP make allowlist"
               description="Make targets the Ask chat may run without confirmation. Other targets need Approve first."
             >
-              <input
-                aria-label="Make targets allowlist"
-                value={makeAllowlistText}
-                onChange={(e) => {
-                  const text = e.target.value;
-                  setMakeAllowlistText(text);
-                  setForm({
-                    ...form,
-                    mcp_make_allowlist: text.split(",").map((t) => t.trim()).filter(Boolean),
-                  });
-                }}
-                placeholder="build, test, status"
-                className={monoInputCls}
-              />
+              <Field label="Make targets" help="Comma separated.">
+                <input
+                  value={makeAllowlistText}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setMakeAllowlistText(text);
+                    setForm({
+                      ...form,
+                      mcp_make_allowlist: text.split(",").map((t) => t.trim()).filter(Boolean),
+                    });
+                  }}
+                  placeholder="build, test, status"
+                  className={monoInputCls}
+                />
+              </Field>
+              <SaveHint mode="bar" />
             </Card>
             <HermesSettingsCard />
           </>
@@ -696,151 +875,220 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
       case "automation":
         return (
           <>
-            <Card title="jev decisions">
-              <Toggle
+            <Card
+              title="jev decisions"
+              description="jev is a fast model CLI Workbench calls for needs-you detection, stuck runs, risk scores and triage hints."
+            >
+              <Switch
                 checked={form.jev_enabled ?? true}
                 onChange={(v) => setForm({ ...form, jev_enabled: v })}
                 label="Use jev"
-                description="Needs-you detection, stuck runs, risk scores and triage hints. Off falls back to plain heuristics."
+                description="Off falls back to plain heuristics."
               />
+              <SaveHint mode="bar" />
               {jevUsage && (
-                <div className="space-y-2 border-t border-zinc-800 pt-3 text-xs">
+                <div className="space-y-2 border-t border-line pt-3 text-caption">
                   {!jevUsage.available && (
-                    <p className="text-amber-400">jev is not on PATH: every feature falls back to its plain heuristic.</p>
+                    <p className="text-warning">jev is not on PATH: every feature falls back to its plain heuristic.</p>
                   )}
-                  <p className="text-zinc-400">
-                    Last 24h: <span className="text-zinc-100">{jevUsage.calls_24h}</span> calls,{" "}
-                    <span className="text-zinc-100">{jevUsage.cached_24h}</span> from cache,{" "}
-                    <span className={jevUsage.errors_24h ? "text-rose-400" : "text-zinc-100"}>{jevUsage.errors_24h}</span>{" "}
-                    errors, <span className="text-zinc-100">{jevUsage.tokens_24h.toLocaleString()}</span> tokens
+                  <p className="text-fg-muted">
+                    Last 24h: <span className="text-fg">{formatNumber(jevUsage.calls_24h)}</span> calls,{" "}
+                    <span className="text-fg">{formatNumber(jevUsage.cached_24h)}</span> from cache,{" "}
+                    <span className={jevUsage.errors_24h ? "text-danger" : "text-fg"}>
+                      {formatNumber(jevUsage.errors_24h)}
+                    </span>{" "}
+                    errors, <span className="text-fg">{formatNumber(jevUsage.tokens_24h)}</span> tokens
                     {jevUsage.cost_usd_24h > 0 && <>, ~${jevUsage.cost_usd_24h.toFixed(3)}</>}
                   </p>
                   {jevUsage.last_error && (
-                    <p className="break-all font-mono text-[11px] text-rose-400/80">
+                    <p className="break-all font-mono text-caption text-danger">
                       Last error: {jevUsage.last_error.error}
                     </p>
                   )}
                   {jevUsage.by_purpose.length > 0 && (
-                    <details className="group">
-                      <summary className="cursor-pointer select-none text-[11px] text-zinc-500 hover:text-zinc-300">
-                        Breakdown by purpose
-                      </summary>
-                      <div className="mt-2 divide-y divide-zinc-800/80 rounded-lg border border-zinc-800 bg-zinc-950">
+                    <div className="space-y-1">
+                      <h4 className="text-caption font-medium text-fg">Breakdown by purpose</h4>
+                      <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
                         {jevUsage.by_purpose.map((p) => (
-                          <div
+                          <li
                             key={p.purpose}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 font-mono text-[11px]"
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 font-mono text-caption"
                           >
-                            <span className="text-zinc-200">{p.purpose}</span>
-                            <span className="text-zinc-500">
-                              {p.calls} calls · {p.cached} cached{p.errors ? ` · ${p.errors} err` : ""}
-                              {p.avg_latency_ms != null ? ` · ${p.avg_latency_ms}ms` : ""}
+                            <span className="text-fg">{p.purpose}</span>
+                            <span className="text-fg-muted">
+                              {formatNumber(p.calls)} calls · {formatNumber(p.cached)} cached
+                              {p.errors ? ` · ${formatNumber(p.errors)} err` : ""}
+                              {p.avg_latency_ms != null ? ` · ${formatNumber(p.avg_latency_ms)}ms` : ""}
                             </span>
-                          </div>
+                          </li>
                         ))}
-                      </div>
-                    </details>
+                      </ul>
+                    </div>
                   )}
                 </div>
               )}
             </Card>
 
             <Card title="Idle sessions">
-              <Toggle
+              <Switch
                 checked={form.auto_end_idle_sessions ?? true}
                 onChange={(v) => setForm({ ...form, auto_end_idle_sessions: v })}
                 label="Auto-end finished sessions"
                 description="End idle sessions when jev judges their work finished."
-              >
-                <MinutesInput
-                  value={form.auto_end_idle_minutes ?? 120}
-                  min={5}
-                  max={10080}
-                  disabled={!(form.auto_end_idle_sessions ?? true)}
-                  onChange={(n) => setForm({ ...form, auto_end_idle_minutes: n })}
-                  suffix="idle before checking"
-                />
-              </Toggle>
-              <div className="border-t border-zinc-800" />
-              <Toggle
+              />
+              {steppers(
+                "auto_end_idle_minutes",
+                120,
+                5,
+                10080,
+                "Idle time before checking",
+                !(form.auto_end_idle_sessions ?? true)
+              )}
+              <div className="border-t border-line" />
+              <Switch
                 checked={form.idle_nudge_enabled ?? true}
                 onChange={(v) => setForm({ ...form, idle_nudge_enabled: v })}
                 label="Nudge idle Claude sessions"
                 description="Only sessions that are not finished or waiting on you; at most 3 in a row until you write to it."
-              >
-                <MinutesInput
-                  value={form.idle_nudge_minutes ?? 5}
-                  min={1}
-                  max={1440}
-                  disabled={!(form.idle_nudge_enabled ?? true)}
-                  onChange={(n) => setForm({ ...form, idle_nudge_minutes: n })}
-                  suffix="idle before nudging"
-                />
-                {form.idle_nudge_prompt !== undefined && (
-                  <Field label="Nudge message">
-                    <textarea
-                      rows={3}
-                      value={form.idle_nudge_prompt}
-                      disabled={!(form.idle_nudge_enabled ?? true)}
-                      onChange={(e) => setForm({ ...form, idle_nudge_prompt: e.target.value })}
-                      className={inputCls}
-                    />
-                  </Field>
-                )}
-              </Toggle>
+              />
+              {steppers(
+                "idle_nudge_minutes",
+                5,
+                1,
+                1440,
+                "Idle time before nudging",
+                !(form.idle_nudge_enabled ?? true)
+              )}
+              {form.idle_nudge_prompt !== undefined && (
+                <Field label="Nudge message">
+                  <textarea
+                    rows={5}
+                    value={form.idle_nudge_prompt}
+                    disabled={!(form.idle_nudge_enabled ?? true)}
+                    onChange={(e) => setForm({ ...form, idle_nudge_prompt: e.target.value })}
+                    className={`${inputCls} py-2`}
+                  />
+                </Field>
+              )}
+              <SaveHint mode="bar" />
             </Card>
           </>
         );
 
-      case "remote":
+      case "remote": {
+        const daemonToken = connection?.token;
         return (
           <>
-          <Card
-            title="Bearer token"
-            description={
-              <>
-                Only needed when the daemon runs with <code className="text-zinc-300">--host 0.0.0.0</code>. Copy it
-                from <code className="text-zinc-300">~/.workbench/config.toml</code>. Stored in this browser only.
-              </>
-            }
-          >
-            <input
-              type="password"
-              aria-label="Bearer token"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="wb_..."
-              className={monoInputCls}
-            />
-          </Card>
-            <AndroidUpdatesCard />
+            <Card
+              title="Daemon token"
+              description={
+                <>
+                  The bearer token the daemon requires from other devices. It lives in{" "}
+                  <code className="text-fg">~/.workbench/config.toml</code>.
+                </>
+              }
+            >
+              {connection && !connection.auth_required ? (
+                <p className="text-body text-fg-muted">No token is configured: the daemon is local-only.</p>
+              ) : daemonToken ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded-lg border border-line bg-surface px-3 py-2 font-mono text-caption text-fg">
+                    {revealToken ? daemonToken : maskedToken(daemonToken)}
+                  </code>
+                  <button
+                    type="button"
+                    aria-pressed={revealToken}
+                    onClick={() => setRevealToken((v) => !v)}
+                    className={secondaryBtn}
+                  >
+                    {revealToken ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
+                    {revealToken ? "Hide" : "Reveal"}
+                  </button>
+                  <button type="button" onClick={() => void copyToken(daemonToken)} className={secondaryBtn}>
+                    <Copy className="h-3.5 w-3.5" aria-hidden /> Copy
+                  </button>
+                </div>
+              ) : (
+                <p className="text-body text-fg-muted">Loading…</p>
+              )}
+            </Card>
+            <Card
+              title="Token used by this browser"
+              description="Only needed when the daemon runs with --host 0.0.0.0. Stored in this browser only."
+            >
+              <Field label="Bearer token">
+                <input
+                  type="password"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder="wb_..."
+                  className={monoInputCls}
+                />
+              </Field>
+              <SaveHint mode="bar" />
+            </Card>
           </>
         );
+      }
+
+      case "app-updates":
+        return <AndroidUpdatesCard />;
 
       case "diagnostics":
         return (
-          <Card title="Local CLI tools">
-            <div className="divide-y divide-zinc-800/80 rounded-lg border border-zinc-800 bg-zinc-950">
-              {health?.tools.map((t) => (
-                <div key={t.name} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {t.available ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                    ) : (
-                      <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                    )}
-                    <span className="shrink-0 font-mono font-semibold text-zinc-100">{t.name}</span>
-                    {t.version && <span className="truncate font-mono text-[11px] text-zinc-400">{t.version}</span>}
-                  </div>
-                  <span
-                    className="min-w-0 max-w-full break-all font-mono text-[11px] text-zinc-500 md:truncate"
-                    title={t.path || "not found"}
-                  >
-                    {t.path || "not found"}
-                  </span>
-                </div>
-              )) ?? <p className="px-3.5 py-2.5 text-xs text-zinc-500">Health data unavailable.</p>}
-            </div>
+          <Card
+            title="Local CLI tools"
+            description="Command-line tools Workbench shells out to."
+            actions={
+              <button type="button" onClick={() => void recheck()} disabled={rechecking} className={secondaryBtn}>
+                {rechecking ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                )}
+                Re-check
+              </button>
+            }
+          >
+            {health?.tools ? (
+              <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+                {health.tools.map((t) => {
+                  const version = cliVersion(t.version);
+                  return (
+                    <li key={t.name} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-caption">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {t.available ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden />
+                        ) : (
+                          <XCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className={`font-mono font-semibold ${t.available ? "text-fg" : "text-danger"}`}>
+                              {t.name}
+                            </span>
+                            {t.available ? (
+                              version && <span className="font-mono text-fg-muted">{version}</span>
+                            ) : (
+                              <span className="text-danger">Missing</span>
+                            )}
+                          </div>
+                          {CLI_INFO[t.name] && <p className="text-fg-muted">{CLI_INFO[t.name]}</p>}
+                        </div>
+                      </div>
+                      <span
+                        className={`min-w-0 max-w-full break-all font-mono md:truncate ${t.available ? "text-fg-muted" : "text-danger"}`}
+                        title={t.path || "not found"}
+                      >
+                        {t.path || "not found"}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-caption text-fg-muted">Health data unavailable.</p>
+            )}
           </Card>
         );
     }
@@ -848,90 +1096,123 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
 
   const showBar = dirty || saving || savedFlash || !!errorMsg;
 
+  const navContent = wide ? (
+    <ul className="flex flex-col gap-1">
+      {SECTIONS.map((s) => {
+        const active = s.id === section;
+        const Icon = s.icon;
+        return (
+          <li key={s.id}>
+            <AppLink
+              tab="settings"
+              params={{ section: s.id }}
+              onClick={() => rememberSection(s.id)}
+              aria-current={active ? "page" : undefined}
+              className={`hit-target flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-body transition-colors ${
+                active ? "bg-line font-medium text-fg" : "text-fg-muted hover:bg-raised hover:text-fg"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="flex-1">{s.label}</span>
+              {sectionDirty(s) && <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-label="unsaved changes" />}
+            </AppLink>
+          </li>
+        );
+      })}
+    </ul>
+  ) : (
+    <Select
+      value={current ? current.id : ""}
+      onChange={(e) => setSection(e.target.value as SectionId)}
+      aria-label="Settings section"
+      className={inputCls}
+    >
+      {SECTIONS.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.label}
+          {sectionDirty(s) ? " ● unsaved" : ""}
+        </option>
+      ))}
+    </Select>
+  );
+
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col md:flex-row">
-      {/* Section nav: sidebar on desktop, scrollable tabs on mobile */}
+    <div ref={rootRef} className="flex h-full min-h-0 flex-col lg:flex-row">
       <nav
         aria-label="Settings sections"
-        className="shrink-0 border-b border-zinc-800 md:w-56 md:overflow-y-auto md:border-b-0 md:border-r md:p-3"
+        className="shrink-0 border-b border-line p-3 lg:w-56 lg:overflow-y-auto lg:border-b-0 lg:border-r"
       >
-        <h1 className="hidden px-2 pb-3 pt-1 text-sm font-semibold text-zinc-100 md:block">Settings</h1>
-        <ul className="flex gap-1 overflow-x-auto px-3 py-2 md:flex-col md:overflow-visible md:p-0">
-          {SECTIONS.map((s) => {
-            const active = s.id === section;
-            const Icon = s.icon;
-            return (
-              <li key={s.id} className="shrink-0">
-                <button
-                  onClick={() => setSection(s.id)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-                    active
-                      ? "bg-zinc-800 font-medium text-zinc-50"
-                      : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="flex-1">{s.label}</span>
-                  {sectionDirty(s) && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-label="unsaved changes" />
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        {navContent}
       </nav>
 
       <div ref={scrollRef} className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 p-3 sm:p-4 md:p-6">
-          <header>
-            <h2 className="text-lg font-semibold text-zinc-100">{current.label}</h2>
-            <p className="text-xs text-zinc-400">{current.description}</p>
-          </header>
-          {renderSection()}
+        <div className="mx-auto max-w-6xl space-y-4 p-3 sm:p-4 md:p-6">
+          <PageHeader title="Settings" />
+          {current ? (
+            <>
+              <header>
+                <h2 className="text-lg font-semibold text-fg">{current.label}</h2>
+                <p className="text-caption text-fg-muted">{current.description}</p>
+              </header>
+              <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2 [&>*]:min-w-0">{renderSection()}</div>
+            </>
+          ) : (
+            <EmptyState
+              title="Settings section not found"
+              body={
+                <>
+                  There is no section called <code className="font-mono text-fg">{section}</code>.
+                </>
+              }
+              action={
+                <AppLink
+                  tab="settings"
+                  params={{ section: "general" }}
+                  className="hit-target inline-flex items-center rounded-lg border border-line px-3 text-body text-accent hover:bg-line"
+                >
+                  Go to General
+                </AppLink>
+              }
+            />
+          )}
         </div>
 
-        {/* Save bar: appears only when there is something to save, always in reach */}
+        {/* Save bar: appears only when there is something to save, always in reach. */}
         {showBar && (
-          <div className="sticky bottom-0 z-10 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur">
-            <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4 md:px-6">
-              <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+          <div className="sticky bottom-0 z-10 border-t border-line bg-surface/95 backdrop-blur">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4 md:px-6">
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-caption">
                 {errorMsg ? (
                   <>
-                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                    <span className="min-w-0 break-words text-rose-300">{errorMsg}</span>
+                    <AlertCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden />
+                    <span className="min-w-0 break-words text-danger">{errorMsg}</span>
                   </>
                 ) : dirty ? (
                   <>
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
-                    <span className="text-zinc-300">Unsaved changes</span>
-                    <kbd className="hidden rounded border border-zinc-700 px-1 font-sans text-[10px] text-zinc-500 sm:inline">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
+                    <span className="text-fg">Unsaved changes</span>
+                    <kbd className="hidden rounded border border-line px-1 font-sans text-hint text-fg-muted sm:inline">
                       ⌘S
                     </kbd>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                    <span className="text-emerald-300">Settings saved</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden />
+                    <span className="text-success">Settings saved</span>
                   </>
                 )}
               </div>
               {dirty && (
                 <>
-                  <button
-                    onClick={handleDiscard}
-                    disabled={saving}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50 sm:min-h-0"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" /> Discard
+                  <button onClick={handleDiscard} disabled={saving} className={secondaryBtn}>
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden /> Discard
                   </button>
-                  <button
-                    onClick={() => void handleSave()}
-                    disabled={saving}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 sm:min-h-0"
-                  >
-                    {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  <button onClick={() => void handleSave()} disabled={saving} className={primaryBtn}>
+                    {saving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" aria-hidden />
+                    )}
                     {saving ? "Saving…" : "Save changes"}
                   </button>
                 </>
@@ -940,168 +1221,6 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function Card({
-  title,
-  description,
-  actions,
-  children,
-}: {
-  title: string;
-  description?: ReactNode;
-  actions?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-sm font-medium text-zinc-100">{title}</h3>
-          {description && <p className="mt-0.5 text-[11px] text-zinc-500">{description}</p>}
-        </div>
-        {actions}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  group,
-  children,
-}: {
-  label: string;
-  hint?: ReactNode;
-  /** Render as a div for controls made of several buttons, so a click on the label does not hit the first one. */
-  group?: boolean;
-  children: ReactNode;
-}) {
-  const Tag = group ? "div" : "label";
-  return (
-    <Tag className="block">
-      <span className="block text-xs text-zinc-400">{label}</span>
-      {children}
-      {hint && <span className="mt-1 block text-[10px] text-zinc-500">{hint}</span>}
-    </Tag>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-  label,
-  description,
-  children,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  description?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="space-y-3">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="text-xs font-medium text-zinc-200">{label}</div>
-          {description && <p className="mt-0.5 text-[11px] text-zinc-500">{description}</p>}
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          aria-label={label}
-          onClick={() => onChange(!checked)}
-          className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
-            checked ? "bg-indigo-600" : "bg-zinc-700"
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-              checked ? "translate-x-[18px]" : "translate-x-0.5"
-            }`}
-          />
-        </button>
-      </div>
-      {children && <div className="space-y-3 pl-0 sm:pl-3">{children}</div>}
-    </div>
-  );
-}
-
-function MinutesInput({
-  value,
-  min,
-  max,
-  disabled,
-  onChange,
-  suffix,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  disabled?: boolean;
-  onChange: (n: number) => void;
-  suffix: string;
-}) {
-  return (
-    <label className={`flex flex-wrap items-center gap-2 text-xs ${disabled ? "text-zinc-600" : "text-zinc-300"}`}>
-      <input
-        type="number"
-        min={min}
-        max={max}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-24 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
-      />
-      minutes {suffix}
-      <span className="text-[10px] text-zinc-500">
-        ({min} to {max})
-      </span>
-    </label>
-  );
-}
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      className={`mt-1 grid rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 ${disabled ? "opacity-60" : ""}`}
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
-    >
-      {options.map((o) => {
-        const active = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            disabled={disabled}
-            onClick={() => onChange(o.value)}
-            className={`rounded-md px-2 py-1.5 text-xs transition-colors disabled:cursor-not-allowed ${
-              active ? "bg-zinc-800 font-medium text-zinc-50" : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
     </div>
   );
 }
