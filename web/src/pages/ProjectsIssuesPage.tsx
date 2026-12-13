@@ -218,7 +218,7 @@ export function ProjectsIssuesPage({
     setRenaming(false);
     setEpicFilter(null);
     if (before !== null && before !== id) setIssueParam(null, { push: false });
-  }, [selectedProject?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- setIssueParam is stable per scope
+  }, [selectedProject?.id, setIssueParam]);
 
   const { data: gitStatus } = useQuery({
     queryKey: ["project-git-status", selectedProject?.id],
