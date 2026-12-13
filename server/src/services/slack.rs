@@ -27,6 +27,8 @@ pub struct SlackService {
     cache: DashMap<String, (Instant, Vec<SlackSearchResult>)>,
     /// Serialises directory refreshes so concurrent callers don't run slackcli twice.
     dir_lock: tokio::sync::Mutex<()>,
+    /// Program run for searches; `slackcli` except in tests.
+    search_cli: std::sync::RwLock<String>,
 }
 
 /// Cached directory older than this is refreshed in the background on read.
@@ -44,7 +46,15 @@ impl SlackService {
         Arc::new(Self {
             cache: DashMap::new(),
             dir_lock: tokio::sync::Mutex::new(()),
+            search_cli: std::sync::RwLock::new("slackcli".to_string()),
         })
+    }
+
+    /// Points searches at another program (a fake CLI in tests).
+    #[cfg(test)]
+    pub fn set_search_cli(&self, program: &str) {
+        *self.search_cli.write().unwrap() = program.to_string();
+        self.cache.clear();
     }
 
     pub fn is_refreshing(&self) -> bool {
@@ -120,22 +130,8 @@ impl SlackService {
             }
         }
 
-        let sub = match kind {
-            "people" | "person" => "people",
-            _ => "channels",
-        };
-        let out = Command::new("slackcli")
-            .args(["search", sub, q, "--json"])
-            .output()
-            .await?;
-
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            anyhow::bail!("slackcli search {sub} failed: {err}");
-        }
-
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let parsed = parse_slackcli_search_json(sub, &stdout)?;
+        let program = self.search_cli.read().map(|p| p.clone()).unwrap_or_else(|_| "slackcli".to_string());
+        let parsed = run_slackcli_search(&program, kind, q, SLACK_SEARCH_TIMEOUT).await?;
         self.cache.insert(cache_key, (Instant::now(), parsed.clone()));
         Ok(parsed)
     }
@@ -786,6 +782,70 @@ pub fn parse_users_list(val: &Value) -> Vec<(i64, SlackSearchResult)> {
         .collect()
 }
 
+/// Limit for one `slackcli search` call (epic #1 D9).
+pub const SLACK_SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Runs `<program> search <channels|people> <q> --json` with a time limit and
+/// interprets the result (see [`interpret_slackcli_search`]). `program` and
+/// `limit` are parameters so tests can inject a fake CLI and a short limit.
+pub async fn run_slackcli_search(
+    program: &str,
+    kind: &str,
+    q: &str,
+    limit: Duration,
+) -> anyhow::Result<Vec<SlackSearchResult>> {
+    let sub = match kind {
+        "people" | "person" => "people",
+        _ => "channels",
+    };
+    let run = Command::new(program)
+        .args(["search", sub, q, "--json"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = match tokio::time::timeout(limit, run).await {
+        Err(_) => anyhow::bail!("Slack search timed out. Try again in a moment."),
+        Ok(Err(e)) => anyhow::bail!("Slack search could not start slackcli: {e}"),
+        Ok(Ok(out)) => out,
+    };
+    interpret_slackcli_search(
+        sub,
+        out.status.success(),
+        &String::from_utf8_lossy(&out.stdout),
+        &String::from_utf8_lossy(&out.stderr),
+    )
+}
+
+/// Turns one `slackcli search` run into results. Exit 0 with empty or
+/// non-JSON output (for example "No channels found") is an empty result;
+/// a non-zero exit is a plain-language error, never the raw stderr dump.
+pub fn interpret_slackcli_search(
+    sub: &str,
+    success: bool,
+    stdout: &str,
+    stderr: &str,
+) -> anyhow::Result<Vec<SlackSearchResult>> {
+    if !success {
+        let reason = extract_json_block(stderr)
+            .or_else(|| extract_json_block(stdout))
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .or_else(|| v.get("error"))
+                    .and_then(Value::as_str)
+                    .map(|m| m.trim().chars().take(200).collect::<String>())
+            })
+            .filter(|m| !m.is_empty());
+        match reason {
+            Some(m) => anyhow::bail!("Slack search failed: {m}. Check that slackcli is signed in."),
+            None => anyhow::bail!("Slack search failed. Check that slackcli is signed in."),
+        }
+    }
+    if extract_json_block(stdout).is_none() {
+        return Ok(Vec::new());
+    }
+    parse_slackcli_search_json(sub, stdout)
+}
+
 pub fn parse_slackcli_search_json(sub: &str, stdout: &str) -> anyhow::Result<Vec<SlackSearchResult>> {
     let val = extract_json_block(stdout)
         .ok_or_else(|| anyhow::anyhow!("slackcli did not return JSON output"))?;
@@ -856,6 +916,74 @@ pub fn parse_slackcli_search_json(sub: &str, stdout: &str) -> anyhow::Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slack_search_exit_zero_without_json_is_empty() {
+        let none = "- Searching channels for \"x\"...\n\u{2714} No channels found";
+        assert!(interpret_slackcli_search("channels", true, none, "").unwrap().is_empty());
+        assert!(interpret_slackcli_search("channels", true, "", "").unwrap().is_empty());
+        assert!(interpret_slackcli_search("people", true, "No people found\n", "").unwrap().is_empty());
+    }
+
+    #[test]
+    fn slack_search_exit_zero_with_json_parses_rows() {
+        let raw = r#"{"query":"dc","channels":[{"id":"C2","name":"dc-supports","is_archived":false}]}"#;
+        let res = interpret_slackcli_search("channels", true, raw, "").unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].id, "C2");
+    }
+
+    #[test]
+    fn slack_search_non_zero_exit_is_plain_error() {
+        let err = interpret_slackcli_search(
+            "channels",
+            false,
+            "",
+            "Error: something\n    at Object.<anonymous> (/x/y.js:1:1)\n    at stack frames",
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(err, "Slack search failed. Check that slackcli is signed in.");
+        assert!(!err.contains("stack"));
+
+        let err = interpret_slackcli_search(
+            "channels",
+            false,
+            r#"{"error":{"code":"x","message":"Workspace not found"}}"#,
+            "",
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(err, "Slack search failed: Workspace not found. Check that slackcli is signed in.");
+    }
+
+    #[cfg(unix)]
+    fn fake_cli(dir: &std::path::Path, script: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("fake-slackcli");
+        std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn slack_search_runs_cli_and_handles_empty_failure_and_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = fake_cli(dir.path(), "echo '- Searching...'; echo 'No channels found'");
+        let res = run_slackcli_search(&empty, "channels", "x", Duration::from_secs(10)).await.unwrap();
+        assert!(res.is_empty());
+
+        let failing = fake_cli(dir.path(), "echo 'boom trace' >&2; exit 1");
+        let err = run_slackcli_search(&failing, "channels", "x", Duration::from_secs(10)).await.unwrap_err();
+        assert_eq!(err.to_string(), "Slack search failed. Check that slackcli is signed in.");
+
+        let slow = fake_cli(dir.path(), "sleep 5");
+        let started = Instant::now();
+        let err = run_slackcli_search(&slow, "channels", "x", Duration::from_millis(200)).await.unwrap_err();
+        assert!(err.to_string().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
 
     #[test]
     fn parses_slackcli_output_with_leading_status_lines() {
