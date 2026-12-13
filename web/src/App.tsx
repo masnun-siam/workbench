@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -158,17 +158,31 @@ function TabPanel({
   scroll?: boolean;
   children: ReactNode;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [ownH1, setOwnH1] = useState(false);
+  // Exactly one h1 in the DOM: the fallback is rendered only while the page has none of its own.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const check = () => setOwnH1(panel.querySelector("h1:not([data-fallback-h1])") !== null);
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(panel, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [visited]);
   if (!visited) return null;
   return (
     <TabScope tab={id}>
       <div
+        ref={panelRef}
         data-tab-panel={id}
         className={active ? `h-full ${scroll ? "overflow-y-auto" : "overflow-hidden"}` : "hidden"}
       >
-        {/* Shown only while the page renders no h1 of its own (index.css, :has()). */}
-        <h1 data-fallback-h1="" className="visually-hidden">
-          {navItem(id).label}
-        </h1>
+        {!ownH1 && (
+          <h1 data-fallback-h1="" className="visually-hidden">
+            {navItem(id).label}
+          </h1>
+        )}
         {children}
       </div>
     </TabScope>
@@ -269,14 +283,25 @@ function AppShell() {
   const toast = useToast();
   const showGlobalToast = (msg: string) => toast.info(msg);
 
-  const { data: health, error: healthError } = useQuery({
+  // A 401 is final (no retry). It is latched until health answers again: react-query clears the error
+  // while a refetch of a never-loaded query runs, which would unmount the Unlock screen and lose the
+  // typed token and its "Token rejected" message.
+  const unauthorizedSeen = useRef(false);
+  const {
+    data: health,
+    error: healthError,
+    isPending: healthPending,
+  } = useQuery({
     queryKey: ["health"],
     queryFn: api.health,
-    refetchInterval: 30000,
+    refetchInterval: () => (unauthorizedSeen.current ? false : 30000),
+    retry: (count, err) => !(err instanceof ApiError && err.status === 401) && count < 1,
   });
-
-  const isUnauthorized =
-    healthError instanceof ApiError && healthError.status === 401;
+  const healthAnswered = useRef(false);
+  if (!healthPending || healthError) healthAnswered.current = true;
+  if (healthError instanceof ApiError && healthError.status === 401) unauthorizedSeen.current = true;
+  else if (health) unauthorizedSeen.current = false;
+  const isUnauthorized = unauthorizedSeen.current;
 
   const {
     data: settings,
@@ -616,6 +641,8 @@ function AppShell() {
     tone === "amber" ? "bg-amber-500/20 text-amber-300" : "bg-indigo-500/20 text-indigo-300";
 
   if (isUnauthorized) return <UnlockScreen onUnlocked={() => qc.invalidateQueries()} />;
+  // No shell (and no 401 usage error) behind the Unlock screen while the first health answer is out.
+  if (!healthAnswered.current) return <div className="min-h-dvh bg-surface" />;
 
   const openQuickCaptureModal = () => {
     setQuickCaptureDetail(undefined);

@@ -55,8 +55,9 @@ export function PageHeader({ title, subtitle, actions, hideTitle }: PageHeaderPr
   const showRow = !hideTitle || subtitle || actions;
   if (!showRow) return <h1 className="visually-hidden">{title}</h1>;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0">
+    // Phones: the subtitle wraps beside the actions instead of pushing them onto a line of their own.
+    <div className="flex items-center justify-between gap-2 md:flex-wrap">
+      <div className="min-w-0 max-md:flex-1">
         <h1 className={h1}>{title}</h1>
         {subtitle && <div className="text-caption text-fg-muted">{subtitle}</div>}
       </div>

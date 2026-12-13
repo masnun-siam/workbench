@@ -219,12 +219,12 @@ export function QuickCaptureModal({
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-zinc-100">Quick Note</h2>
                 {!navigator.onLine && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-caption font-medium text-amber-300">
                     <WifiOff className="h-2.5 w-2.5" /> Offline queue
                   </span>
                 )}
               </div>
-              <p className="hidden sm:block text-[11px] text-zinc-500">
+              <p className="hidden sm:block text-caption text-zinc-500">
                 ⌘Enter save · ⇧⌘Enter save &amp; next · Esc keeps draft
               </p>
             </div>
@@ -314,7 +314,7 @@ export function QuickCaptureModal({
           {/* Context chip + tags row */}
           <div className="flex flex-wrap items-center gap-1.5">
             {context?.label && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] text-indigo-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-caption text-indigo-300">
                 <FolderGit2 className="h-3 w-3" />
                 {context.label}
                 <button
@@ -330,7 +330,7 @@ export function QuickCaptureModal({
             {tags.map((t) => (
               <span
                 key={t}
-                className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200"
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-caption text-zinc-200"
               >
                 #{t}
                 <button
@@ -370,7 +370,7 @@ export function QuickCaptureModal({
               <button
                 type="button"
                 onClick={() => setShowRecent((v) => !v)}
-                className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
+                className="flex w-full items-center justify-between px-3 py-2 text-caption font-medium text-zinc-400 hover:text-zinc-200"
               >
                 <span>Recent &amp; Pinned ({recentNotes.length}) — click to open or append</span>
                 {showRecent ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -392,7 +392,7 @@ export function QuickCaptureModal({
                       >
                         {n.pinned && <Pin className="h-3 w-3 shrink-0 text-amber-400" />}
                         <span className="truncate font-medium text-zinc-200">{n.title}</span>
-                        <span className="shrink-0 text-[10px] text-zinc-500">
+                        <span className="shrink-0 text-caption text-zinc-500">
                           {formatRelativeTime(n.updated_at)}
                         </span>
                       </button>
@@ -401,7 +401,7 @@ export function QuickCaptureModal({
                           type="button"
                           disabled={appendingId === n.id}
                           onClick={() => void handleAppendToRecent(n)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-indigo-300 hover:border-indigo-500 hover:bg-indigo-500/10 disabled:opacity-50"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-caption text-indigo-300 hover:border-indigo-500 hover:bg-indigo-500/10 disabled:opacity-50"
                         >
                           <Plus className="h-3 w-3" />
                           {appendingId === n.id ? "Appending…" : "Append"}

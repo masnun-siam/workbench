@@ -154,6 +154,42 @@ describe("Dialog", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
+  it("returns focus to a disabled opener once it is enabled again", async () => {
+    function Busy() {
+      const [open, setOpen] = useState(false);
+      const [busy, setBusy] = useState(false);
+      return (
+        <main>
+          <button disabled={busy} onClick={() => setOpen(true)}>
+            Launch
+          </button>
+          <button onClick={() => setBusy(false)}>Finish</button>
+          <Dialog
+            open={open}
+            onClose={() => {
+              setBusy(true);
+              setOpen(false);
+            }}
+            label="Confirm launch"
+          >
+            <button>Go</button>
+          </Dialog>
+        </main>
+      );
+    }
+    render(<Busy />);
+    const opener = screen.getByText("Launch");
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.click(screen.getByText("Finish"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(opener).toHaveFocus();
+  });
+
   it("falls back to no focus (without throwing) when the opener is gone", () => {
     function Gone() {
       const [open, setOpen] = useState(false);

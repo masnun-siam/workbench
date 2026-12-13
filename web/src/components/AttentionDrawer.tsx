@@ -223,7 +223,7 @@ export function AttentionDrawer({
             <Bell className="h-4 w-4 text-indigo-400" />
             <h2 className="text-sm font-semibold text-zinc-100">Needs Attention</h2>
             {snapshot.total_count > 0 && (
-              <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+              <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-caption font-medium text-indigo-300">
                 {snapshot.total_count}
               </span>
             )}
@@ -244,7 +244,7 @@ export function AttentionDrawer({
             {perm === "granted" ? (
               <button
                 onClick={() => updatePrefs({ desktopEnabled: !prefs.desktopEnabled })}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 border text-[11px] transition ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 border text-caption transition ${
                   prefs.desktopEnabled
                     ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
                     : "border-zinc-700 bg-zinc-900 text-zinc-400"
@@ -256,7 +256,7 @@ export function AttentionDrawer({
             ) : perm !== "unsupported" ? (
               <button
                 onClick={handleEnableDesktop}
-                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-[11px] text-indigo-300 hover:bg-indigo-500/25"
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-caption text-indigo-300 hover:bg-indigo-500/25"
               >
                 <Bell className="h-3 w-3" />
                 Enable desktop alerts
@@ -278,7 +278,7 @@ export function AttentionDrawer({
           {snapshot.snoozed_count > 0 && (
             <button
               onClick={() => setShowSnoozed((v) => !v)}
-              className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-2"
+              className="text-caption text-zinc-400 hover:text-zinc-200 underline underline-offset-2"
             >
               {showSnoozed ? "Hide snoozed" : `Show snoozed (${snapshot.snoozed_count})`}
             </button>
@@ -319,7 +319,7 @@ export function AttentionDrawer({
                       onClick={() => handleJump(item)}
                       className="flex-1 text-left group"
                     >
-                      <div className="flex items-center gap-1.5 text-[11px]">
+                      <div className="flex items-center gap-1.5 text-caption">
                         {item.severity === "urgent" ? (
                           <AlertCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                         ) : item.kind.startsWith("pr_") ? (
@@ -329,18 +329,18 @@ export function AttentionDrawer({
                         )}
                         <span className="font-medium text-zinc-300">{kindLabel(item.kind)}</span>
                         {item.project_name && (
-                          <span className="truncate rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          <span className="truncate rounded bg-zinc-800 px-1.5 py-0.5 text-caption text-zinc-400">
                             {item.project_name}
                           </span>
                         )}
-                        <span className="ml-auto text-[10px] text-zinc-500 shrink-0">
+                        <span className="ml-auto text-caption text-zinc-500 shrink-0">
                           {relativeTime(item.timestamp)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs font-medium text-zinc-100 group-hover:text-indigo-300 line-clamp-1">
                         {item.title}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-zinc-400 line-clamp-2">
+                      <p className="mt-0.5 text-caption text-zinc-400 line-clamp-2">
                         {item.subtitle}
                       </p>
                     </button>
@@ -374,7 +374,7 @@ export function AttentionDrawer({
                   )}
 
                   {/* Action row */}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-caption">
                     {item.kind === "run_waiting" && item.run_id && (
                       <button
                         onClick={() => {

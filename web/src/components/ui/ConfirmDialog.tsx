@@ -16,6 +16,8 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** Red confirm button with an icon; Cancel becomes the default button (D24). */
   danger?: boolean;
+  /** Start on Cancel (outward actions that should not be one Enter away); `danger` implies it. */
+  focusCancel?: boolean;
   /** Confirm stays disabled until this tick box is checked. */
   requireTick?: string;
   /** The mutation. Its error is shown in the dialog, which stays open for Retry. */
@@ -76,7 +78,7 @@ export function ConfirmDialog({ options, onDone }: { options: ConfirmOptions; on
       open
       onClose={cancel}
       label={title}
-      initialFocusRef={danger ? cancelRef : requireTick ? undefined : confirmRef}
+      initialFocusRef={danger || options.focusCancel ? cancelRef : requireTick ? undefined : confirmRef}
       footer={
         <>
           <button ref={cancelRef} type="button" onClick={cancel} className={`${base} border border-line text-fg hover:bg-line`}>

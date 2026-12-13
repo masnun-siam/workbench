@@ -34,6 +34,9 @@
   --color-fg: var(--color-zinc-100);
   --color-fg-muted: var(--color-zinc-400);
   --color-accent: var(--color-indigo-400);
+  /* Text on a solid accent fill: zinc-950 is near-black in dark (6.4:1 on indigo-400) and
+   * near-white in light, where accent is a deep indigo. */
+  --color-on-accent: var(--color-zinc-950);
   --color-danger: var(--color-rose-400);
   --color-warning: var(--color-amber-400);
   --color-success: var(--color-emerald-400);
@@ -156,6 +159,23 @@
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
+}
+
+/* Dark: accent is the light indigo-400, so white text on a solid accent fill is 3.1:1.
+ * Existing `bg-accent text-white` buttons take the on-accent colour instead. */
+:root:not([data-theme="light"]) .bg-accent.text-white {
+  color: var(--color-on-accent);
+}
+
+/* Unlayered so it beats a bare `outline-none` utility (G-21): inputs, textareas, select
+ * triggers and any other control that dropped its outline still get the 2px accent ring. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="combobox"]:focus-visible,
+[class*="outline-none"]:focus-visible:not([tabindex="-1"]) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 @layer base {

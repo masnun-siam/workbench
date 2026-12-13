@@ -33,6 +33,7 @@ describe("<Time>", () => {
     expect(el).toHaveAttribute("aria-describedby", screen.getByRole("tooltip").id);
     fireEvent.mouseLeave(el);
     expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.keyDown(document, { key: "Tab" });
     act(() => el.focus());
     act(() => vi.advanceTimersByTime(TOOLTIP_DELAY_MS));
     expect(screen.getByRole("tooltip")).toBeInTheDocument();
