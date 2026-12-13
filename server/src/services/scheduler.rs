@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::{
-    models::{ProjectRecord, RunRecord, SlackTemplateRecord},
+    models::{ProjectRecord, SlackTemplateRecord},
     services::{frontdoor, make, runner::make_run_record, slack},
     state::AppState,
 };
@@ -555,6 +555,7 @@ pub fn spawn_scheduler_loop(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::RunRecord;
     use chrono::TimeZone;
 
     #[test]
