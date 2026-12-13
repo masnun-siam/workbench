@@ -48,7 +48,7 @@ Semantic + lexical search over the Obsidian vault, exposed to the front door as 
 - Settings model fields (above). Make links in Ask screen `MarkdownText` with `/?tab=notes&path=` open the existing Obsidian note viewer (`MoreScreens.kt`). If Ask links are not clickable today, add that.
 
 ## Verification
-- `make test` (cargo test + web build). Android: `make android-build`.
+- `make test` (cargo test, web build, Vitest, Playwright smoke). Android: `make android-build`.
 - Never restart the daemon on :4173. Run an isolated instance from `server/`:
   `HOME=<tmp> ./target/debug/workbench-server --host 127.0.0.1 --port 4199 --static-dir ../web/dist` with settings pointing at the real vault, and check `/api/vault-rag/status` and `/api/vault-rag/search?q=…`.
 - Owner's 10-question check set: right note in top 3 for ≥ 8.
