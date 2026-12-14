@@ -37,7 +37,7 @@ const NAMESPACE_LABEL: Record<string, string> = {
 };
 
 const inputCls =
-  "hit-target w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg placeholder:text-fg-muted focus:border-accent";
+  "control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg placeholder:text-fg-muted focus:border-accent";
 
 export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPageProps) {
   const toast = useToast();
@@ -162,7 +162,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
               type="button"
               onClick={handleRefresh}
               disabled={refreshing}
-              className="hit-target inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body font-medium text-fg hover:bg-line disabled:opacity-50"
+              className="control inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body font-medium text-fg hover:bg-line disabled:opacity-50"
             >
               {refreshIcon}
               Refresh
@@ -190,7 +190,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
               type="button"
               onClick={handleSuggest}
               disabled={suggesting || !goal.trim()}
-              className="hit-target shrink-0 rounded-lg border border-line bg-raised px-3 text-body font-medium text-fg hover:bg-line disabled:opacity-50"
+              className="control shrink-0 rounded-lg border border-line bg-raised px-3 text-body font-medium text-fg hover:bg-line disabled:opacity-50"
             >
               Suggest
             </button>
@@ -242,7 +242,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
           <Select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="hit-target w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
+            className="w-full rounded-lg border border-line bg-surface px-3 text-body text-fg"
           >
             <option value="all">All categories</option>
             {categories.map((c) => (
@@ -263,7 +263,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
               type="button"
               onClick={handleRefresh}
               disabled={refreshing}
-              className="hit-target inline-flex items-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line disabled:opacity-50"
+              className="control inline-flex items-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line disabled:opacity-50"
             >
               Refresh
             </button>
@@ -304,7 +304,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
                       type="button"
                       onClick={() => setInspectSkillId(skill.id)}
                       aria-label={`Docs for ${skill.command}`}
-                      className="hit-target inline-flex items-center gap-1 rounded-md px-1 text-caption text-fg hover:bg-line"
+                      className="control inline-flex items-center gap-1 rounded-md px-1 text-caption text-fg hover:bg-line"
                     >
                       <BookOpen className="h-3.5 w-3.5" aria-hidden /> Docs
                     </button>
@@ -312,7 +312,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
                       type="button"
                       onClick={() => onSelectToRun(skill)}
                       aria-label={`Run ${skill.command}`}
-                      className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
+                      className="control inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
                     >
                       <Play className="h-3 w-3" aria-hidden /> Run…
                     </button>

@@ -96,7 +96,7 @@ function InputWithUnit({
   const unitId = useId();
   const describedBy = [aria["aria-describedby"], unit ? unitId : null].filter(Boolean).join(" ") || undefined;
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 focus-within:border-accent">
+    <div className="control flex items-center gap-2 rounded-lg border border-line bg-surface px-3 focus-within:border-accent">
       <input
         {...aria}
         aria-describedby={describedBy}
@@ -110,7 +110,7 @@ function InputWithUnit({
         onKeyDown={(e) => {
           if (e.key === "Enter") onCommit();
         }}
-        className="hit-target min-w-0 flex-1 bg-transparent text-body text-fg outline-none placeholder:text-fg-muted disabled:opacity-50"
+        className="h-full min-w-0 flex-1 bg-transparent text-body text-fg outline-none placeholder:text-fg-muted disabled:opacity-50"
       />
       {unit && (
         <span id={unitId} className="shrink-0 text-caption text-fg-muted">

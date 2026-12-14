@@ -72,8 +72,8 @@ function itemBody(it: Item): string {
   return str(it.text) || str(it.content) || str(it.body) || str(it.excerpt) || str(it.description);
 }
 
-const btn = "hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line disabled:opacity-50";
-const btnPrimary = "hit-target inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
+const btn = "control inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line disabled:opacity-50";
+const btnPrimary = "control inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
 const badge = "rounded border border-line bg-raised px-1.5 py-0.5 text-caption text-fg-muted";
 
 function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: string; team: string; project: string | null; onClose: () => void }) {
@@ -329,7 +329,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
                 setTeam(e.target.value);
                 setVxProject("");
               }}
-              className="hit-target min-w-0 rounded-lg border border-line bg-raised px-2 text-caption text-fg sm:max-w-full"
+              className="min-w-0 rounded-lg border border-line bg-raised px-2 text-caption text-fg sm:max-w-full"
             >
               {(teams.data?.items ?? []).map((t) => (
                 <option key={str(t.id)} value={str(t.id)}>
@@ -342,7 +342,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
             <Select
               value={vxProject}
               onChange={(e) => setVxProject(e.target.value)}
-              className="hit-target min-w-0 rounded-lg border border-line bg-raised px-2 text-caption text-fg sm:max-w-full"
+              className="min-w-0 rounded-lg border border-line bg-raised px-2 text-caption text-fg sm:max-w-full"
             >
               <option value="">All projects</option>
               {(vxProjects.data?.items ?? []).map((p) => (
@@ -405,12 +405,12 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
                   type="button"
                   disabled={creating || !team || !wbProjectId}
                   onClick={createVxProject}
-                  className="hit-target rounded border border-warning/40 bg-warning/20 px-2 font-semibold text-fg hover:bg-warning/30 disabled:opacity-50"
+                  className="control rounded border border-warning/40 bg-warning/20 px-2 font-semibold text-fg hover:bg-warning/30 disabled:opacity-50"
                   title="Create a VibeXP project in the selected team with this repo as its git_url"
                 >
                   {creating ? "Creating…" : `Create VibeXP project in ${teamName || "team"}`}
                 </button>
-                <button type="button" onClick={() => readLaunch("vibexp:onboard")} className="hit-target rounded border border-warning/40 px-2 hover:bg-warning/20">
+                <button type="button" onClick={() => readLaunch("vibexp:onboard")} className="control rounded border border-warning/40 px-2 hover:bg-warning/20">
                   Run /vibexp:onboard
                 </button>
               </>
@@ -492,7 +492,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
             />
           </div>
           <div className="hidden flex-1 sm:block" />
-          <div className="flex w-full items-center gap-1 rounded-lg border border-line bg-raised px-2 sm:w-auto">
+          <div className="control flex w-full items-center gap-1 rounded-lg border border-line bg-raised px-2 sm:w-auto">
             <Search className="h-3.5 w-3.5 text-fg-muted" aria-hidden />
             <input
               ref={searchRef}
@@ -501,7 +501,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && setActiveQuery(query.trim())}
               placeholder="Semantic search…"
-              className="hit-target min-w-0 flex-1 bg-transparent text-caption text-fg outline-none placeholder:text-fg-muted sm:w-56 sm:flex-none"
+              className="min-w-0 flex-1 bg-transparent text-caption text-fg outline-none placeholder:text-fg-muted sm:w-56 sm:flex-none"
             />
             {activeQuery && (
               <IconButton

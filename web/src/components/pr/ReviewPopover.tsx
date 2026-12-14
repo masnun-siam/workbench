@@ -78,7 +78,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-haspopup="dialog"
-          className="inline-flex hit-target items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+          className="inline-flex control items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
         >
           Review
           {queued > 0 && <span className="rounded-full bg-surface/20 px-1.5 text-caption">{queued}</span>}
@@ -123,7 +123,7 @@ export function ReviewPopover({ queued, disabled, isOwnPr, onSubmit, openSignal 
             <button
               onClick={submit}
               disabled={!canSubmit}
-              className="inline-flex hit-target items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface disabled:opacity-50"
+              className="inline-flex control items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" aria-hidden /> {busy ? "Submitting…" : "Submit review"}
             </button>

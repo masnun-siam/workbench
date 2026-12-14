@@ -50,7 +50,7 @@ const rowBase = "w-full rounded-lg border px-3 py-2.5 text-left transition-color
 const rowCls = (active: boolean) =>
   `${rowBase} ${active ? "border-accent/40 bg-accent/15" : "border-transparent hover:bg-line"}`;
 const smallBtn =
-  "hit-target inline-flex items-center gap-1 rounded-md border px-2.5 text-caption font-medium disabled:opacity-50";
+  "control inline-flex items-center gap-1 rounded-md border px-2.5 text-caption font-medium disabled:opacity-50";
 
 interface RunsPageProps {
   runs: RunRecord[];
@@ -268,7 +268,7 @@ export function RunsPage({
             <button
               type="button"
               onClick={() => setShowEndDone(true)}
-              className="hit-target ml-auto inline-flex items-center gap-1 rounded-md px-2 text-caption font-medium text-fg-muted hover:bg-line hover:text-fg"
+              className="control ml-auto inline-flex items-center gap-1 rounded-md px-2 text-caption font-medium text-fg-muted hover:bg-line hover:text-fg"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden /> Clean up {endableCount}
             </button>
@@ -333,7 +333,7 @@ export function RunsPage({
                 <button
                   type="button"
                   onClick={() => setRunFilter("finished")}
-                  className="hit-target inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
+                  className="control inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
                 >
                   Show {filterCounts.finished} finished
                 </button>
@@ -373,7 +373,7 @@ export function RunsPage({
         <button
           type="button"
           onClick={() => setShowNewCoord(true)}
-          className="hit-target inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90"
+          className="control inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden /> New
         </button>
@@ -462,7 +462,7 @@ export function RunsPage({
             value={ptyCwd}
             onChange={setPtyCwd}
             searchPlaceholder="Search folders…"
-            className="hit-target w-full !bg-raised !px-2 !py-1"
+            className="w-full !bg-raised !px-2"
             options={[
               { value: "", label: "Home Directory" },
               ...projects.map((p) => ({ value: p.path, label: p.name, hint: p.path })),
@@ -473,7 +473,7 @@ export function RunsPage({
           <Select
             value={ptyCmd}
             onChange={(e) => setPtyCmd(e.target.value as "shell" | "claude" | "agy")}
-            className="hit-target w-full rounded-lg border border-line bg-raised px-2 py-1 text-caption text-fg"
+            className="w-full rounded-lg border border-line bg-raised px-2 text-caption text-fg"
           >
             <option value="shell">Shell</option>
             <option value="claude">Claude</option>
@@ -484,7 +484,7 @@ export function RunsPage({
           type="button"
           disabled={openingPty}
           onClick={() => openPty()}
-          className="hit-target inline-flex w-full items-center justify-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+          className="control inline-flex w-full items-center justify-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden /> New terminal
         </button>
@@ -655,7 +655,7 @@ export function RunsPage({
                 onKeyDown={(e) => e.key === "Enter" && handleSendToPty()}
                 aria-label="Text to send to the terminal"
                 placeholder="Send text + Enter (great on mobile)…"
-                className="hit-target min-w-0 flex-1 basis-full rounded-lg border border-line bg-raised px-3 py-1.5 text-caption text-fg placeholder:text-fg-muted focus:border-accent sm:basis-auto"
+                className="control min-w-0 flex-1 basis-full rounded-lg border border-line bg-raised px-3 text-caption text-fg placeholder:text-fg-muted focus:border-accent sm:basis-auto"
               />
               <label className="hit-target inline-flex items-center gap-1 text-caption text-fg-muted">
                 <input
@@ -670,7 +670,7 @@ export function RunsPage({
                 type="button"
                 disabled={!ptySendText.trim()}
                 onClick={handleSendToPty}
-                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+                className="control inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden /> Send
               </button>

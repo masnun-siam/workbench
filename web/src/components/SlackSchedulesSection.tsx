@@ -42,7 +42,7 @@ function varsSkeleton(tpl?: SlackTemplate): string {
 }
 
 const inputCls =
-  "hit-target w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent";
+  "control w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent";
 
 /** The browser's time zone name, read from the long time format ("… (Asia/Dhaka)"). */
 const browserZone = () => formatFullTime(new Date()).match(/\(([^)]+)\)$/)?.[1] ?? "";
@@ -219,7 +219,7 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
         </h2>
         <button
           onClick={() => openForm(null)}
-          className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-accent hover:bg-accent/10"
+          className="control inline-flex items-center gap-1 rounded-md px-2 text-caption text-accent hover:bg-accent/10"
         >
           <Plus aria-hidden className="h-3 w-3" /> New schedule
         </button>
@@ -262,7 +262,7 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
               <button
                 disabled={busy !== null}
                 onClick={() => toggle(s)}
-                className="hit-target rounded-md px-2 text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
+                className="control rounded-md px-2 text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
               >
                 {s.enabled ? "Pause" : "Enable"}
               </button>
@@ -271,7 +271,7 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
                 onClick={() => sendNow(s)}
                 title="Send now"
                 aria-label={`Send "${s.name}" now`}
-                className="hit-target inline-flex items-center justify-center gap-1 rounded-md px-2 text-success hover:bg-line disabled:opacity-50"
+                className="control inline-flex items-center justify-center gap-1 rounded-md px-2 text-success hover:bg-line disabled:opacity-50"
               >
                 <Play aria-hidden className="h-3 w-3" /> Now
               </button>
@@ -292,14 +292,14 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
           <>
             <button
               onClick={() => setOpen(false)}
-              className="hit-target rounded-lg border border-line bg-line px-3 text-caption text-fg"
+              className="control rounded-lg border border-line bg-line px-3 text-caption text-fg"
             >
               Cancel
             </button>
             <button
               disabled={busy === "save"}
               onClick={save}
-              className="hit-target rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              className="control rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               {busy === "save" ? "Saving…" : "Save schedule"}
             </button>
@@ -388,12 +388,12 @@ export function SlackSchedulesSection({ templates }: { templates: SlackTemplate[
                     type="time"
                     value={time}
                     onChange={(e) => setTime(e.target.value)}
-                    className="hit-target rounded-lg border border-line bg-surface px-2 text-caption text-fg"
+                    className="control rounded-lg border border-line bg-surface px-2 text-caption text-fg"
                   />
                 </Field>
                 {preset === "weekly" && (
                   <Field label="Day of week">
-                    <Select value={dow} onChange={(e) => setDow(e.target.value)} className="hit-target rounded-lg border border-line bg-surface px-2 text-caption text-fg">
+                    <Select value={dow} onChange={(e) => setDow(e.target.value)} className="rounded-lg border border-line bg-surface px-2 text-caption text-fg">
                       {DAY_PILLS.map((d) => (
                         <option key={d.value} value={d.value}>
                           {d.full}

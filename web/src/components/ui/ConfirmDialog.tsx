@@ -71,7 +71,7 @@ export function ConfirmDialog({ options, onDone }: { options: ConfirmOptions; on
 
   const confirmText = phase === "pending" ? "Working…" : phase === "error" ? "Retry" : confirmLabel;
   const base =
-    "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 text-body font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50";
+    "control inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 text-body font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <Dialog

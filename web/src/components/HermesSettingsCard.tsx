@@ -376,7 +376,7 @@ export function HermesSettingsCard() {
               setShowMemory(next);
               if (next) void loadMemory();
             }}
-            className="hit-target inline-flex items-center gap-1.5 text-body font-medium text-fg hover:text-accent"
+            className="control inline-flex items-center gap-1.5 text-body font-medium text-fg hover:text-accent"
           >
             <Brain className="h-3.5 w-3.5 text-accent" />
             {showMemory ? "Hide identity, memory and skills" : "Edit identity (SOUL.md), memory and skills"}

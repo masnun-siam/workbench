@@ -92,6 +92,8 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - Live resolved fallback chain table + last sync timestamp + **Sync free models now** button.
   - **Hermes Memory** viewer + **Clear memory** button.
 
+- **Idle sessions** (2026-12-14): a chat with no activity (newest event or run timestamp) for 15 minutes is closed. The next message from the bubble or Ask page starts a new chat on the old chat's engine, and the input shows a notice while the chat is idle. Logic: `web/src/lib/frontdoorSession.ts`.
+
 ## 8. Verification
 
 - Follow the existing rule: never restart/stop the running daemon on `:4173`; verify backend + Hermes supervisor + UI against an isolated instance (`HOME=<tmp> ./target/debug/workbench-server --host 127.0.0.1 --port 4199 --static-dir ../web/dist`).

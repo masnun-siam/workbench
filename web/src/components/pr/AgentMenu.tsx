@@ -149,7 +149,7 @@ export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, open
           }}
           aria-expanded={open}
           aria-haspopup="dialog"
-          className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption text-fg hover:bg-line"
+          className="control inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 text-caption text-fg hover:bg-line"
         >
           <Bot className="h-3.5 w-3.5 text-fg-muted" aria-hidden /> Run agent <ChevronDown className="h-3 w-3" aria-hidden />
           {suggestion && !open && (
@@ -227,14 +227,14 @@ export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, open
                 </div>
               )}
               <div className="flex justify-between gap-2 pt-1">
-                <button type="button" onClick={() => setPicked(null)} className="hit-target rounded-md border border-line px-2.5 py-1 text-caption text-fg hover:bg-line">
+                <button type="button" onClick={() => setPicked(null)} className="control rounded-md border border-line px-2.5 text-caption text-fg hover:bg-line">
                   Back
                 </button>
                 <button
                   type="button"
                   onClick={launch}
                   disabled={busy}
-                  className="hit-target inline-flex items-center gap-1 rounded-md bg-accent px-3 py-1 text-caption font-semibold text-surface disabled:opacity-50"
+                  className="control inline-flex items-center gap-1 rounded-md bg-accent px-3 text-caption font-semibold text-surface disabled:opacity-50"
                 >
                   <Play className="h-3 w-3" aria-hidden /> {busy ? "Launching…" : "Launch"}
                 </button>

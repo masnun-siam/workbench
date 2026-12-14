@@ -172,7 +172,7 @@ export function ConnectMobileModal({ open, onClose }: Props) {
                       type="button"
                       aria-pressed={revealed}
                       onClick={() => setRevealed((v) => !v)}
-                      className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line px-3 text-caption font-medium text-fg hover:bg-line"
+                      className="control inline-flex items-center gap-1.5 rounded-lg border border-line px-3 text-caption font-medium text-fg hover:bg-line"
                     >
                       {revealed ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
                       {revealed ? "Hide QR code" : "Reveal QR code"}

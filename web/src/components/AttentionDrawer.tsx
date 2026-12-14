@@ -244,7 +244,7 @@ export function AttentionDrawer({
             {perm === "granted" ? (
               <button
                 onClick={() => updatePrefs({ desktopEnabled: !prefs.desktopEnabled })}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 border text-caption transition ${
+                className={`control inline-flex items-center gap-1 rounded-md px-2 border text-caption transition ${
                   prefs.desktopEnabled
                     ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
                     : "border-zinc-700 bg-zinc-900 text-zinc-400"
@@ -256,7 +256,7 @@ export function AttentionDrawer({
             ) : perm !== "unsupported" ? (
               <button
                 onClick={handleEnableDesktop}
-                className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-caption text-indigo-300 hover:bg-indigo-500/25"
+                className="control inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 text-caption text-indigo-300 hover:bg-indigo-500/25"
               >
                 <Bell className="h-3 w-3" />
                 Enable desktop alerts
@@ -361,12 +361,12 @@ export function AttentionDrawer({
                         }}
                         placeholder="Type reply to agent…"
                         autoFocus
-                        className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500"
+                        className="control flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500"
                       />
                       <button
                         onClick={() => void handleInlineReply(item)}
                         disabled={isBusy || !replyText.trim()}
-                        className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
+                        className="control inline-flex items-center gap-1 rounded-md bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
                       >
                         <Send className="h-3 w-3" />
                       </button>
@@ -381,7 +381,7 @@ export function AttentionDrawer({
                           setReplyOpenKey(isReplyOpen ? null : item.key);
                           setReplyText("");
                         }}
-                        className="inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-0.5 font-medium text-indigo-300 hover:bg-indigo-500/30"
+                        className="control inline-flex items-center gap-1 rounded bg-indigo-500/20 px-2 font-medium text-indigo-300 hover:bg-indigo-500/30"
                       >
                         <MessageSquare className="h-3 w-3" />
                         {isReplyOpen ? "Cancel" : "Quick reply"}
@@ -392,7 +392,7 @@ export function AttentionDrawer({
                       <button
                         onClick={() => void handleRerunCi(item)}
                         disabled={isBusy}
-                        className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-2 py-0.5 font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+                        className="control inline-flex items-center gap-1 rounded bg-sky-500/15 px-2 font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
                         Rerun CI
@@ -404,7 +404,7 @@ export function AttentionDrawer({
                         href={item.pr_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-zinc-300 hover:bg-zinc-700"
+                        className="control inline-flex items-center gap-1 rounded bg-zinc-800 px-2 text-zinc-300 hover:bg-zinc-700"
                       >
                         <ExternalLink className="h-3 w-3" />
                         GitHub
@@ -416,7 +416,7 @@ export function AttentionDrawer({
                         <button
                           onClick={() => void handleRestore(item.key)}
                           disabled={isBusy}
-                          className="rounded px-1.5 py-0.5 text-indigo-300 hover:bg-zinc-800"
+                          className="control rounded px-1.5 text-indigo-300 hover:bg-zinc-800"
                         >
                           Unsnooze
                         </button>
@@ -425,7 +425,7 @@ export function AttentionDrawer({
                           <button
                             onClick={() => void handleSnooze(item.key, 60, "1 hour")}
                             disabled={isBusy}
-                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                            className="control inline-flex items-center gap-0.5 rounded px-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                           >
                             <Clock className="h-3 w-3" aria-hidden />
                             Snooze 1h
@@ -434,7 +434,7 @@ export function AttentionDrawer({
                             onClick={() => void handleSnooze(item.key, 60 * 16, "until tomorrow")}
                             disabled={isBusy}
                             title="Snooze until tomorrow"
-                            className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                            className="control rounded px-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                           >
                             Snooze 16h
                           </button>
@@ -442,7 +442,7 @@ export function AttentionDrawer({
                             onClick={() => void handleDismiss(item.key)}
                             disabled={isBusy}
                             title="Dismiss"
-                            className="rounded px-1.5 py-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                            className="control rounded px-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
                           >
                             Dismiss
                           </button>

@@ -248,7 +248,7 @@ export function ProjectSummaryPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setReleaseModal({ open: true, repoPath: codeRepos[0]?.path })}
-            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:bg-accent/90 transition-colors"
+            className="control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:bg-accent/90 transition-colors"
           >
             <Rocket className="h-3.5 w-3.5" aria-hidden />
             Start release
@@ -256,7 +256,7 @@ export function ProjectSummaryPanel({
           <PermissionModeChip mode={defaultPermissionMode} />
           <button
             onClick={() => setShowCleanupModal(true)}
-            className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line hover:text-white transition-colors"
+            className="inline-flex items-center gap-1.5 control rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line hover:text-white transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5 text-warning" />
             Cleanup
@@ -266,7 +266,7 @@ export function ProjectSummaryPanel({
         <button
           onClick={refreshAll}
           disabled={summaryQ.isFetching || epicsQ.isFetching || prsQ.isFetching}
-          className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-2.5 text-caption text-fg-muted hover:text-fg disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 control rounded-lg border border-line bg-raised px-2.5 text-caption text-fg-muted hover:text-fg disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${
@@ -402,7 +402,7 @@ export function ProjectSummaryPanel({
                     type="button"
                     aria-expanded={showAllEpics}
                     onClick={() => setShowAllEpics((v) => !v)}
-                    className="hit-target rounded-md px-2 text-accent hover:text-accent"
+                    className="control rounded-md px-2 text-accent hover:text-accent"
                   >
                     {showAllEpics ? "Show fewer" : "Show all"}
                   </button>
@@ -424,7 +424,7 @@ export function ProjectSummaryPanel({
               </div>
               <AppLink
                 tab="pr-review"
-                className="hit-target inline-flex items-center gap-1 rounded-md px-1 text-caption text-accent hover:text-accent"
+                className="control inline-flex items-center gap-1 rounded-md px-1 text-caption text-accent hover:text-accent"
               >
                 Open PR Review
                 <ArrowUpRight className="h-3 w-3" aria-hidden />
@@ -487,14 +487,14 @@ export function ProjectSummaryPanel({
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowNewCoordinator(true)}
-                className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line"
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-raised control px-2 text-caption text-fg hover:bg-line"
               >
                 <Play className="h-3 w-3 text-accent" />
                 Start
               </button>
               <button
                 onClick={onOpenCoordinator}
-                className="hit-target inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
+                className="control inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
               >
                 Open
                 <ArrowUpRight className="h-3 w-3" />
@@ -729,7 +729,7 @@ export function ProjectSummaryPanel({
                           <button
                             onClick={() => setReleaseModal({ open: true, repoPath: repo.path })}
                             aria-label={`Start release for ${repo.name}`}
-                            className="hit-target inline-flex items-center gap-1 rounded-md bg-accent hover:bg-accent/90 px-2 text-caption font-medium text-surface"
+                            className="control inline-flex items-center gap-1 rounded-md bg-accent hover:bg-accent/90 px-2 text-caption font-medium text-surface"
                           >
                             <Rocket className="h-3 w-3" aria-hidden />
                             Start release
@@ -747,7 +747,7 @@ export function ProjectSummaryPanel({
                       <button
                         onClick={() => runGitAction(repo, "fetch")}
                         disabled={gitBusyKey !== null}
-                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised control px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
                       >
                         {busyFetch ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -759,7 +759,7 @@ export function ProjectSummaryPanel({
                       <button
                         onClick={() => void confirmGitAction(repo, "pull")}
                         disabled={gitBusyKey !== null}
-                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised control px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
                         title="git pull --ff-only"
                       >
                         {busyPull ? (
@@ -794,14 +794,13 @@ export function ProjectSummaryPanel({
                           options={repo.branches.map((b) => ({ value: b, label: b }))}
                           placeholder={busyCheckout ? "Switching…" : "Switch branch"}
                           size="xs"
-                          className="hit-target"
                         />
                       </div>
 
                       <button
                         onClick={() => void confirmGitAction(repo, "prune_worktrees")}
                         disabled={gitBusyKey !== null}
-                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised control px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
                         title="git worktree prune"
                       >
                         {busyPrune ? (
@@ -815,7 +814,7 @@ export function ProjectSummaryPanel({
                       <button
                         onClick={() => openRepoTerminal(repo)}
                         disabled={gitBusyKey !== null}
-                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised control px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
                       >
                         {busyTerm ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -955,7 +954,7 @@ function StartReleaseModal({
     }
   };
 
-  const field = "w-full rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption text-fg";
+  const field = "control w-full rounded-lg border border-line bg-raised px-2.5 text-caption text-fg";
 
   return (
     <Dialog
@@ -969,7 +968,7 @@ function StartReleaseModal({
           <button
             type="button"
             onClick={onClose}
-            className="hit-target rounded-lg px-3 text-caption text-fg-muted hover:bg-line"
+            className="control rounded-lg px-3 text-caption text-fg-muted hover:bg-line"
           >
             Cancel
           </button>
@@ -977,7 +976,7 @@ function StartReleaseModal({
             type="button"
             onClick={handleLaunch}
             disabled={launching}
-            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
+            className="control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             {launching ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Rocket className="h-3.5 w-3.5" aria-hidden />}
             Start release
@@ -1032,7 +1031,7 @@ function StartReleaseModal({
             <Select
               value={engine}
               onChange={(e) => setEngine(e.target.value as Engine)}
-              className="rounded-lg border border-line bg-raised px-2 py-1 text-caption text-fg"
+              className="rounded-lg border border-line bg-raised px-2 text-caption text-fg"
             >
               <option value="claude">Claude</option>
               <option value="agy">Agy</option>
@@ -1206,7 +1205,7 @@ function ProjectCleanupModal({
           <button
             type="button"
             onClick={onClose}
-            className="hit-target rounded-lg px-3 text-caption text-fg-muted hover:bg-line"
+            className="control rounded-lg px-3 text-caption text-fg-muted hover:bg-line"
           >
             {result ? "Close" : "Cancel"}
           </button>
@@ -1215,7 +1214,7 @@ function ProjectCleanupModal({
               type="button"
               onClick={handleRunCleanup}
               disabled={loading || running || selectedCount === 0}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-warning px-3.5 text-caption font-medium text-surface hover:bg-warning disabled:opacity-50"
+              className="control inline-flex items-center gap-1.5 rounded-lg bg-warning px-3.5 text-caption font-medium text-surface hover:bg-warning disabled:opacity-50"
             >
               {running ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />

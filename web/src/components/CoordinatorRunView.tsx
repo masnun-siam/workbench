@@ -282,7 +282,7 @@ function IssueCard({
         {onOpenSession && issue.session_id && liveSession && (
           <button
             onClick={() => onOpenSession(issue.session_id!, issue)}
-            className="inline-flex hit-target shrink-0 items-center gap-1 rounded-md border border-line bg-surface px-2.5 md:px-2 py-1 text-caption font-medium text-fg hover:bg-line"
+            className="inline-flex control shrink-0 items-center gap-1 rounded-md border border-line bg-surface px-2.5 md:px-2 text-caption font-medium text-fg hover:bg-line"
             title={`Attach to session ${issue.session_id}`}
           >
             <TerminalIcon className="h-3 w-3" /> Open
@@ -462,7 +462,7 @@ export function CoordinatorRunView({
             {onOpenPty && coordSession.pty_id && coordSession.alive && (
               <button
                 onClick={() => onOpenPty(coordSession.pty_id!)}
-                className="inline-flex hit-target items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-caption font-medium text-fg hover:bg-line"
+                className="inline-flex control items-center gap-1 rounded-md border border-line bg-surface px-2 text-caption font-medium text-fg hover:bg-line"
               >
                 <TerminalIcon className="h-3 w-3" /> Open terminal
               </button>
@@ -637,7 +637,7 @@ export function CoordinatorRunView({
               value={issueFilter}
               onChange={(e) => setIssueFilter(e.target.value)}
               aria-label="Filter timeline by issue"
-              className="hit-target max-w-[60vw] rounded border border-line bg-surface px-1.5 py-0.5 text-fg"
+              className="max-w-[60vw] rounded border border-line bg-surface px-1.5 text-fg"
             >
               <option value="">All issues</option>
               {[...new Set(run.events.filter((e) => e.issue).map((e) => `${e.tag}#${e.issue}`))].map((k) => (

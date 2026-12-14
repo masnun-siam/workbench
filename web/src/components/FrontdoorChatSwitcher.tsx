@@ -70,7 +70,7 @@ export function FrontdoorChatSwitcher({ chats, currentId, onPick, onClose }: Pro
           }}
           placeholder="Jump to chat…"
           aria-label="Filter chats"
-          className="w-full rounded-lg border border-line bg-raised px-3 py-2 text-base text-fg placeholder:text-fg-muted outline-none focus:border-accent md:text-caption"
+          className="control w-full rounded-lg border border-line bg-raised px-3 text-base text-fg placeholder:text-fg-muted outline-none focus:border-accent md:text-caption"
         />
       </div>
       <ul ref={listRef} role="listbox" aria-label="Chats" className="min-h-0 flex-1 overflow-y-auto py-1">

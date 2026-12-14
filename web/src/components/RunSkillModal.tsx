@@ -42,10 +42,12 @@ interface RunSkillModalProps {
 }
 
 const fieldCls =
+  "control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg placeholder:text-fg-muted focus:border-accent";
+const textareaCls =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg placeholder:text-fg-muted focus:border-accent";
 
 const secondaryBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body font-medium text-fg hover:bg-line disabled:opacity-50 max-sm:flex-1";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body font-medium text-fg hover:bg-line disabled:opacity-50 max-sm:flex-1";
 
 export function RunSkillModal({
   skill,
@@ -152,7 +154,7 @@ export function RunSkillModal({
         type="button"
         disabled={submitting}
         onClick={handleRun}
-        className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50 max-sm:flex-1"
+        className="control inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50 max-sm:flex-1"
       >
         <Play className="h-3.5 w-3.5" aria-hidden />
         {submitting ? "Launching…" : "Run now"}
@@ -197,7 +199,7 @@ export function RunSkillModal({
               value={argsText}
               onValueChange={setArgsText}
               placeholder="e.g. 142 or --dry-run"
-              className={`${fieldCls} font-mono`}
+              className={`${textareaCls} font-mono`}
             />
           </Field>
 

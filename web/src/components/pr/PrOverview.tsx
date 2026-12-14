@@ -138,7 +138,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
   }, [d.reviews, d.comments]);
 
   const btn =
-    "hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption text-fg hover:bg-line disabled:opacity-50";
+   "control inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 text-caption text-fg hover:bg-line disabled:opacity-50";
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
@@ -193,7 +193,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                     type="button"
                     onClick={() => setMergeOpen(true)}
                     disabled={busy !== null}
-                    className={`hit-target inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-caption font-semibold disabled:opacity-50 ${
+                    className={`control inline-flex items-center gap-1.5 rounded-lg px-3 text-caption font-semibold disabled:opacity-50 ${
                       mergeTone === "danger"
                         ? "border border-danger bg-transparent text-danger hover:bg-danger/10"
                         : "bg-accent text-surface hover:bg-accent/90"
@@ -391,7 +391,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
                     "Comment posted."
                   )
                 }
-                className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface disabled:opacity-50"
+                className="control inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" /> {busy === "comment" ? "Posting…" : "Comment"}
               </button>

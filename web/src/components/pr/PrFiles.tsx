@@ -179,7 +179,7 @@ export function PrFiles(p: Props) {
               className="w-full rounded-lg border border-line bg-surface p-2 text-caption text-fg focus:border-accent"
             />
             <div className="mt-2 flex flex-col-reverse sm:flex-row justify-end gap-2">
-              <button onClick={() => setComposer(null)} className="hit-target rounded-md border border-line px-2.5 py-1 text-caption text-fg-muted">
+              <button onClick={() => setComposer(null)} className="control rounded-md border border-line px-2.5 text-caption text-fg-muted">
                 Cancel
               </button>
               <button
@@ -188,7 +188,7 @@ export function PrFiles(p: Props) {
                   p.onAddDraft({ ...t, body: composerText.trim() });
                   setComposer(null);
                 }}
-                className="hit-target rounded-md bg-accent px-3 py-1 text-caption font-semibold text-surface disabled:opacity-50"
+                className="control rounded-md bg-accent px-3 text-caption font-semibold text-surface disabled:opacity-50"
               >
                 Add to review
               </button>
@@ -280,7 +280,7 @@ export function PrFiles(p: Props) {
                   type="button"
                   onClick={() => p.onIgnoreWs(!p.ignoreWs)}
                   aria-pressed={p.ignoreWs}
-                  className={`hit-target rounded-md border px-2 py-1 text-caption ${p.ignoreWs ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
+                  className={`control rounded-md border px-2 text-caption ${p.ignoreWs ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
                 >
                   Hide whitespace
                 </button>
@@ -290,7 +290,7 @@ export function PrFiles(p: Props) {
                   type="button"
                   onClick={() => p.onSplit(!p.split)}
                   aria-pressed={p.split}
-                  className={`hit-target hidden items-center gap-1 rounded-md border px-2 py-1 text-caption md:inline-flex ${p.split ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
+                  className={`control hidden items-center gap-1 rounded-md border px-2 text-caption md:inline-flex ${p.split ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted hover:text-fg"}`}
                 >
                   {p.split ? <Columns2 className="h-3.5 w-3.5" aria-hidden /> : <Rows2 className="h-3.5 w-3.5" aria-hidden />}
                   Split view
@@ -371,7 +371,7 @@ export function PrFiles(p: Props) {
                   if (!p.viewed.has(file.new_path)) p.onToggleViewed(file.new_path);
                   go(1);
                 }}
-                className="inline-flex hit-target items-center gap-1 rounded-lg border border-line bg-line px-3 py-1.5 text-caption text-fg hover:bg-line"
+                className="inline-flex control items-center gap-1 rounded-lg border border-line bg-line px-3 text-caption text-fg hover:bg-line"
               >
                 Mark viewed & next <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -568,7 +568,7 @@ function ThreadView({
               />
               {err && <p className="mt-1 text-caption text-danger break-words">{err}</p>}
               <div className="mt-1.5 flex flex-col-reverse sm:flex-row justify-end gap-1.5">
-                <button onClick={() => setOpen(false)} className="hit-target rounded-md border border-line px-2.5 py-1 text-caption text-fg-muted">
+                <button onClick={() => setOpen(false)} className="control rounded-md border border-line px-2.5 text-caption text-fg-muted">
                   Cancel
                 </button>
                 <button
@@ -578,7 +578,7 @@ function ThreadView({
                     setText("");
                     setOpen(false);
                   }}
-                  className="hit-target rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-caption text-accent disabled:opacity-50"
+                  className="control rounded-md border border-accent/40 bg-accent/15 px-2.5 text-caption text-accent disabled:opacity-50"
                 >
                   Add to review
                 </button>
@@ -597,14 +597,14 @@ function ThreadView({
                       setBusy(false);
                     }
                   }}
-                  className="hit-target rounded-md bg-accent px-3 py-1 text-caption font-semibold text-surface disabled:opacity-50"
+                  className="control rounded-md bg-accent px-3 text-caption font-semibold text-surface disabled:opacity-50"
                 >
                   {busy ? "Posting…" : "Reply now"}
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => setOpen(true)} className="w-full rounded-md border border-line bg-surface px-2 py-2 md:py-1.5 text-left text-fg-muted hover:text-fg-muted">
+            <button onClick={() => setOpen(true)} className="control flex w-full items-center rounded-md border border-line bg-surface px-2 text-left text-fg-muted hover:text-fg-muted">
               Reply…
             </button>
           )}

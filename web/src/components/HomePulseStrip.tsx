@@ -50,7 +50,7 @@ function mergeWarnings(d: PrDetailResponse["detail"]): string[] {
 }
 
 const rowBtn =
-  "hit-target inline-flex shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium disabled:opacity-50 aria-disabled:opacity-50";
+  "control inline-flex shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium disabled:opacity-50 aria-disabled:opacity-50";
 
 function Card({
   title,

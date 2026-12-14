@@ -74,7 +74,7 @@ export function UnlockScreen({ onUnlocked }: { onUnlocked: () => void }) {
               placeholder="wb_…"
               aria-invalid={error ? true : undefined}
               aria-describedby={`unlock-token-help${error ? " unlock-token-error" : ""}`}
-              className="w-full rounded-lg border border-line bg-surface py-2.5 pl-3 pr-12 font-mono text-caption text-fg placeholder-fg-muted focus:border-accent"
+              className="control w-full rounded-lg border border-line bg-surface pl-3 pr-12 font-mono text-caption text-fg placeholder-fg-muted focus:border-accent"
             />
             <IconButton
               label={shown ? "Hide token" : "Show token"}
@@ -98,7 +98,7 @@ export function UnlockScreen({ onUnlocked }: { onUnlocked: () => void }) {
         <button
           type="submit"
           disabled={!value.trim() || busy}
-          className="flex w-full min-h-11 items-center justify-center gap-2 rounded-lg bg-accent py-2 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50 md:min-h-9"
+          className="control flex w-full items-center justify-center gap-2 rounded-lg bg-accent text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           Unlock

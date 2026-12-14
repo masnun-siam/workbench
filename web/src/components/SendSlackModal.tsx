@@ -160,14 +160,14 @@ export function SendSlackModal({
           )}
           <button
             onClick={onClose}
-            className="hit-target rounded-lg border border-line bg-line px-3 text-caption text-fg hover:bg-line/70"
+            className="control rounded-lg border border-line bg-line px-3 text-caption text-fg hover:bg-line/70"
           >
             Close
           </button>
           <button
             disabled={sendDisabled}
             onClick={handleSend}
-            className="hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
+            className="control inline-flex items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
           >
             <Send aria-hidden className="h-3.5 w-3.5" />
             {checking
@@ -224,13 +224,13 @@ export function SendSlackModal({
                   onChange={(e) => setAiContext(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAiDraft()}
                   placeholder="PR / issue URL or notes for the skill"
-                  className="hit-target w-full rounded-lg border border-line bg-surface px-3 font-mono text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+                  className="control w-full rounded-lg border border-line bg-surface px-3 font-mono text-caption text-fg outline-none placeholder:text-fg-muted focus:border-accent"
                 />
               </Field>
               <button
                 onClick={handleAiDraft}
                 disabled={aiDrafting}
-                className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+                className="control inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
               >
                 {aiDrafting ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <Sparkles aria-hidden className="h-3.5 w-3.5" />}
                 {aiDrafting ? "Drafting… (can take a minute)" : "Draft"}

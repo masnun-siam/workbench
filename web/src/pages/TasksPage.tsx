@@ -86,11 +86,11 @@ function humanizeActivity(kind: string, detail?: Record<string, unknown> | null)
   return text;
 }
 
-const INPUT = "hit-target w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-caption text-fg outline-none focus:border-accent";
+const INPUT = "control w-full rounded-lg border border-line bg-surface px-2.5 text-caption text-fg outline-none focus:border-accent";
 const BTN_PRIMARY =
-  "hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
+  "control inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
 const BTN_SECONDARY =
-  "hit-target inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 py-1 text-caption text-fg hover:bg-line disabled:opacity-50";
+  "control inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 text-caption text-fg hover:bg-line disabled:opacity-50";
 
 /** Who an open block / review waits on, normalised to {kind, name}. */
 function waitsOn(on?: string | null): { kind: "you" | "task" | "agent" | "other"; name: string } {
@@ -344,7 +344,7 @@ function TaskDetail({
                     key={o}
                     disabled={busy}
                     onClick={() => act(() => api.replyTskTask(t.number, { text: o, send, resume: true }))}
-                    className="hit-target rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1 text-caption text-warning hover:bg-warning/20 disabled:opacity-50"
+                    className="control rounded-lg border border-warning/40 bg-warning/10 px-2.5 text-caption text-warning hover:bg-warning/20 disabled:opacity-50"
                     title="Answer with this option and unblock"
                   >
                     {o}
@@ -382,7 +382,7 @@ function TaskDetail({
                         key={st}
                         disabled={busy || c.state === st}
                         onClick={() => act(() => api.setTskCheck(t.number, i + 1, st))}
-                        className="hit-target rounded border border-line px-2 py-0.5 text-caption text-fg hover:bg-line disabled:opacity-40"
+                        className="control rounded border border-line px-2 text-caption text-fg hover:bg-line disabled:opacity-40"
                       >
                         {st}
                       </button>
@@ -465,7 +465,7 @@ function TaskDetail({
                 value={t.status}
                 disabled={busy}
                 onChange={(e) => act(() => api.updateTskStatus(t.number, e.target.value))}
-                className="hit-target rounded border border-line bg-surface px-1.5 py-1 text-caption text-fg"
+                className="rounded border border-line bg-surface px-1.5 text-caption text-fg"
               >
                 {STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -484,7 +484,7 @@ function TaskDetail({
                   act(() => api.editTskTask(t.number, v ? { assignee: v } : { unassign: true })).then(() => setAssignee(null));
                 }}
                 placeholder="agent profile, me, or a name"
-                className="hit-target w-full rounded border border-line bg-surface px-1.5 py-1 text-caption text-fg"
+                className="control w-full rounded border border-line bg-surface px-1.5 text-caption text-fg"
               />
             </Field>
             {t.assignee_kind && <span className="pb-2 font-mono text-caption text-fg-muted">{t.assignee_kind}</span>}
@@ -511,7 +511,7 @@ function TaskDetail({
                 {dispatchSession ? ` · ${dispatchSession}` : ""}
               </span>
               {attachable ? (
-                <button onClick={() => onOpenTerminal(attachable.id)} className="hit-target inline-flex items-center gap-1 rounded border border-line bg-raised px-1.5 py-0.5 text-caption text-fg hover:bg-line">
+                <button onClick={() => onOpenTerminal(attachable.id)} className="control inline-flex items-center gap-1 rounded border border-line bg-raised px-1.5 text-caption text-fg hover:bg-line">
                   <TerminalIcon className="h-3 w-3" aria-hidden /> Open session
                 </button>
               ) : (
@@ -563,7 +563,7 @@ function TaskDetail({
                 }}
                 aria-label="Add step"
                 placeholder="+ Add step"
-                className="hit-target min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 text-caption text-fg"
+                className="control min-w-0 flex-1 rounded border border-line bg-surface px-2 text-caption text-fg"
               />
             </div>
           </div>
@@ -759,7 +759,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                 type="button"
                 aria-expanded={showFilters}
                 onClick={() => setShowFilters((v) => !v)}
-                className="hit-target inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 text-caption text-fg sm:hidden"
+                className="control inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2.5 text-caption text-fg sm:hidden"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> Filters
               </button>
@@ -771,7 +771,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                   id="tasks-thread-filter"
                   value={thread}
                   onChange={(e) => setThread(e.target.value)}
-                  className="hit-target min-w-0 flex-1 sm:flex-none rounded-lg border border-line bg-raised px-2 py-1.5 text-caption text-fg"
+                  className="min-w-0 flex-1 sm:flex-none rounded-lg border border-line bg-raised px-2 text-caption text-fg"
                 >
                   <option value="">All threads</option>
                   {threads.map((t) => (
@@ -788,7 +788,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                 type="button"
                 aria-expanded={showAdd}
                 onClick={() => setShowAdd((v) => !v)}
-                className={`${showAdd ? BTN_SECONDARY : BTN_PRIMARY} !px-2.5 !py-1.5`}
+                className={`${showAdd ? BTN_SECONDARY : BTN_PRIMARY} !px-2.5`}
               >
                 {showAdd ? <X className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
                 {showAdd ? "Close form" : "Task"}

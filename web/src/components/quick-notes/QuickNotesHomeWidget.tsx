@@ -36,7 +36,7 @@ export function QuickNotesHomeWidget({ onOpenNote }: QuickNotesHomeWidgetProps) 
           <button
             type="button"
             onClick={() => openQuickCapture()}
-            className="hit-target inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-2 py-1 text-caption font-medium text-accent hover:bg-accent/20"
+            className="control inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-2 text-caption font-medium text-accent hover:bg-accent/20"
           >
             <Plus className="h-3 w-3" aria-hidden /> Capture <kbd className="hidden text-hint text-accent sm:inline">⌘J</kbd>
           </button>

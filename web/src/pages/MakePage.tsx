@@ -37,7 +37,7 @@ const LONG_RUNNING = new Set(["dev", "logs", "watch", "serve"]);
 const DANGER_TARGETS = ["down", "restart", "rebuild", "android-publish"];
 
 const inputCls =
-  "hit-target w-full rounded-lg border border-line bg-raised px-3 py-2.5 text-body text-fg focus:border-accent md:py-2 md:text-caption";
+  "control w-full rounded-lg border border-line bg-raised px-3 text-body text-fg focus:border-accent md:text-caption";
 
 function jobDuration(j: MakeJob): string | null {
   if (!j.finished_at) return null;
@@ -224,7 +224,7 @@ export function MakePage() {
     ["restart", "rebuild", "build", "up"].includes(job.target);
 
   const primaryBtn =
-    "hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
+    "control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
 
   return (
     <div className="flex h-full flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
@@ -242,7 +242,7 @@ export function MakePage() {
                     qc.invalidateQueries({ queryKey: ["make-sources"] });
                     refetchTargets();
                   }}
-                  className="hit-target inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
+                  className="control inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${targetsFetching ? "animate-spin" : ""}`} aria-hidden />
                   Refresh targets
@@ -413,7 +413,7 @@ export function MakePage() {
                 <button
                   type="button"
                   onClick={cancel}
-                  className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-3 text-caption font-medium text-danger hover:bg-danger/20"
+                  className="control inline-flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-3 text-caption font-medium text-danger hover:bg-danger/20"
                 >
                   <Square className="h-3 w-3" aria-hidden /> Stop
                 </button>

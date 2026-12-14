@@ -280,14 +280,14 @@ export function CommandCenterPage({
             <button
               type="button"
               onClick={() => onNavigate("projects")}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
+              className="control inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
             >
               Browse issues <ArrowRight className="h-3.5 w-3.5" aria-hidden />
             </button>
             <button
               type="button"
               onClick={() => onNavigate("skills")}
-              className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
+              className="control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden /> All skills
             </button>
@@ -318,7 +318,7 @@ export function CommandCenterPage({
                   userTouchedEngineRef.current = true;
                   setEngine(e.target.value as Engine);
                 }}
-                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-caption text-fg outline-none"
+                className="w-full min-w-0 rounded-md border border-line bg-surface px-2 text-caption text-fg outline-none"
               >
                 <option value="claude">Claude</option>
                 <option value="agy">Antigravity</option>
@@ -332,7 +332,7 @@ export function CommandCenterPage({
                   userTouchedPermRef.current = true;
                   setPermissionMode(m);
                 }}
-                className="hit-target w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1 text-caption text-fg outline-none sm:min-w-44"
+                className="w-full min-w-0 rounded-md border border-line bg-surface px-2 text-caption text-fg outline-none sm:min-w-44"
               />
             </Field>
           </div>
@@ -363,7 +363,7 @@ export function CommandCenterPage({
               type="button"
               disabled={launching || !composedPrompt}
               onClick={() => void handleLaunchPrompt()}
-              className="hit-target inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+              className="control-lg inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" aria-hidden />
               {launching ? "Starting…" : "Launch"}
@@ -378,7 +378,7 @@ export function CommandCenterPage({
               type="button"
               onClick={() => void handleLaunchPrompt()}
               disabled={launching || !composedPrompt}
-              className="hit-target shrink-0 rounded-md border border-danger/40 px-2 text-caption font-medium hover:bg-danger/10 disabled:opacity-50"
+              className="control shrink-0 rounded-md border border-danger/40 px-2 text-caption font-medium hover:bg-danger/10 disabled:opacity-50"
             >
               Retry
             </button>
@@ -559,7 +559,7 @@ export function CommandCenterPage({
               <button
                 type="button"
                 onClick={() => onTriggerSlack(tpl)}
-                className="hit-target inline-flex items-center justify-center gap-1.5 self-start rounded-lg border border-line px-3 text-caption font-medium text-fg hover:bg-line"
+                className="control inline-flex items-center justify-center gap-1.5 self-start rounded-lg border border-line px-3 text-caption font-medium text-fg hover:bg-line"
               >
                 Send to {tpl.recipient_label || "a target"}…
               </button>

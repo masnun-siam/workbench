@@ -111,7 +111,7 @@ export function SlackChannelBrowser() {
               {thread && (
                 <button
                   onClick={() => setThread(null)}
-                  className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-fg-muted hover:bg-line hover:text-fg"
+                  className="control inline-flex items-center gap-1 rounded-md px-2 text-fg-muted hover:bg-line hover:text-fg"
                 >
                   <ArrowLeft className="h-3 w-3" /> Back
                 </button>
@@ -123,7 +123,7 @@ export function SlackChannelBrowser() {
             </div>
             <button
               onClick={() => conv.refetch()}
-              className="hit-target inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
+              className="control inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
             >
               <RefreshCw aria-hidden className={`h-3 w-3 ${conv.isFetching ? "animate-spin" : ""}`} /> Refresh
             </button>
@@ -162,7 +162,7 @@ export function SlackChannelBrowser() {
                       onClick={() => react(m, r.name)}
                       disabled={reactingKey !== null}
                       title={`Add :${r.name}:`}
-                      className="rounded-full border border-line bg-raised px-1.5 py-0.5 font-mono text-caption text-fg hover:border-line"
+                      className="control rounded-full border border-line bg-raised px-1.5 font-mono text-caption text-fg hover:border-line"
                     >
                       :{r.name}: {r.count}
                     </button>
@@ -170,7 +170,7 @@ export function SlackChannelBrowser() {
                   {!thread && (
                     <button
                       onClick={() => setThread(m)}
-                      className="hit-target inline-flex items-center gap-1 rounded-md px-1.5 text-caption text-accent hover:bg-line"
+                      className="control inline-flex items-center gap-1 rounded-md px-1.5 text-caption text-accent hover:bg-line"
                     >
                       <MessagesSquare className="h-3 w-3" />
                       {m.reply_count > 0 ? `${m.reply_count} repl${m.reply_count === 1 ? "y" : "ies"}` : "Reply in thread"}
@@ -179,7 +179,7 @@ export function SlackChannelBrowser() {
                   <button
                     onClick={() => setPickerFor(pickerFor === m.ts ? null : m.ts)}
                     aria-label="Add reaction"
-                    className="hit-target inline-flex items-center rounded-md px-1.5 text-fg-muted hover:bg-line hover:text-fg"
+                    className="control inline-flex items-center rounded-md px-1.5 text-fg-muted hover:bg-line hover:text-fg"
                   >
                     <SmilePlus className="h-3.5 w-3.5" />
                   </button>
@@ -191,7 +191,7 @@ export function SlackChannelBrowser() {
                           onClick={() => react(m, r.name)}
                           disabled={reactingKey !== null}
                           title={`:${r.name}:`}
-                          className="rounded-md px-1 text-body hover:bg-line disabled:opacity-40"
+                          className="control rounded-md px-1 text-body hover:bg-line disabled:opacity-40"
                         >
                           {reactingKey === `${m.ts}:${r.name}` ? "…" : r.glyph}
                         </button>
@@ -201,7 +201,7 @@ export function SlackChannelBrowser() {
                         onChange={(e) => setCustomEmoji(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && react(m, customEmoji)}
                         placeholder="emoji_name"
-                        className="w-24 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-caption text-fg"
+                        className="control w-24 rounded border border-line bg-surface px-1.5 font-mono text-caption text-fg"
                       />
                     </span>
                   )}
@@ -210,9 +210,9 @@ export function SlackChannelBrowser() {
             ))}
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <textarea
-              rows={2}
+              rows={1}
               value={reply}
               onChange={(e) => setReply(e.target.value)}
               onKeyDown={(e) => {
@@ -220,12 +220,12 @@ export function SlackChannelBrowser() {
               }}
               aria-label={thread ? "Reply in thread" : `Message ${channel.label}`}
               placeholder={thread ? "Reply in thread… (⌘↵ to send)" : `Message ${channel.label}… (⌘↵ to send)`}
-              className="min-w-0 flex-1 rounded-lg border border-line bg-surface p-2 text-caption text-fg placeholder:text-fg-muted outline-none focus:border-accent"
+              className="min-h-11 min-w-0 flex-1 resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-caption text-fg placeholder:text-fg-muted outline-none focus:border-accent"
             />
             <button
               onClick={sendReply}
               disabled={sending || !reply.trim()}
-              className="hit-target inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
+              className="control-lg inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
               {sending ? "Sending…" : thread ? "Reply" : "Send"}

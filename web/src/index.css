@@ -162,6 +162,25 @@
   }
 }
 
+/* Control height: every single-line control (button, text input, select trigger, segmented
+ * control, toolbar link) is exactly this tall, so controls in one row always line up.
+ * A fixed height, not a minimum: vertical padding never changes it. Same steps as hit-target. */
+@utility control {
+  height: 2rem;
+  min-width: 2rem;
+  @media (max-width: 767px), (pointer: coarse) {
+    height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}
+
+/* The action button beside a prompt box (a multi-line textarea that rests at one line,
+ * 44px): it matches the box's resting height on every screen, so the pair lines up. */
+@utility control-lg {
+  height: 2.75rem;
+  min-width: 2.75rem;
+}
+
 @layer base {
   /* Focus ring (G-21, B-71): every focusable element without its own override.
    * accent on surface: 6.4:1 dark, 7.8:1 light. */
@@ -187,6 +206,16 @@ select:focus-visible:not([data-own-ring]),
 [class*="outline-none"]:focus-visible:not([tabindex="-1"]):not([data-own-ring]) {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+/* Text fields show focus on every click (browsers count typing targets as focus-visible),
+ * so the 2px ring plus an accent border read as loud. A text field gets a quiet border tint
+ * instead: still visible, never attention-seeking. Buttons and selects keep the ring. */
+input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="color"], [type="file"]):focus:not([data-own-ring]),
+textarea:focus:not([data-own-ring]) {
+  outline: none;
+  border-color: color-mix(in oklab, var(--color-accent) 40%, var(--color-line));
+  box-shadow: none;
 }
 
 @layer base {

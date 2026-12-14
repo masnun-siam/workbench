@@ -25,7 +25,7 @@ const METHODS: { id: MergeMethod; label: string; hint: string }[] = [
 const METHOD_KEY = "wb.pr.mergeMethod";
 
 const btn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 text-body font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 text-body font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50";
 
 export function MergeDialog({ detail, repo, warnings, onCancel, onConfirm }: Props) {
   const [method, setMethod] = useState<MergeMethod>(() => {

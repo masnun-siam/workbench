@@ -120,7 +120,7 @@ const CHIP_AMBER = `${CHIP} border-warning/30 bg-warning/10 text-warning`;
 
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
-const BTN = "hit-target inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 text-caption font-medium";
+const BTN = "control inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 text-caption font-medium";
 const BTN_PLAIN = `${BTN} border-line bg-raised text-fg hover:bg-line`;
 const BTN_PRIMARY = `${BTN} border-transparent bg-accent text-surface hover:bg-accent/90 disabled:opacity-50`;
 
@@ -534,7 +534,7 @@ export function ProjectsIssuesPage({
               value={projectQuery}
               onChange={(e) => setProjectQuery(e.target.value)}
               placeholder="Filter projects"
-              className="hit-target w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
+              className="control w-full rounded-lg border border-line bg-raised px-3 text-body text-fg placeholder:text-fg-muted"
             />
           </Field>
         </div>
@@ -631,7 +631,7 @@ export function ProjectsIssuesPage({
             value={issueSearch}
             onChange={(e) => setIssueSearch(e.target.value)}
             placeholder="Filter issues"
-            className="hit-target w-full rounded-lg border border-line bg-raised px-3 py-1.5 text-body text-fg placeholder:text-fg-muted"
+            className="control w-full rounded-lg border border-line bg-raised px-3 text-body text-fg placeholder:text-fg-muted"
           />
         </Field>
         {productRepos.length > 0 && (
@@ -653,7 +653,7 @@ export function ProjectsIssuesPage({
           <Select
             value={issueState}
             onChange={(e) => setIssueState(e.target.value)}
-            className="hit-target rounded-lg border border-line bg-raised px-2.5 py-1.5 text-body text-fg"
+            className="rounded-lg border border-line bg-raised px-2.5 text-body text-fg"
           >
             <option value="open">Open</option>
             <option value="closed">Closed</option>
@@ -811,7 +811,7 @@ export function ProjectsIssuesPage({
                         href={issue.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="hit-target inline-flex items-center justify-center rounded-lg text-fg-muted hover:bg-line hover:text-fg"
+                        className="control inline-flex items-center justify-center rounded-lg text-fg-muted hover:bg-line hover:text-fg"
                         aria-label={`Open #${issue.number} on GitHub`}
                         title="Open on GitHub"
                       >
@@ -858,7 +858,7 @@ export function ProjectsIssuesPage({
                       if (e.key === "Enter") handleRenameProject();
                       if (e.key === "Escape") setRenaming(false);
                     }}
-                    className="min-w-0 max-w-full rounded-md border border-accent bg-surface px-2.5 py-1 text-body font-semibold text-fg"
+                    className="control min-w-0 max-w-full rounded-md border border-accent bg-surface px-2.5 text-body font-semibold text-fg"
                   />
                   <button
                     type="button"
@@ -1056,14 +1056,14 @@ export function ProjectsIssuesPage({
               value={addPath}
               onChange={(e) => setAddPath(e.target.value)}
               placeholder="/Users/you/Projects/…"
-              className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-body text-fg placeholder:text-fg-muted"
+              className="control w-full rounded-lg border border-line bg-surface px-3 font-mono text-body text-fg placeholder:text-fg-muted"
             />
           </Field>
           <Field label="Display name (optional)">
             <input
               value={addName}
               onChange={(e) => setAddName(e.target.value)}
-              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
+              className="control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg"
             />
           </Field>
           <Field label="GitHub slug (optional)" help="Detected from the git origin when left empty.">
@@ -1071,7 +1071,7 @@ export function ProjectsIssuesPage({
               value={addRepo}
               onChange={(e) => setAddRepo(e.target.value)}
               placeholder="owner/repo"
-              className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-body text-fg placeholder:text-fg-muted"
+              className="control w-full rounded-lg border border-line bg-surface px-3 font-mono text-body text-fg placeholder:text-fg-muted"
             />
           </Field>
           {addError && (
@@ -1125,7 +1125,7 @@ export function ProjectsIssuesPage({
             <Select
               value={dispatchSkill}
               onChange={(e) => setDispatchSkill(e.target.value)}
-              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg"
+              className="w-full rounded-lg border border-line bg-surface px-3 text-body text-fg"
             >
               <option value="blubird:implement-issue">/blubird:implement-issue</option>
               {skills
@@ -1146,7 +1146,7 @@ export function ProjectsIssuesPage({
                   touchedEngineRef.current = true;
                   setDispatchEngine(e.target.value as Engine);
                 }}
-                className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-body text-fg"
+                className="w-full rounded-lg border border-line bg-surface px-2.5 text-body text-fg"
               >
                 <option value="claude">Claude Code</option>
                 <option value="agy">Antigravity</option>
@@ -1159,7 +1159,7 @@ export function ProjectsIssuesPage({
                   touchedPermRef.current = true;
                   setDispatchPerm(m);
                 }}
-                className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-body text-fg"
+                className="w-full rounded-lg border border-line bg-surface px-2.5 text-body text-fg"
               />
             </Field>
             <NumberInput
@@ -1209,7 +1209,7 @@ export function ProjectsIssuesPage({
                   type="button"
                   disabled={dispatching}
                   onClick={() => handleDispatch(true)}
-                  className="hit-target shrink-0 rounded border border-danger/40 bg-danger/20 px-2 text-caption font-medium text-danger hover:bg-danger/30 disabled:opacity-50"
+                  className="control shrink-0 rounded border border-danger/40 bg-danger/20 px-2 text-caption font-medium text-danger hover:bg-danger/30 disabled:opacity-50"
                 >
                   Dispatch anyway
                 </button>

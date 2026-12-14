@@ -50,9 +50,9 @@ import SearchableSelect from "../components/SearchableSelect";
 const MODE_STORAGE_KEY = "wb.quick_notes.editor_mode";
 const COLORS: QuickNoteColor[] = ["none", "indigo", "amber", "emerald", "rose"];
 const BTN =
-  "hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-line px-3 text-body text-fg hover:bg-line";
+ "control inline-flex items-center justify-center gap-1 rounded-lg border border-line px-3 text-body text-fg hover:bg-line";
 const BTN_PRIMARY =
-  "hit-target inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
+ "control inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
 
 function loadEditorMode(): EditorMode {
   try {
@@ -98,7 +98,7 @@ function SearchBox({
         onChange={(e) => onChange(e.target.value)}
         placeholder="Search notes, #tags…"
         aria-keyshortcuts="/"
-        className="hit-target w-full rounded-lg border border-line bg-raised pr-10 pl-8 text-body text-fg placeholder-fg-muted outline-none focus:border-accent"
+        className="control w-full rounded-lg border border-line bg-raised pr-10 pl-8 text-body text-fg placeholder-fg-muted outline-none focus:border-accent"
       />
       {value ? (
         <button
@@ -706,7 +706,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
             options={tagOptions}
             placeholder="All tags"
             searchPlaceholder="Find a tag…"
-            className="min-h-11 min-w-0 flex-1 md:min-h-0"
+            className="min-w-0 flex-1"
           />
           <ProjectScopeToggle value={projectScope} onChange={setProjectScope} />
         </div>
@@ -730,14 +730,14 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                   <button
                     type="button"
                     onClick={() => void runBulk(view === "archived" ? "unarchive" : "archive")}
-                    className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:bg-line"
+                    className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:bg-line"
                   >
                     <Archive className="h-3 w-3" /> {view === "archived" ? "Unarchive" : "Archive"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowBulkTag((v) => !v)}
-                    className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:bg-line"
+                    className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:bg-line"
                   >
                     <Tag className="h-3 w-3" /> Tag
                   </button>
@@ -745,7 +745,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                     <button
                       type="button"
                       onClick={() => void handleMergeSelected()}
-                      className="hit-target inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-caption text-accent hover:bg-accent/30"
+                      className="control inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/20 px-2 text-caption text-accent hover:bg-accent/30"
                     >
                       <GitMerge className="h-3 w-3" /> Merge
                     </button>
@@ -753,7 +753,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                   <button
                     type="button"
                     onClick={() => void runBulk("trash")}
-                    className="hit-target inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger/10 px-2 py-1 text-caption text-danger hover:bg-danger/20"
+                    className="control inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger/10 px-2 text-caption text-danger hover:bg-danger/20"
                   >
                     <Trash2 className="h-3 w-3" /> Trash
                   </button>
@@ -763,14 +763,14 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                   <button
                     type="button"
                     onClick={() => void runBulk("restore")}
-                    className="hit-target inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-2 py-1 text-caption text-success hover:bg-success/20"
+                    className="control inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-2 text-caption text-success hover:bg-success/20"
                   >
                     <RotateCcw className="h-3 w-3" /> Restore
                   </button>
                   <button
                     type="button"
                     onClick={() => void runBulk("purge")}
-                    className="hit-target inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger/10 px-2 py-1 text-caption text-danger hover:bg-danger/20"
+                    className="control inline-flex items-center gap-1 rounded-md border border-danger/30 bg-danger/10 px-2 text-caption text-danger hover:bg-danger/20"
                   >
                     <Trash2 className="h-3 w-3" /> Delete Forever
                   </button>
@@ -789,13 +789,13 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                     }
                   }}
                   placeholder="tag name…"
-                  className="flex-1 rounded border border-line bg-surface px-2 py-1 text-caption text-fg outline-none focus:border-accent"
+                  className="control flex-1 rounded border border-line bg-surface px-2 text-caption text-fg outline-none focus:border-accent"
                 />
                 <button
                   type="button"
                   disabled={!bulkTagInput.trim()}
                   onClick={() => void runBulk("add_tag", bulkTagInput.trim())}
-                  className="rounded bg-accent px-2 py-1 text-caption font-medium text-surface disabled:opacity-40"
+                  className="control rounded bg-accent px-2 text-caption font-medium text-surface disabled:opacity-40"
                 >
                   Apply
                 </button>
@@ -810,7 +810,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
           <button
             type="button"
             onClick={() => void handleEmptyTrash()}
-            className="hit-target inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-3 text-caption font-medium text-danger hover:bg-danger/20"
+            className="control inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-3 text-caption font-medium text-danger hover:bg-danger/20"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden /> Empty Trash
           </button>
@@ -871,7 +871,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
               const checks = countCheckboxes(n.body);
               const snippet = n.body
                 .replace(/!\[[^\]]*\]\([^)]+\)/g, "[image]")
-                .replace(/[#*_`>-]/g, " ")
+                .replace(/[#*_\x60>-]/g, " ")
                 .replace(/\s+/g, " ")
                 .trim();
               const colorStyle = NOTE_COLOR_STYLES[n.color] ?? NOTE_COLOR_STYLES.none;
@@ -1002,7 +1002,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
               <button
                 type="button"
                 onClick={() => void handlePurgeNote(activeNote)}
-                className="hit-target inline-flex items-center justify-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-3 text-body font-medium text-danger hover:bg-danger/20"
+                className="control inline-flex items-center justify-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-3 text-body font-medium text-danger hover:bg-danger/20"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete forever
               </button>
@@ -1078,7 +1078,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                 <button
                   type="button"
                   onClick={() => void handlePromoteToTask(activeNote)}
-                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
+                  className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:border-accent/50 hover:text-accent"
                 >
                   <CheckSquare className="h-3 w-3 text-success" /> Task
                 </button>
@@ -1086,7 +1086,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                   type="button"
                   disabled={exporting}
                   onClick={() => void handleExportObsidian(activeNote)}
-                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent disabled:opacity-50"
+                  className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:border-accent/50 hover:text-accent disabled:opacity-50"
                 >
                   <FileOutput className="h-3 w-3 text-warning" />{" "}
                   {exporting ? "Exporting…" : "Obsidian"}
@@ -1094,14 +1094,14 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
                 <button
                   type="button"
                   onClick={() => handleSendToFrontdoor(activeNote)}
-                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-accent/50 hover:text-accent"
+                  className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:border-accent/50 hover:text-accent"
                 >
                   <Bot className="h-3 w-3 text-accent" /> Ask AI
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyMarkdown(activeNote)}
-                  className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-1 text-caption text-fg hover:border-line"
+                  className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:border-line"
                 >
                   <Copy className="h-3 w-3 text-fg-muted" /> Copy MD
                 </button>

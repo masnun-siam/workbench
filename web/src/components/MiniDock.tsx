@@ -243,7 +243,7 @@ function MiniRunBody({
                               )
                             : void handleSend(opt.label, inTerminal ? [idx] : undefined)
                         }
-                        className={`hit-target rounded-md border px-2 text-caption font-medium transition-colors disabled:opacity-50 ${
+                        className={`control rounded-md border px-2 text-caption font-medium transition-colors disabled:opacity-50 ${
                           picked
                             ? "border-amber-300 bg-amber-500/30 text-amber-50"
                             : "border-amber-400/30 bg-zinc-900/90 text-amber-200 hover:bg-amber-500/20"
@@ -263,7 +263,7 @@ function MiniRunBody({
                           [...multiPicks].sort((a, b) => a - b)
                         )
                       }
-                      className="hit-target rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
+                      className="control rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
                     >
                       Next
                     </button>
@@ -309,7 +309,7 @@ function MiniRunBody({
             </span>
             <button
               onClick={onSwitchToRaw}
-              className="hit-target rounded border border-amber-400/40 bg-amber-500/20 px-2 font-medium hover:bg-amber-500/30"
+              className="control rounded border border-amber-400/40 bg-amber-500/20 px-2 font-medium hover:bg-amber-500/30"
             >
               Open raw
             </button>
@@ -338,12 +338,12 @@ function MiniRunBody({
                   ? "Message the agent (typed into its terminal)…"
                   : "Send a message to resume this session…"
             }
-            className="hit-target flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+            className="control flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 text-caption text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
           />
           <button
             onClick={() => void handleSend()}
             disabled={sending || !reply.trim()}
-            className="hit-target inline-flex items-center justify-center gap-1 rounded-md bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
+            className="control inline-flex items-center justify-center gap-1 rounded-md bg-accent px-2.5 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3 w-3" /> {inTerminal || status === "waiting_for_input" ? "Send" : "Resume"}
           </button>

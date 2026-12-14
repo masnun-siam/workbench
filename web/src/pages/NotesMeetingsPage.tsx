@@ -118,11 +118,11 @@ function groupByMonth(entries: NoteEntry[]): { label: string; items: NoteEntry[]
 const START_TRUNCATE = { direction: "rtl", textAlign: "left" } as const;
 
 const inputCls =
-  "w-full min-h-11 md:min-h-8 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-body text-fg placeholder:text-fg-muted";
+  "control w-full rounded-lg border border-line bg-raised px-2.5 text-body text-fg placeholder:text-fg-muted";
 const secondaryBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body text-fg hover:bg-line disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-body text-fg hover:bg-line disabled:cursor-not-allowed disabled:opacity-50";
 const primaryBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50";
 
 function computeOrderedLineDiff(
   beforeText: string,
@@ -1346,7 +1346,7 @@ export function NotesMeetingsPage({
                 {sourceRun && onReturnToRun && (
                   <button
                     onClick={() => onReturnToRun(sourceRun.id)}
-                    className="hit-target inline-flex shrink-0 items-center gap-1 rounded-md border border-accent/40 bg-accent/20 px-2.5 text-caption font-medium text-fg hover:bg-accent/30"
+                    className="control inline-flex shrink-0 items-center gap-1 rounded-md border border-accent/40 bg-accent/20 px-2.5 text-caption font-medium text-fg hover:bg-accent/30"
                   >
                     <ArrowLeft className="h-3 w-3" aria-hidden /> Back to session
                   </button>
@@ -1366,7 +1366,7 @@ export function NotesMeetingsPage({
                         aria-label="Branch variant"
                         value={resolvedMeta.path}
                         onChange={(e) => handleSwitchVariant(e.target.value)}
-                        className="rounded-md border border-accent/30 bg-raised px-2 py-1 text-caption text-fg"
+                        className="rounded-md border border-accent/30 bg-raised px-2 text-caption text-fg"
                       >
                         {resolvedMeta.variants.map((v) => (
                           <option key={v.path} value={v.path}>

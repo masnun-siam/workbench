@@ -146,7 +146,7 @@ export default function SearchableSelect({
     }
   };
 
-  const pad = size === "sm" ? "px-3 py-2 text-body" : "min-h-11 md:min-h-0 px-2.5 py-1.5 text-caption";
+  const pad = size === "sm" ? "px-3 text-body" : "px-2.5 text-caption";
 
   return (
     <>

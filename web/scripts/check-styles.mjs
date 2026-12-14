@@ -7,6 +7,8 @@
 //   - raw palette classes (bg-zinc-800, hover:text-rose-400/50 …): use the semantic tokens;
 //   - window.confirm: use useConfirm() from lib/confirm;
 //   - toLocaleString / toLocaleDateString / toLocaleTimeString / Intl.DateTimeFormat: use lib/format.
+// Every file: a class string with `control` or `control-lg` (fixed control height, index.css) may not also set
+// vertical padding or a height (py-*, pt-*, pb-*, h-*, min-h-*, max-h-*), which would fight it.
 // Every other file: a line added since the merge base with main may not add text below 12px.
 // Without git or a merge base that part is skipped with a notice.
 //
@@ -25,6 +27,9 @@ const PALETTE = new RegExp(`(?<![\\w-])((?:[\\w-]+:)*[a-z]+(?:-[a-z]+)*)-(${HUES
 const TEXT_PX = /(?<![\w-])text-\[(\d+(?:\.\d+)?)px\]/g;
 const TEXT_REM = /(?<![\w-])text-\[(\d*\.?\d+)rem\]/g;
 const TEXT_HINT = /(?<![\w-])text-hint(?![\w-])/g;
+const CLASS_STRING = /"[^"\n]*"|`[^`]{0,800}`/g; // bounded: a stray backtick (in a regex) must not pair across the file
+const CONTROL = /(?<![\w-])control(?:-lg)?(?![\w-])/;
+const CONTROL_CLASH = /(?<![\w\[-])(?:[\w-]+:)*(?:py|pt|pb|h|min-h|max-h)-[\w.\[\]]+/g;
 const KBD_OPEN = /<kbd\b[^>]*>/g;
 const BANNED = [
   [/\bwindow\.confirm\s*\(/g, "window.confirm", "use useConfirm() from lib/confirm"],
@@ -103,6 +108,19 @@ function smallText(text) {
   return out;
 }
 
+/** Class strings that pair `control` with a vertical padding or height class. */
+function controlClash(text) {
+  const out = [];
+  for (const m of text.matchAll(CLASS_STRING)) {
+    if (!CONTROL.test(m[0])) continue;
+    for (const c of m[0].matchAll(CONTROL_CLASH)) {
+      if (/^(?:[\w-]+:)*h-(?:full|auto)$/.test(c[0])) continue;
+      out.push([m.index + c.index, c[0], `${c[0]} fights \`control\` (fixed control height); drop it`]);
+    }
+  }
+  return out;
+}
+
 function checkOptedIn(text) {
   const out = smallText(text);
   for (const m of text.matchAll(PALETTE)) {
@@ -168,6 +186,7 @@ function main() {
   for (const file of files) {
     const text = readFileSync(file, "utf8");
     const rel = relative(process.cwd(), file);
+    for (const [i, , msg] of controlClash(text)) findings.push(`${rel}:${lineAt(text, i)}: ${msg}`);
     if (text.split("\n", 1)[0].trim() === OPT_IN) {
       for (const [i, , msg] of checkOptedIn(text)) findings.push(`${rel}:${lineAt(text, i)}: ${msg}`);
       continue;

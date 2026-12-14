@@ -35,7 +35,7 @@ interface Props {
 
 const NEW_CHAT = "new";
 
-const button = "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-caption font-semibold";
+const button = "control inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-caption font-semibold";
 
 function useChats(isActive: boolean) {
   return useQuery({
@@ -155,7 +155,7 @@ function ChatView({
         <button
           type="button"
           onClick={back}
-          className="hit-target inline-flex items-center gap-1 rounded-lg px-2 text-caption text-fg hover:bg-line"
+          className="control inline-flex items-center gap-1 rounded-lg px-2 text-caption text-fg hover:bg-line"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> History
         </button>
@@ -227,7 +227,7 @@ function HistoryTab({ isActive, onNew, onOpen }: { isActive: boolean; onNew: () 
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search chats"
           aria-label="Search chats"
-          className="hit-target min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-base text-fg outline-none placeholder:text-fg-muted focus:border-accent md:text-caption"
+          className="control min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-base text-fg outline-none placeholder:text-fg-muted focus:border-accent md:text-caption"
         />
         <button type="button" onClick={onNew} className={`${button} bg-accent text-surface hover:opacity-90`}>
           <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden /> New chat
@@ -388,7 +388,7 @@ function ActivityTab({ isActive }: { isActive: boolean }) {
             id="mcp-client"
             value={client}
             onChange={(e) => setClient(e.target.value as ClientFilter)}
-            className="hit-target rounded-lg border border-line bg-surface px-2.5 text-caption text-fg"
+            className="rounded-lg border border-line bg-surface px-2.5 text-caption text-fg"
           >
             <option value="all">All</option>
             <option value="external">External</option>
@@ -403,7 +403,7 @@ function ActivityTab({ isActive }: { isActive: boolean }) {
             id="mcp-status"
             value={status}
             onChange={(e) => setStatus(e.target.value as StatusFilter)}
-            className="hit-target rounded-lg border border-line bg-surface px-2.5 text-caption text-fg"
+            className="rounded-lg border border-line bg-surface px-2.5 text-caption text-fg"
           >
             {STATUS_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

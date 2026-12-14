@@ -20,7 +20,7 @@ export type SegmentedControlProps =
   | (Common & { mode: "toggle"; values: string[]; onChange: (values: string[]) => void });
 
 const segment = (selected: boolean) =>
-  `hit-target inline-flex items-center justify-center gap-1 rounded-md px-2.5 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+  `inline-flex h-full min-w-7 items-center justify-center gap-1 rounded-md px-2.5 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
     selected ? "bg-surface text-fg shadow-sm ring-1 ring-line" : "text-fg-muted hover:text-fg"
   }`;
 
@@ -31,7 +31,8 @@ const segment = (selected: boolean) =>
 export function SegmentedControl(props: SegmentedControlProps) {
   const { options, label, className = "", disabled } = props;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const wrap = `inline-flex gap-0.5 rounded-lg border border-line bg-raised p-0.5 ${className}`;
+  // The wrapper is the control: its border and padding sit inside the standard height.
+  const wrap = `control inline-flex gap-0.5 rounded-lg border border-line bg-raised p-0.5 ${className}`;
 
   if (props.mode === "toggle") {
     const { values, onChange } = props;

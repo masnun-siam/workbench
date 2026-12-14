@@ -67,7 +67,7 @@ function Toast({ toast, dismiss, toError }: ItemProps) {
 
   const isError = toast.kind === "error";
   const btn =
-    "hit-target rounded-md px-2 text-caption font-semibold text-accent hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-50";
+    "control rounded-md px-2 text-caption font-semibold text-accent hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <div
@@ -111,7 +111,7 @@ function Toast({ toast, dismiss, toError }: ItemProps) {
         type="button"
         aria-label="Dismiss"
         onClick={() => dismiss(toast.id)}
-        className="hit-target inline-flex shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-line hover:text-fg"
+        className="control inline-flex shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-line hover:text-fg"
       >
         <X className="h-3.5 w-3.5" aria-hidden />
       </button>

@@ -12,6 +12,8 @@ Shared tokens, primitives and helpers from issue #5 (epic #1, PRD `docs/prds/web
 | Semantic colours | `index.css` `@theme` | `surface`, `raised`, `line`, `fg`, `fg-muted`, `accent`, `danger`, `warning`, `success` (`bg-surface`, `text-fg-muted`, `border-line`…) |
 | Type scale | `index.css` `@theme` | `text-hint` (11px, `<kbd>` only), `text-caption` (12px, the smallest for any other text), `text-body` (14px) |
 | Touch target | `index.css` `@utility hit-target` | 32×32, 44×44 under `(max-width: 767px), (pointer: coarse)` |
+| Control height | `index.css` `@utility control` | Every single-line control (button, text input, select trigger, segmented control, toolbar link): a fixed 32px, 44px on touch, so a row of controls always lines up. Don't add `py-*`/`h-*`/`min-h-*` to it — `check-styles.mjs` fails on that. `hit-target` stays for icon-only and inline targets |
+| Prompt-box action | `index.css` `@utility control-lg` | The button beside a multi-line prompt box (Launch, Send, Reply): a fixed 44px, the box's resting height (`min-h-11`), so the pair lines up |
 | Focus ring | `index.css` base layer | 2px `accent` outline, 2px offset, on every `:focus-visible` without its own override |
 
 Put `// @ui-tokens` on the first line of a file to opt in to the style lint (`web/scripts/check-styles.mjs`, run by `make test`): no raw palette classes, nothing under 12px (except `<kbd>`), no `window.confirm`, no `toLocale*` / `Intl.DateTimeFormat`. Every file in `components/ui/` opts in.

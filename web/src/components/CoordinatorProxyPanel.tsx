@@ -173,7 +173,7 @@ export function CoordinatorProxyPanel({
   ].filter(Boolean) as string[];
 
   const btn =
-    "hit-target inline-flex items-center gap-1 rounded-md border px-2.5 text-caption font-medium disabled:cursor-not-allowed disabled:opacity-50";
+    "control inline-flex items-center gap-1 rounded-md border px-2.5 text-caption font-medium disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <div className="rounded-xl border border-line bg-surface/60 p-3 sm:p-4 space-y-3">

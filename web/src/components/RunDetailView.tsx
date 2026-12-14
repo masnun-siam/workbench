@@ -389,7 +389,7 @@ export function RunDetailView({
 
   const canStop = run.status === "running" || run.status === "queued" || inTerminal;
   const actionBtn =
-    "hit-target inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-caption";
+   "control inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-caption";
   interface HeaderAction {
     label: string;
     title: string;
@@ -651,7 +651,7 @@ export function RunDetailView({
                           [...multiPicks].sort((a, b) => a - b)
                         )
                       }
-                      className={`${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-warning/60 bg-warning/25 px-3 py-1.5 text-caption font-semibold text-warning hover:bg-warning/35 disabled:opacity-40`}
+                      className={`control ${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-warning/60 bg-warning/25 px-3 text-caption font-semibold text-warning hover:bg-warning/35 disabled:opacity-40`}
                     >
                       Next
                     </button>
@@ -733,7 +733,7 @@ export function RunDetailView({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="hit-target absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-3 text-caption font-medium text-fg shadow-lg hover:bg-line"
+          className="control absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-3 text-caption font-medium text-fg shadow-lg hover:bg-line"
         >
           <ArrowDown className="h-3.5 w-3.5" aria-hidden />
           Jump to latest
@@ -783,7 +783,7 @@ export function RunDetailView({
           <button
             disabled={!canReply || !composedReply || sendingReply}
             onClick={() => handleReply(composedReply)}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 sm:px-4 py-2 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+            className="control-lg inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 sm:px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             {sendingReply ? "Sending..." : inTerminal ? "Send" : "Resume"}

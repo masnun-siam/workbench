@@ -10,6 +10,7 @@ import { DictateButton, DictationBanner, useDictationInput } from "./DictationCo
 import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
 import { humanizeToolName } from "../lib/humanizeToolName";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { isChatStale } from "../lib/frontdoorSession";
 
 const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
 
@@ -296,6 +297,15 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
 
   const busy = isBusy(run) || sending;
 
+  // Re-check idleness every minute so the "new chat" notice appears without a reload.
+  const [, setIdleTick] = useState(0);
+  useEffect(() => {
+    if (!chatId) return;
+    const t = window.setInterval(() => setIdleTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, [chatId]);
+  const idleNewChat = !!chatId && !isBusy(run) && isChatStale(run, events);
+
   // While a turn runs, poll the run record as a safety net for a missed status event.
   useEffect(() => {
     if (!chatId || !isBusy(run)) return;
@@ -401,7 +411,9 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     setSending(true);
     setError("");
     try {
-      if (chatId) {
+      // A chat idle for 15+ minutes is closed: the message opens a new chat on the same engine.
+      const stale = !!chatId && !isBusy(run) && isChatStale(run, events);
+      if (chatId && !stale) {
         await api.frontdoorSend(chatId, {
           message,
           model: effectiveEngine === "claude" ? model : undefined,
@@ -410,10 +422,11 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
         });
         setRun((prev) => (prev ? { ...prev, status: "running" } : prev));
       } else {
+        const newEngine = stale ? effectiveEngine : engine;
         const { chat } = await api.frontdoorCreateChat({
           message,
-          engine,
-          model: engine === "claude" ? model : undefined,
+          engine: newEngine,
+          model: newEngine === "claude" ? model : undefined,
           context: getContext(),
           attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
         });
@@ -558,7 +571,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               {onOpenSettings && (
                 <button
                   onClick={onOpenSettings}
-                  className="rounded-md bg-warning/20 px-2.5 py-1 text-caption font-medium text-warning hover:bg-warning/30"
+                  className="control rounded-md bg-warning/20 px-2.5 text-caption font-medium text-warning hover:bg-warning/30"
                 >
                   Open settings
                 </button>
@@ -566,7 +579,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               {onSwitchEngine && (
                 <button
                   onClick={() => onSwitchEngine("claude")}
-                  className="rounded-md border border-line bg-raised px-2.5 py-1 text-caption font-medium text-fg hover:bg-line"
+                  className="control rounded-md border border-line bg-raised px-2.5 text-caption font-medium text-fg hover:bg-line"
                 >
                   Use Claude
                 </button>
@@ -592,7 +605,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                     setInput(chip.prompt);
                     inputRef.current?.focus();
                   }}
-                  className="hit-target rounded-full border border-line bg-raised px-3 text-caption text-fg transition hover:border-accent/50 hover:bg-accent/10 disabled:opacity-40"
+                  className="control rounded-full border border-line bg-raised px-3 text-caption text-fg transition hover:border-accent/50 hover:bg-accent/10 disabled:opacity-40"
                 >
                   {chip.label}
                 </button>
@@ -680,7 +693,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                     type="button"
                     disabled={escalating || busy}
                     onClick={() => void retryWithClaude(previousUserText(items, idx) ?? undefined)}
-                    className="inline-flex items-center gap-1 rounded-md border border-danger/30 bg-surface px-2 py-1 text-caption font-medium text-fg hover:bg-raised disabled:opacity-40"
+                    className="control inline-flex items-center gap-1 rounded-md border border-danger/30 bg-surface px-2 text-caption font-medium text-fg hover:bg-raised disabled:opacity-40"
                   >
                     {escalating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-accent" />}
                     Retry with Claude
@@ -710,7 +723,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                 type="button"
                 disabled={batchActing}
                 onClick={() => void decideBatch(true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-success px-2.5 py-1 text-caption font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                className="control inline-flex items-center gap-1 rounded-lg bg-success px-2.5 text-caption font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {batchActing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
                 {batchArmed ? "Click again — includes high risk" : `Approve all (${confirmations.length})`}
@@ -719,7 +732,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                 type="button"
                 disabled={batchActing}
                 onClick={() => void decideBatch(false)}
-                className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-caption font-semibold text-fg hover:bg-raised disabled:opacity-50"
+                className="control inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-caption font-semibold text-fg hover:bg-raised disabled:opacity-50"
               >
                 <X className="h-3 w-3" /> Deny all
               </button>
@@ -745,7 +758,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             <button
               type="button"
               onClick={() => setHandoffOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption text-fg-muted hover:bg-line hover:text-fg"
+              className="control inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg"
               title="Promote this conversation into a coding agent run"
             >
               <Terminal className="h-3 w-3" /> Hand off to Run
@@ -755,7 +768,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                 type="button"
                 disabled={escalating || busy}
                 onClick={() => void retryWithClaude()}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40"
+                className="control inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40"
                 title="Escalate this conversation to a Claude chat"
               >
                 {escalating ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowUpRight className="h-3 w-3" />}
@@ -776,7 +789,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               <select
                 value={handoffProjectId}
                 onChange={(e) => setHandoffProjectId(e.target.value)}
-                className="min-w-[10rem] flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-caption text-fg"
+                className="control min-w-[10rem] flex-1 rounded-lg border border-line bg-surface px-2 text-caption text-fg"
               >
                 <option value="">Default workspace</option>
                 {projects.map((p) => (
@@ -786,7 +799,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               <select
                 value={handoffEngine}
                 onChange={(e) => setHandoffEngine(e.target.value as "claude" | "agy")}
-                className="rounded-lg border border-line bg-surface px-2 py-1 text-caption text-fg"
+                className="control rounded-lg border border-line bg-surface px-2 text-caption text-fg"
               >
                 <option value="claude">Claude</option>
                 <option value="agy">Antigravity</option>
@@ -797,13 +810,13 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               value={handoffExtra}
               onChange={(e) => setHandoffExtra(e.target.value)}
               placeholder="Optional extra instructions for the coding agent…"
-              className="w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-caption text-fg outline-none focus:border-accent"
+              className="control w-full rounded-lg border border-line bg-surface px-2.5 text-caption text-fg outline-none focus:border-accent"
             />
             <div className="flex justify-end gap-1.5">
               <button
                 type="button"
                 onClick={() => setHandoffOpen(false)}
-                className="rounded-lg border border-line px-2.5 py-1 text-caption text-fg-muted hover:bg-line"
+                className="control rounded-lg border border-line px-2.5 text-caption text-fg-muted hover:bg-line"
               >
                 Cancel
               </button>
@@ -811,7 +824,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                 type="button"
                 disabled={handoffLaunching}
                 onClick={() => void launchHandoff()}
-                className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-caption font-semibold text-surface hover:opacity-90 disabled:opacity-40"
+                className="control inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:opacity-90 disabled:opacity-40"
               >
                 {handoffLaunching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Terminal className="h-3 w-3" />}
                 Start Run
@@ -871,7 +884,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             type="button"
             disabled={busy || uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted hover:bg-raised hover:text-fg disabled:opacity-40"
+            className="control-lg flex shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted hover:bg-raised hover:text-fg disabled:opacity-40"
             aria-label="Attach image"
             title="Attach image (or paste screenshot)"
           >
@@ -923,7 +936,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           {isBusy(run) && chatId ? (
             <button
               onClick={cancel}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-line text-fg hover:bg-line"
+              className="control-lg flex shrink-0 items-center justify-center rounded-lg border border-line bg-line text-fg hover:bg-line"
               aria-label="Cancel turn"
               title="Cancel turn"
             >
@@ -933,7 +946,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             <button
               onClick={() => void send()}
               disabled={(!input.trim() && attachments.length === 0) || busy}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent text-surface hover:opacity-90 disabled:opacity-40"
+              className="control-lg flex shrink-0 items-center justify-center rounded-lg bg-accent text-surface hover:opacity-90 disabled:opacity-40"
               aria-label="Send"
               title={busy ? "Wait for the agent to finish" : !input.trim() && attachments.length === 0 ? "Type a message to send" : "Send"}
             >
@@ -941,6 +954,9 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             </button>
           )}
         </div>
+        {idleNewChat && (
+          <p className="mt-1.5 truncate px-0.5 text-caption text-fg-muted">Idle for 15 minutes: your next message starts a new chat.</p>
+        )}
         {hint && <p className="mt-1.5 hidden truncate px-0.5 text-caption text-fg-muted md:block">{hint}</p>}
       </div>
     </div>
@@ -1046,7 +1062,7 @@ function ConfirmationCard({
           disabled={acting}
           onClick={approve}
           title={risk.label ? `${risk.label}${c.risk_confidence != null ? ` (confidence ${c.risk_confidence.toFixed(2)})` : ""}` : undefined}
-          className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-caption font-semibold text-white disabled:opacity-50 md:min-h-0 ${risk.button}`}
+          className={`control inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-caption font-semibold text-white disabled:opacity-50 ${risk.button}`}
         >
           {acting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
           {armed ? "Click again to approve — high risk" : risk.label ? `Approve · ${risk.label}` : "Approve"}
@@ -1054,7 +1070,7 @@ function ConfirmationCard({
         <button
           disabled={acting}
           onClick={() => onDecide(c, false)}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-line px-3 py-2 text-caption font-semibold text-fg hover:bg-line disabled:opacity-50 md:min-h-0"
+          className="control inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-line px-3 text-caption font-semibold text-fg hover:bg-line disabled:opacity-50"
         >
           <X className="h-3.5 w-3.5" /> Deny
         </button>
@@ -1086,7 +1102,7 @@ function AssistantActions({
 }) {
   const [copied, setCopied] = useState(false);
   const btn =
-    "hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40";
+    "control inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40";
   return (
     <>
       <button

@@ -674,7 +674,7 @@ function AppShell() {
   /** The four quick actions, 32px each, in their own row (G-05, D-64). */
   const quickActions = (vertical: boolean) => {
     const btn =
-      "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100";
+     "control relative inline-flex shrink-0 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100";
     const items: { label: string; kbd?: string; icon: ReactNode; onClick: () => void; extra?: ReactNode }[] = [
       {
         label: attentionLabel,
@@ -1198,7 +1198,7 @@ function AppShell() {
                   </p>
                   <button
                     onClick={() => refetchSettings()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 py-1.5 text-caption font-medium text-rose-100 hover:bg-rose-500/30"
+                    className="control inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/20 px-3 text-caption font-medium text-rose-100 hover:bg-rose-500/30"
                   >
                     <RefreshCw className="h-3.5 w-3.5" /> Retry
                   </button>

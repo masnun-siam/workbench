@@ -139,13 +139,13 @@ export function EndDoneModal({ onClose, onEnded }: { onClose: () => void; onEnde
       label={items ? `End ${willEnd.length} of ${items.length} sessions?` : "End done sessions"}
       footer={
         <>
-          <button onClick={onClose} className="hit-target rounded-lg px-3 text-caption text-fg hover:bg-line">
+          <button onClick={onClose} className="control rounded-lg px-3 text-caption text-fg hover:bg-line">
             Cancel
           </button>
           <button
             onClick={confirm}
             disabled={ending || willEnd.length === 0}
-            className="hit-target inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:opacity-90 disabled:opacity-50"
+            className="control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:opacity-90 disabled:opacity-50"
           >
             {ending && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
             Confirm{willEnd.length > 0 ? ` (end ${willEnd.length})` : ""}

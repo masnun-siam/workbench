@@ -165,8 +165,10 @@ const SAFE_MAKE_TARGETS = new Set(["help", "status", "url", "logs"]);
 
 
 const INPUT_CLS =
+  "control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg placeholder:text-fg-muted outline-none transition focus:border-accent aria-[invalid=true]:border-danger";
+const TEXTAREA_CLS =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg placeholder:text-fg-muted outline-none transition focus:border-accent aria-[invalid=true]:border-danger";
-const SELECT_CLS = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-body text-fg";
+const SELECT_CLS = "w-full rounded-lg border border-line bg-surface px-3 text-body text-fg";
 
 export function ScheduledRoutinesSection({
   projects,
@@ -505,7 +507,7 @@ export function ScheduledRoutinesSection({
           <button
             type="button"
             onClick={openCreate}
-            className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-caption font-medium text-accent transition hover:bg-accent/25"
+            className="control inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 text-caption font-medium text-accent transition hover:bg-accent/25"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden /> New schedule
           </button>
@@ -523,7 +525,7 @@ export function ScheduledRoutinesSection({
           <button
             type="button"
             onClick={openCreate}
-            className="hit-target mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-caption font-medium text-surface transition hover:opacity-90"
+            className="control mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3.5 text-caption font-medium text-surface transition hover:opacity-90"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden /> Create Schedule
           </button>
@@ -614,7 +616,7 @@ export function ScheduledRoutinesSection({
                     onClick={() => void handleRunNow(s)}
                     disabled={isBusy}
                     aria-label={`Run ${s.name} now`}
-                    className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-caption font-medium text-fg transition hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="control inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-raised px-2.5 text-caption font-medium text-fg transition hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isBusy ? (
                       <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
@@ -660,7 +662,7 @@ export function ScheduledRoutinesSection({
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="hit-target cursor-pointer rounded-lg border border-line px-3.5 py-2 text-caption font-medium text-fg-muted transition hover:text-fg"
+              className="control cursor-pointer rounded-lg border border-line px-3.5 text-caption font-medium text-fg-muted transition hover:text-fg"
             >
               Cancel
             </button>
@@ -668,7 +670,7 @@ export function ScheduledRoutinesSection({
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className="hit-target inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-caption font-semibold text-surface transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="control inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
               {saving ? "Saving…" : editing ? "Save Changes" : "Create Schedule"}
@@ -779,7 +781,7 @@ export function ScheduledRoutinesSection({
                       ? "Optional arguments passed to the skill…"
                       : "Describe what the agent should do on each run…"
                   }
-                  className={`${INPUT_CLS} resize-none leading-relaxed`}
+                  className={`${TEXTAREA_CLS} resize-none leading-relaxed`}
                 />
               </div>
             ) : (
@@ -890,7 +892,7 @@ export function ScheduledRoutinesSection({
                         type="button"
                         aria-pressed={active}
                         onClick={() => setDow(d.value)}
-                        className={`hit-target cursor-pointer rounded-lg border py-1.5 text-caption font-medium transition ${
+                        className={`control cursor-pointer rounded-lg border text-caption font-medium transition ${
                           active
                             ? "border-accent/60 bg-accent/20 text-accent"
                             : "border-line bg-surface text-fg-muted hover:text-fg"

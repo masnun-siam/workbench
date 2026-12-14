@@ -237,14 +237,14 @@ export function QuickCaptureModal({
                 onClose();
                 onOpenFullView();
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-caption text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
+              className="control inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-caption text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
             >
               All Notes <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="hit-target flex items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              className="control flex items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
               aria-label="Close"
             >
               <X className="h-4 w-4" aria-hidden />
@@ -266,13 +266,13 @@ export function QuickCaptureModal({
                 }
               }}
               placeholder="Title (optional — auto-derived from first line)"
-              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-body font-medium text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
+              className="control min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 text-body font-medium text-zinc-100 placeholder-zinc-600 focus:border-indigo-500"
             />
             <button
               type="button"
               onClick={() => setPinned((p) => !p)}
               title={pinned ? "Pinned" : "Pin to top"}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+              className={`control flex items-center justify-center rounded-lg border transition-colors ${
                 pinned
                   ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
                   : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
@@ -430,7 +430,7 @@ export function QuickCaptureModal({
               type="button"
               disabled={!canSave || saving}
               onClick={() => void handleSave(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-caption font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+              className="control hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 text-caption font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
             >
               Save &amp; Next
             </button>
@@ -438,7 +438,7 @@ export function QuickCaptureModal({
               type="button"
               disabled={!canSave || saving}
               onClick={() => void handleSave(false)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 sm:py-1.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
+              className="control inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
             >
               {saving ? "Saving…" : "Save Note"}
             </button>

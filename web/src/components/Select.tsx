@@ -22,7 +22,7 @@ export const rowCls = (active: boolean, selected: boolean) =>
     active ? "bg-indigo-500/15 text-zinc-50" : selected ? "text-zinc-100" : "text-zinc-300"
   }`;
 export const triggerCls =
-  "inline-flex min-w-0 cursor-pointer items-center justify-between gap-2 text-left outline-none transition-colors hover:border-zinc-600 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex min-w-0 cursor-pointer items-center justify-between gap-2 text-left outline-none transition-colors hover:border-zinc-600 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-50";
 
 interface Opt {
   value: string;

@@ -140,14 +140,14 @@ function PickField({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           aria-invalid={invalid || undefined}
-          className={`hit-target w-full rounded-lg border bg-surface px-2 py-2 text-caption text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
+          className={`control w-full rounded-lg border bg-surface px-2 text-caption text-fg outline-none focus:border-accent ${invalid ? "border-danger" : "border-line"}`}
         />
       ) : (
         <SearchableSelect
           value={value}
           onChange={onChange}
           size="sm"
-          className={`hit-target w-full ${invalid ? "rounded-lg ring-1 ring-danger" : ""}`}
+          className={`w-full ${invalid ? "rounded-lg ring-1 ring-danger" : ""}`}
           placeholder={loading ? "Loading…" : placeholder}
           options={options}
         />
@@ -479,7 +479,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
                     on ? set.delete(e.name) : set.add(e.name);
                     setValue("repos", [...set].join(" "));
                   }}
-                  className={`rounded-md border px-2 py-1 text-caption ${on ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted"}`}
+                  className={`control rounded-md border px-2 text-caption ${on ? "border-accent/50 bg-accent/15 text-accent" : "border-line text-fg-muted"}`}
                 >
                   {e.name}
                 </button>
@@ -496,7 +496,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
             onChange={(e) => setValue(name, e.target.value)}
             placeholder={spec.hint}
             aria-invalid={invalid || undefined}
-            className={`hit-target w-full rounded-lg border bg-surface px-2 py-2 text-caption text-fg outline-none focus:border-accent md:py-1 ${invalid ? "border-danger" : "border-line"}`}
+            className={`control w-full rounded-lg border bg-surface px-2 text-caption text-fg outline-none focus:border-accent ${invalid ? "border-danger" : "border-line"}`}
           />
         );
     }
@@ -594,7 +594,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
                         type="button"
                         disabled={disabled}
                         onClick={() => (missingInputs.length ? setTried((s) => ({ ...s, [key]: true })) : launch(step, t, `${key}:${t.key}`))}
-                        className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
+                        className="control inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-40"
                         title={t.missing ? "Not cloned at its mapped path" : missingInputs.length ? `Fill in: ${missingInputs.join(", ")}` : `Run in ${t.label}`}
                       >
                         <Play className="h-3 w-3" aria-hidden />
@@ -618,7 +618,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
                     type="button"
                     aria-pressed={(choice[key] ?? 0) === ci}
                     onClick={() => setChoice((s) => ({ ...s, [key]: ci }))}
-                    className={`hit-target inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-caption ${
+                    className={`control inline-flex items-center gap-1 rounded-lg border px-3 text-caption ${
                       (choice[key] ?? 0) === ci
                         ? "border-accent/50 bg-accent/15 text-accent"
                         : "border-line bg-raised text-fg-muted hover:text-fg"

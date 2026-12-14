@@ -313,7 +313,7 @@ export default function PtyTerminalImpl({ sessionId }: { sessionId: string }) {
                 void pressKey(k);
               }}
               onMouseDown={(e) => e.preventDefault()}
-              className={`min-h-10 min-w-10 shrink-0 select-none rounded-lg border px-3 font-mono text-caption ${
+              className={`control shrink-0 select-none rounded-lg border px-3 font-mono text-caption ${
                 k.action === "ctrl" && ctrl
                   ? "border-indigo-500 bg-accent text-surface"
                   : "border-zinc-700 bg-zinc-800 text-zinc-200 active:bg-zinc-700"

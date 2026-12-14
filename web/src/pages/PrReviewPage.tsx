@@ -598,7 +598,7 @@ export function PrReviewPage({
                     href={selectedPr.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="hit-target inline-flex items-center justify-center rounded-lg border border-line text-fg-muted hover:text-fg"
+                    className="control inline-flex items-center justify-center rounded-lg border border-line text-fg-muted hover:text-fg"
                     aria-label="Open on GitHub"
                   >
                     <ExternalLink className="h-4 w-4" aria-hidden />

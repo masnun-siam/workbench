@@ -299,7 +299,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("**", "**", "bold")}
                 title="Bold (⌘B)"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Bold className="h-3.5 w-3.5" />
               </button>
@@ -307,7 +307,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("*", "*", "italic")}
                 title="Italic (⌘I)"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Italic className="h-3.5 w-3.5" />
               </button>
@@ -315,7 +315,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("`", "`", "code")}
                 title="Inline code (⌘E)"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Code className="h-3.5 w-3.5" />
               </button>
@@ -323,7 +323,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("```\n", "\n```", "code")}
                 title="Code block (⇧⌘K)"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
               </button>
@@ -331,7 +331,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => insertLinePrefix("- [ ] ")}
                 title="Checklist (⇧⌘L)"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <CheckSquare className="h-3.5 w-3.5" />
               </button>
@@ -339,7 +339,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => insertLinePrefix("- ")}
                 title="Bullet list"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <List className="h-3.5 w-3.5" />
               </button>
@@ -347,7 +347,7 @@ export function QuickNoteEditor({
                 type="button"
                 onClick={() => wrapSelection("[", "](https://)", "link")}
                 title="Insert link"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg"
               >
                 <Link2 className="h-3.5 w-3.5" />
               </button>
@@ -356,7 +356,7 @@ export function QuickNoteEditor({
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
                 title="Attach image (or paste / drop)"
-                className="hit-target inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
+                className="control inline-flex items-center justify-center rounded text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
               >
                 {uploading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
@@ -382,7 +382,7 @@ export function QuickNoteEditor({
         </div>
 
         {showModeSwitcher && onModeChange && (
-          <div className="inline-flex items-center rounded-lg border border-line bg-raised p-0.5 text-caption">
+          <div className="control inline-flex items-stretch rounded-lg border border-line bg-raised p-0.5 text-caption">
             {(
               [
                 { id: "edit", label: "Edit", icon: Pencil },
@@ -397,7 +397,7 @@ export function QuickNoteEditor({
                   key={opt.id}
                   type="button"
                   onClick={() => onModeChange(opt.id)}
-                  className={`hit-target inline-flex items-center justify-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 font-medium transition-colors ${
                     opt.id === "split" ? "hidden sm:inline-flex" : ""
                   } ${
                     active

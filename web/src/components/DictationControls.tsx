@@ -211,7 +211,8 @@ export function DictateButton({
   className = "",
 }: DictateButtonProps) {
   const iconCls = size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4";
-  const boxCls = size === "sm" ? "hit-target h-7 w-7" : "hit-target h-9 w-9";
+  const boxCls =
+    variant === "standalone" ? "control" : size === "sm" ? "hit-target h-7 w-7" : "hit-target h-9 w-9";
 
   const title = dictation.isRecording
     ? "Stop dictation (Alt+M)"
@@ -279,7 +280,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
             <button
               type="button"
               onClick={dictation.retry}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border hit-target border-warning/40 bg-warning/20 px-2.5 py-1 text-caption font-medium text-fg transition hover:bg-warning/30"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border control border-warning/40 bg-warning/20 px-2.5 text-caption font-medium text-fg transition hover:bg-warning/30"
             >
               <RotateCcw className="h-3 w-3" />
               Retry
@@ -292,7 +293,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
                 dictation.clearError();
                 window.dispatchEvent(new CustomEvent("workbench:open-tab", { detail: "settings" }));
               }}
-              className="cursor-pointer rounded-md border hit-target border-warning/30 bg-warning/15 px-2.5 py-1 text-caption font-medium text-fg transition hover:bg-warning/25"
+              className="cursor-pointer rounded-md border control border-warning/30 bg-warning/15 px-2.5 text-caption font-medium text-fg transition hover:bg-warning/25"
             >
               Open settings
             </button>
@@ -300,7 +301,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           <button
             type="button"
             onClick={dictation.clearError}
-            className="cursor-pointer hit-target inline-flex items-center justify-center rounded-md p-1 text-warning transition hover:bg-warning/15 hover:text-fg"
+            className="cursor-pointer control inline-flex items-center justify-center rounded-md text-warning transition hover:bg-warning/15 hover:text-fg"
             aria-label="Dismiss dictation notice"
           >
             <X className="h-3.5 w-3.5" />
@@ -371,7 +372,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           <button
             type="button"
             onClick={dictation.stop}
-            className="hit-target inline-flex cursor-pointer items-center gap-1 rounded-md bg-danger px-2.5 py-1 text-caption font-medium text-surface shadow-xs transition hover:bg-danger/90"
+            className="control inline-flex cursor-pointer items-center gap-1 rounded-md bg-danger px-2.5 text-caption font-medium text-surface shadow-xs transition hover:bg-danger/90"
           >
             <Check className="h-3 w-3" />
             Done
@@ -381,7 +382,7 @@ export function DictationBanner({ dictation, className = "" }: DictationBannerPr
           <button
             type="button"
             onClick={dictation.cancel}
-            className="cursor-pointer hit-target rounded-md px-2 py-1 text-caption text-fg-muted transition hover:bg-line hover:text-fg"
+            className="cursor-pointer control rounded-md px-2 text-caption text-fg-muted transition hover:bg-line hover:text-fg"
           >
             Esc
           </button>

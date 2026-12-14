@@ -3,14 +3,14 @@ import type { ReactNode } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 
 export const inputCls =
-  "hit-target w-full rounded-lg border border-line bg-surface px-3 text-body text-fg placeholder:text-fg-muted disabled:cursor-not-allowed disabled:opacity-50";
+  "control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg placeholder:text-fg-muted disabled:cursor-not-allowed disabled:opacity-50";
 export const monoInputCls = `${inputCls} font-mono`;
 export const secondaryBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line disabled:cursor-not-allowed disabled:opacity-50";
 export const primaryBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50";
 export const dangerBtn =
-  "hit-target inline-flex items-center justify-center gap-1.5 rounded-lg border border-danger/40 px-3 text-caption font-medium text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50";
+  "control inline-flex items-center justify-center gap-1.5 rounded-lg border border-danger/40 px-3 text-caption font-medium text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** An inline notice: warning (amber) or danger. */
 export function Callout({ tone = "warning", children }: { tone?: "warning" | "danger"; children: ReactNode }) {

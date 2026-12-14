@@ -1180,7 +1180,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                 <AppLink
                   tab="settings"
                   params={{ section: "general" }}
-                  className="hit-target inline-flex items-center rounded-lg border border-line px-3 text-body text-accent hover:bg-line"
+                  className="control inline-flex items-center rounded-lg border border-line px-3 text-body text-accent hover:bg-line"
                 >
                   Go to General
                 </AppLink>

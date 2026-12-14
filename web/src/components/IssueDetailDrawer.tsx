@@ -155,7 +155,7 @@ export function IssueDetailDrawer({
                 rel="noreferrer"
                 aria-label="Open on GitHub"
                 title="Open on GitHub"
-                className="hit-target inline-flex shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-line hover:text-fg"
+                className="control inline-flex shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-line hover:text-fg"
               >
                 <ExternalLink className="h-4 w-4" aria-hidden />
               </a>
@@ -210,7 +210,7 @@ export function IssueDetailDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="hit-target inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
+              className="control inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
             >
               Back to list
             </button>
@@ -258,7 +258,7 @@ export function IssueDetailDrawer({
                         type="button"
                         disabled={stepBusy || issue.coordinator_claimed}
                         onClick={() => onRunNextStep(issue)}
-                        className="hit-target inline-flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/15 px-2 text-caption font-medium text-accent hover:bg-accent/25 disabled:opacity-40"
+                        className="control inline-flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/15 px-2 text-caption font-medium text-accent hover:bg-accent/25 disabled:opacity-40"
                       >
                         <StepIcon className="h-3.5 w-3.5" aria-hidden /> {step.label}
                       </button>

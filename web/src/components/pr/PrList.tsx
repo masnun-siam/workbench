@@ -134,7 +134,7 @@ export function PrList(props: Props) {
 
   const set = (patch: Partial<PrFilters>) => onFilters({ ...filters, ...patch });
   const chip = (on: boolean) =>
-    `hit-target rounded-md border px-2 text-caption ${
+    `control rounded-md border px-2 text-caption ${
       on ? "border-accent/50 bg-accent/15 text-accent" : "border-line bg-raised text-fg-muted hover:text-fg"
     }`;
   const clearFilters = () => onFilters({ ...EMPTY_FILTERS, text: filters.text });
@@ -167,7 +167,7 @@ export function PrList(props: Props) {
               placeholder="Search title, branch, #, author"
               aria-label="Search pull requests"
               data-pr-search
-              className="hit-target w-full rounded-lg border border-line bg-raised pl-7 pr-2 text-caption text-fg placeholder:text-fg-muted focus:border-accent"
+              className="control w-full rounded-lg border border-line bg-raised pl-7 pr-2 text-caption text-fg placeholder:text-fg-muted focus:border-accent"
             />
           </div>
           <div className="relative shrink-0">
@@ -240,7 +240,7 @@ export function PrList(props: Props) {
               <Select
                 value={filters.author}
                 onChange={(e) => set({ author: e.target.value })}
-                className="rounded-md border border-line bg-raised px-2 py-1.5 text-caption text-fg"
+                className="rounded-md border border-line bg-raised px-2 text-caption text-fg"
                 aria-label="Author"
               >
                 <option value="">Any author</option>
@@ -253,7 +253,7 @@ export function PrList(props: Props) {
               <Select
                 value={filters.label}
                 onChange={(e) => set({ label: e.target.value })}
-                className="rounded-md border border-line bg-raised px-2 py-1.5 text-caption text-fg"
+                className="rounded-md border border-line bg-raised px-2 text-caption text-fg"
                 aria-label="Label"
               >
                 <option value="">Any label</option>
@@ -265,7 +265,7 @@ export function PrList(props: Props) {
               </Select>
             </div>
             {activeFilterCount > 0 && (
-              <button type="button" onClick={clearFilters} className="hit-target inline-flex items-center gap-1 text-caption text-fg-muted hover:text-fg">
+              <button type="button" onClick={clearFilters} className="control inline-flex items-center gap-1 text-caption text-fg-muted hover:text-fg">
                 <X className="h-3 w-3" aria-hidden /> Clear filters
               </button>
             )}
@@ -297,7 +297,7 @@ export function PrList(props: Props) {
                 <button
                   type="button"
                   onClick={() => onFilters({ ...EMPTY_FILTERS })}
-                  className="hit-target inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
+                  className="control inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
                 >
                   Clear
                 </button>

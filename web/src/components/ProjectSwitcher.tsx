@@ -303,7 +303,7 @@ export function ProjectSwitcher({
                   </div>
                   <button
                     onClick={() => choose(active.id)}
-                    className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-caption font-semibold text-surface hover:bg-accent/90"
+                    className="control shrink-0 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90"
                   >
                     Select <kbd className="ml-1 text-hint text-white">↵</kbd>
                   </button>

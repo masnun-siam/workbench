@@ -97,7 +97,7 @@ export function ListDetail({ list, detail, hasSelection, onBack, listLabel, coll
             <button
               type="button"
               onClick={onBack}
-              className="hit-target inline-flex items-center gap-1 rounded-md px-2 text-body text-fg-muted hover:bg-line hover:text-fg"
+              className="control inline-flex items-center gap-1 rounded-md px-2 text-body text-fg-muted hover:bg-line hover:text-fg"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden />
               Back
@@ -156,7 +156,7 @@ export function DetailNotFound({ what, id, onBack }: { what: string; id: string;
         <button
           type="button"
           onClick={onBack}
-          className="hit-target inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
+          className="control inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
         >
           Back to list
         </button>

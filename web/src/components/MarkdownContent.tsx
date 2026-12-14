@@ -49,7 +49,7 @@ function MermaidFrame({ chart }: { chart: string }) {
     }
   };
   const btn =
-    "hit-target inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg";
+   "control inline-flex items-center gap-1 rounded-md px-2 text-caption text-fg-muted hover:bg-line hover:text-fg";
   return (
     <div className="my-2">
       <div className="flex justify-end gap-1">
