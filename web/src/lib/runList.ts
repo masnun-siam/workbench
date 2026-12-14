@@ -22,3 +22,35 @@ export function sortRuns<T extends RunStateInput & { created_at: string }>(runs:
       STATE_ORDER[runDisplayState(a)] - STATE_ORDER[runDisplayState(b)] || b.created_at.localeCompare(a.created_at)
   );
 }
+
+/**
+ * The Runs list views. Active is what still wants attention: running, blocked or waiting
+ * on you, and every open terminal session, including one idle after its turn (there may be
+ * a follow-up). Finished is completed, failed and cancelled.
+ */
+export type RunViewId = "active" | "finished" | "all";
+
+export function isActiveRun(run: RunStateInput): boolean {
+  const state = runDisplayState(run);
+  if (state === "live" || state === "needs_you") return true;
+  return run.status === "interactive" || run.status === "handed_off";
+}
+
+export const RUN_VIEWS: readonly { id: RunViewId; label: string; matches: (run: RunStateInput) => boolean }[] = [
+  { id: "active", label: "Active", matches: isActiveRun },
+  { id: "finished", label: "Finished", matches: (r) => !isActiveRun(r) },
+  { id: "all", label: "All", matches: () => true },
+];
+
+export function runViewCounts(runs: readonly RunStateInput[]): Record<RunViewId, number> {
+  const active = runs.filter(isActiveRun).length;
+  return { active, finished: runs.length - active, all: runs.length };
+}
+
+export function filterRunsByView<T extends RunStateInput>(runs: readonly T[], view: RunViewId): T[] {
+  const v = RUN_VIEWS.find((x) => x.id === view);
+  return v ? runs.filter((r) => v.matches(r)) : [...runs];
+}
+
+/** Rows `/api/runs` returns when no limit is passed (server default). */
+export const RUNS_FETCH_LIMIT = 100;

@@ -1,18 +1,18 @@
 // @ui-tokens
-import { Lock, ShieldAlert, ShieldOff, SquarePen } from "lucide-react";
+import { Lock, ShieldAlert, SquarePen } from "lucide-react";
 import type { PermissionMode } from "../../types";
 import { permissionModeInfo } from "../../lib/permissionMode";
 import { Tooltip } from "./Tooltip";
 
-const STYLE: Record<PermissionMode, { cls: string; Icon: typeof Lock }> = {
+const STYLE: Record<Exclude<PermissionMode, "bypass">, { cls: string; Icon: typeof Lock }> = {
   "accept-edits": { cls: "border-line bg-raised text-fg-muted", Icon: SquarePen },
   plan: { cls: "border-line bg-raised text-fg-muted", Icon: Lock },
   auto: { cls: "border-warning/40 bg-warning/10 text-warning", Icon: ShieldAlert },
-  bypass: { cls: "border-danger/40 bg-danger/10 text-danger", Icon: ShieldOff },
 };
 
-/** Permission mode as icon and text, never colour alone (FR-9): amber for Auto, red for Bypass. */
+/** Permission mode as icon and text, never colour alone (FR-9): amber for Auto. Bypass shows no chip. */
 export function PermissionModeChip({ mode }: { mode: PermissionMode }) {
+  if (mode === "bypass") return null;
   const { cls, Icon } = STYLE[mode] ?? STYLE.plan;
   const info = permissionModeInfo(mode);
   const chip = (

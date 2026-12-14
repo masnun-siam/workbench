@@ -88,6 +88,11 @@ export function useDialogLayer(
   return { isTop: open && layer.current !== null && stack[stack.length - 1] === layer.current };
 }
 
+/** True while any modal layer (a `Dialog`) is open. Non-modal popovers don't count. */
+export function useAnyModalOpen(): boolean {
+  return useSyncExternalStore(subscribeStack, () => stack.some((l) => l.modal));
+}
+
 /* ---------- Dialog ---------- */
 
 const FOCUSABLE =
@@ -310,7 +315,7 @@ export function Dialog({
             </IconButton>
           </div>
         )}
-        <div data-dialog-body="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div data-dialog-body="" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {children}
         </div>
         {footer && (

@@ -44,7 +44,7 @@ Modern agentic engineering scatters your attention across terminal panes, PR que
 
 ## 📸 Tour
 
-### Front-Door AI (`⌘K` Drawer & Ask Page)
+### Front-Door AI (floating `⌘K` chat bubble & Ask Page)
 
 Ask anything about your repos, PRs, notes, or tasks from anywhere in the app. **Hermes Agent** runs by default across a zero-spend pool of free tool-calling models (OpenRouter `:free`, Google AI Studio, NVIDIA NIM, Groq, Cerebras) with automatic cross-provider failover, while **Claude** (`Auto | Haiku | Sonnet | Opus`) is one toggle away. Per-turn `jev` routing narrows tools to only the relevant domain, and outward mutations surface interactive **Approve / Deny** cards with risk scoring.
 
@@ -137,7 +137,7 @@ flowchart LR
 | Area | What's Built In |
 | :--- | :--- |
 | **Home** (Command Center) | Live **Today · Pulse** strip (waiting runs, PRs, dirty local repos, blocked tasks), quick agent prompt bar with voice dictation, waiting-run callouts, pinned actions, and **Scheduled Routines** (cron-driven skills & morning briefs). |
-| **Front-Door AI** | Global `⌘K` chat drawer + full-width **Ask** page (`History` + `Activity` audit log). Dual-engine (**Hermes** free-model router + **Claude** escape hatch), automatic page context, and clickable in-app deep links. |
+| **Front-Door AI** | Floating `⌘K` chat bubble + full-width **Ask** page (`History` + `Activity` audit log). Dual-engine (**Hermes** free-model router + **Claude** escape hatch), automatic page context, and clickable in-app deep links. |
 | **MCP Server (`/mcp`)** | 32+ task-level tools across `read`, `local`, and `outward` tiers, complete SQLite audit log (`mcp_calls`), and single-use confirmation tokens enforced server-side. |
 | **Runs & Coordinator** | Multi-engine runs, live transcripts, `Coordinator-Plus` multi-pane monitor with proxy-owner Q&A, run-health detection (`jev`), idle nudges, and auto-end cleanup. |
 | **Projects & PR Review** | Auto-scanned local git repos (branch + dirty delta), GitHub issues & readiness scoring, PR review queue with Shiki syntax-highlighted diffs, CI status, inline review popovers, and merge dialog. |

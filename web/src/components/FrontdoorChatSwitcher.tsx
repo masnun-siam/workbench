@@ -18,8 +18,8 @@ interface Props {
 export function FrontdoorChatSwitcher({ chats, currentId, onPick, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  // Registers in the Escape order: Escape closes this before the drawer.
-  useDialogLayer(true, { onEscape: onClose });
+  // Registers in the Escape order: Escape closes this before the chat panel.
+  useDialogLayer(true, { onEscape: onClose, modal: false });
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 

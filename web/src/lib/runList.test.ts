@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterRuns, runFilterCounts, sortRuns } from "./runList";
+import { filterRuns, filterRunsByView, isActiveRun, runFilterCounts, runViewCounts, sortRuns } from "./runList";
 
 const runs = [
   { id: "a", status: "completed", created_at: "2026-12-01" },
@@ -36,5 +36,18 @@ describe("sortRuns", () => {
     const ids = sortRuns(runs).map((r) => r.id);
     expect(ids.slice(0, 2)).toEqual(["d", "c"]);
     expect(ids.at(-1)).toBe("b");
+  });
+});
+
+describe("run views", () => {
+  it("Active keeps running, needs-you and idle terminals; Finished the rest", () => {
+    expect(filterRunsByView(runs, "active").map((r) => r.id).sort()).toEqual(["c", "d", "f"]);
+    expect(filterRunsByView(runs, "finished").map((r) => r.id).sort()).toEqual(["a", "b", "e"]);
+    expect(runViewCounts(runs)).toEqual({ active: 3, finished: 3, all: 6 });
+  });
+  it("an open terminal is active even when idle after its turn", () => {
+    expect(isActiveRun({ status: "interactive", activity: "done" })).toBe(true);
+    expect(isActiveRun({ status: "handed_off", activity: "idle" })).toBe(true);
+    expect(isActiveRun({ status: "interactive", activity: "blocked" })).toBe(true);
   });
 });

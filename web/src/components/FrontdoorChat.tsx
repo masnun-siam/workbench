@@ -200,13 +200,15 @@ interface Props {
   focusTick?: number;
   /** Shortcut hint shown under the input. */
   hint?: string;
+  /** Called when a turn starts or ends (the floating bubble's activity ring). */
+  onBusyChange?: (busy: boolean) => void;
   engine: FrontdoorEngine;
   model: FrontdoorModel;
   onOpenSettings?: () => void;
   onSwitchEngine?: (e: FrontdoorEngine) => void;
 }
 
-export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onChanged, autoFocus, focusTick, hint, engine, model, onOpenSettings, onSwitchEngine }: Props) {
+export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onChanged, autoFocus, focusTick, hint, onBusyChange, engine, model, onOpenSettings, onSwitchEngine }: Props) {
   const qc = useQueryClient();
   const [events, setEvents] = useState<RunEventRecord[]>([]);
   const [run, setRun] = useState<RunRecord | null>(null);
@@ -361,6 +363,12 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     effectiveEngine === "hermes" &&
     hermesStatus != null &&
     (!hermesStatus.installed || !hermesStatus.providers.some((p) => p.configured));
+
+  const onBusyChangeRef = useRef(onBusyChange);
+  onBusyChangeRef.current = onBusyChange;
+  useEffect(() => {
+    onBusyChangeRef.current?.(busy);
+  }, [busy]);
 
   // Turn ended: refresh confirmations + chat lists.
   useEffect(() => {

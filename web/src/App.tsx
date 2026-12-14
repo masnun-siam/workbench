@@ -19,7 +19,7 @@ import {
 import { ApiError, api, bootstrapTokenFromUrl, withAuthQuery } from "./api";
 import { UnlockScreen } from "./components/UnlockScreen";
 import { AttentionDrawer } from "./components/AttentionDrawer";
-import { FrontdoorDrawer } from "./components/FrontdoorDrawer";
+import { FrontdoorBubble } from "./components/FrontdoorBubble";
 import { MiniDock } from "./components/MiniDock";
 import {
   loadDockCollapsed,
@@ -185,7 +185,7 @@ function TabPanel({
       <div
         ref={panelRef}
         data-tab-panel={id}
-        className={active ? `h-full ${scroll ? "overflow-y-auto" : "overflow-hidden"}` : "hidden"}
+        className={active ? `relative h-full ${scroll ? "overflow-y-auto" : "overflow-hidden"}` : "hidden"}
       >
         {!ownH1 && (
           <h1 data-fallback-h1="" className="visually-hidden">
@@ -401,7 +401,7 @@ function AppShell() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // ⌘K / Ctrl+K: front-door chat drawer. ⇧⌘K: command palette.
+      // ⌘K / Ctrl+K: front-door chat panel. ⇧⌘K: command palette.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSwitcherOpen(false);
@@ -599,7 +599,9 @@ function AppShell() {
     const project = dl.project && projectsRef.current.some((p) => p.id === dl.project) ? dl.project : undefined;
     navigate(dl.tab, linkParams(dl, project), opts);
     if (dl.tab === "notes" && dl.path) setOpenMarkdownTarget({ path: dl.path, nonce: Date.now() });
-    setChatOpen(false);
+    // The front-door panel is non-modal: it stays open over the page a link opens,
+    // except on phones, where it covers the whole screen.
+    if (window.matchMedia?.("(max-width: 639px)")?.matches) setChatOpen(false);
     return true;
   }, []);
   useEffect(() => {
@@ -814,7 +816,7 @@ function AppShell() {
         })}
       </div>
       {/* Nav list and footer scroll as one, so nothing is clipped (G-08). */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         <nav aria-label={navName} className="space-y-0.5 p-2">
           {sectionLinks("expanded", onNavigate)}
         </nav>
@@ -831,7 +833,7 @@ function AppShell() {
   const tabLabel = navItem(tab).label;
 
   return (
-    <div className="flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-zinc-950 text-zinc-100 pl-safe pr-safe">
+    <div className="relative flex h-dvh w-full flex-col md:flex-row overflow-hidden bg-zinc-950 text-zinc-100 pl-safe pr-safe">
       {/* Skip link (FR-6): no href="#main", which would rewrite the hash legacy #/runs links use. */}
       <a
         href="#"
@@ -942,7 +944,7 @@ function AppShell() {
                 </button>
               </Tooltip>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="relative min-h-0 flex-1 overflow-y-auto">
               <nav aria-label="Sections" className="flex flex-col items-center gap-1 py-2">
                 {sectionLinks("rail")}
               </nav>
@@ -965,6 +967,9 @@ function AppShell() {
 
       {/* Main Content Area + Persistent Mini Dock */}
       <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-zinc-950">
+      {/* Main area box: the front-door bubble and its panel float over its bottom-right corner,
+          above the mini dock (desktop) and the bottom nav (phone). */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <main id="main" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden bg-zinc-950">
         <ProjectScopeProvider value={projectScope}>
         <Suspense fallback={<div className="p-6 text-caption text-zinc-500">Loading…</div>}>
@@ -1208,6 +1213,29 @@ function AppShell() {
         </Suspense>
         </ProjectScopeProvider>
       </main>
+      <FrontdoorBubble
+        open={chatOpen}
+        onOpen={() => setChatOpen(true)}
+        onClose={() => setChatOpen(false)}
+        chatId={chatId}
+        onChatId={setChatId}
+        engine={chatEngine}
+        onEngine={setChatEngine}
+        model={chatModel}
+        onModel={setChatModel}
+        getContext={getChatContext}
+        onLink={handleDeepLink}
+        onOpenInAsk={() => {
+          setAskOpenChatId(chatId);
+          setChatOpen(false);
+          setTab("ask");
+        }}
+        onOpenSettings={() => {
+          setChatOpen(false);
+          setTab("settings");
+        }}
+      />
+      </div>
       <MiniDock
         tabs={dockTabs}
         activeTabId={activeDockTabId}
@@ -1380,28 +1408,6 @@ function AppShell() {
           navigate("notes", { path: filePath });
         }}
         onOpenPr={openPr}
-      />
-
-      <FrontdoorDrawer
-        open={chatOpen}
-        onClose={() => setChatOpen(false)}
-        chatId={chatId}
-        onChatId={setChatId}
-        engine={chatEngine}
-        onEngine={setChatEngine}
-        model={chatModel}
-        onModel={setChatModel}
-        getContext={getChatContext}
-        onLink={handleDeepLink}
-        onOpenInAsk={() => {
-          setAskOpenChatId(chatId);
-          setChatOpen(false);
-          setTab("ask");
-        }}
-        onOpenSettings={() => {
-          setChatOpen(false);
-          setTab("settings");
-        }}
       />
 
       <ProjectSwitcher
