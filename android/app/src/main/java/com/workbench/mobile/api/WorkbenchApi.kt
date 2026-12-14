@@ -1146,6 +1146,7 @@ class WorkbenchApi(
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .addInterceptor(com.workbench.mobile.CleartextGuardInterceptor())
             .build()
 
         // Fast in-memory stale-while-revalidate cache keyed by "$baseUrl|$path"

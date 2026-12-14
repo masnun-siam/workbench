@@ -29,6 +29,7 @@ object RouteProber {
         .readTimeout(2500, TimeUnit.MILLISECONDS)
         .writeTimeout(2500, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(false)
+        .addInterceptor(CleartextGuardInterceptor())
         .build()
 
     private val json = Json {

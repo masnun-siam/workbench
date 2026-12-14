@@ -42,6 +42,7 @@ class AttentionNotificationService : Service() {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // infinite SSE stream
+        .addInterceptor(com.workbench.mobile.CleartextGuardInterceptor())
         .build()
 
     override fun onBind(intent: Intent?): IBinder? = null

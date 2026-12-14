@@ -11,8 +11,25 @@ class ProfileStore(context: Context) {
         encodeDefaults = true
     }
 
+    private val codec: SecretCodec = AndroidKeystoreCodec()
+    private val kv = object : KeyValueStore {
+        override fun getString(key: String) = prefs.getString(key, null)
+        override fun putString(key: String, value: String) { prefs.edit().putString(key, value).apply() }
+        override fun remove(key: String) { prefs.edit().remove(key).apply() }
+    }
+
+    /** Profiles (including auth tokens) are stored encrypted; legacy plaintext is migrated on first read. */
+    private fun writeProfiles(list: List<ServerProfile>) {
+        val raw = json.encodeToString(list)
+        if (!ProfileSecretMigration.writeProfilesJson(kv, codec, KEY_PROFILES, KEY_PROFILES_ENC, raw)) {
+            // Keystore unavailable: keep working rather than log the user out.
+            kv.remove(KEY_PROFILES_ENC)
+            kv.putString(KEY_PROFILES, raw)
+        }
+    }
+
     fun getProfiles(): List<ServerProfile> {
-        val raw = prefs.getString(KEY_PROFILES, null) ?: return emptyList()
+        val raw = ProfileSecretMigration.readProfilesJson(kv, codec, KEY_PROFILES, KEY_PROFILES_ENC) ?: return emptyList()
         return runCatching { json.decodeFromString<List<ServerProfile>>(raw) }.getOrDefault(emptyList())
     }
 
@@ -30,10 +47,8 @@ class ProfileStore(context: Context) {
             existing.add(0, profile)
             profile
         }
-        prefs.edit()
-            .putString(KEY_PROFILES, json.encodeToString(existing))
-            .putString(KEY_ACTIVE_ID, saved.id)
-            .apply()
+        writeProfiles(existing)
+        prefs.edit().putString(KEY_ACTIVE_ID, saved.id).apply()
         return saved
     }
 
@@ -42,17 +57,15 @@ class ProfileStore(context: Context) {
         val idx = existing.indexOfFirst { it.id == profile.id }
         if (idx >= 0) {
             existing[idx] = profile
-            prefs.edit().putString(KEY_PROFILES, json.encodeToString(existing)).apply()
+            writeProfiles(existing)
         }
     }
 
     fun deleteProfile(id: String) {
         val remaining = getProfiles().filterNot { it.id == id }
         val nextActive = if (getActiveProfileId() == id) remaining.firstOrNull()?.id else getActiveProfileId()
-        prefs.edit()
-            .putString(KEY_PROFILES, json.encodeToString(remaining))
-            .putString(KEY_ACTIVE_ID, nextActive)
-            .apply()
+        writeProfiles(remaining)
+        prefs.edit().putString(KEY_ACTIVE_ID, nextActive).apply()
     }
 
     fun getActiveProfileId(): String? = prefs.getString(KEY_ACTIVE_ID, null)
@@ -87,6 +100,7 @@ class ProfileStore(context: Context) {
 
     companion object {
         private const val KEY_PROFILES = "profiles_json"
+        private const val KEY_PROFILES_ENC = "profiles_json_enc"
         private const val KEY_ACTIVE_ID = "active_profile_id"
         private const val KEY_AUTO_SWITCH = "auto_switch_enabled"
         private const val KEY_BG_NOTIFICATIONS = "bg_notifications_enabled"
