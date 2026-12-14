@@ -96,7 +96,7 @@ function InputWithUnit({
   const unitId = useId();
   const describedBy = [aria["aria-describedby"], unit ? unitId : null].filter(Boolean).join(" ") || undefined;
   return (
-    <div className="control flex items-center gap-2 rounded-lg border border-line bg-surface px-3 focus-within:border-accent">
+    <div className="control flex items-center gap-2 rounded-lg border border-line bg-surface px-3 focus-within:border-focus-quiet">
       <input
         {...aria}
         aria-describedby={describedBy}

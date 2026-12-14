@@ -10,7 +10,7 @@ import { DictateButton, DictationBanner, useDictationInput } from "./DictationCo
 import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
 import { humanizeToolName } from "../lib/humanizeToolName";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { isChatStale } from "../lib/frontdoorSession";
+import { markFrontdoorActivity } from "../lib/frontdoorSession";
 
 const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
 
@@ -261,7 +261,10 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
       seen.current.add(e.seq);
       return true;
     });
-    if (fresh.length) setEvents((prev) => [...prev, ...fresh].sort((a, b) => a.seq - b.seq));
+    if (fresh.length) {
+      markFrontdoorActivity();
+      setEvents((prev) => [...prev, ...fresh].sort((a, b) => a.seq - b.seq));
+    }
   }, []);
 
   // Load history and follow the live stream for the open chat.
@@ -296,15 +299,6 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   }, [chatId, addEvents]);
 
   const busy = isBusy(run) || sending;
-
-  // Re-check idleness every minute so the "new chat" notice appears without a reload.
-  const [, setIdleTick] = useState(0);
-  useEffect(() => {
-    if (!chatId) return;
-    const t = window.setInterval(() => setIdleTick((n) => n + 1), 60_000);
-    return () => window.clearInterval(t);
-  }, [chatId]);
-  const idleNewChat = !!chatId && !isBusy(run) && isChatStale(run, events);
 
   // While a turn runs, poll the run record as a safety net for a missed status event.
   useEffect(() => {
@@ -411,9 +405,8 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     setSending(true);
     setError("");
     try {
-      // A chat idle for 15+ minutes is closed: the message opens a new chat on the same engine.
-      const stale = !!chatId && !isBusy(run) && isChatStale(run, events);
-      if (chatId && !stale) {
+      markFrontdoorActivity();
+      if (chatId) {
         await api.frontdoorSend(chatId, {
           message,
           model: effectiveEngine === "claude" ? model : undefined,
@@ -422,11 +415,10 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
         });
         setRun((prev) => (prev ? { ...prev, status: "running" } : prev));
       } else {
-        const newEngine = stale ? effectiveEngine : engine;
         const { chat } = await api.frontdoorCreateChat({
           message,
-          engine: newEngine,
-          model: newEngine === "claude" ? model : undefined,
+          engine,
+          model: engine === "claude" ? model : undefined,
           context: getContext(),
           attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
         });
@@ -954,9 +946,6 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             </button>
           )}
         </div>
-        {idleNewChat && (
-          <p className="mt-1.5 truncate px-0.5 text-caption text-fg-muted">Idle for 15 minutes: your next message starts a new chat.</p>
-        )}
         {hint && <p className="mt-1.5 hidden truncate px-0.5 text-caption text-fg-muted md:block">{hint}</p>}
       </div>
     </div>

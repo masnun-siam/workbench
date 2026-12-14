@@ -92,7 +92,7 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - Live resolved fallback chain table + last sync timestamp + **Sync free models now** button.
   - **Hermes Memory** viewer + **Clear memory** button.
 
-- **Idle sessions** (2026-12-14): a chat with no activity (newest event or run timestamp) for 15 minutes is closed. The next message from the bubble or Ask page starts a new chat on the old chat's engine, and the input shows a notice while the chat is idle. Logic: `web/src/lib/frontdoorSession.ts`.
+- **Idle sessions** (2026-12-14): opening the panel (bubble, ⌘K, palette) after 15 minutes of inactivity starts a new chat, like common chat widgets. Activity = a message sent, a chat event received, or the panel being hidden. While the panel stays open, messages keep going to the current chat. Logic: `web/src/lib/frontdoorSession.ts`, applied in `App.tsx` `setChatOpen`.
 
 ## 8. Verification
 

@@ -162,7 +162,8 @@ export default function SearchableSelect({
         }}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`${triggerCls} rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-200 ${open ? "!border-indigo-500 ring-2 ring-indigo-500/25" : ""} ${pad} ${className}`}
+        data-own-ring=""
+        className={`${triggerCls} rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-200 ${open ? "!border-focus-quiet" : ""} ${pad} ${className}`}
       >
         <span className={`truncate ${selected || (value && fallbackLabel) ? "" : "text-zinc-500"}`}>
           {selected ? selected.label : value && fallbackLabel ? fallbackLabel : placeholder}

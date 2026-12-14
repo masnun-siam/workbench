@@ -38,6 +38,8 @@
   /* Text on a solid accent fill: zinc-950 is near-black in dark (6.4:1 on indigo-400) and
    * near-white in light, where accent is a deep indigo. */
   --color-on-accent: var(--color-zinc-950);
+  /* Quiet focus: the border a clicked field or control takes, a faint accent tint. */
+  --color-focus-quiet: color-mix(in oklab, var(--color-accent) 40%, var(--color-line));
   --color-danger: var(--color-rose-400);
   --color-warning: var(--color-amber-400);
   --color-success: var(--color-emerald-400);
@@ -196,14 +198,15 @@
   color: var(--color-on-accent);
 }
 
-/* Unlayered so it beats a bare `outline-none` utility (G-21): inputs, textareas, select
+/* Unlayered so it beats a bare `outline-none` utility (G-21): checkboxes, selects, combobox
  * triggers and any other control that dropped its outline still get the 2px accent ring.
+ * Text fields (inputs you type in, textareas) never get it, whatever role or class they
+ * carry: they take the quiet border below instead.
  * `data-own-ring` opts out a control whose own ring (or its wrapper's) already shows focus. */
-input:focus-visible:not([data-own-ring]),
-textarea:focus-visible:not([data-own-ring]),
+input:is([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="color"], [type="file"]):focus-visible:not([data-own-ring]),
 select:focus-visible:not([data-own-ring]),
-[role="combobox"]:focus-visible:not([data-own-ring]),
-[class*="outline-none"]:focus-visible:not([tabindex="-1"]):not([data-own-ring]) {
+[role="combobox"]:not(input, textarea):focus-visible:not([data-own-ring]),
+[class*="outline-none"]:not(input, textarea):focus-visible:not([tabindex="-1"]):not([data-own-ring]) {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -214,7 +217,7 @@ select:focus-visible:not([data-own-ring]),
 input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="color"], [type="file"]):focus:not([data-own-ring]),
 textarea:focus:not([data-own-ring]) {
   outline: none;
-  border-color: color-mix(in oklab, var(--color-accent) 40%, var(--color-line));
+  border-color: var(--color-focus-quiet);
   box-shadow: none;
 }
 

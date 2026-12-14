@@ -212,7 +212,7 @@ export function DictateButton({
 }: DictateButtonProps) {
   const iconCls = size === "sm" ? "h-3.5 w-3.5" : "h-4 w-4";
   const boxCls =
-    variant === "standalone" ? "control" : size === "sm" ? "hit-target h-7 w-7" : "hit-target h-9 w-9";
+    variant === "standalone" ? "control" : size === "sm" ? "hit-target h-8 w-8" : "hit-target h-9 w-9";
 
   const title = dictation.isRecording
     ? "Stop dictation (Alt+M)"
@@ -461,12 +461,8 @@ export const VoiceTextarea = forwardRef<HTMLTextAreaElement, VoiceTextareaProps>
       : dictation.isBusy
         ? "!border-warning/50 ring-2 ring-warning/10"
         : "";
-    const posCls =
-      resolvedAlign === "bottom"
-        ? buttonSize === "md"
-          ? "bottom-1.5 right-1.5"
-          : "bottom-2 right-2"
-        : "right-2 top-2";
+    // 6px in from the edge: a 32px button sits centred in a 44px one-line field.
+    const posCls = resolvedAlign === "bottom" ? "bottom-1.5 right-1.5" : "right-1.5 top-1.5";
 
     return (
       <div className={`flex flex-col gap-1.5 ${wrapperClassName}`}>

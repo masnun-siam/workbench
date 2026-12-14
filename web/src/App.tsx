@@ -37,6 +37,7 @@ import {
   updateAppBadges,
 } from "./lib/notifications";
 import { loadEngine, loadModel } from "./components/FrontdoorModel";
+import { frontdoorLastActivity, isFrontdoorIdle, markFrontdoorActivity } from "./lib/frontdoorSession";
 import { getPageContext } from "./lib/pageContext";
 import { parseDeepLink, type DeepLink } from "./lib/deepLink";
 import { CommandPalette } from "./components/CommandPalette";
@@ -256,7 +257,25 @@ function AppShell() {
     snoozed_count: 0,
     updated_at: "",
   });
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpenState] = useState(false);
+  const chatOpenRef = useRef(false);
+  // Opening the panel after 15 minutes of inactivity starts a new chat; hiding it counts as activity.
+  const setChatOpen = useCallback((next: boolean | ((open: boolean) => boolean)) => {
+    const was = chatOpenRef.current;
+    const open = typeof next === "function" ? next(was) : next;
+    if (open === was) return;
+    chatOpenRef.current = open;
+    if (open && isFrontdoorIdle(frontdoorLastActivity())) {
+      setChatIdState(null);
+      try {
+        localStorage.removeItem("wb.frontdoor.chat");
+      } catch {
+        // ignore
+      }
+    }
+    if (!open) markFrontdoorActivity();
+    setChatOpenState(open);
+  }, []);
   const [chatId, setChatIdState] = useState<string | null>(() => {
     try {
       return localStorage.getItem("wb.frontdoor.chat") || null;
