@@ -142,6 +142,8 @@ data class AttentionItem(
     @SerialName("pr_number") val prNumber: Int? = null,
     @SerialName("pr_url") val prUrl: String? = null,
     @SerialName("task_id") val taskId: String? = null,
+    /** MCP confirmation token (`mcp_confirmation` items only). */
+    val token: String? = null,
     @SerialName("snoozed_until") val snoozedUntil: String? = null,
     val dismissed: Boolean = false
 )
@@ -633,6 +635,12 @@ data class RunEventRecord(
 @Serializable
 data class FrontdoorCreateResponse(
     val chat: RunRecord = RunRecord()
+)
+
+@Serializable
+data class QuestionHintResponse(
+    @SerialName("likely_option") val likelyOption: String? = null,
+    val confidence: Double = 0.0
 )
 
 @Serializable
@@ -1347,6 +1355,7 @@ class WorkbenchApi(
         }.toString()
         return post("/api/runs/${enc(id)}/reply", payload)
     }
+    suspend fun getQuestionHint(id: String): QuestionHintResponse = get("/api/runs/${enc(id)}/question-hint")
     suspend fun cancelRun(id: String) { rawRequest("POST", "/api/runs/${enc(id)}/cancel", "{}") }
 
     suspend fun listCoordinatorRuns(): List<CoordinatorRunSummary> = get("/api/coordinator-runs")

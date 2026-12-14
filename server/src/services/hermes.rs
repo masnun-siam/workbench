@@ -2160,6 +2160,7 @@ pub fn budget_alert_items(
             pr_number: None,
             pr_url: None,
             task_id: None,
+            token: None,
             snoozed_until: None,
             dismissed: false,
         })

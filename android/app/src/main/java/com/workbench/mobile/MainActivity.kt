@@ -207,7 +207,8 @@ data class PendingLaunchAction(
     val openTab: WbTab? = null,
     val shareTitle: String? = null,
     val shareBody: String? = null,
-    val openNoteCreate: Boolean = false
+    val openNoteCreate: Boolean = false,
+    val openPrProjectId: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -257,6 +258,13 @@ class MainActivity : ComponentActivity() {
                     )
                 } else if (action == AttentionNotificationService.ACTION_OPEN_RUNS) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.RUNS)
+                } else if (action == AttentionNotificationService.ACTION_OPEN_PR) {
+                    pendingLaunch.value = PendingLaunchAction(
+                        openTab = WbTab.PR_REVIEW,
+                        openPrProjectId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_PROJECT_ID)
+                    )
+                } else if (action == AttentionNotificationService.ACTION_OPEN_ASK) {
+                    pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ASK)
                 } else if (action == AttentionNotificationService.ACTION_OPEN_ATTENTION) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ATTENTION)
                 } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE ||
@@ -399,6 +407,9 @@ private fun WorkbenchNativeApp(
         val act = pendingLaunch ?: return@LaunchedEffect
         if (!act.openRunId.isNullOrBlank()) {
             openRunId = act.openRunId
+        }
+        if (!act.openPrProjectId.isNullOrBlank()) {
+            selectedProjectId = act.openPrProjectId
         }
         if (act.openTab != null) {
             currentTab = act.openTab
@@ -899,6 +910,7 @@ private fun WorkbenchNativeApp(
                                 onOpenRunsTab = { openRunsSubTab = "coordinators"; currentTab = WbTab.RUNS },
                                 onOpenPr = { pid -> selectGlobalProject(pid); currentTab = WbTab.PR_REVIEW },
                                 onOpenTasks = { currentTab = WbTab.TASKS },
+                                onOpenAsk = { currentTab = WbTab.ASK },
                                 onToast = ::showToast
                             )
                             WbTab.SCHEDULES -> SchedulesScreen(
