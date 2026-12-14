@@ -24,6 +24,7 @@ import {
   buildFileTree,
   buildThreads,
   conversationComments,
+  dedupePrs,
   filterFromParam,
   filterToParam,
   isRunActive,
@@ -156,7 +157,7 @@ export function PrReviewPage({
   }, [selKey]);
 
   const {
-    data: prs = [],
+    data: rawPrs = [],
     isLoading: prsLoading,
     error: prsError,
     refetch: refetchPrs,
@@ -165,6 +166,7 @@ export function PrReviewPage({
     queryFn: () => api.projectPrs(activeProject!.id, prState),
     enabled: Boolean(activeProject && hasRemoteRepo),
   });
+  const prs = useMemo(() => dedupePrs(rawPrs), [rawPrs]);
 
   const { data: viewerData } = useQuery({
     queryKey: ["github-viewer"],

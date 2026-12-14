@@ -316,6 +316,14 @@ pub async fn hermes_sync(State(state): State<AppState>) -> AppResult<Json<hermes
     Ok(Json(hermes::sync_models(&state).await?))
 }
 
+pub async fn hermes_benchmark(State(state): State<AppState>) -> AppResult<Json<hermes::HermesStatus>> {
+    Ok(Json(hermes::benchmark_models(&state).await?))
+}
+
+pub async fn hermes_reset_stats(State(state): State<AppState>) -> AppResult<Json<hermes::HermesStatus>> {
+    Ok(Json(hermes::reset_model_stats(&state).await?))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct UpdateHermesKeysReq {
     pub provider: Option<String>,

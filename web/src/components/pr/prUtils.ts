@@ -7,6 +7,33 @@ import type { DiffFile, DiffHunk, DiffLine, GitHubPr, PrCheck, PrDetailResponse,
 /** Kept for `IssueDetailDrawer`; new code renders `<Time>` instead. */
 export const timeAgo = (iso?: string | null): string => formatTime(iso);
 
+/* ---------- deduplication ---------- */
+
+/**
+ * Canonical deduplication key for a PR.
+ * Prefers the normalized GitHub URL (which remains identical across repo aliases/redirects),
+ * falling back to normalized `owner/repo#number` when `url` is absent.
+ */
+export function canonicalPrKey(pr: Pick<GitHubPr, "url" | "github_repo" | "number">): string {
+  const url = pr.url?.trim().replace(/\/+$/, "").toLowerCase();
+  if (url) return url;
+  const repo = (pr.github_repo || "").trim().replace(/\.git$/i, "").replace(/\/+$/, "").toLowerCase();
+  return `${repo}#${pr.number}`;
+}
+
+/** Remove duplicate PRs (e.g. from repo aliases or redirects), keeping the first occurrence. */
+export function dedupePrs(prs: GitHubPr[]): GitHubPr[] {
+  const seen = new Set<string>();
+  const out: GitHubPr[] = [];
+  for (const pr of prs) {
+    const key = canonicalPrKey(pr);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(pr);
+  }
+  return out;
+}
+
 /* ---------- CI checks ---------- */
 
 export type CheckState = "pass" | "fail" | "pending" | "skipped" | "neutral";

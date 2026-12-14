@@ -10,15 +10,16 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, RwLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
 use tokio::{
     process::{Child, Command},
-    sync::Mutex,
+    sync::{Mutex, Semaphore},
 };
 use uuid::Uuid;
 
@@ -55,17 +56,176 @@ pub const DISABLED_TOOLSETS: &[&str] = &[
 /// Toolsets explicitly enabled for the `api_server` platform.
 pub const API_SERVER_TOOLSETS: &[&str] = &["memory", "skills", "web", "mcp", "session_search"];
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub const ROLLING_WINDOW: usize = 20;
+pub const COOLDOWN_FIRST_SECS: i64 = 5 * 60;
+pub const COOLDOWN_ESCALATED_SECS: i64 = 15 * 60;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelTier {
+    Fast,
+    #[default]
+    Balanced,
+    Strong,
+}
+
+impl ModelTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModelTier::Fast => "fast",
+            ModelTier::Balanced => "balanced",
+            ModelTier::Strong => "strong",
+        }
+    }
+
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fast" => Some(ModelTier::Fast),
+            "balanced" => Some(ModelTier::Balanced),
+            "strong" => Some(ModelTier::Strong),
+            _ => None,
+        }
+    }
+
+    pub fn ttft_timeout_secs(self) -> u64 {
+        match self {
+            ModelTier::Fast => 10,
+            ModelTier::Balanced => 15,
+            ModelTier::Strong => 25,
+        }
+    }
+
+    pub fn fallback_order(self) -> [ModelTier; 3] {
+        match self {
+            ModelTier::Fast => [ModelTier::Fast, ModelTier::Balanced, ModelTier::Strong],
+            ModelTier::Balanced => [ModelTier::Balanced, ModelTier::Fast, ModelTier::Strong],
+            ModelTier::Strong => [ModelTier::Strong, ModelTier::Balanced, ModelTier::Fast],
+        }
+    }
+}
+
+/// Maps a `(tier, needs_reasoning)` decision to Hermes's `agent.reasoning_effort`.
+pub fn reasoning_effort_for(tier: ModelTier, needs_reasoning: bool) -> &'static str {
+    if !needs_reasoning {
+        return "none";
+    }
+    match tier {
+        ModelTier::Fast => "none",
+        ModelTier::Balanced => "low",
+        ModelTier::Strong => "medium",
+    }
+}
+
+/// Classifies a `(provider, model)` pair into `fast | balanced | strong`.
+pub fn classify_tier(provider: &str, model: &str) -> ModelTier {
+    let lower = model.to_ascii_lowercase();
+    if lower == OPENROUTER_FREE_ROUTER {
+        return ModelTier::Balanced;
+    }
+    match provider {
+        "cerebras" | "groq" => {
+            if lower.contains("120b") || lower.contains("70b") || lower.contains("235b") {
+                ModelTier::Balanced
+            } else {
+                ModelTier::Fast
+            }
+        }
+        "google" => {
+            if lower.contains("flash-lite") || lower.contains("lite") {
+                ModelTier::Fast
+            } else if lower.contains("pro") {
+                ModelTier::Strong
+            } else {
+                ModelTier::Balanced
+            }
+        }
+        "nvidia" => {
+            if lower.contains("235b") || lower.contains("ultra") || lower.contains("405b") {
+                ModelTier::Strong
+            } else {
+                ModelTier::Balanced
+            }
+        }
+        _ => {
+            // OpenRouter `:free` and other providers
+            if lower.contains("ultra")
+                || lower.contains("550b")
+                || lower.contains("405b")
+                || lower.contains("235b")
+                || lower.contains("deepseek")
+                || lower.contains("-r1")
+                || lower.contains("glm-5")
+                || lower.contains("qwen3-coder")
+                || lower.contains("120b")
+                || lower.contains("super")
+            {
+                ModelTier::Strong
+            } else if (lower.contains("lightning")
+                || lower.contains("nano")
+                || lower.contains("mini")
+                || lower.contains("flash-lite")
+                || lower.contains("8b")
+                || lower.contains("7b")
+                || lower.contains("9b")
+                || lower.contains("14b")
+                || lower.contains("27b")
+                || lower.contains("30b"))
+                && !lower.contains("reasoning")
+            {
+                ModelTier::Fast
+            } else {
+                ModelTier::Balanced
+            }
+        }
+    }
+}
+
+/// Provider speed prior in milliseconds (lower = faster) used before a model has >= 3 real samples.
+pub fn provider_speed_prior_ms(provider: &str) -> f64 {
+    match provider {
+        "cerebras" => 350.0,
+        "groq" => 500.0,
+        "google" => 900.0,
+        "nvidia" => 1800.0,
+        "openrouter" => 3200.0,
+        _ => 2500.0,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ModelStatsSummary {
+    pub sample_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avg_ttft_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avg_tps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub success_rate: Option<f64>,
+    pub stall_count: i64,
+    pub error_count: i64,
+    pub consecutive_failures: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cooldown_until: Option<String>,
+    pub in_cooldown: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChainEntry {
     /// Workbench provider id (`openrouter`, `google`, `nvidia`, `groq`, `cerebras`).
     pub provider: String,
     /// Hermes `config.yaml` provider id (`openrouter`, `gemini`, `nvidia`, `custom`).
     pub hermes_provider: String,
     pub model: String,
+    #[serde(default)]
+    pub tier: ModelTier,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<ModelStatsSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -295,12 +455,17 @@ pub fn filter_openrouter_free_models(raw_json: &str, max_models: usize) -> anyho
 
     Ok(candidates
         .into_iter()
-        .map(|(_, ctx, id)| ChainEntry {
-            provider: "openrouter".into(),
-            hermes_provider: "openrouter".into(),
-            model: id,
-            base_url: Some("https://openrouter.ai/api/v1".into()),
-            context_length: Some(ctx),
+        .map(|(_, ctx, id)| {
+            let tier = classify_tier("openrouter", &id);
+            ChainEntry {
+                provider: "openrouter".into(),
+                hermes_provider: "openrouter".into(),
+                model: id,
+                tier,
+                base_url: Some("https://openrouter.ai/api/v1".into()),
+                context_length: Some(ctx),
+                stats: None,
+            }
         })
         .collect())
 }
@@ -317,8 +482,10 @@ fn curated_openrouter_free() -> Vec<ChainEntry> {
         provider: "openrouter".into(),
         hermes_provider: "openrouter".into(),
         model: m.into(),
+        tier: classify_tier("openrouter", m),
         base_url: Some("https://openrouter.ai/api/v1".into()),
         context_length: Some(ctx),
+        stats: None,
     })
     .collect()
 }
@@ -336,8 +503,10 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             provider: "google".into(),
             hermes_provider: "gemini".into(),
             model: m.into(),
+            tier: classify_tier("google", m),
             base_url: None,
             context_length: Some(ctx),
+            stats: None,
         })
         .collect(),
         "nvidia" => [
@@ -350,8 +519,10 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             provider: "nvidia".into(),
             hermes_provider: "nvidia".into(),
             model: m.into(),
+            tier: classify_tier("nvidia", m),
             base_url: None,
             context_length: Some(ctx),
+            stats: None,
         })
         .collect(),
         "groq" => [
@@ -363,8 +534,10 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             provider: "groq".into(),
             hermes_provider: "custom".into(),
             model: m.into(),
+            tier: classify_tier("groq", m),
             base_url: Some("https://api.groq.com/openai/v1".into()),
             context_length: Some(ctx),
+            stats: None,
         })
         .collect(),
         "cerebras" => [
@@ -376,8 +549,10 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             provider: "cerebras".into(),
             hermes_provider: "custom".into(),
             model: m.into(),
+            tier: classify_tier("cerebras", m),
             base_url: Some("https://api.cerebras.ai/v1".into()),
             context_length: Some(ctx),
+            stats: None,
         })
         .collect(),
         _ => Vec::new(),
@@ -413,8 +588,10 @@ pub fn interleave_chains(
                 provider: "openrouter".into(),
                 hermes_provider: "openrouter".into(),
                 model: OPENROUTER_FREE_ROUTER.into(),
+                tier: ModelTier::Balanced,
                 base_url: Some("https://openrouter.ai/api/v1".into()),
                 context_length: None,
+                stats: None,
             });
         }
     }
@@ -442,6 +619,7 @@ pub fn render_config_yaml(
     workbench_mcp_url: &str,
     workbench_bearer: Option<&str>,
     api_keys: &HashMap<String, String>,
+    reasoning_effort: Option<&str>,
 ) -> String {
     let mut root = serde_yaml::Mapping::new();
 
@@ -492,6 +670,9 @@ pub fn render_config_yaml(
         "disabled_toolsets".into(),
         serde_yaml::Value::Sequence(disabled),
     );
+    if let Some(effort) = reasoning_effort.filter(|s| !s.trim().is_empty()) {
+        agent_map.insert("reasoning_effort".into(), effort.into());
+    }
     root.insert("agent".into(), serde_yaml::Value::Mapping(agent_map));
 
     let mut platform_toolsets = serde_yaml::Mapping::new();
@@ -567,7 +748,54 @@ fn collect_api_keys(state: &AppState) -> HashMap<String, String> {
     map
 }
 
-fn write_hermes_files(state: &AppState, chain: &[ChainEntry]) -> anyhow::Result<()> {
+fn write_secret_file_atomic(path: &Path, content: &str) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", Uuid::new_v4().simple()));
+    std::fs::write(&tmp, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn workbench_mcp_url(state: &AppState) -> String {
+    let host = match state.config.host.as_str() {
+        "0.0.0.0" | "::" | "[::]" | "" => "127.0.0.1",
+        h => h,
+    };
+    format!("http://{host}:{}/mcp", state.config.port)
+}
+
+fn write_hermes_config_yaml(
+    state: &AppState,
+    chain: &[ChainEntry],
+    reasoning_effort: Option<&str>,
+) -> anyhow::Result<()> {
+    let dir = hermes_home(state);
+    std::fs::create_dir_all(&dir)?;
+    let keys = collect_api_keys(state);
+    let mcp_url = workbench_mcp_url(state);
+    let yaml = render_config_yaml(
+        chain,
+        &mcp_url,
+        state.config.bearer_token.as_deref(),
+        &keys,
+        reasoning_effort,
+    );
+    write_secret_file_atomic(&dir.join("config.yaml"), &yaml)?;
+    Ok(())
+}
+
+fn write_hermes_files(
+    state: &AppState,
+    chain: &[ChainEntry],
+    reasoning_effort: Option<&str>,
+) -> anyhow::Result<()> {
     let dir = hermes_home(state);
     std::fs::create_dir_all(&dir)?;
 
@@ -596,19 +824,442 @@ fn write_hermes_files(state: &AppState, chain: &[ChainEntry]) -> anyhow::Result<
     }
     write_secret_file(&dir.join(".env"), &(env_lines.join("\n") + "\n"))?;
 
-    let host = match state.config.host.as_str() {
-        "0.0.0.0" | "::" | "[::]" | "" => "127.0.0.1",
-        h => h,
-    };
-    let mcp_url = format!("http://{host}:{}/mcp", state.config.port);
-    let yaml = render_config_yaml(
-        chain,
-        &mcp_url,
-        state.config.bearer_token.as_deref(),
-        &keys,
-    );
-    write_secret_file(&dir.join("config.yaml"), &yaml)?;
+    write_hermes_config_yaml(state, chain, reasoning_effort)?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Passive telemetry, cooldowns, speed-aware tier ordering & benchmarking
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TelemetrySample {
+    ok: bool,
+    #[serde(default)]
+    stalled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ttft_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tps: Option<f64>,
+}
+
+fn is_in_cooldown(cooldown_until: Option<&str>, now: DateTime<Utc>) -> bool {
+    cooldown_until
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.with_timezone(&Utc) > now)
+        .unwrap_or(false)
+}
+
+fn compute_ema(values: &[f64]) -> Option<f64> {
+    let mut iter = values.iter().copied().filter(|v| v.is_finite() && *v > 0.0);
+    let first = iter.next()?;
+    let alpha = 0.35;
+    let ema = iter.fold(first, |acc, x| alpha * x + (1.0 - alpha) * acc);
+    Some(ema)
+}
+
+/// Loads all persisted model telemetry rows keyed by `(provider, model)`.
+pub async fn load_model_stats(pool: &SqlitePool) -> HashMap<(String, String), ModelStatsSummary> {
+    type Row = (
+        String,
+        String,
+        i64,
+        Option<f64>,
+        Option<f64>,
+        i64,
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT provider, model, sample_count, ema_ttft_ms, ema_tps, success_count, error_count, \
+         stall_count, consecutive_failures, cooldown_until, last_used_at \
+         FROM hermes_model_stats",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let now = Utc::now();
+    rows.into_iter()
+        .map(
+            |(
+                provider,
+                model,
+                sample_count,
+                ema_ttft_ms,
+                ema_tps,
+                success_count,
+                error_count,
+                stall_count,
+                consecutive_failures,
+                cooldown_until,
+                last_used_at,
+            )| {
+                let total = success_count + error_count + stall_count;
+                let success_rate = (total > 0).then(|| success_count as f64 / total as f64);
+                let in_cooldown = is_in_cooldown(cooldown_until.as_deref(), now);
+                let summary = ModelStatsSummary {
+                    sample_count,
+                    avg_ttft_ms: ema_ttft_ms,
+                    avg_tps: ema_tps,
+                    success_rate,
+                    stall_count,
+                    error_count,
+                    consecutive_failures,
+                    cooldown_until,
+                    in_cooldown,
+                    last_used_at,
+                };
+                ((provider, model), summary)
+            },
+        )
+        .collect()
+}
+
+/// Records one real turn or benchmark probe outcome into the rolling 20-sample window.
+pub async fn record_model_outcome(
+    pool: &SqlitePool,
+    provider: &str,
+    model: &str,
+    ok: bool,
+    stalled: bool,
+    ttft_ms: Option<f64>,
+    tps: Option<f64>,
+) {
+    let existing: Option<(String, i64)> = sqlx::query_as(
+        "SELECT samples_json, consecutive_failures FROM hermes_model_stats WHERE provider = ? AND model = ?",
+    )
+    .bind(provider)
+    .bind(model)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let mut samples: Vec<TelemetrySample> = existing
+        .as_ref()
+        .and_then(|(raw, _)| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let prev_consec = existing.map(|(_, c)| c).unwrap_or(0);
+
+    samples.push(TelemetrySample {
+        ok,
+        stalled,
+        ttft_ms: ttft_ms.filter(|v| v.is_finite() && *v > 0.0),
+        tps: tps.filter(|v| v.is_finite() && *v > 0.0),
+    });
+    if samples.len() > ROLLING_WINDOW {
+        let drop_n = samples.len() - ROLLING_WINDOW;
+        samples.drain(..drop_n);
+    }
+
+    let sample_count = samples.len() as i64;
+    let success_count = samples.iter().filter(|s| s.ok).count() as i64;
+    let stall_count = samples.iter().filter(|s| !s.ok && s.stalled).count() as i64;
+    let error_count = samples.iter().filter(|s| !s.ok && !s.stalled).count() as i64;
+    let ttfts: Vec<f64> = samples.iter().filter(|s| s.ok).filter_map(|s| s.ttft_ms).collect();
+    let tps_vals: Vec<f64> = samples.iter().filter(|s| s.ok).filter_map(|s| s.tps).collect();
+    let ema_ttft_ms = compute_ema(&ttfts);
+    let ema_tps = compute_ema(&tps_vals);
+
+    let now = Utc::now();
+    let (consecutive_failures, cooldown_until) = if ok {
+        (0_i64, None)
+    } else {
+        let next_consec = prev_consec + 1;
+        let secs = if next_consec <= 1 {
+            COOLDOWN_FIRST_SECS
+        } else {
+            COOLDOWN_ESCALATED_SECS
+        };
+        let until = (now + chrono::Duration::seconds(secs)).to_rfc3339();
+        (next_consec, Some(until))
+    };
+
+    let samples_json = serde_json::to_string(&samples).unwrap_or_else(|_| "[]".into());
+    let now_str = now.to_rfc3339();
+
+    let _ = sqlx::query(
+        "INSERT INTO hermes_model_stats \
+         (provider, model, samples_json, sample_count, ema_ttft_ms, ema_tps, success_count, error_count, \
+          stall_count, consecutive_failures, cooldown_until, last_used_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(provider, model) DO UPDATE SET \
+           samples_json = excluded.samples_json, \
+           sample_count = excluded.sample_count, \
+           ema_ttft_ms = excluded.ema_ttft_ms, \
+           ema_tps = excluded.ema_tps, \
+           success_count = excluded.success_count, \
+           error_count = excluded.error_count, \
+           stall_count = excluded.stall_count, \
+           consecutive_failures = excluded.consecutive_failures, \
+           cooldown_until = excluded.cooldown_until, \
+           last_used_at = excluded.last_used_at",
+    )
+    .bind(provider)
+    .bind(model)
+    .bind(samples_json)
+    .bind(sample_count)
+    .bind(ema_ttft_ms)
+    .bind(ema_tps)
+    .bind(success_count)
+    .bind(error_count)
+    .bind(stall_count)
+    .bind(consecutive_failures)
+    .bind(cooldown_until)
+    .bind(now_str)
+    .execute(pool)
+    .await;
+}
+
+/// Computes a speed/health score for a model (lower = preferred).
+pub fn model_speed_score(entry: &ChainEntry, stats: Option<&ModelStatsSummary>) -> f64 {
+    let prior = provider_speed_prior_ms(&entry.provider);
+    let Some(s) = stats else {
+        return prior;
+    };
+    let effective_ttft = match s.avg_ttft_ms {
+        Some(obs) if s.sample_count >= 3 => obs,
+        Some(obs) if s.sample_count > 0 => {
+            let w = (s.sample_count as f64) / 3.0;
+            w * obs + (1.0 - w) * prior
+        }
+        _ => prior,
+    };
+    let tps_bonus = s
+        .avg_tps
+        .map(|t| t.clamp(0.0, 400.0) * 1.5)
+        .unwrap_or(0.0);
+    let reliability_penalty = s
+        .success_rate
+        .map(|r| (1.0 - r.clamp(0.0, 1.0)) * 6000.0)
+        .unwrap_or(0.0);
+    (effective_ttft - tps_bonus + reliability_penalty).max(10.0)
+}
+
+fn rank_and_interleave_group(
+    entries: Vec<ChainEntry>,
+    stats: &HashMap<(String, String), ModelStatsSummary>,
+) -> Vec<ChainEntry> {
+    let mut by_provider: HashMap<String, Vec<(f64, ChainEntry)>> = HashMap::new();
+    for entry in entries {
+        let key = (entry.provider.clone(), entry.model.clone());
+        let score = model_speed_score(&entry, stats.get(&key));
+        by_provider
+            .entry(entry.provider.clone())
+            .or_default()
+            .push((score, entry));
+    }
+    let mut buckets: Vec<(f64, Vec<ChainEntry>)> = by_provider
+        .into_values()
+        .map(|mut list| {
+            list.sort_by(|a, b| {
+                a.0.partial_cmp(&b.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.1.model.cmp(&b.1.model))
+            });
+            let best = list.first().map(|(s, _)| *s).unwrap_or(f64::MAX);
+            (best, list.into_iter().map(|(_, e)| e).collect())
+        })
+        .collect();
+    buckets.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let ordered_buckets: Vec<Vec<ChainEntry>> = buckets.into_iter().map(|(_, v)| v).collect();
+    interleave_chains(ordered_buckets, false)
+}
+
+/// Builds a speed-ranked, provider-interleaved chain for a specific `target_tier`.
+/// Healthy models in `target_tier` come first, followed by adjacent tiers, then cooling models,
+/// and finally the `openrouter/free` catch-all tail.
+pub fn build_turn_chain(
+    pool_chain: &[ChainEntry],
+    target_tier: ModelTier,
+    stats: &HashMap<(String, String), ModelStatsSummary>,
+    exclude: &HashSet<(String, String)>,
+) -> Vec<ChainEntry> {
+    let mut tail: Option<ChainEntry> = None;
+    let mut healthy_by_tier: HashMap<ModelTier, Vec<ChainEntry>> = HashMap::new();
+    let mut cooling_by_tier: HashMap<ModelTier, Vec<ChainEntry>> = HashMap::new();
+
+    for entry in pool_chain {
+        if entry.model == OPENROUTER_FREE_ROUTER {
+            tail = Some(entry.clone());
+            continue;
+        }
+        let key = (entry.provider.clone(), entry.model.clone());
+        if exclude.contains(&key) {
+            continue;
+        }
+        let in_cd = stats.get(&key).map(|s| s.in_cooldown).unwrap_or(false);
+        if in_cd {
+            cooling_by_tier.entry(entry.tier).or_default().push(entry.clone());
+        } else {
+            healthy_by_tier.entry(entry.tier).or_default().push(entry.clone());
+        }
+    }
+
+    let mut out = Vec::new();
+    for tier in target_tier.fallback_order() {
+        if let Some(group) = healthy_by_tier.remove(&tier) {
+            out.extend(rank_and_interleave_group(group, stats));
+        }
+    }
+    for tier in target_tier.fallback_order() {
+        if let Some(group) = cooling_by_tier.remove(&tier) {
+            out.extend(rank_and_interleave_group(group, stats));
+        }
+    }
+    if let Some(t) = tail {
+        if !exclude.contains(&(t.provider.clone(), t.model.clone())) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Atomically rewrites `<HERMES_HOME>/config.yaml` for the current turn under `hermes_turn_lock`
+/// with the speed-ranked chain for `target_tier` and the turn's `reasoning_effort`.
+/// Hermes's mtime-cached config loader picks it up on the next `POST /v1/runs` with zero restart.
+pub async fn prepare_turn_config(
+    state: &AppState,
+    target_tier: ModelTier,
+    reasoning_effort: &str,
+    exclude: &HashSet<(String, String)>,
+) -> AppResult<Vec<ChainEntry>> {
+    let pool_chain = state.hermes.snapshot.read().unwrap().chain.clone();
+    if pool_chain.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stats = load_model_stats(&state.pool).await;
+    let ordered = build_turn_chain(&pool_chain, target_tier, &stats, exclude);
+    if !ordered.is_empty() {
+        write_hermes_config_yaml(state, &ordered, Some(reasoning_effort))
+            .map_err(AppError::Internal)?;
+    }
+    Ok(ordered)
+}
+
+/// Clears all persisted Hermes model telemetry and cooldowns.
+pub async fn reset_model_stats(state: &AppState) -> AppResult<HermesStatus> {
+    sqlx::query("DELETE FROM hermes_model_stats")
+        .execute(&state.pool)
+        .await?;
+    Ok(status(state).await)
+}
+
+async fn probe_single_model(
+    client: &reqwest::Client,
+    entry: &ChainEntry,
+    api_key: &str,
+) -> (bool, bool, Option<f64>, Option<f64>) {
+    let started = Instant::now();
+    if entry.provider == "google" {
+        let url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+            entry.model, api_key
+        );
+        let body = json!({
+            "contents": [{ "parts": [{ "text": "Reply with OK." }] }],
+            "generationConfig": { "maxOutputTokens": 16, "temperature": 0 }
+        });
+        match client.post(&url).json(&body).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let v: Value = resp.json().await.unwrap_or_default();
+                let out_tok = v
+                    .pointer("/usageMetadata/candidatesTokenCount")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(2.0);
+                let tps = (elapsed_ms > 0.0).then(|| out_tok / (elapsed_ms / 1000.0));
+                (true, false, Some(elapsed_ms), tps)
+            }
+            Ok(_) => (false, false, None, None),
+            Err(e) => (false, e.is_timeout(), None, None),
+        }
+    } else {
+        let base = match entry.provider.as_str() {
+            "nvidia" => "https://integrate.api.nvidia.com/v1",
+            _ => entry
+                .base_url
+                .as_deref()
+                .unwrap_or("https://openrouter.ai/api/v1"),
+        };
+        let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+        let body = json!({
+            "model": entry.model,
+            "messages": [{ "role": "user", "content": "Reply with OK." }],
+            "max_tokens": 16,
+            "temperature": 0,
+            "stream": false
+        });
+        match client
+            .post(&url)
+            .bearer_auth(api_key)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let v: Value = resp.json().await.unwrap_or_default();
+                let out_tok = v
+                    .pointer("/usage/completion_tokens")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(2.0);
+                let tps = (elapsed_ms > 0.0).then(|| out_tok / (elapsed_ms / 1000.0));
+                (true, false, Some(elapsed_ms), tps)
+            }
+            Ok(_) => (false, false, None, None),
+            Err(e) => (false, e.is_timeout(), None, None),
+        }
+    }
+}
+
+/// Runs a lightweight parallel direct-HTTP benchmark across synced models (max 4 concurrent,
+/// 10s timeout, `max_tokens: 16`) without touching Hermes sessions or memory.
+pub async fn benchmark_models(state: &AppState) -> AppResult<HermesStatus> {
+    let chain = state.hermes.snapshot.read().unwrap().chain.clone();
+    if chain.is_empty() {
+        return Ok(status(state).await);
+    }
+    let keys = collect_api_keys(state);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| AppError::Internal(e.into()))?;
+    let sem = Arc::new(Semaphore::new(4));
+    let mut handles = Vec::new();
+
+    for entry in chain {
+        if entry.model == OPENROUTER_FREE_ROUTER {
+            continue;
+        }
+        let Some(key) = keys.get(&entry.provider).cloned() else {
+            continue;
+        };
+        let client = client.clone();
+        let pool = state.pool.clone();
+        let sem = sem.clone();
+        handles.push(tokio::spawn(async move {
+            let Ok(_permit) = sem.acquire().await else {
+                return;
+            };
+            let (ok, stalled, ttft_ms, tps) = probe_single_model(&client, &entry, &key).await;
+            record_model_outcome(&pool, &entry.provider, &entry.model, ok, stalled, ttft_ms, tps)
+                .await;
+        }));
+    }
+
+    for h in handles {
+        let _ = h.await;
+    }
+
+    Ok(status(state).await)
 }
 
 // ---------------------------------------------------------------------------
@@ -643,6 +1294,12 @@ pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
     let mut buckets: Vec<Vec<ChainEntry>> = Vec::new();
     let mut sync_err: Option<String> = None;
 
+    // Order provider buckets speed-first (Cerebras -> Groq -> Google -> NVIDIA -> OpenRouter).
+    for prov in ["cerebras", "groq", "google", "nvidia"] {
+        if keys.contains_key(prov) {
+            buckets.push(curated_provider_models(prov));
+        }
+    }
     if keys.contains_key("openrouter") {
         match fetch_openrouter_free_models().await {
             Ok(list) if !list.is_empty() => buckets.push(list),
@@ -656,11 +1313,6 @@ pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
             }
         }
     }
-    for prov in ["google", "nvidia", "groq", "cerebras"] {
-        if keys.contains_key(prov) {
-            buckets.push(curated_provider_models(prov));
-        }
-    }
 
     let chain = interleave_chains(buckets, keys.contains_key("openrouter"));
     let version = if let Some(bin) = state.config.resolve_hermes_bin() {
@@ -670,7 +1322,9 @@ pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
     };
 
     if !chain.is_empty() {
-        write_hermes_files(state, &chain).map_err(AppError::Internal)?;
+        let stats = load_model_stats(&state.pool).await;
+        let ordered = build_turn_chain(&chain, ModelTier::Balanced, &stats, &HashSet::new());
+        write_hermes_files(state, &ordered, Some("none")).map_err(AppError::Internal)?;
     }
 
     {
@@ -739,25 +1393,29 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
     if chain_empty {
         let keys = collect_api_keys(state);
         let mut buckets = Vec::new();
+        for prov in ["cerebras", "groq", "google", "nvidia"] {
+            if keys.contains_key(prov) {
+                buckets.push(curated_provider_models(prov));
+            }
+        }
         if keys.contains_key("openrouter") {
             match fetch_openrouter_free_models().await {
                 Ok(l) if !l.is_empty() => buckets.push(l),
                 _ => buckets.push(curated_openrouter_free()),
             }
         }
-        for prov in ["google", "nvidia", "groq", "cerebras"] {
-            if keys.contains_key(prov) {
-                buckets.push(curated_provider_models(prov));
-            }
-        }
         let chain = interleave_chains(buckets, keys.contains_key("openrouter"));
-        write_hermes_files(state, &chain).map_err(AppError::Internal)?;
+        let stats = load_model_stats(&state.pool).await;
+        let ordered = build_turn_chain(&chain, ModelTier::Balanced, &stats, &HashSet::new());
+        write_hermes_files(state, &ordered, Some("none")).map_err(AppError::Internal)?;
         let mut snap = state.hermes.snapshot.write().unwrap();
         snap.chain = chain;
         snap.last_sync_at = Some(Utc::now().to_rfc3339());
     } else {
         let chain = state.hermes.snapshot.read().unwrap().chain.clone();
-        write_hermes_files(state, &chain).map_err(AppError::Internal)?;
+        let stats = load_model_stats(&state.pool).await;
+        let ordered = build_turn_chain(&chain, ModelTier::Balanced, &stats, &HashSet::new());
+        write_hermes_files(state, &ordered, Some("none")).map_err(AppError::Internal)?;
     }
 
     state.hermes.stop().await;
@@ -846,9 +1504,18 @@ pub async fn status(state: &AppState) -> HermesStatus {
         }
     }
 
-    let primary = snap.chain.first().cloned();
-    let fallbacks = if snap.chain.len() > 1 {
-        snap.chain[1..].to_vec()
+    let stats = load_model_stats(&state.pool).await;
+    let ranked: Vec<ChainEntry> = build_turn_chain(&snap.chain, ModelTier::Balanced, &stats, &HashSet::new())
+        .into_iter()
+        .map(|mut entry| {
+            entry.stats = stats.get(&(entry.provider.clone(), entry.model.clone())).cloned();
+            entry
+        })
+        .collect();
+
+    let primary = ranked.first().cloned();
+    let fallbacks = if ranked.len() > 1 {
+        ranked[1..].to_vec()
     } else {
         Vec::new()
     };
@@ -1016,7 +1683,7 @@ pub enum TranslatedEvent {
     Delta(String),
     ToolStarted { tool: String, preview: Option<String> },
     ToolCompleted { tool: String, is_error: bool, duration: Option<f64> },
-    Completed { output: String, model: Option<String> },
+    Completed { output: String, model: Option<String>, output_tokens: Option<u64> },
     Failed(String),
     Cancelled,
     Ignore,
@@ -1048,6 +1715,9 @@ pub fn parse_hermes_sse_data(data: &str) -> TranslatedEvent {
         "run.completed" => TranslatedEvent::Completed {
             output: v.get("output").and_then(Value::as_str).unwrap_or("").to_string(),
             model: v.get("model").and_then(Value::as_str).map(str::to_string),
+            output_tokens: v
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
         },
         "run.failed" => TranslatedEvent::Failed(
             v.get("error")
@@ -1060,8 +1730,13 @@ pub fn parse_hermes_sse_data(data: &str) -> TranslatedEvent {
     }
 }
 
-/// Fetches the model reported by Hermes for a completed run, falling back to our active primary.
-pub async fn fetch_run_model(state: &AppState, hermes_run_id: &str) -> (Option<String>, Option<String>) {
+/// Fetches the model reported by Hermes for a completed run, falling back to `dispatched_primary`
+/// (the primary model written to `config.yaml` for this turn) or the snapshot head.
+pub async fn fetch_run_model(
+    state: &AppState,
+    hermes_run_id: &str,
+    dispatched_primary: Option<&ChainEntry>,
+) -> (Option<String>, Option<String>) {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -1089,6 +1764,9 @@ pub async fn fetch_run_model(state: &AppState, hermes_run_id: &str) -> (Option<S
                 }
             }
         }
+    }
+    if let Some(p) = dispatched_primary {
+        return (Some(p.model.clone()), Some(p.provider.clone()));
     }
     let primary = state.hermes.snapshot.read().unwrap().chain.first().cloned();
     match primary {
@@ -1134,18 +1812,26 @@ mod tests {
         assert_eq!(res[1].model, "qwen/qwen3-coder:free");
     }
 
+    fn entry(provider: &str, hermes_provider: &str, model: &str) -> ChainEntry {
+        ChainEntry {
+            provider: provider.into(),
+            hermes_provider: hermes_provider.into(),
+            model: model.into(),
+            tier: classify_tier(provider, model),
+            base_url: None,
+            context_length: Some(131072),
+            stats: None,
+        }
+    }
+
     #[test]
     fn interleave_spreads_across_providers_and_appends_free_router_tail() {
         let or = vec![
-            ChainEntry { provider: "openrouter".into(), hermes_provider: "openrouter".into(), model: "a:free".into(), base_url: None, context_length: Some(128000) },
-            ChainEntry { provider: "openrouter".into(), hermes_provider: "openrouter".into(), model: "b:free".into(), base_url: None, context_length: Some(128000) },
+            entry("openrouter", "openrouter", "a:free"),
+            entry("openrouter", "openrouter", "b:free"),
         ];
-        let g = vec![
-            ChainEntry { provider: "google".into(), hermes_provider: "gemini".into(), model: "gemini-2.5-flash".into(), base_url: None, context_length: Some(1000000) },
-        ];
-        let nv = vec![
-            ChainEntry { provider: "nvidia".into(), hermes_provider: "nvidia".into(), model: "nemotron".into(), base_url: None, context_length: Some(131072) },
-        ];
+        let g = vec![entry("google", "gemini", "gemini-2.5-flash")];
+        let nv = vec![entry("nvidia", "nvidia", "nemotron")];
 
         let chain = interleave_chains(vec![or, g, nv], true);
         let models: Vec<&str> = chain.iter().map(|e| e.model.as_str()).collect();
@@ -1159,25 +1845,30 @@ mod tests {
                 provider: "openrouter".into(),
                 hermes_provider: "openrouter".into(),
                 model: "nvidia/nemotron:free".into(),
+                tier: ModelTier::Strong,
                 base_url: Some("https://openrouter.ai/api/v1".into()),
                 context_length: Some(131072),
+                stats: None,
             },
             ChainEntry {
                 provider: "groq".into(),
                 hermes_provider: "custom".into(),
                 model: "llama-3.3-70b-versatile".into(),
+                tier: ModelTier::Balanced,
                 base_url: Some("https://api.groq.com/openai/v1".into()),
                 context_length: Some(131072),
+                stats: None,
             },
         ];
         let mut keys = HashMap::new();
         keys.insert("groq".into(), "gsk_test".into());
-        let yaml = render_config_yaml(&chain, "http://127.0.0.1:4173/mcp", Some("wb_tok"), &keys);
+        let yaml = render_config_yaml(&chain, "http://127.0.0.1:4173/mcp", Some("wb_tok"), &keys, Some("none"));
         assert!(yaml.contains("provider: openrouter"));
         assert!(yaml.contains("default: nvidia/nemotron:free"));
         assert!(yaml.contains("fallback_providers:"));
         assert!(yaml.contains("api_key: gsk_test"));
         assert!(yaml.contains("disabled_toolsets:"));
+        assert!(yaml.contains("reasoning_effort: none"));
         assert!(yaml.contains("- terminal"));
         assert!(yaml.contains("- file"));
         assert!(yaml.contains("- session_search"));
@@ -1202,8 +1893,8 @@ mod tests {
             TranslatedEvent::ToolCompleted { tool: "prs_list".into(), is_error: false, duration: Some(0.2) }
         );
         assert_eq!(
-            parse_hermes_sse_data(r#"{"event":"run.completed","output":"done"}"#),
-            TranslatedEvent::Completed { output: "done".into(), model: None }
+            parse_hermes_sse_data(r#"{"event":"run.completed","output":"done","usage":{"output_tokens":42}}"#),
+            TranslatedEvent::Completed { output: "done".into(), model: None, output_tokens: Some(42) }
         );
         assert_eq!(
             parse_hermes_sse_data(r#"{"event":"run.failed","error":"boom"}"#),
@@ -1242,24 +1933,78 @@ mod tests {
 
         let chain = interleave_chains(
             vec![vec![
-                ChainEntry {
-                    provider: "google".into(),
-                    hermes_provider: "gemini".into(),
-                    model: "gemini-2.0-flash".into(),
-                    base_url: None,
-                    context_length: Some(1_048_576),
-                },
-                ChainEntry {
-                    provider: "google".into(),
-                    hermes_provider: "gemini".into(),
-                    model: "gemini-3.8-flash".into(),
-                    base_url: None,
-                    context_length: Some(1_048_576),
-                },
+                entry("google", "gemini", "gemini-2.0-flash"),
+                entry("google", "gemini", "gemini-3.8-flash"),
             ]],
             false,
         );
         assert_eq!(chain.len(), 1);
         assert_eq!(chain[0].model, "gemini-3.8-flash");
+    }
+
+    #[test]
+    fn classifies_tiers_and_reasoning_effort() {
+        assert_eq!(classify_tier("cerebras", "qwen-3.8-27b"), ModelTier::Fast);
+        assert_eq!(classify_tier("cerebras", "gpt-oss-120b"), ModelTier::Balanced);
+        assert_eq!(classify_tier("groq", "qwen/qwen3.8-27b"), ModelTier::Fast);
+        assert_eq!(classify_tier("groq", "openai/gpt-oss-120b"), ModelTier::Balanced);
+        assert_eq!(classify_tier("google", "gemini-3.5-flash-lite"), ModelTier::Fast);
+        assert_eq!(classify_tier("google", "gemini-3.8-flash"), ModelTier::Balanced);
+        assert_eq!(classify_tier("openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"), ModelTier::Strong);
+        assert_eq!(classify_tier("openrouter", "nvidia/nemotron-3.5-lightning:free"), ModelTier::Fast);
+
+        assert_eq!(reasoning_effort_for(ModelTier::Fast, true), "none");
+        assert_eq!(reasoning_effort_for(ModelTier::Balanced, false), "none");
+        assert_eq!(reasoning_effort_for(ModelTier::Balanced, true), "low");
+        assert_eq!(reasoning_effort_for(ModelTier::Strong, false), "none");
+        assert_eq!(reasoning_effort_for(ModelTier::Strong, true), "medium");
+    }
+
+    #[test]
+    fn turn_chain_respects_tier_speed_priors_and_cooldowns() {
+        let pool = vec![
+            entry("openrouter", "openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"),
+            entry("google", "gemini", "gemini-3.8-flash"),
+            entry("groq", "custom", "openai/gpt-oss-120b"),
+            entry("cerebras", "custom", "gpt-oss-120b"),
+            entry("cerebras", "custom", "qwen-3.8-27b"),
+            entry("openrouter", "openrouter", OPENROUTER_FREE_ROUTER),
+        ];
+
+        // With no stats, Balanced picks Cerebras gpt-oss-120b first (fastest prior) and keeps openrouter/free last.
+        let balanced = build_turn_chain(&pool, ModelTier::Balanced, &HashMap::new(), &HashSet::new());
+        assert_eq!(balanced[0].provider, "cerebras");
+        assert_eq!(balanced[0].model, "gpt-oss-120b");
+        assert_eq!(balanced.last().unwrap().model, OPENROUTER_FREE_ROUTER);
+
+        // Fast picks Cerebras qwen-3.8-27b first.
+        let fast = build_turn_chain(&pool, ModelTier::Fast, &HashMap::new(), &HashSet::new());
+        assert_eq!(fast[0].model, "qwen-3.8-27b");
+
+        // Strong picks OpenRouter nemotron-3-ultra first, then falls back to Balanced Cerebras.
+        let strong = build_turn_chain(&pool, ModelTier::Strong, &HashMap::new(), &HashSet::new());
+        assert_eq!(strong[0].model, "nvidia/nemotron-3-ultra-550b-a55b:free");
+        assert_eq!(strong[1].provider, "cerebras");
+
+        // Cooldown demotes Cerebras gpt-oss-120b behind Groq gpt-oss-120b.
+        let mut stats = HashMap::new();
+        stats.insert(
+            ("cerebras".into(), "gpt-oss-120b".into()),
+            ModelStatsSummary {
+                sample_count: 1,
+                avg_ttft_ms: None,
+                avg_tps: None,
+                success_rate: Some(0.0),
+                stall_count: 1,
+                error_count: 0,
+                consecutive_failures: 1,
+                cooldown_until: Some((Utc::now() + chrono::Duration::minutes(5)).to_rfc3339()),
+                in_cooldown: true,
+                last_used_at: None,
+            },
+        );
+        let cooled = build_turn_chain(&pool, ModelTier::Balanced, &stats, &HashSet::new());
+        assert_eq!(cooled[0].provider, "groq");
+        assert_eq!(cooled[0].model, "openai/gpt-oss-120b");
     }
 }

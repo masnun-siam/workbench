@@ -177,6 +177,8 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("GET /api/frontdoor/assets/{id}", "front-door chat REST (UI only): binary image download"),
     ("GET /api/frontdoor/hermes/status", "UI-only Hermes front-door status & free-model chain"),
     ("POST /api/frontdoor/hermes/sync", "UI-only Hermes free-model catalog sync trigger"),
+    ("POST /api/frontdoor/hermes/benchmark", "UI-only Hermes manual model latency benchmark"),
+    ("DELETE /api/frontdoor/hermes/stats", "UI-only Hermes model telemetry reset"),
     ("PUT /api/frontdoor/hermes/keys", "UI-only Hermes provider API key & binary path configuration"),
     ("GET /api/frontdoor/hermes/memory", "UI-only Hermes persistent memory inspection"),
     ("PUT /api/frontdoor/hermes/memory", "UI-only Hermes SOUL.md/MEMORY.md/USER.md editor"),

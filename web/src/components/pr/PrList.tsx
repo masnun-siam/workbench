@@ -23,6 +23,8 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Tooltip } from "../ui/Tooltip";
 import { ListSkeleton } from "../ui/Skeleton";
 import {
+  canonicalPrKey,
+  dedupePrs,
   EMPTY_FILTER_FLAGS,
   PRIORITY_CHIP,
   prAwaitingReview,
@@ -104,7 +106,8 @@ const CI_VIEW = {
 } as const;
 
 export function PrList(props: Props) {
-  const { prs, filters, onFilters, viewer } = props;
+  const { filters, onFilters, viewer } = props;
+  const prs = useMemo(() => dedupePrs(props.prs), [props.prs]);
 
   const authors = useMemo(
     () => [...new Set(prs.map((p) => p.author?.login).filter(Boolean) as string[])].sort(),
@@ -319,7 +322,7 @@ export function PrList(props: Props) {
             const ci = CI_VIEW[checks.overall as keyof typeof CI_VIEW] ?? CI_VIEW.none;
             return (
               <button
-                key={`${pr.github_repo}#${pr.number}`}
+                key={canonicalPrKey(pr)}
                 type="button"
                 onClick={() => props.onSelect(pr)}
                 aria-current={active ? "true" : undefined}

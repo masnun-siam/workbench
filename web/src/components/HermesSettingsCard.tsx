@@ -5,9 +5,11 @@ import {
   AlertCircle,
   Brain,
   CheckCircle2,
+  Gauge,
   Key,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Save,
   Sparkles,
   Trash2,
@@ -37,6 +39,8 @@ export function HermesSettingsCard() {
   const [binOverride, setBinOverride] = useState("");
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [benchmarking, setBenchmarking] = useState(false);
+  const [resettingStats, setResettingStats] = useState(false);
   const [clearingMem, setClearingMem] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -146,6 +150,36 @@ export function HermesSettingsCard() {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Sync failed" });
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleBenchmark = async () => {
+    setBenchmarking(true);
+    setMsg(null);
+    try {
+      const next = await api.hermesBenchmark();
+      setStatus(next);
+      qc.invalidateQueries({ queryKey: ["hermes-status"] });
+      setMsg({ ok: true, text: "Benchmarked synced models and updated speed rankings" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Benchmark failed" });
+    } finally {
+      setBenchmarking(false);
+    }
+  };
+
+  const handleResetStats = async () => {
+    setResettingStats(true);
+    setMsg(null);
+    try {
+      const next = await api.hermesResetStats();
+      setStatus(next);
+      qc.invalidateQueries({ queryKey: ["hermes-status"] });
+      setMsg({ ok: true, text: "Reset model telemetry and cooldowns" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to reset stats" });
+    } finally {
+      setResettingStats(false);
     }
   };
 
@@ -314,11 +348,37 @@ export function HermesSettingsCard() {
       {/* Live fallback chain */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
-          <span className="text-body font-medium text-fg">Active free-model fallback chain ({chain.length})</span>
-          {status?.last_sync_at && (
-            <span className="text-caption text-fg-muted">
-              Last synced: <Time value={status.last_sync_at} />
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-body font-medium text-fg">Active free-model chain ({chain.length})</span>
+            {status?.last_sync_at && (
+              <span className="text-caption text-fg-muted">
+                Synced <Time value={status.last_sync_at} />
+              </span>
+            )}
+          </div>
+          {chain.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleBenchmark}
+                disabled={benchmarking || syncing}
+                className={secondaryBtn}
+                title="Probe synced models directly (max_tokens=16) to measure TTFT and speed"
+              >
+                {benchmarking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Gauge className="h-3.5 w-3.5" />}
+                Benchmark models
+              </button>
+              <button
+                type="button"
+                onClick={handleResetStats}
+                disabled={resettingStats || benchmarking}
+                className={secondaryBtn}
+                title="Clear observed latency stats and cooldowns"
+              >
+                {resettingStats ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                Reset stats
+              </button>
+            </div>
           )}
         </div>
         {status?.last_sync_error && (
@@ -335,27 +395,56 @@ export function HermesSettingsCard() {
             <div className="rounded-lg border border-line bg-surface">
               <div className="flex items-center gap-2 border-b border-line px-2.5 py-1 text-caption text-fg-muted">
                 <span className="w-6 shrink-0">Rank</span>
-                <span className="min-w-0 flex-1">Provider and model</span>
-                <span className="shrink-0">Context (tokens)</span>
+                <span className="min-w-0 flex-1">Provider, tier &amp; model</span>
+                <span className="shrink-0">TTFT / Speed / Health</span>
               </div>
               <ol className="divide-y divide-line">
-                {visibleChain.map((entry, idx) => (
-                  <li
-                    key={`${entry.provider}:${entry.model}`}
-                    className="flex items-center gap-2 px-2.5 py-1.5 text-caption"
-                  >
-                    <span className="w-6 shrink-0 font-mono text-fg-muted">#{idx + 1}</span>
-                    <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-caption text-accent">
-                      {entry.provider}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-fg" title={entry.model}>
-                      {entry.model}
-                    </span>
-                    {entry.context_length ? (
-                      <span className="shrink-0 font-mono text-fg-muted">{formatNumber(entry.context_length)}</span>
-                    ) : null}
-                  </li>
-                ))}
+                {visibleChain.map((entry, idx) => {
+                  const st = entry.stats;
+                  const tier = entry.tier ?? "balanced";
+                  const tierCls =
+                    tier === "fast"
+                      ? "bg-success/10 text-success"
+                      : tier === "strong"
+                        ? "bg-warning/10 text-warning"
+                        : "bg-accent/10 text-accent";
+                  const ttftText =
+                    st?.avg_ttft_ms != null
+                      ? st.avg_ttft_ms >= 1000
+                        ? `${(st.avg_ttft_ms / 1000).toFixed(1)}s`
+                        : `${Math.round(st.avg_ttft_ms)}ms`
+                      : "—";
+                  const tpsText = st?.avg_tps != null ? `${Math.round(st.avg_tps)} t/s` : null;
+                  const okPct = st?.success_rate != null ? `${Math.round(st.success_rate * 100)}%` : null;
+                  return (
+                    <li
+                      key={`${entry.provider}:${entry.model}`}
+                      className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-caption"
+                    >
+                      <span className="w-6 shrink-0 font-mono text-fg-muted">#{idx + 1}</span>
+                      <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-caption text-accent">
+                        {entry.provider}
+                      </span>
+                      <span className={`rounded px-1.5 py-0.5 font-mono text-caption ${tierCls}`}>{tier}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-fg" title={entry.model}>
+                        {entry.model}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-2 font-mono text-fg-muted">
+                        {st?.in_cooldown && (
+                          <span className="rounded bg-danger/10 px-1.5 py-0.5 text-danger" title="Temporarily cooled down after stall/error">
+                            cooldown
+                          </span>
+                        )}
+                        <span title={st ? `EMA TTFT over ${st.sample_count} samples` : "No samples yet"}>{ttftText}</span>
+                        {tpsText && <span title="EMA output speed">{tpsText}</span>}
+                        {okPct && <span title="Rolling success rate">{okPct}</span>}
+                        {!st && entry.context_length ? (
+                          <span>{formatNumber(entry.context_length)}</span>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
             </div>
             {chain.length > CHAIN_LIMIT && (

@@ -1022,12 +1022,29 @@ export interface FrontdoorAttachment {
   url: string;
 }
 
+export type HermesModelTier = "fast" | "balanced" | "strong";
+
+export interface HermesModelStats {
+  sample_count: number;
+  avg_ttft_ms?: number | null;
+  avg_tps?: number | null;
+  success_rate?: number | null;
+  stall_count: number;
+  error_count: number;
+  consecutive_failures: number;
+  cooldown_until?: string | null;
+  in_cooldown: boolean;
+  last_used_at?: string | null;
+}
+
 export interface HermesChainEntry {
   provider: string;
   hermes_provider: string;
   model: string;
+  tier?: HermesModelTier;
   base_url?: string | null;
   context_length?: number | null;
+  stats?: HermesModelStats | null;
 }
 
 export interface HermesProviderKeyStatus {

@@ -34,6 +34,7 @@ type Item =
   | { kind: "user"; key: string; text: string; attachments?: FrontdoorAttachment[]; modelNote?: string; toolsNote?: string }
   | { kind: "assistant"; key: string; text: string; modelBadge?: string }
   | { kind: "tools"; key: string; tools: ToolInfo[] }
+  | { kind: "status"; key: string; text: string }
   | { kind: "error"; key: string; text: string };
 
 interface Recipe {
@@ -97,9 +98,15 @@ const BUILTIN_RECIPES: Recipe[] = [
 function formatModelBadge(p: Record<string, unknown>): string | undefined {
   const m = typeof p.model_used === "string" && p.model_used.trim() ? p.model_used.trim() : undefined;
   const prov = typeof p.provider_used === "string" && p.provider_used.trim() ? p.provider_used.trim() : undefined;
+  const tier = typeof p.tier === "string" && p.tier.trim() ? p.tier.trim() : undefined;
+  const ttftMs = typeof p.ttft_ms === "number" && Number.isFinite(p.ttft_ms) && p.ttft_ms > 0 ? p.ttft_ms : undefined;
   if (!m) return undefined;
   const shortModel = m.replace(/:free$/, "").split("/").pop() || m;
-  return prov ? `${shortModel} · ${prov}` : shortModel;
+  const parts = [shortModel];
+  if (prov) parts.push(prov);
+  if (tier) parts.push(tier);
+  if (ttftMs !== undefined) parts.push(ttftMs >= 1000 ? `${(ttftMs / 1000).toFixed(1)}s` : `${Math.round(ttftMs)}ms`);
+  return parts.join(" · ");
 }
 
 function buildItems(events: RunEventRecord[]): Item[] {
@@ -156,6 +163,11 @@ function buildItems(events: RunEventRecord[]): Item[] {
         const last = out[out.length - 1];
         if (last?.kind === "tools") last.tools.push(...tools);
         else out.push({ kind: "tools", key: `t${ev.seq}`, tools });
+        break;
+      }
+      case "status": {
+        const text = typeof p.text === "string" ? p.text.trim() : "";
+        if (text) out.push({ kind: "status", key: `s${ev.seq}`, text });
         break;
       }
       case "result":
@@ -670,6 +682,14 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                     </span>
                   )}
                 </div>
+              </div>
+            );
+          }
+          if (it.kind === "status") {
+            return (
+              <div key={it.key} className="flex items-center gap-1.5 px-1 text-caption text-fg-muted">
+                <RotateCcw className="h-3 w-3 shrink-0 text-warning" aria-hidden />
+                <span className="min-w-0 break-words">{it.text}</span>
               </div>
             );
           }

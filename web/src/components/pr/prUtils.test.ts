@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { GitHubPr, PrCheck } from "../../types";
 import {
+  canonicalPrKey,
+  dedupePrs,
   filterFromParam,
   filterToParam,
   mergeButtonTone,
@@ -76,5 +78,26 @@ describe("tile predicates", () => {
     expect(prAwaitingReview(pr({ reviewDecision: "APPROVED" }))).toBe(false);
     expect(prAwaitingReview(pr({ isDraft: true }))).toBe(false);
     expect(prAwaitingReview(pr({ state: "MERGED" }))).toBe(false);
+  });
+});
+
+describe("dedupePrs", () => {
+  it("deduplicates PRs from repo aliases/redirects by canonical URL, preserving first occurrence", () => {
+    const a = pr({ number: 12, github_repo: "TradeCompanyCRM/trade-crm", url: "https://github.com/TradeCompanyCRM/trade-crm/pull/12" });
+    const aDup = pr({ number: 12, github_repo: "blubird-interactiveltd/trade-crm", url: "https://github.com/tradecompanycrm/trade-crm/pull/12/" });
+    const b = pr({ number: 13, github_repo: "TradeCompanyCRM/trade-crm", url: "https://github.com/TradeCompanyCRM/trade-crm/pull/13" });
+    const out = dedupePrs([a, aDup, b]);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toBe(a);
+    expect(out[1]).toBe(b);
+  });
+
+  it("falls back to normalized repo#number when url is absent", () => {
+    const a = pr({ number: 5, github_repo: "Org/Repo", url: "" });
+    const aDup = pr({ number: 5, github_repo: "org/repo.git", url: "" });
+    const b = pr({ number: 5, github_repo: "org/other", url: "" });
+    expect(canonicalPrKey(a)).toBe("org/repo#5");
+    expect(canonicalPrKey(aDup)).toBe("org/repo#5");
+    expect(dedupePrs([a, aDup, b])).toEqual([a, b]);
   });
 });

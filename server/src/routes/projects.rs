@@ -239,21 +239,47 @@ pub async fn project_git_status(
 
 fn collect_project_repos(proj: &ProjectRecord, specific_repo: Option<&str>) -> Vec<String> {
     let mut repos_to_query: Vec<String> = Vec::new();
-    if let Some(specific) = specific_repo.map(str::trim).filter(|s| !s.is_empty()) {
-        repos_to_query.push(specific.to_string());
-    } else {
-        if let Some(gh) = proj.github_repo.as_ref().filter(|s| !s.trim().is_empty()) {
-            repos_to_query.push(gh.clone());
+    let mut seen_norm: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut push_unique = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return;
         }
-        if let Some(rj) = proj.repos_json.as_deref() {
+        let norm = projects::normalize_repo(trimmed).unwrap_or_else(|| trimmed.to_lowercase());
+        if seen_norm.insert(norm) {
+            repos_to_query.push(trimmed.to_string());
+        }
+    };
+
+    if let Some(specific) = specific_repo.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique(specific);
+    } else {
+        if let Some(gh) = proj.github_repo.as_deref() {
+            push_unique(gh);
+        }
+        // Prefer the live `.blubird/repos.json` on disk so edits take effect before the next scan.
+        let live_repos_json =
+            std::fs::read_to_string(PathBuf::from(&proj.path).join(".blubird/repos.json")).ok();
+        if let Some(rj) = live_repos_json.as_deref().or(proj.repos_json.as_deref()) {
             for (slug, _) in projects::extract_product_repos(rj) {
-                if !repos_to_query.contains(&slug) {
-                    repos_to_query.push(slug);
-                }
+                push_unique(&slug);
             }
         }
     }
     repos_to_query
+}
+
+/// Canonical deduplication key for a GitHub PR, issue, or epic.
+/// Prefers the canonical `url` (which stays identical across repo renames/aliases/redirects),
+/// falling back to normalized `owner/repo#number` when `url` is absent.
+fn canonical_item_key(url: &str, github_repo: &str, number: i64) -> String {
+    let normalized_url = url.trim().trim_end_matches('/').to_lowercase();
+    if !normalized_url.is_empty() {
+        return normalized_url;
+    }
+    let normalized_repo = projects::normalize_repo(github_repo)
+        .unwrap_or_else(|| github_repo.trim().to_lowercase());
+    format!("{normalized_repo}#{number}")
 }
 
 /// Most issues fetched per repository.
@@ -281,6 +307,7 @@ where
     let state_filter = q.state.as_deref().unwrap_or("open").to_string();
     let claimed = coordinator_monitor::active_claimed_issues(None);
     let mut all_issues = Vec::new();
+    let mut seen_issues = std::collections::HashSet::new();
     let mut truncated = repos_to_query.len() > ISSUES_REPO_LIMIT;
     for repo in repos_to_query.into_iter().take(ISSUES_REPO_LIMIT) {
         let mut items = fetch_fn(repo, state_filter.clone())
@@ -294,7 +321,12 @@ where
                 issue.coordinator_claimed = true;
             }
         }
-        all_issues.extend(items);
+        for issue in items {
+            let key = canonical_item_key(&issue.url, &issue.github_repo, issue.number);
+            if seen_issues.insert(key) {
+                all_issues.push(issue);
+            }
+        }
     }
 
     all_issues.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -317,11 +349,17 @@ where
 
     let state_filter = q.state.as_deref().unwrap_or("open").to_string();
     let mut all_prs = Vec::new();
+    let mut seen_prs = std::collections::HashSet::new();
     for repo in repos_to_query.into_iter().take(6) {
         let items = fetch_fn(repo, state_filter.clone())
             .await
             .map_err(|err| AppError::BadGateway(err.to_string()))?;
-        all_prs.extend(items);
+        for pr in items {
+            let key = canonical_item_key(&pr.url, &pr.github_repo, pr.number);
+            if seen_prs.insert(key) {
+                all_prs.push(pr);
+            }
+        }
     }
     all_prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(all_prs)
@@ -605,10 +643,18 @@ pub async fn project_epics(
 
     let results = futures::future::join_all(futs).await;
     let mut epics = Vec::new();
+    let mut seen_epics = std::collections::HashSet::new();
     let mut first_err = None;
     for res in results {
         match res {
-            Ok(items) => epics.extend(items),
+            Ok(items) => {
+                for epic in items {
+                    let key = canonical_item_key(&epic.url, &epic.github_repo, epic.number);
+                    if seen_epics.insert(key) {
+                        epics.push(epic);
+                    }
+                }
+            }
             Err(e) => {
                 if first_err.is_none() {
                     first_err = Some(e);
@@ -838,5 +884,119 @@ mod tests {
         let h = truncation_headers(true);
         assert_eq!(h.get("X-Result-Truncated").unwrap(), "true");
         assert!(truncation_headers(false).is_empty());
+    }
+
+    fn sample_pr(repo: &str, number: i64, url: &str, updated_at: &str) -> GitHubPr {
+        GitHubPr {
+            number,
+            title: format!("PR #{number}"),
+            state: "OPEN".into(),
+            is_draft: false,
+            head_ref_name: format!("feat/{number}"),
+            base_ref_name: "main".into(),
+            review_decision: None,
+            url: url.into(),
+            updated_at: updated_at.into(),
+            author: None,
+            status_check_rollup: None,
+            additions: None,
+            deletions: None,
+            mergeable: None,
+            labels: None,
+            review_requests: None,
+            created_at: None,
+            github_repo: repo.into(),
+        }
+    }
+
+    #[test]
+    fn collect_project_repos_normalizes_and_prefers_live_repos_json() {
+        let mut proj = sample_project(Some("TradeCompanyCRM/trade-crm"));
+        proj.repos_json = Some(
+            r#"{"repos":[{"repo":"tradecompanycrm/trade-crm.git"},{"repo":"Org/Api/"},{"repo":"org/api"}]}"#
+                .to_string(),
+        );
+        let repos = collect_project_repos(&proj, None);
+        assert_eq!(repos, vec!["TradeCompanyCRM/trade-crm", "Org/Api/"]);
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let bb = tmp.path().join(".blubird");
+        std::fs::create_dir_all(&bb).unwrap();
+        std::fs::write(
+            bb.join("repos.json"),
+            r#"{"repos":[{"repo":"TradeCompanyCRM/trade-crm"}]}"#,
+        )
+        .unwrap();
+        let mut live_proj = sample_project(Some("TradeCompanyCRM/trade-crm"));
+        live_proj.path = tmp.path().to_string_lossy().to_string();
+        live_proj.repos_json =
+            Some(r#"{"repos":[{"repo":"blubird-interactiveltd/trade-crm"}]}"#.to_string());
+        assert_eq!(
+            collect_project_repos(&live_proj, None),
+            vec!["TradeCompanyCRM/trade-crm"]
+        );
+    }
+
+    #[tokio::test]
+    async fn project_prs_deduplicates_across_repo_aliases_and_redirects() {
+        let mut proj = sample_project(Some("TradeCompanyCRM/trade-crm"));
+        proj.repos_json = Some(
+            r#"{"repos":[{"repo":"blubird-interactiveltd/trade-crm"}]}"#.to_string(),
+        );
+
+        let prs = fetch_project_prs_with(&proj, &no_filter(), |repo, _| async move {
+            Ok(vec![
+                sample_pr(
+                    &repo,
+                    42,
+                    "https://github.com/TradeCompanyCRM/trade-crm/pull/42",
+                    "2026-12-14T10:00:00Z",
+                ),
+                sample_pr(
+                    &repo,
+                    43,
+                    "https://github.com/TradeCompanyCRM/trade-crm/pull/43/",
+                    "2026-12-14T11:00:00Z",
+                ),
+            ])
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(prs.len(), 2);
+        assert_eq!(prs[0].number, 43);
+        assert_eq!(prs[0].github_repo, "TradeCompanyCRM/trade-crm");
+        assert_eq!(prs[1].number, 42);
+        assert_eq!(prs[1].github_repo, "TradeCompanyCRM/trade-crm");
+    }
+
+    #[tokio::test]
+    async fn project_issues_deduplicates_across_repo_aliases_and_redirects() {
+        let mut proj = sample_project(Some("TradeCompanyCRM/trade-crm"));
+        proj.repos_json = Some(
+            r#"{"repos":[{"repo":"blubird-interactiveltd/trade-crm"}]}"#.to_string(),
+        );
+
+        let (list, truncated) = fetch_project_issues_with(&proj, &no_filter(), |repo, _| async move {
+            Ok(vec![GitHubIssue {
+                number: 7,
+                title: "Issue 7".into(),
+                state: "OPEN".into(),
+                url: "https://github.com/TradeCompanyCRM/trade-crm/issues/7".into(),
+                body: None,
+                updated_at: "2026-12-14T10:00:00Z".into(),
+                labels: vec![],
+                assignees: vec![],
+                github_repo: repo,
+                coordinator_claimed: false,
+                project_items: vec![],
+            }])
+        })
+        .await
+        .unwrap();
+
+        assert!(!truncated);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].github_repo, "TradeCompanyCRM/trade-crm");
     }
 }

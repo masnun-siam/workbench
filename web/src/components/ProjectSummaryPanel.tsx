@@ -43,6 +43,7 @@ import type {
   RepoSummaryInfo,
 } from "../types";
 import { CoordinatorRunControls, NewCoordinatorModal } from "./CoordinatorControls";
+import { dedupePrs } from "./pr/prUtils";
 import SearchableSelect from "./SearchableSelect";
 import Select from "./Select";
 import { Dialog } from "./ui/Dialog";
@@ -137,7 +138,7 @@ export function ProjectSummaryPanel({
   const activeRuns = summary?.active_runs ?? [];
   const activePtys = summary?.active_pty_sessions ?? [];
   const epics = epicsQ.data ?? [];
-  const openPrs = prsQ.data ?? [];
+  const openPrs = useMemo(() => dedupePrs(prsQ.data ?? []), [prsQ.data]);
 
   const liveCoordinators = useMemo(
     () => coordinators.filter((c) => c.is_live),

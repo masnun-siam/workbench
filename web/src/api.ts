@@ -361,6 +361,8 @@ export const api = {
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}`, { method: "DELETE" }),
   hermesStatus: () => req<HermesStatus>("/api/frontdoor/hermes/status"),
   hermesSync: () => req<HermesStatus>("/api/frontdoor/hermes/sync", { method: "POST" }),
+  hermesBenchmark: () => req<HermesStatus>("/api/frontdoor/hermes/benchmark", { method: "POST" }),
+  hermesResetStats: () => req<HermesStatus>("/api/frontdoor/hermes/stats", { method: "DELETE" }),
   hermesUpdateKeys: (body: { provider?: string; api_key?: string | null; hermes_bin?: string | null }) =>
     req<HermesStatus>("/api/frontdoor/hermes/keys", { method: "PUT", body: JSON.stringify(body) }),
   hermesGetMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory"),

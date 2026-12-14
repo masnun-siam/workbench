@@ -36,24 +36,25 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - Because `pipeline::redeem` blocks any client starting with `frontdoor:`, Hermes can never self-approve outward tokens.
   - While a Hermes turn is running, Workbench tracks the active Hermes `chat_id` (serializing Hermes turns or binding per-turn) so outward confirmations created by `frontdoor:hermes` are attached to that exact `chat_id` and render Approve / Deny cards inside the right chat.
 
-## 4. Free-model routing, sync & rate-limit resilience
+## 4. Free-model routing, speed optimization & rate-limit resilience
 
-- **Architecture**: Hermes's native `fallback_providers` + `credential_pools` (which handle `429`, `402`, `403`, `5xx`, reset-header cooldowns, and exponential backoff mid-session without losing conversation/tool state) paired with a **Workbench-managed free-model sync** that keeps `~/.workbench/hermes/config.yaml` fresh.
+- **Architecture**: Hermes's native `fallback_providers` + `credential_pools` paired with **per-turn `jev` tier routing**, **zero-restart dynamic `config.yaml` ordering**, **passive SQLite latency telemetry**, and **TTFT stall auto-failover**.
+- **Per-turn `jev` routing** (added to the existing `frontdoor.route` `jev eval` call — zero extra round-trip):
+  - `tier`: `fast | balanced | strong` (default `balanced` when `jev` is off or confidence `< 0.6`).
+  - `needs_reasoning`: `noul` (`≥ 0.5`).
+  - Mapped to Hermes `agent.reasoning_effort` per turn: `fast` or `needs_reasoning < 0.5` → `none`; `balanced` + reasoning → `low`; `strong` + reasoning → `medium`.
+- **Tier classification & speed-first ordering**:
+  - `fast`: Cerebras `qwen-3.8-27b`, Groq `qwen3.8-27b`, Gemini `flash-lite`, OpenRouter `:free` fast/mini/nano/lightning models.
+  - `balanced` *(default)*: Cerebras `gpt-oss-120b`, Groq `gpt-oss-120b`, Gemini `3.8-flash` / `flash-latest`, OpenRouter `:free` mid-tier models.
+  - `strong`: OpenRouter `:free` flagship/large models (`nemotron-3-ultra`, `deepseek`, `glm-5.3`, large `qwen3`), backed by `balanced` right behind them.
+  - Under `hermes_turn_lock`, Workbench atomically rewrites `~/.workbench/hermes/config.yaml` right before `POST /v1/runs` with the chosen tier's fastest healthy model as `model.default`, remaining tier models (interleaved across providers) + adjacent tiers + `openrouter/free` as `fallback_providers`, and `agent.reasoning_effort`. Hermes's mtime-cached config loader picks it up immediately with no daemon restart.
+- **Passive telemetry & TTFT stall failover**:
+  - Rolling 20-turn window per `(provider, model)` in SQLite (`hermes_model_stats`: EMA TTFT, EMA tok/s, success/error/stall counts, cooldown timestamp), blended with provider speed priors (`cerebras > groq > google > nvidia > openrouter`) until ≥ 3 samples exist.
+  - TTFT stall timeout (`10s` fast, `15s` balanced, `25s` strong) stops on first text delta or first tool call. On stall, Workbench calls `POST /v1/runs/{id}/stop`, cools down that model (`5 min` → `15 min`), emits an inline failover notice, and auto-retries up to 2 times on the next healthy model.
 - **Provider pool** (auto-enabled based on which keys are configured in `~/.workbench/config.toml` or env vars; standard free-tier data terms accepted for personal Workbench use):
-  - **OpenRouter (`:free`)** — live discovery via `GET https://openrouter.ai/api/v1/models`
-  - **Google AI Studio** (Gemini free tier)
-  - **NVIDIA NIM** (`build.nvidia.com`)
-  - **Groq**
-  - **Cerebras**
-- **Strict filtering & zero-spend safety**:
-  - OpenRouter discovery filters strictly to `:free`-suffixed models that declare **tool-calling** support and **`context_length >= 64000`**. Never emit paid OpenRouter model IDs.
-  - Curated high-reliability tool-capable free models (≥64k context where available) are merged for each other configured provider.
-- **Cross-provider interleaving & ranking**:
-  - Rank candidates by tool-calling quality tier + context length + health, then **interleave across configured providers** (e.g., Provider A #1 → Provider B #1 → Provider C #1 → Provider A #2 → …) so hitting one provider's RPM/daily cap fails straight over to a different provider.
-  - Append `openrouter/free` (dynamic router) as the catch-all tail whenever an OpenRouter key is configured.
+  - **Cerebras**, **Groq**, **Google AI Studio** (Gemini free tier), **NVIDIA NIM**, and **OpenRouter (`:free`)** (live discovery via `GET https://openrouter.ai/api/v1/models`, strictly `:free`, tool-capable, `>= 64000` context).
 - **Sync cadence**:
   - Runs automatically on Workbench startup and every **6 hours**, plus on-demand via Settings ("Sync free models now").
-  - Regenerates `~/.workbench/hermes/config.yaml` and reloads Hermes cleanly when idle (never interrupting an active turn).
 
 ## 5. Secrets & configuration (`~/.workbench/config.toml`)
 
@@ -69,8 +70,10 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - Translate Hermes `api_server` SSE frames into the same event shapes the UI already renders (`init`, `assistant`, `tool_use`, `tool_result`, `result`, plus `user_message`).
   - Record the actual model + provider that answered (e.g. `model_used`, `provider_used`) on the assistant/result event so the UI can display a subtle badge.
 - **New Hermes management endpoints** (registered in MCP coverage exclusions or mapped appropriately):
-  - `GET /api/frontdoor/hermes/status` — installed/running/version, active primary + fallback chain, last sync time, configured providers (masked keys + source `config|env|none`).
+  - `GET /api/frontdoor/hermes/status` — installed/running/version, active speed-ranked chain with tier badges & telemetry stats, last sync time, configured providers (masked keys + source `config|env|none`).
   - `POST /api/frontdoor/hermes/sync` — trigger immediate free-model catalog sync + reload.
+  - `POST /api/frontdoor/hermes/benchmark` — run parallel direct-HTTP latency probes (`max_tokens: 16`) across synced models to populate telemetry stats.
+  - `DELETE /api/frontdoor/hermes/stats` — reset persisted model telemetry and cooldowns.
   - `PUT /api/frontdoor/hermes/keys` — save/remove provider API keys in `config.toml` (`0o600`) and trigger sync.
   - `GET /api/frontdoor/hermes/memory` & `DELETE /api/frontdoor/hermes/memory` — inspect or clear Hermes `MEMORY.md` / `USER.md`.
 
