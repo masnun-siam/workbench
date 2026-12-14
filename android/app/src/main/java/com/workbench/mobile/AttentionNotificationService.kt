@@ -103,6 +103,7 @@ class AttentionNotificationService : Service() {
             try {
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
+                        WorkbenchWidgetProvider.markOffline(this@AttentionNotificationService)
                         updateStatusNotification("Workbench unreachable (HTTP ${resp.code})")
                         delay(backoffMs)
                         backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
@@ -125,6 +126,7 @@ class AttentionNotificationService : Service() {
                     }
                 }
             } catch (_: Exception) {
+                WorkbenchWidgetProvider.markOffline(this)
                 updateStatusNotification("Reconnecting to Workbench…")
             }
 
@@ -139,7 +141,12 @@ class AttentionNotificationService : Service() {
             "snapshot" -> {
                 val snap = obj["snapshot"]?.jsonObject ?: return
                 val activeCount = snap["active_count"]?.jsonPrimitive?.intOrNull ?: 0
-                WorkbenchWidgetProvider.updateCount(this, activeCount)
+                runCatching {
+                    val full = com.workbench.mobile.api.WorkbenchApi.SHARED_JSON.decodeFromJsonElement(
+                        com.workbench.mobile.api.AttentionSnapshot.serializer(), snap
+                    )
+                    WorkbenchWidgetProvider.pushSnapshot(this, full)
+                }
                 val statusText = if (activeCount > 0) {
                     "$activeCount item${if (activeCount == 1) "" else "s"} need attention"
                 } else {
@@ -241,6 +248,9 @@ class AttentionNotificationService : Service() {
         const val ACTION_STOP = "com.workbench.mobile.STOP_ATTENTION"
         const val EXTRA_OPEN_RUN_ID = "extra_open_run_id"
         const val EXTRA_ACTION = "extra_action"
+        /** A `WbTab` enum name (e.g. "ASK", "PR_REVIEW") to switch to on launch. */
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_OPEN_PROJECT_ID = "extra_open_project_id"
         const val ACTION_OPEN_RUNS = "open_runs"
         const val ACTION_OPEN_ATTENTION = "open_attention"
         const val ACTION_VOICE_NOTE = "voice_note"

@@ -207,7 +207,8 @@ data class PendingLaunchAction(
     val openTab: WbTab? = null,
     val shareTitle: String? = null,
     val shareBody: String? = null,
-    val openNoteCreate: Boolean = false
+    val openNoteCreate: Boolean = false,
+    val openProjectId: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -250,7 +251,16 @@ class MainActivity : ComponentActivity() {
             else -> {
                 val runId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_RUN_ID)
                 val action = intent.getStringExtra(AttentionNotificationService.EXTRA_ACTION)
-                if (!runId.isNullOrBlank()) {
+                val tabExtra = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_TAB)
+                    ?.let { name -> WbTab.values().firstOrNull { it.name == name } }
+                if (tabExtra != null) {
+                    pendingLaunch.value = PendingLaunchAction(
+                        openRunId = runId?.takeIf { it.isNotBlank() },
+                        openTab = tabExtra,
+                        openProjectId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_PROJECT_ID)
+                            ?.takeIf { it.isNotBlank() }
+                    )
+                } else if (!runId.isNullOrBlank()) {
                     pendingLaunch.value = PendingLaunchAction(
                         openRunId = runId,
                         openTab = WbTab.RUNS
@@ -399,6 +409,9 @@ private fun WorkbenchNativeApp(
         val act = pendingLaunch ?: return@LaunchedEffect
         if (!act.openRunId.isNullOrBlank()) {
             openRunId = act.openRunId
+        }
+        if (!act.openProjectId.isNullOrBlank()) {
+            selectedProjectId = act.openProjectId
         }
         if (act.openTab != null) {
             currentTab = act.openTab
@@ -618,7 +631,7 @@ private fun WorkbenchNativeApp(
 
         else -> {
             val api = remember(currentRoute.route.url, currentProfile.token) {
-                WorkbenchApi(currentRoute.route.url, currentProfile.token)
+                WorkbenchApi(currentRoute.route.url, currentProfile.token, currentProfile.id)
             }
             var globalProjects by remember(api.baseUrl) { mutableStateOf<List<ProjectRecord>>(emptyList()) }
             var recentProjectIds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -646,7 +659,10 @@ private fun WorkbenchNativeApp(
             }
             LaunchedEffect(api.baseUrl) {
                 while (true) {
-                    runCatching { api.getAttention() }.onSuccess { attentionCount = it.totalCount }
+                    runCatching { api.getAttention() }.onSuccess {
+                        attentionCount = it.totalCount
+                        WorkbenchWidgetProvider.pushSnapshot(context.applicationContext, it)
+                    }
                     delay(30_000)
                 }
             }
@@ -1345,6 +1361,9 @@ private fun ConnectingOrOfflineScreen(
                 Text("Switch or manage servers", color = Zinc400, fontSize = 12.sp)
             }
         }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        com.workbench.mobile.ui.OfflineSnapshotSection(profileId = profile.id, offline = !isProbing)
     }
 }
 

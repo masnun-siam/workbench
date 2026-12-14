@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Workbench</string>
+    <string name="widget_item_icon">Attention item type</string>
 </resources>
