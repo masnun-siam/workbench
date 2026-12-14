@@ -570,6 +570,7 @@ pub async fn project_summary(
         .collect();
 
     let cleanup_config = ProjectCleanupConfig::from_json(proj.cleanup_config_json.as_deref());
+    let maintenance = crate::services::git_maintenance::status_for(&resolved);
 
     Ok(Json(ProjectSummaryResponse {
         project_id: proj.id,
@@ -578,6 +579,7 @@ pub async fn project_summary(
         active_runs,
         active_pty_sessions,
         cleanup_config,
+        maintenance,
     }))
 }
 

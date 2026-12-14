@@ -3,6 +3,7 @@ pub mod attention;
 pub mod dictation;
 pub mod frontdoor;
 pub mod jev;
+pub mod maintenance;
 pub mod make;
 pub mod notes;
 pub mod ops;
@@ -87,6 +88,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/projects/{id}/summary", get(projects::project_summary))
         .route("/api/projects/{id}/epics", get(projects::project_epics))
         .route("/api/projects/{id}/git/action", post(projects::project_git_action))
+        .route("/api/projects/{id}/maintenance/preview", get(maintenance::preview))
+        .route("/api/projects/{id}/maintenance/sync-branches", post(maintenance::sync_branches))
+        .route("/api/projects/{id}/maintenance/backmerge", post(maintenance::backmerge))
+        .route("/api/projects/{id}/maintenance/close-epics", post(maintenance::close_epics))
         .route("/api/projects/{id}/cleanup-config", put(projects::update_project_cleanup_config))
         .route("/api/projects/{id}/cleanup/preview", get(projects::project_cleanup_preview))
         .route("/api/projects/{id}/cleanup/run", post(projects::project_cleanup_run))

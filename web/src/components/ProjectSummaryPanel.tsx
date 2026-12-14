@@ -13,6 +13,7 @@ import {
   ExternalLink,
   FolderGit2,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   HardDrive,
   Layers,
@@ -26,6 +27,7 @@ import {
   Sparkles,
   Terminal as TerminalIcon,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -50,6 +52,7 @@ import { ErrorState } from "./ui/ListState";
 import { ListSkeleton, Skeleton } from "./ui/Skeleton";
 import { PermissionModeChip } from "./ui/PermissionModeChip";
 import { useAgentLaunch } from "../lib/agentLaunch";
+import { ProjectMaintenanceModal, SyncOutcomeBadge } from "./ProjectMaintenanceModal";
 
 interface ProjectSummaryPanelProps {
   project: ProjectRecord;
@@ -103,6 +106,8 @@ export function ProjectSummaryPanel({
   const [showCleanupModal, setShowCleanupModal] = useState(false);
   const [showNewCoordinator, setShowNewCoordinator] = useState(false);
   const [showAllEpics, setShowAllEpics] = useState(false);
+  const [maintenance, setMaintenance] = useState<{ open: boolean; repoPath?: string }>({ open: false });
+  const launchAgent = useAgentLaunch();
 
   const summaryQ = useQuery({
     queryKey: ["project-summary", project.id],
@@ -223,6 +228,38 @@ export function ProjectSummaryPanel({
     }
   };
 
+  const epicRunByKey = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of summary?.maintenance?.epic_runs ?? []) m.set(`${r.github_repo.toLowerCase()}#${r.number}`, r.run_id);
+    return m;
+  }, [summary]);
+
+  const completedEpics = useMemo(
+    () => epics.filter((e) => e.total_children > 0 && e.open_children === 0),
+    [epics]
+  );
+
+  /** Starts the agent that drafts each closing summary, asks for approval in its terminal, then closes. */
+  const closeEpics = async (list: ProjectEpicSummary[]) => {
+    if (list.length === 0) return;
+    const title = list.length === 1 ? `Close epic #${list[0].number}` : `Close ${list.length} completed epics`;
+    const run = await launchAgent({
+      title,
+      mode: defaultPermissionMode,
+      skillOrPrompt: "Drafts a closing summary for each epic, asks you to approve it in the run, then comments and closes.",
+      args: list.map((e) => `${e.github_repo}#${e.number}`).join(", "),
+      repo: project.name,
+      engine: defaultEngine,
+      start: () =>
+        api.projectCloseEpics(project.id, {
+          epics: list.map((e) => ({ github_repo: e.github_repo, number: e.number })),
+          engine: defaultEngine,
+          permission_mode: defaultPermissionMode,
+        }),
+    });
+    if (run) await qc.invalidateQueries({ queryKey: ["project-summary", project.id] });
+  };
+
   const codeRepos = useMemo(() => {
     const nonDocs = repos.filter((r) => !r.is_docs_repo && r.exists);
     return nonDocs.length > 0 ? nonDocs : repos.filter((r) => r.exists);
@@ -260,6 +297,14 @@ export function ProjectSummaryPanel({
           >
             <Sparkles className="h-3.5 w-3.5 text-warning" />
             Cleanup
+          </button>
+          <button
+            onClick={() => setMaintenance({ open: true })}
+            title="Sync branches with their base, back-merge main into staging, close completed epics"
+            className="inline-flex items-center gap-1.5 hit-target rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line hover:text-white transition-colors"
+          >
+            <Wrench className="h-3.5 w-3.5 text-accent" aria-hidden />
+            Maintenance
           </button>
         </div>
 
@@ -309,6 +354,17 @@ export function ProjectSummaryPanel({
                 </span>
               )}
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+            {completedEpics.length > 1 && (
+              <button
+                type="button"
+                onClick={() => void closeEpics(completedEpics.filter((e) => !epicRunByKey.has(`${e.github_repo.toLowerCase()}#${e.number}`)))}
+                className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:bg-line"
+              >
+                <CheckCircle2 className="h-3 w-3 text-success" aria-hidden />
+                Close {completedEpics.length} completed
+              </button>
+            )}
             {!epicsQ.isLoading && totalEpicChildren.total > 0 && (
               <span className="text-caption text-fg-muted">
                 <span className="text-success font-medium">{totalEpicChildren.done} done</span>
@@ -318,6 +374,7 @@ export function ProjectSummaryPanel({
                 {totalEpicChildren.total}
               </span>
             )}
+            </div>
           </div>
 
           {epicsQ.isLoading ? (
@@ -340,6 +397,8 @@ export function ProjectSummaryPanel({
                   epic.total_children > 0
                     ? Math.round((epic.completed_children / epic.total_children) * 100)
                     : 0;
+                const isComplete = epic.total_children > 0 && epic.open_children === 0;
+                const closingRunId = epicRunByKey.get(`${epic.github_repo.toLowerCase()}#${epic.number}`);
                 return (
                   <div
                     key={`${epic.github_repo}#${epic.number}`}
@@ -381,6 +440,28 @@ export function ProjectSummaryPanel({
                           </span>
                         </div>
                       </button>
+                      {isComplete &&
+                        (closingRunId ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRun(closingRunId)}
+                            className="hit-target inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-caption text-accent hover:underline"
+                          >
+                            Closing run
+                            <ArrowUpRight className="h-3 w-3" aria-hidden />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void closeEpics([epic])}
+                            title="All sub-issues are closed: draft a closing summary and close the epic"
+                            aria-label={`Close epic #${epic.number}`}
+                            className="hit-target inline-flex shrink-0 items-center gap-1 rounded-md border border-success/40 bg-success/10 px-2 text-caption text-success hover:bg-success/20"
+                          >
+                            <CheckCircle2 className="h-3 w-3" aria-hidden />
+                            Close epic
+                          </button>
+                        ))}
                       <button
                         onClick={() => onOpenEpicDetail(epic)}
                         title="Open epic details"
@@ -665,6 +746,9 @@ export function ProjectSummaryPanel({
               const busyCheckout = gitBusyKey === `${repo.path}:checkout`;
               const busyPrune = gitBusyKey === `${repo.path}:prune_worktrees`;
               const busyTerm = gitBusyKey === `${repo.path}:terminal`;
+              const syncIssues = (summary?.maintenance?.branches ?? []).filter(
+                (o) => o.repo_path === repo.path && (o.outcome === "conflict" || o.outcome === "failed")
+              );
 
               return (
                 <div
@@ -724,6 +808,16 @@ export function ProjectSummaryPanel({
                           {rr.ahead} commit{rr.ahead === 1 ? "" : "s"} on {rr.head_branch} not yet in {rr.base_branch}
                           {rr.behind > 0 ? ` · ${rr.behind} on ${rr.base_branch} not in ${rr.head_branch}` : ""}
                         </span>
+                        {rr.behind > 0 && !repo.is_docs_repo && (
+                          <button
+                            onClick={() => setMaintenance({ open: true, repoPath: repo.path })}
+                            title={`${rr.head_branch} is missing ${rr.behind} commit(s) from ${rr.base_branch}: open a back-merge PR`}
+                            className="hit-target inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 text-caption text-fg hover:bg-line"
+                          >
+                            <GitMerge className="h-3 w-3" aria-hidden />
+                            Back-merge
+                          </button>
+                        )}
                         {rr.ahead > 0 && !repo.is_docs_repo && (
                           <>
                           <button
@@ -813,6 +907,16 @@ export function ProjectSummaryPanel({
                       </button>
 
                       <button
+                        onClick={() => setMaintenance({ open: true, repoPath: repo.path })}
+                        disabled={gitBusyKey !== null}
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
+                        title="Bring feature branches up to date with their base"
+                      >
+                        <GitMerge className="h-3 w-3" aria-hidden />
+                        Sync branches
+                      </button>
+
+                      <button
                         onClick={() => openRepoTerminal(repo)}
                         disabled={gitBusyKey !== null}
                         className="inline-flex items-center gap-1 rounded-md border border-line bg-raised hit-target px-2 text-caption text-fg hover:bg-line disabled:opacity-50"
@@ -825,6 +929,17 @@ export function ProjectSummaryPanel({
                         Open terminal
                       </button>
                     </div>
+                  )}
+
+                  {syncIssues.length > 0 && (
+                    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {syncIssues.slice(0, 4).map((o) => (
+                        <li key={o.branch} className="inline-flex items-center gap-1.5 text-caption">
+                          <span className="font-mono text-fg">{o.branch}</span>
+                          <SyncOutcomeBadge outcome={o} onOpenRun={onOpenRun} />
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
               );
@@ -843,6 +958,25 @@ export function ProjectSummaryPanel({
           defaultPermissionMode={defaultPermissionMode}
           onClose={() => setReleaseModal({ open: false })}
           onLaunched={() => setReleaseModal({ open: false })}
+        />
+      )}
+
+      {maintenance.open && (
+        <ProjectMaintenanceModal
+          project={project}
+          repoPath={maintenance.repoPath}
+          defaultEngine={defaultEngine}
+          defaultPermissionMode={defaultPermissionMode}
+          onClose={() => setMaintenance({ open: false })}
+          onOpenRun={(id) => {
+            setMaintenance({ open: false });
+            onOpenRun(id);
+          }}
+          onChanged={() => {
+            qc.invalidateQueries({ queryKey: ["project-summary", project.id] });
+            qc.invalidateQueries({ queryKey: ["project-epics", project.id] });
+            qc.invalidateQueries({ queryKey: ["project-prs-summary", project.id] });
+          }}
         />
       )}
 

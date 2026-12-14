@@ -48,6 +48,9 @@ import type {
   PrDetailResponse,
   ProjectRecord,
   ProjectCleanupConfig,
+  MaintenancePreview,
+  BranchSyncOutcome,
+  BackmergeResult,
   ProjectEpicSummary,
   ProjectGitActionResult,
   ProjectSummaryResponse,
@@ -429,6 +432,33 @@ export const api = {
     }
   ) =>
     req<ProjectGitActionResult>(`/api/projects/${encodeURIComponent(id)}/git/action`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  projectMaintenancePreview: (id: string, repoPath?: string) =>
+    req<MaintenancePreview>(
+      `/api/projects/${encodeURIComponent(id)}/maintenance/preview${
+        repoPath ? `?repo_path=${encodeURIComponent(repoPath)}` : ""
+      }`
+    ),
+  projectSyncBranches: (
+    id: string,
+    body: { targets: { repo_path: string; branch: string }[]; push: boolean; engine?: Engine; permission_mode?: PermissionMode }
+  ) =>
+    req<{ outcomes: BranchSyncOutcome[] }>(`/api/projects/${encodeURIComponent(id)}/maintenance/sync-branches`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  projectBackmerge: (id: string, repoPath: string) =>
+    req<BackmergeResult>(`/api/projects/${encodeURIComponent(id)}/maintenance/backmerge`, {
+      method: "POST",
+      body: JSON.stringify({ repo_path: repoPath }),
+    }),
+  projectCloseEpics: (
+    id: string,
+    body: { epics: { github_repo: string; number: number }[]; engine?: Engine; permission_mode?: PermissionMode }
+  ) =>
+    req<RunRecord>(`/api/projects/${encodeURIComponent(id)}/maintenance/close-epics`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
