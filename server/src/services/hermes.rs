@@ -32,6 +32,19 @@ use crate::{
 pub const MIN_CONTEXT_LENGTH: u64 = 64_000;
 pub const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
 pub const OPENROUTER_FREE_ROUTER: &str = "openrouter/free";
+pub const TOKENHARBOR_BASE_URL: &str = "https://tokenharbor.ai/v1";
+pub const TOKENHARBOR_MODELS_URL: &str = "https://tokenharbor.ai/v1/models";
+pub const TOKENHARBOR_FREE_TIER_URL: &str = "https://tokenharbor.ai/api/cli/free-tier";
+/// How long a fetched Token Harbor allowance snapshot is trusted.
+pub const TOKENHARBOR_ALLOWANCE_TTL_SECS: u64 = 60;
+/// Provider-group cooldown when a quota error gives neither `Retry-After` nor a known reset time.
+pub const TOKENHARBOR_DEFAULT_COOLDOWN_SECS: i64 = 15 * 60;
+
+/// Price ceiling (USD per 1M tokens) for every paid OpenRouter / Pass-covered Token Harbor model.
+pub const MAX_INPUT_USD_PER_1M: f64 = 1.0;
+pub const MAX_OUTPUT_USD_PER_1M: f64 = 4.0;
+/// Output-token cap applied to every turn whose chain can reach a paid or Token Harbor model.
+pub const PAID_MAX_OUTPUT_TOKENS: u64 = 4096;
 
 pub const PROVIDER_DEFS: &[(&str, &str)] = &[
     ("openrouter", "OpenRouter"),
@@ -39,6 +52,7 @@ pub const PROVIDER_DEFS: &[(&str, &str)] = &[
     ("nvidia", "NVIDIA NIM"),
     ("groq", "Groq"),
     ("cerebras", "Cerebras"),
+    ("tokenharbor", "Token Harbor"),
 ];
 
 /// Toolsets disabled in Hermes front-door so local/code actions go through `run_start`
@@ -130,6 +144,7 @@ pub fn classify_tier(provider: &str, model: &str) -> ModelTier {
                 ModelTier::Fast
             }
         }
+        "tokenharbor" => classify_tokenharbor_tier(&lower),
         "google" => {
             if lower.contains("flash-lite") || lower.contains("lite") {
                 ModelTier::Fast
@@ -180,6 +195,34 @@ pub fn classify_tier(provider: &str, model: &str) -> ModelTier {
     }
 }
 
+/// Tier for Token Harbor bare slugs (`claude-haiku-5.5`, `deepseek-v4-pro`, `qwen3.7-flash`, `x:free`).
+fn classify_tokenharbor_tier(lower: &str) -> ModelTier {
+    let name = lower.trim_end_matches(":free");
+    let is_mini = name.contains("-mini") || name.starts_with("mini") || name.ends_with("mini");
+    if name.contains("lite")
+        || name.contains("nano")
+        || name.contains("lightning")
+        || is_mini
+        || name.contains("-8b")
+        || name.contains("-7b")
+        || name.contains("-9b")
+    {
+        ModelTier::Fast
+    } else if name.contains("-pro")
+        || name.contains("-max")
+        || name.contains("sonnet")
+        || name.contains("opus")
+        || name.contains("ultra")
+        || name.contains("405b")
+        || name.contains("235b")
+        || name.contains("-r1")
+    {
+        ModelTier::Strong
+    } else {
+        ModelTier::Balanced
+    }
+}
+
 /// Provider speed prior in milliseconds (lower = faster) used before a model has >= 3 real samples.
 pub fn provider_speed_prior_ms(provider: &str) -> f64 {
     match provider {
@@ -220,13 +263,40 @@ pub struct ChainEntry {
     pub model: String,
     #[serde(default)]
     pub tier: ModelTier,
+    #[serde(default)]
+    pub is_paid: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_in_per_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_out_per_m: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<ModelStatsSummary>,
+    /// True for Token Harbor Pass-covered models (billed against the plan allowance, never the wallet).
+    #[serde(default)]
+    pub covered: bool,
 }
+
+pub const DEFAULT_MONTHLY_BUDGET_USD: f64 = 5.0;
+pub const DEFAULT_DAILY_BUDGET_USD: f64 = 0.50;
+
+/// Default paid OpenRouter lineup for `balanced` turns (ordered best-first):
+/// `(model_id, context_length, input_usd_per_1m, output_usd_per_1m)`.
+pub const DEFAULT_PAID_BALANCED: &[(&str, u64, f64, f64)] = &[
+    ("anthropic/claude-haiku-5.5", 1_000_000, 0.10, 0.50),
+    ("deepseek/deepseek-v4.1-flash", 1_048_576, 0.05, 0.48),
+    ("qwen/qwen3.8-flash", 1_000_000, 0.15, 0.47),
+];
+
+/// Default paid OpenRouter lineup for `strong` turns (ordered best-first):
+/// `(model_id, context_length, input_usd_per_1m, output_usd_per_1m)`.
+pub const DEFAULT_PAID_STRONG: &[(&str, u64, f64, f64)] = &[
+    ("openai/gpt-5-mini", 400_000, 0.25, 2.00),
+    ("deepseek/deepseek-v4-pro", 1_048_576, 0.813, 1.553),
+];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderKeyStatus {
@@ -250,6 +320,14 @@ pub struct HermesStatus {
     pub primary: Option<ChainEntry>,
     pub fallbacks: Vec<ChainEntry>,
     pub providers: Vec<ProviderKeyStatus>,
+    pub paid_enabled: bool,
+    pub monthly_spend_usd: f64,
+    pub monthly_budget_usd: f64,
+    pub daily_spend_usd: f64,
+    pub daily_budget_usd: f64,
+    pub tokenharbor: TokenHarborStatus,
+    pub tokenharbor_enabled: bool,
+    pub allow_gemini_pro: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -284,6 +362,8 @@ pub struct HermesManager {
     child: Mutex<Option<Child>>,
     start_lock: Mutex<()>,
     snapshot: RwLock<SyncSnapshot>,
+    /// Cached Token Harbor allowance + per-group (free / Pass) cooldown state.
+    pub th: RwLock<TokenHarborRuntime>,
     active_turns: AtomicUsize,
     reload_pending: AtomicBool,
 }
@@ -298,6 +378,7 @@ impl HermesManager {
             child: Mutex::new(None),
             start_lock: Mutex::new(()),
             snapshot: RwLock::new(SyncSnapshot::default()),
+            th: RwLock::new(TokenHarborRuntime::default()),
             active_turns: AtomicUsize::new(0),
             reload_pending: AtomicBool::new(false),
         })
@@ -396,12 +477,22 @@ struct OpenRouterModelsResp {
 }
 
 #[derive(Debug, Deserialize)]
+struct OpenRouterPricing {
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    completion: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct OpenRouterModel {
     id: String,
     #[serde(default)]
     context_length: Option<u64>,
     #[serde(default)]
     supported_parameters: Vec<String>,
+    #[serde(default)]
+    pricing: Option<OpenRouterPricing>,
 }
 
 fn openrouter_model_rank(id: &str) -> u32 {
@@ -462,9 +553,13 @@ pub fn filter_openrouter_free_models(raw_json: &str, max_models: usize) -> anyho
                 hermes_provider: "openrouter".into(),
                 model: id,
                 tier,
+                is_paid: false,
+                price_in_per_m: None,
+                price_out_per_m: None,
                 base_url: Some("https://openrouter.ai/api/v1".into()),
                 context_length: Some(ctx),
                 stats: None,
+                covered: false,
             }
         })
         .collect())
@@ -483,11 +578,95 @@ fn curated_openrouter_free() -> Vec<ChainEntry> {
         hermes_provider: "openrouter".into(),
         model: m.into(),
         tier: classify_tier("openrouter", m),
+        is_paid: false,
+        price_in_per_m: None,
+        price_out_per_m: None,
         base_url: Some("https://openrouter.ai/api/v1".into()),
         context_length: Some(ctx),
         stats: None,
+        covered: false,
     })
     .collect()
+}
+
+/// Builds the paid OpenRouter `balanced` and `strong` `ChainEntry` items using `config.toml`
+/// overrides (if non-empty) or the curated budget defaults, enriched with live pricing when known.
+pub fn paid_openrouter_models(
+    cfg: &crate::config::FrontdoorPaidConfig,
+    live_prices: &HashMap<String, (f64, f64)>,
+) -> Vec<ChainEntry> {
+    if cfg.enabled == Some(false) {
+        return Vec::new();
+    }
+    let default_price_for = |id: &str| -> (Option<u64>, Option<f64>, Option<f64>) {
+        if let Some((pin, pout)) = live_prices.get(id) {
+            return (None, Some(*pin), Some(*pout));
+        }
+        for &(m, ctx, pin, pout) in DEFAULT_PAID_BALANCED.iter().chain(DEFAULT_PAID_STRONG.iter()) {
+            if m == id {
+                return (Some(ctx), Some(pin), Some(pout));
+            }
+        }
+        (None, None, None)
+    };
+
+    let mut out = Vec::new();
+    let balanced: Vec<String> = if cfg.balanced_models.is_empty() {
+        DEFAULT_PAID_BALANCED.iter().map(|(m, _, _, _)| (*m).to_string()).collect()
+    } else {
+        cfg.balanced_models.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    };
+    for id in balanced {
+        let (ctx, pin, pout) = default_price_for(&id);
+        out.push(ChainEntry {
+            provider: "openrouter".into(),
+            hermes_provider: "openrouter".into(),
+            model: id,
+            tier: ModelTier::Balanced,
+            is_paid: true,
+            price_in_per_m: pin,
+            price_out_per_m: pout,
+            base_url: Some("https://openrouter.ai/api/v1".into()),
+            context_length: ctx,
+            stats: None,
+            covered: false,
+        });
+    }
+
+    let strong: Vec<String> = if cfg.strong_models.is_empty() {
+        DEFAULT_PAID_STRONG.iter().map(|(m, _, _, _)| (*m).to_string()).collect()
+    } else {
+        cfg.strong_models.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    };
+    for id in strong {
+        let (ctx, pin, pout) = default_price_for(&id);
+        out.push(ChainEntry {
+            provider: "openrouter".into(),
+            hermes_provider: "openrouter".into(),
+            model: id,
+            tier: ModelTier::Strong,
+            is_paid: true,
+            price_in_per_m: pin,
+            price_out_per_m: pout,
+            base_url: Some("https://openrouter.ai/api/v1".into()),
+            context_length: ctx,
+            stats: None,
+            covered: false,
+        });
+    }
+    // Hard price ceiling (incl. pinned overrides). Unknown price on a billed OpenRouter model is
+    // excluded too, because its spend could not be capped accurately.
+    out.retain(|e| price_within_ceiling(e.price_in_per_m, e.price_out_per_m, false));
+    out
+}
+
+/// True when the price is within the `$1.00 in / $4.00 out` per-1M ceiling.
+/// `allow_unknown` decides what to do when no price is known.
+pub fn price_within_ceiling(pin: Option<f64>, pout: Option<f64>, allow_unknown: bool) -> bool {
+    if pin.is_none() && pout.is_none() {
+        return allow_unknown;
+    }
+    pin.map_or(true, |p| p <= MAX_INPUT_USD_PER_1M) && pout.map_or(true, |p| p <= MAX_OUTPUT_USD_PER_1M)
 }
 
 /// Curated tool-capable free-tier models for non-OpenRouter providers.
@@ -504,9 +683,13 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             hermes_provider: "gemini".into(),
             model: m.into(),
             tier: classify_tier("google", m),
+            is_paid: false,
+            price_in_per_m: None,
+            price_out_per_m: None,
             base_url: None,
             context_length: Some(ctx),
             stats: None,
+            covered: false,
         })
         .collect(),
         "nvidia" => [
@@ -520,9 +703,13 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             hermes_provider: "nvidia".into(),
             model: m.into(),
             tier: classify_tier("nvidia", m),
+            is_paid: false,
+            price_in_per_m: None,
+            price_out_per_m: None,
             base_url: None,
             context_length: Some(ctx),
             stats: None,
+            covered: false,
         })
         .collect(),
         "groq" => [
@@ -535,9 +722,13 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             hermes_provider: "custom".into(),
             model: m.into(),
             tier: classify_tier("groq", m),
+            is_paid: false,
+            price_in_per_m: None,
+            price_out_per_m: None,
             base_url: Some("https://api.groq.com/openai/v1".into()),
             context_length: Some(ctx),
             stats: None,
+            covered: false,
         })
         .collect(),
         "cerebras" => [
@@ -550,9 +741,13 @@ pub fn curated_provider_models(provider: &str) -> Vec<ChainEntry> {
             hermes_provider: "custom".into(),
             model: m.into(),
             tier: classify_tier("cerebras", m),
+            is_paid: false,
+            price_in_per_m: None,
+            price_out_per_m: None,
             base_url: Some("https://api.cerebras.ai/v1".into()),
             context_length: Some(ctx),
             stats: None,
+            covered: false,
         })
         .collect(),
         _ => Vec::new(),
@@ -574,7 +769,7 @@ pub fn interleave_chains(
                 if is_skipped_model(&entry.model) {
                     continue;
                 }
-                let key = (entry.hermes_provider.clone(), entry.model.clone());
+                let key = (entry.provider.clone(), entry.model.clone());
                 if seen.insert(key) {
                     out.push(entry.clone());
                 }
@@ -589,16 +784,20 @@ pub fn interleave_chains(
                 hermes_provider: "openrouter".into(),
                 model: OPENROUTER_FREE_ROUTER.into(),
                 tier: ModelTier::Balanced,
+                is_paid: false,
+                price_in_per_m: None,
+                price_out_per_m: None,
                 base_url: Some("https://openrouter.ai/api/v1".into()),
                 context_length: None,
                 stats: None,
+                covered: false,
             });
         }
     }
     out
 }
 
-async fn fetch_openrouter_free_models() -> anyhow::Result<Vec<ChainEntry>> {
+async fn fetch_openrouter_catalog() -> anyhow::Result<(Vec<ChainEntry>, HashMap<String, (f64, f64)>)> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()?;
@@ -607,7 +806,478 @@ async fn fetch_openrouter_free_models() -> anyhow::Result<Vec<ChainEntry>> {
         anyhow::bail!("OpenRouter models API returned HTTP {}", resp.status());
     }
     let body = resp.text().await?;
-    filter_openrouter_free_models(&body, 8)
+    let mut prices: HashMap<String, (f64, f64)> = HashMap::new();
+    if let Ok(parsed) = serde_json::from_str::<OpenRouterModelsResp>(&body) {
+        for m in parsed.data {
+            if let Some(p) = m.pricing {
+                let pin = p.prompt.as_deref().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) * 1e6;
+                let pout = p.completion.as_deref().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) * 1e6;
+                if pin > 0.0 || pout > 0.0 {
+                    prices.insert(m.id, (pin, pout));
+                }
+            }
+        }
+    }
+    let free = filter_openrouter_free_models(&body, 8)?;
+    Ok((free, prices))
+}
+
+// ---------------------------------------------------------------------------
+// Token Harbor: catalog (free `:free` allowance + Pass-covered), allowance cache, group cooldowns
+// ---------------------------------------------------------------------------
+
+/// Which Token Harbor allowance an entry draws from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThGroup {
+    /// `:free` models (free-tier allowance, rolling window).
+    Free,
+    /// Pass-covered models (plan allowance; never the wallet).
+    Pass,
+}
+
+pub fn th_group_for_model(model: &str) -> ThGroup {
+    if model.to_ascii_lowercase().ends_with(":free") {
+        ThGroup::Free
+    } else {
+        ThGroup::Pass
+    }
+}
+
+/// Cached allowance snapshot plus per-group cooldowns for Token Harbor.
+#[derive(Debug, Clone, Default)]
+pub struct TokenHarborRuntime {
+    pub plan_name: Option<String>,
+    pub plan_used_pct: Option<f64>,
+    pub plan_exhausted: bool,
+    pub free_used_pct: Option<f64>,
+    pub free_exhausted: bool,
+    pub reset_at: Option<DateTime<Utc>>,
+    pub fetched_at: Option<Instant>,
+    pub free_cooldown_until: Option<DateTime<Utc>>,
+    pub pass_cooldown_until: Option<DateTime<Utc>>,
+    /// Set by a 403 "free models disabled"; cleared on the next catalog sync.
+    pub free_disabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TokenHarborStatus {
+    pub configured: bool,
+    pub plan_name: Option<String>,
+    pub plan_used_pct: Option<f64>,
+    pub plan_exhausted: bool,
+    pub free_used_pct: Option<f64>,
+    pub free_exhausted: bool,
+    pub free_disabled: bool,
+    pub reset_at: Option<String>,
+    pub free_cooldown_until: Option<String>,
+    pub pass_cooldown_until: Option<String>,
+}
+
+fn future(until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    until.filter(|u| *u > now)
+}
+
+/// `(allow_free, allow_pass)` for the current moment.
+pub fn th_gates(rt: &TokenHarborRuntime, now: DateTime<Utc>) -> (bool, bool) {
+    // An exhausted allowance stays blocked until `reset_at` (or until a refresh says otherwise).
+    let still_blocked = |exhausted: bool| exhausted && rt.reset_at.map_or(true, |r| r > now);
+    let free = !rt.free_disabled
+        && !still_blocked(rt.free_exhausted)
+        && future(rt.free_cooldown_until, now).is_none();
+    let pass = !still_blocked(rt.plan_exhausted) && future(rt.pass_cooldown_until, now).is_none();
+    (free, pass)
+}
+
+pub fn th_status(rt: &TokenHarborRuntime, configured: bool, now: DateTime<Utc>) -> TokenHarborStatus {
+    TokenHarborStatus {
+        configured,
+        plan_name: rt.plan_name.clone(),
+        plan_used_pct: rt.plan_used_pct,
+        plan_exhausted: rt.plan_exhausted,
+        free_used_pct: rt.free_used_pct,
+        free_exhausted: rt.free_exhausted,
+        free_disabled: rt.free_disabled,
+        reset_at: rt.reset_at.map(|d| d.to_rfc3339()),
+        free_cooldown_until: future(rt.free_cooldown_until, now).map(|d| d.to_rfc3339()),
+        pass_cooldown_until: future(rt.pass_cooldown_until, now).map(|d| d.to_rfc3339()),
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FreeTierInfo {
+    pub plan_name: Option<String>,
+    pub plan_used_pct: Option<f64>,
+    pub plan_exhausted: bool,
+    pub used_pct: Option<f64>,
+    pub exhausted: bool,
+    pub reset_at: Option<String>,
+    pub models: Vec<String>,
+}
+
+fn json_num(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+}
+
+/// Parses `/api/cli/free-tier`, tolerating missing fields.
+pub fn parse_free_tier(v: &Value) -> FreeTierInfo {
+    let models = v
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| match m {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Object(_) => m.get("id").and_then(Value::as_str).map(str::to_string),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    FreeTierInfo {
+        plan_name: v
+            .get("plan_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        plan_used_pct: v.get("plan_used_pct").and_then(json_num),
+        plan_exhausted: v.get("plan_exhausted").and_then(Value::as_bool).unwrap_or(false),
+        used_pct: v.get("used_pct").and_then(json_num),
+        exhausted: v.get("exhausted").and_then(Value::as_bool).unwrap_or(false),
+        reset_at: v.get("reset_at").and_then(Value::as_str).map(str::to_string),
+        models,
+    }
+}
+
+pub fn apply_free_tier(rt: &mut TokenHarborRuntime, info: &FreeTierInfo) {
+    rt.plan_name = info.plan_name.clone();
+    rt.plan_used_pct = info.plan_used_pct;
+    rt.plan_exhausted = info.plan_exhausted || info.plan_used_pct.map_or(false, |p| p >= 100.0);
+    rt.free_used_pct = info.used_pct;
+    rt.free_exhausted = info.exhausted || info.used_pct.map_or(false, |p| p >= 100.0);
+    rt.reset_at = info
+        .reset_at
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc));
+    rt.fetched_at = Some(Instant::now());
+}
+
+/// Token Harbor price per 1M tokens `(input, output)` from a `/v1/models` entry. Accepts
+/// OpenRouter-style per-token strings (`pricing.prompt`) or per-1M numbers; values < 0.001 are
+/// treated as per-token and scaled.
+pub fn parse_tokenharbor_price(m: &Value) -> (Option<f64>, Option<f64>) {
+    let scale = |v: f64| if v < 0.001 { v * 1e6 } else { v };
+    let find = |keys: &[&str]| -> Option<f64> {
+        let sources = [m.get("pricing"), Some(m)];
+        for src in sources.into_iter().flatten() {
+            for k in keys {
+                if let Some(v) = src.get(*k).and_then(json_num) {
+                    if v >= 0.0 {
+                        return Some(scale(v));
+                    }
+                }
+            }
+        }
+        None
+    };
+    (
+        find(&["prompt", "input", "input_price", "input_per_million", "input_per_1m"]),
+        find(&["completion", "output", "output_price", "output_per_million", "output_per_1m"]),
+    )
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct TokenHarborEntries {
+    /// `:free` allowance entries (`covered=false`, cost 0).
+    pub free: Vec<ChainEntry>,
+    /// Pass-covered entries (`covered=true`), pinned/cheapest-first per tier.
+    pub pass: Vec<ChainEntry>,
+}
+
+fn th_entry(id: &str, ctx: Option<u64>, price: (Option<f64>, Option<f64>), covered: bool, tier: ModelTier) -> ChainEntry {
+    ChainEntry {
+        provider: "tokenharbor".into(),
+        hermes_provider: "custom".into(),
+        model: id.to_string(),
+        tier,
+        is_paid: false,
+        price_in_per_m: price.0,
+        price_out_per_m: price.1,
+        base_url: Some(TOKENHARBOR_BASE_URL.into()),
+        context_length: ctx,
+        stats: None,
+        covered,
+    }
+}
+
+/// Builds Token Harbor chain entries from `/v1/models`.
+/// - Free group: `free_hint` ids if present (from `/api/cli/free-tier`), else every `:free` id.
+/// - Pass group: ONLY models whose `covered_by_plans` contains `plan_name` (case-insensitive) and
+///   that pass the price ceiling when a price is known. Never includes non-covered models.
+pub fn build_tokenharbor_entries(
+    plan_name: Option<&str>,
+    free_hint: &[String],
+    models_json: &str,
+    cfg: &crate::config::TokenHarborConfig,
+) -> TokenHarborEntries {
+    let Ok(v) = serde_json::from_str::<Value>(models_json) else {
+        return TokenHarborEntries::default();
+    };
+    let list: Vec<Value> = v
+        .get("data")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| v.as_array().cloned())
+        .unwrap_or_default();
+
+    struct M {
+        id: String,
+        ctx: Option<u64>,
+        price: (Option<f64>, Option<f64>),
+        plans: Vec<String>,
+    }
+    let models: Vec<M> = list
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("id").and_then(Value::as_str)?.trim().to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let ctx = m
+                .get("context_length")
+                .or_else(|| m.get("context_window"))
+                .and_then(Value::as_u64);
+            let plans = m
+                .get("covered_by_plans")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            Some(M { id, ctx, price: parse_tokenharbor_price(m), plans })
+        })
+        .collect();
+    let ctx_ok = |ctx: Option<u64>| ctx.map_or(true, |c| c >= MIN_CONTEXT_LENGTH);
+
+    let mut out = TokenHarborEntries::default();
+
+    // Free allowance group.
+    let mut free_ids: Vec<(String, Option<u64>)> = Vec::new();
+    if !free_hint.is_empty() {
+        for id in free_hint {
+            let ctx = models.iter().find(|m| &m.id == id).and_then(|m| m.ctx);
+            free_ids.push((id.clone(), ctx));
+        }
+    } else {
+        for m in models.iter().filter(|m| th_group_for_model(&m.id) == ThGroup::Free) {
+            free_ids.push((m.id.clone(), m.ctx));
+        }
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    for (id, ctx) in free_ids {
+        if !ctx_ok(ctx) || !seen.insert(id.clone()) {
+            continue;
+        }
+        let tier = classify_tier("tokenharbor", &id);
+        out.free.push(th_entry(&id, ctx, (None, None), false, tier));
+    }
+    out.free.truncate(8);
+
+    // Pass-covered group.
+    let Some(plan) = plan_name.map(str::trim).filter(|p| !p.is_empty()) else {
+        return out;
+    };
+    let covered: Vec<&M> = models
+        .iter()
+        .filter(|m| th_group_for_model(&m.id) == ThGroup::Pass)
+        .filter(|m| m.plans.iter().any(|p| p.eq_ignore_ascii_case(plan)))
+        .filter(|m| price_within_ceiling(m.price.0, m.price.1, true))
+        .filter(|m| ctx_ok(m.ctx))
+        .collect();
+    let find = |id: &str| covered.iter().find(|m| m.id.eq_ignore_ascii_case(id)).copied();
+    let cost = |m: &M| -> f64 {
+        match m.price {
+            (None, None) => f64::MAX,
+            (a, b) => a.unwrap_or(0.0) + b.unwrap_or(0.0),
+        }
+    };
+
+    let mut used: HashSet<String> = HashSet::new();
+    let mut by_tier: HashMap<ModelTier, Vec<ChainEntry>> = HashMap::new();
+    for (tier, pinned) in [
+        (ModelTier::Balanced, &cfg.balanced_models),
+        (ModelTier::Strong, &cfg.strong_models),
+    ] {
+        for id in pinned.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some(m) = find(id) {
+                if used.insert(m.id.clone()) {
+                    by_tier.entry(tier).or_default().push(th_entry(&m.id, m.ctx, m.price, true, tier));
+                }
+            }
+        }
+    }
+    // Auto-classify the rest, cheapest first (unknown price last).
+    let mut rest: Vec<&M> = covered.iter().copied().filter(|m| !used.contains(&m.id)).collect();
+    rest.sort_by(|a, b| {
+        cost(a)
+            .partial_cmp(&cost(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let pinned_tiers: [(ModelTier, bool); 2] = [
+        (ModelTier::Balanced, !cfg.balanced_models.is_empty()),
+        (ModelTier::Strong, !cfg.strong_models.is_empty()),
+    ];
+    for m in rest {
+        let tier = classify_tier("tokenharbor", &m.id);
+        // A tier with a pinned list uses ONLY the pinned list.
+        if pinned_tiers.iter().any(|(t, pinned)| *t == tier && *pinned) {
+            continue;
+        }
+        by_tier.entry(tier).or_default().push(th_entry(&m.id, m.ctx, m.price, true, tier));
+    }
+    for tier in [ModelTier::Balanced, ModelTier::Strong, ModelTier::Fast] {
+        if let Some(list) = by_tier.remove(&tier) {
+            out.pass.extend(list);
+        }
+    }
+    out
+}
+
+async fn fetch_tokenharbor_catalog(
+    api_key: &str,
+    cfg: &crate::config::TokenHarborConfig,
+) -> anyhow::Result<(FreeTierInfo, TokenHarborEntries)> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
+    let ft = client.get(TOKENHARBOR_FREE_TIER_URL).bearer_auth(api_key).send().await?;
+    if !ft.status().is_success() {
+        anyhow::bail!("Token Harbor free-tier API returned HTTP {}", ft.status());
+    }
+    let info = parse_free_tier(&ft.json::<Value>().await?);
+    let resp = client.get(TOKENHARBOR_MODELS_URL).bearer_auth(api_key).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("Token Harbor models API returned HTTP {}", resp.status());
+    }
+    let body = resp.text().await?;
+    let entries = build_tokenharbor_entries(info.plan_name.as_deref(), &info.models, &body, cfg);
+    Ok((info, entries))
+}
+
+/// Refreshes the cached allowance (60s TTL unless `force`). No-op without a key.
+pub async fn refresh_tokenharbor_allowance(state: &AppState, force: bool) {
+    let (Some(key), _) = state.config.resolve_frontdoor_api_key("tokenharbor") else {
+        return;
+    };
+    if state.config.tokenharbor_config().enabled == Some(false) {
+        return;
+    }
+    {
+        let rt = state.hermes.th.read().unwrap();
+        if !force
+            && rt
+                .fetched_at
+                .map_or(false, |t| t.elapsed() < Duration::from_secs(TOKENHARBOR_ALLOWANCE_TTL_SECS))
+        {
+            return;
+        }
+    }
+    let fetched = async {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build()?;
+        let resp = client.get(TOKENHARBOR_FREE_TIER_URL).bearer_auth(&key).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("HTTP {}", resp.status());
+        }
+        anyhow::Ok(parse_free_tier(&resp.json::<Value>().await?))
+    }
+    .await;
+    let mut rt = state.hermes.th.write().unwrap();
+    match fetched {
+        Ok(info) => apply_free_tier(&mut rt, &info),
+        // Keep the previous snapshot but wait a full TTL before retrying.
+        Err(e) => {
+            tracing::debug!(error = %e, "Token Harbor allowance refresh failed");
+            rt.fetched_at = Some(Instant::now());
+        }
+    }
+}
+
+fn parse_retry_after_secs(lower: &str) -> Option<i64> {
+    for marker in ["retry-after", "retry_after", "retry after"] {
+        if let Some(idx) = lower.find(marker) {
+            let digits: String = lower[idx + marker.len()..]
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(n) = digits.parse::<i64>() {
+                return Some(n.clamp(1, 24 * 3600));
+            }
+        }
+    }
+    None
+}
+
+fn contains_status_code(lower: &str, code: &str) -> bool {
+    lower
+        .match_indices(code)
+        .any(|(i, _)| {
+            let before = lower[..i].chars().next_back();
+            let after = lower[i + code.len()..].chars().next();
+            !before.map_or(false, |c| c.is_ascii_digit()) && !after.map_or(false, |c| c.is_ascii_digit())
+        })
+}
+
+/// True when a failure looks like an exhausted allowance / rate limit (402/403/429 or quota text).
+pub fn is_tokenharbor_quota_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    ["402", "403", "429"].iter().any(|c| contains_status_code(&lower, c))
+        || ["quota", "allowance", "limit", "exhaust", "insufficient", "too many requests"]
+            .iter()
+            .any(|k| lower.contains(k))
+}
+
+/// Applies a failed Token Harbor turn to the runtime state. Cools down ONLY the failing group
+/// (free vs Pass) until `Retry-After`, else the known `reset_at`, else 15 minutes. A 403 saying
+/// free models are disabled disables the free group until the next catalog sync.
+/// Returns true when state changed.
+pub fn apply_tokenharbor_failure(
+    rt: &mut TokenHarborRuntime,
+    model: &str,
+    err: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    if !is_tokenharbor_quota_error(err) {
+        return false;
+    }
+    let lower = err.to_ascii_lowercase();
+    let group = th_group_for_model(model);
+    if group == ThGroup::Free
+        && contains_status_code(&lower, "403")
+        && lower.contains("free")
+        && (lower.contains("disabled") || lower.contains("not enabled") || lower.contains("not available"))
+    {
+        rt.free_disabled = true;
+        return true;
+    }
+    let until = if let Some(secs) = parse_retry_after_secs(&lower) {
+        now + chrono::Duration::seconds(secs)
+    } else if let Some(reset) = rt.reset_at.filter(|r| *r > now) {
+        reset
+    } else {
+        now + chrono::Duration::seconds(TOKENHARBOR_DEFAULT_COOLDOWN_SECS)
+    };
+    match group {
+        ThGroup::Free => rt.free_cooldown_until = Some(until),
+        ThGroup::Pass => rt.pass_cooldown_until = Some(until),
+    }
+    true
+}
+
+/// Hook for the front-door failure path.
+pub fn note_tokenharbor_failure(state: &AppState, model: &str, err: &str) {
+    let mut rt = state.hermes.th.write().unwrap();
+    if apply_tokenharbor_failure(&mut rt, model, err, Utc::now()) {
+        tracing::warn!(model, "Token Harbor group placed in cooldown after quota/limit error");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -634,6 +1304,10 @@ pub fn render_config_yaml(
             if let Some(k) = api_keys.get(&primary.provider) {
                 model_map.insert("api_key".into(), k.clone().into());
             }
+        }
+        // Output cap for any turn whose chain can reach a billed/allowance-metered model.
+        if chain.iter().any(|e| e.is_paid || e.covered || e.provider == "tokenharbor") {
+            model_map.insert("max_tokens".into(), serde_yaml::Value::Number(PAID_MAX_OUTPUT_TOKENS.into()));
         }
         root.insert("model".into(), serde_yaml::Value::Mapping(model_map));
     }
@@ -821,6 +1495,9 @@ fn write_hermes_files(
     }
     if let Some(k) = keys.get("cerebras") {
         env_lines.push(format!("CEREBRAS_API_KEY={k}"));
+    }
+    if let Some(k) = keys.get("tokenharbor") {
+        env_lines.push(format!("TOKENHARBOR_API_KEY={k}"));
     }
     write_secret_file(&dir.join(".env"), &(env_lines.join("\n") + "\n"))?;
 
@@ -1073,45 +1750,125 @@ fn rank_and_interleave_group(
     interleave_chains(ordered_buckets, false)
 }
 
+/// Which gated groups may appear in a turn chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteGates {
+    /// Paid OpenRouter entries (false when disabled or a HARD cap is reached).
+    pub allow_paid: bool,
+    /// Token Harbor `:free` allowance entries.
+    pub allow_th_free: bool,
+    /// Token Harbor Pass-covered entries.
+    pub allow_th_pass: bool,
+}
+
+impl RouteGates {
+    #[allow(dead_code)]
+    pub const ALL: RouteGates = RouteGates { allow_paid: true, allow_th_free: true, allow_th_pass: true };
+}
+
 /// Builds a speed-ranked, provider-interleaved chain for a specific `target_tier`.
-/// Healthy models in `target_tier` come first, followed by adjacent tiers, then cooling models,
-/// and finally the `openrouter/free` catch-all tail.
-pub fn build_turn_chain(
+///
+/// Per tier, `balanced`/`strong` turns order: Token Harbor `:free` -> Token Harbor Pass-covered ->
+/// OpenRouter paid (only when `allow_paid`) -> other free providers. `fast` turns order: free
+/// providers (incl. Token Harbor `:free`) -> Token Harbor Pass fallback -> paid fallback. Cooling
+/// entries follow all healthy ones; the `openrouter/free` catch-all is last. Gated-off groups are
+/// omitted entirely (a HARD cap never lets a paid entry back in, even when everything else cools).
+pub fn build_turn_chain_with_budget(
     pool_chain: &[ChainEntry],
     target_tier: ModelTier,
     stats: &HashMap<(String, String), ModelStatsSummary>,
     exclude: &HashSet<(String, String)>,
+    gates: RouteGates,
 ) -> Vec<ChainEntry> {
+    #[derive(Default)]
+    struct Buckets {
+        healthy: HashMap<ModelTier, Vec<ChainEntry>>,
+        cooling: HashMap<ModelTier, Vec<ChainEntry>>,
+    }
+    impl Buckets {
+        fn add(&mut self, tier: ModelTier, cooling: bool, e: ChainEntry) {
+            let map = if cooling { &mut self.cooling } else { &mut self.healthy };
+            map.entry(tier).or_default().push(e);
+        }
+    }
+
     let mut tail: Option<ChainEntry> = None;
-    let mut healthy_by_tier: HashMap<ModelTier, Vec<ChainEntry>> = HashMap::new();
-    let mut cooling_by_tier: HashMap<ModelTier, Vec<ChainEntry>> = HashMap::new();
+    let mut th_free = Buckets::default();
+    let mut th_pass = Buckets::default();
+    let mut paid = Buckets::default();
+    let mut free = Buckets::default();
 
     for entry in pool_chain {
         if entry.model == OPENROUTER_FREE_ROUTER {
             tail = Some(entry.clone());
             continue;
         }
+        if entry.is_paid && !gates.allow_paid {
+            continue;
+        }
+        let is_th = entry.provider == "tokenharbor";
+        if is_th && entry.covered && !gates.allow_th_pass {
+            continue;
+        }
+        if is_th && !entry.covered && !gates.allow_th_free {
+            continue;
+        }
         let key = (entry.provider.clone(), entry.model.clone());
         if exclude.contains(&key) {
             continue;
         }
-        let in_cd = stats.get(&key).map(|s| s.in_cooldown).unwrap_or(false);
-        if in_cd {
-            cooling_by_tier.entry(entry.tier).or_default().push(entry.clone());
+        let cooling = stats.get(&key).map(|s| s.in_cooldown).unwrap_or(false);
+        let bucket = if entry.is_paid {
+            &mut paid
+        } else if is_th && entry.covered {
+            &mut th_pass
+        } else if is_th && target_tier != ModelTier::Fast {
+            &mut th_free
         } else {
-            healthy_by_tier.entry(entry.tier).or_default().push(entry.clone());
-        }
+            &mut free
+        };
+        bucket.add(entry.tier, cooling, entry.clone());
     }
 
     let mut out = Vec::new();
-    for tier in target_tier.fallback_order() {
-        if let Some(group) = healthy_by_tier.remove(&tier) {
-            out.extend(rank_and_interleave_group(group, stats));
+    let order = target_tier.fallback_order();
+    if target_tier == ModelTier::Fast {
+        // Fast stays $0-first: healthy free (incl. TH `:free`), then TH Pass, then paid fallback.
+        for tier in order {
+            if let Some(g) = free.healthy.remove(&tier) {
+                out.extend(rank_and_interleave_group(g, stats));
+            }
+        }
+        for tier in order {
+            if let Some(g) = th_pass.healthy.remove(&tier) {
+                out.extend(g);
+            }
+        }
+        for tier in order {
+            if let Some(g) = paid.healthy.remove(&tier) {
+                out.extend(g);
+            }
+        }
+    } else {
+        for tier in order {
+            for b in [&mut th_free, &mut th_pass, &mut paid] {
+                if let Some(g) = b.healthy.remove(&tier) {
+                    out.extend(g);
+                }
+            }
+            if let Some(g) = free.healthy.remove(&tier) {
+                out.extend(rank_and_interleave_group(g, stats));
+            }
         }
     }
-    for tier in target_tier.fallback_order() {
-        if let Some(group) = cooling_by_tier.remove(&tier) {
-            out.extend(rank_and_interleave_group(group, stats));
+    for tier in order {
+        for b in [&mut th_free, &mut th_pass, &mut paid] {
+            if let Some(g) = b.cooling.remove(&tier) {
+                out.extend(g);
+            }
+        }
+        if let Some(g) = free.cooling.remove(&tier) {
+            out.extend(rank_and_interleave_group(g, stats));
         }
     }
     if let Some(t) = tail {
@@ -1122,9 +1879,178 @@ pub fn build_turn_chain(
     out
 }
 
+#[allow(dead_code)]
+pub fn build_turn_chain(
+    pool_chain: &[ChainEntry],
+    target_tier: ModelTier,
+    stats: &HashMap<(String, String), ModelStatsSummary>,
+    exclude: &HashSet<(String, String)>,
+) -> Vec<ChainEntry> {
+    build_turn_chain_with_budget(pool_chain, target_tier, stats, exclude, RouteGates::ALL)
+}
+
+/// Minutes (>= 1) until the soonest cooldown among `pool_chain` entries ends, if any are cooling.
+pub fn soonest_cooldown_minutes(
+    pool_chain: &[ChainEntry],
+    stats: &HashMap<(String, String), ModelStatsSummary>,
+    now: DateTime<Utc>,
+) -> Option<i64> {
+    pool_chain
+        .iter()
+        .filter(|e| !e.is_paid)
+        .filter_map(|e| stats.get(&(e.provider.clone(), e.model.clone())))
+        .filter_map(|s| s.cooldown_until.as_deref())
+        .filter_map(|c| DateTime::parse_from_rfc3339(c).ok())
+        .map(|d| d.with_timezone(&Utc))
+        .filter(|d| *d > now)
+        .min()
+        .map(|d| ((d - now).num_seconds() as f64 / 60.0).ceil().max(1.0) as i64)
+}
+
+/// User-facing message when the paid HARD cap removed paid entries and nothing healthy is left.
+pub fn budget_blocked_message(minutes: Option<i64>) -> String {
+    format!(
+        "Free models are busy and the paid budget cap is reached — try again in {} min",
+        minutes.unwrap_or(5)
+    )
+}
+
+pub fn find_chain_entry(state: &AppState, model: &str, provider: Option<&str>) -> Option<ChainEntry> {
+    let snap = state.hermes.snapshot.read().ok()?;
+    snap.chain
+        .iter()
+        .find(|e| e.model == model && provider.map_or(true, |p| e.provider == p))
+        .or_else(|| snap.chain.iter().find(|e| e.model == model))
+        .cloned()
+}
+
+pub fn estimate_turn_cost_usd(entry: Option<&ChainEntry>, input_tokens: u64, output_tokens: u64) -> f64 {
+    let Some(e) = entry else {
+        return 0.0;
+    };
+    if !e.is_paid && !e.covered {
+        return 0.0;
+    }
+    let pin = e.price_in_per_m.unwrap_or(0.0);
+    let pout = e.price_out_per_m.unwrap_or(0.0);
+    ((input_tokens as f64) * pin + (output_tokens as f64) * pout) / 1_000_000.0
+}
+
+/// Spend of real OpenRouter charges only (`is_paid=1 AND covered=0`) for `created_at LIKE prefix%`.
+async fn paid_spend_for_prefix(pool: &SqlitePool, prefix: String) -> f64 {
+    sqlx::query_scalar::<_, Option<f64>>(
+        "SELECT SUM(estimated_cost_usd) FROM hermes_turn_usage \
+         WHERE is_paid = 1 AND covered = 0 AND created_at LIKE ?",
+    )
+    .bind(format!("{prefix}%"))
+    .fetch_one(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(0.0)
+}
+
+/// OpenRouter spend this UTC month.
+pub async fn monthly_spend_usd(pool: &SqlitePool) -> f64 {
+    paid_spend_for_prefix(pool, Utc::now().format("%Y-%m").to_string()).await
+}
+
+/// OpenRouter spend this UTC day.
+pub async fn daily_spend_usd(pool: &SqlitePool) -> f64 {
+    paid_spend_for_prefix(pool, Utc::now().format("%Y-%m-%d").to_string()).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn record_turn_usage(
+    pool: &SqlitePool,
+    chat_id: &str,
+    provider: &str,
+    model: &str,
+    tier: ModelTier,
+    is_paid: bool,
+    covered: bool,
+    input_tokens: u64,
+    output_tokens: u64,
+    estimated_cost_usd: f64,
+) {
+    let now = Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "INSERT INTO hermes_turn_usage \
+         (chat_id, provider, model, tier, is_paid, covered, input_tokens, output_tokens, estimated_cost_usd, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(chat_id)
+    .bind(provider)
+    .bind(model)
+    .bind(tier.as_str())
+    .bind(if is_paid { 1i64 } else { 0i64 })
+    .bind(if covered { 1i64 } else { 0i64 })
+    .bind(input_tokens as i64)
+    .bind(output_tokens as i64)
+    .bind(estimated_cost_usd)
+    .bind(now)
+    .execute(pool)
+    .await;
+}
+
+/// OpenRouter spend vs HARD caps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaidBudget {
+    /// False when paid routing is disabled in config.
+    pub enabled: bool,
+    pub month_spend: f64,
+    pub month_budget: f64,
+    pub day_spend: f64,
+    pub day_budget: f64,
+}
+
+impl PaidBudget {
+    pub fn compute(
+        cfg: &crate::config::FrontdoorPaidConfig,
+        month_spend: f64,
+        day_spend: f64,
+    ) -> Self {
+        PaidBudget {
+            enabled: cfg.enabled != Some(false),
+            month_spend,
+            month_budget: cfg.monthly_budget_usd.unwrap_or(DEFAULT_MONTHLY_BUDGET_USD).max(0.0),
+            day_spend,
+            day_budget: cfg.daily_budget_usd.unwrap_or(DEFAULT_DAILY_BUDGET_USD).max(0.0),
+        }
+    }
+
+    pub fn cap_reached(&self) -> bool {
+        self.month_spend >= self.month_budget || self.day_spend >= self.day_budget
+    }
+
+    pub fn allowed(&self) -> bool {
+        self.enabled && !self.cap_reached()
+    }
+}
+
+pub async fn paid_budget(state: &AppState) -> PaidBudget {
+    let cfg = state.config.frontdoor_paid_config();
+    PaidBudget::compute(&cfg, monthly_spend_usd(&state.pool).await, daily_spend_usd(&state.pool).await)
+}
+
+/// Current routing gates (paid HARD caps + Token Harbor allowance/cooldowns); refreshes the
+/// Token Harbor allowance cache when stale.
+pub async fn current_gates(state: &AppState) -> (RouteGates, PaidBudget) {
+    let budget = paid_budget(state).await;
+    refresh_tokenharbor_allowance(state, false).await;
+    let (allow_th_free, allow_th_pass) = {
+        let rt = state.hermes.th.read().unwrap();
+        th_gates(&rt, Utc::now())
+    };
+    (RouteGates { allow_paid: budget.allowed(), allow_th_free, allow_th_pass }, budget)
+}
+
 /// Atomically rewrites `<HERMES_HOME>/config.yaml` for the current turn under `hermes_turn_lock`
 /// with the speed-ranked chain for `target_tier` and the turn's `reasoning_effort`.
 /// Hermes's mtime-cached config loader picks it up on the next `POST /v1/runs` with zero restart.
+///
+/// Fails with a user-facing `BadRequest` when a paid HARD cap removed the paid entries and no
+/// healthy free/Token Harbor entry remains.
 pub async fn prepare_turn_config(
     state: &AppState,
     target_tier: ModelTier,
@@ -1136,12 +2062,121 @@ pub async fn prepare_turn_config(
         return Ok(Vec::new());
     }
     let stats = load_model_stats(&state.pool).await;
-    let ordered = build_turn_chain(&pool_chain, target_tier, &stats, exclude);
+    let (gates, budget) = current_gates(state).await;
+    let ordered = build_turn_chain_with_budget(&pool_chain, target_tier, &stats, exclude, gates);
+    let pool_has_paid = pool_chain.iter().any(|e| e.is_paid);
+    if pool_has_paid && budget.enabled && budget.cap_reached() {
+        let any_healthy = ordered
+            .iter()
+            .any(|e| !stats.get(&(e.provider.clone(), e.model.clone())).map_or(false, |s| s.in_cooldown));
+        if !any_healthy {
+            let mins = soonest_cooldown_minutes(&pool_chain, &stats, Utc::now());
+            return Err(AppError::BadRequest(budget_blocked_message(mins)));
+        }
+    }
     if !ordered.is_empty() {
         write_hermes_config_yaml(state, &ordered, Some(reasoning_effort))
             .map_err(AppError::Internal)?;
     }
     Ok(ordered)
+}
+
+// ---------------------------------------------------------------------------
+// Budget / allowance alerts (surfaced through the existing attention hub)
+// ---------------------------------------------------------------------------
+
+fn alert_threshold(pct: f64) -> Option<u32> {
+    if pct >= 100.0 {
+        Some(100)
+    } else if pct >= 80.0 {
+        Some(80)
+    } else {
+        None
+    }
+}
+
+/// Alert items for OpenRouter month/day spend and Token Harbor Pass usage at >=80% and >=100%.
+/// Keys embed `(kind, window, threshold)` so the attention hub raises each alert once per window.
+pub fn budget_alert_items(
+    budget: &PaidBudget,
+    th: &TokenHarborStatus,
+    now: DateTime<Utc>,
+) -> Vec<crate::services::attention::AttentionItem> {
+    let mut specs: Vec<(String, u32, String, String)> = Vec::new(); // (kind+window, threshold, title, subtitle)
+    if budget.enabled {
+        let windows = [
+            ("openrouter_month", now.format("%Y-%m").to_string(), "monthly", budget.month_spend, budget.month_budget),
+            ("openrouter_day", now.format("%Y-%m-%d").to_string(), "daily", budget.day_spend, budget.day_budget),
+        ];
+        for (kind, window, label, spend, cap) in windows {
+            if cap <= 0.0 {
+                continue;
+            }
+            if let Some(th_pct) = alert_threshold(spend / cap * 100.0) {
+                let title = if th_pct >= 100 {
+                    format!("OpenRouter {label} budget cap reached")
+                } else {
+                    format!("OpenRouter {label} budget at 80%")
+                };
+                specs.push((
+                    format!("{kind}:{window}"),
+                    th_pct,
+                    title,
+                    format!("${spend:.2} of ${cap:.2}; paid models are {}", if th_pct >= 100 { "off until the window resets" } else { "close to the hard cap" }),
+                ));
+            }
+        }
+    }
+    if th.configured {
+        let pct = if th.plan_exhausted { 100.0 } else { th.plan_used_pct.unwrap_or(0.0) };
+        if let Some(th_pct) = alert_threshold(pct) {
+            let plan = th.plan_name.as_deref().unwrap_or("plan");
+            let window = th.reset_at.clone().unwrap_or_else(|| now.format("%Y-%m").to_string());
+            specs.push((
+                format!("tokenharbor_plan:{window}"),
+                th_pct,
+                if th_pct >= 100 {
+                    format!("Token Harbor {plan} allowance exhausted")
+                } else {
+                    format!("Token Harbor {plan} allowance at 80%")
+                },
+                format!("{pct:.0}% used; Token Harbor models are {}", if th_pct >= 100 { "skipped until reset" } else { "nearing the limit" }),
+            ));
+        }
+    }
+    specs
+        .into_iter()
+        .map(|(kw, th_pct, title, subtitle)| crate::services::attention::AttentionItem {
+            key: format!("hermes_budget:{kw}:{th_pct}"),
+            kind: "hermes_budget".to_string(),
+            severity: if th_pct >= 100 { "urgent" } else { "warning" }.to_string(),
+            notify: true,
+            title,
+            subtitle,
+            timestamp: now.to_rfc3339(),
+            project_id: None,
+            project_name: None,
+            run_id: None,
+            pr_number: None,
+            pr_url: None,
+            task_id: None,
+            snoozed_until: None,
+            dismissed: false,
+        })
+        .collect()
+}
+
+/// Recomputes budget alerts and hands them to the attention hub (called from its loop).
+pub async fn refresh_budget_alerts(state: &AppState) {
+    if !has_any_provider_key(state) {
+        state.attention.set_hermes_alerts(Vec::new());
+        return;
+    }
+    let budget = paid_budget(state).await;
+    refresh_tokenharbor_allowance(state, false).await;
+    let configured = state.config.resolve_frontdoor_api_key("tokenharbor").0.is_some();
+    let th = th_status(&state.hermes.th.read().unwrap(), configured, Utc::now());
+    state.attention.set_hermes_alerts(budget_alert_items(&budget, &th, Utc::now()));
 }
 
 /// Clears all persisted Hermes model telemetry and cooldowns.
@@ -1228,6 +2263,7 @@ pub async fn benchmark_models(state: &AppState) -> AppResult<HermesStatus> {
         return Ok(status(state).await);
     }
     let keys = collect_api_keys(state);
+    let (gates, _) = current_gates(state).await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
@@ -1237,6 +2273,13 @@ pub async fn benchmark_models(state: &AppState) -> AppResult<HermesStatus> {
 
     for entry in chain {
         if entry.model == OPENROUTER_FREE_ROUTER {
+            continue;
+        }
+        // Never spend capped/allowance-metered quota on probes.
+        if (entry.is_paid && !gates.allow_paid)
+            || (entry.provider == "tokenharbor"
+                && !(if entry.covered { gates.allow_th_pass } else { gates.allow_th_free }))
+        {
             continue;
         }
         let Some(key) = keys.get(&entry.provider).cloned() else {
@@ -1288,33 +2331,89 @@ async fn probe_version(bin: &Path) -> Option<String> {
     err.lines().next().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// Refreshes the free-model chain, writes isolated `HERMES_HOME` config, and reloads Hermes when idle.
-pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
-    let keys = collect_api_keys(state);
+/// Drops `strong` free Google (Gemini Pro) entries unless explicitly allowed.
+pub fn apply_free_provider_safety(entries: Vec<ChainEntry>, allow_gemini_pro: bool) -> Vec<ChainEntry> {
+    if allow_gemini_pro {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .filter(|e| !(e.provider == "google" && e.tier == ModelTier::Strong))
+        .collect()
+}
+
+/// Builds the full (ungated) provider pool: free providers, paid OpenRouter, Token Harbor.
+/// Also refreshes the Token Harbor allowance snapshot. Returns `(chain, sync_error)`.
+async fn build_pool_chain(state: &AppState, keys: &HashMap<String, String>) -> (Vec<ChainEntry>, Option<String>) {
     let mut buckets: Vec<Vec<ChainEntry>> = Vec::new();
     let mut sync_err: Option<String> = None;
+    let allow_gemini_pro = state.config.frontdoor_allow_gemini_pro();
 
     // Order provider buckets speed-first (Cerebras -> Groq -> Google -> NVIDIA -> OpenRouter).
     for prov in ["cerebras", "groq", "google", "nvidia"] {
         if keys.contains_key(prov) {
-            buckets.push(curated_provider_models(prov));
+            buckets.push(apply_free_provider_safety(curated_provider_models(prov), allow_gemini_pro));
         }
     }
     if keys.contains_key("openrouter") {
-        match fetch_openrouter_free_models().await {
-            Ok(list) if !list.is_empty() => buckets.push(list),
-            Ok(_) => {
-                sync_err = Some("OpenRouter catalog returned 0 matching :free tool-capable >=64k models; using curated fallback".into());
-                buckets.push(curated_openrouter_free());
+        let paid_cfg = state.config.frontdoor_paid_config();
+        let mut live_prices = HashMap::new();
+        match fetch_openrouter_catalog().await {
+            Ok((list, prices)) => {
+                live_prices = prices;
+                if !list.is_empty() {
+                    buckets.push(list);
+                } else {
+                    sync_err = Some("OpenRouter catalog returned 0 matching :free tool-capable >=64k models; using curated fallback".into());
+                    buckets.push(curated_openrouter_free());
+                }
             }
             Err(e) => {
                 sync_err = Some(format!("OpenRouter catalog sync failed ({e}); using curated fallback"));
                 buckets.push(curated_openrouter_free());
             }
         }
+        let paid_list = paid_openrouter_models(&paid_cfg, &live_prices);
+        if !paid_list.is_empty() {
+            buckets.insert(0, paid_list);
+        }
+    }
+    if let Some(key) = keys.get("tokenharbor") {
+        let th_cfg = state.config.tokenharbor_config();
+        if th_cfg.enabled != Some(false) {
+            match fetch_tokenharbor_catalog(key, &th_cfg).await {
+                Ok((info, entries)) => {
+                    {
+                        let mut rt = state.hermes.th.write().unwrap();
+                        apply_free_tier(&mut rt, &info);
+                        rt.free_disabled = false;
+                    }
+                    if !entries.pass.is_empty() {
+                        buckets.insert(0, entries.pass);
+                    }
+                    if !entries.free.is_empty() {
+                        buckets.insert(0, entries.free);
+                    }
+                }
+                Err(e) => {
+                    let msg = format!("Token Harbor catalog sync failed ({e}); Token Harbor models skipped");
+                    sync_err = Some(match sync_err {
+                        Some(prev) => format!("{prev}; {msg}"),
+                        None => msg,
+                    });
+                }
+            }
+        }
     }
 
     let chain = interleave_chains(buckets, keys.contains_key("openrouter"));
+    (chain, sync_err)
+}
+
+/// Refreshes the free-model chain, writes isolated `HERMES_HOME` config, and reloads Hermes when idle.
+pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
+    let keys = collect_api_keys(state);
+    let (chain, sync_err) = build_pool_chain(state, &keys).await;
     let version = if let Some(bin) = state.config.resolve_hermes_bin() {
         probe_version(&bin).await
     } else {
@@ -1323,7 +2422,8 @@ pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
 
     if !chain.is_empty() {
         let stats = load_model_stats(&state.pool).await;
-        let ordered = build_turn_chain(&chain, ModelTier::Balanced, &stats, &HashSet::new());
+        let (gates, _) = current_gates(state).await;
+        let ordered = build_turn_chain_with_budget(&chain, ModelTier::Balanced, &stats, &HashSet::new(), gates);
         write_hermes_files(state, &ordered, Some("none")).map_err(AppError::Internal)?;
     }
 
@@ -1384,7 +2484,7 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
     };
     if !has_any_provider_key(state) {
         return Err(AppError::BadRequest(
-            "No free-model provider API key is configured. Add an OpenRouter (or Gemini/NVIDIA/Groq/Cerebras) key in Settings → Front-door (Hermes).".into(),
+            "No free-model provider API key is configured. Add an OpenRouter (or Gemini/NVIDIA/Groq/Cerebras/Token Harbor) key in Settings → Front-door (Hermes).".into(),
         ));
     }
 
@@ -1392,21 +2492,10 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
     let chain_empty = state.hermes.snapshot.read().unwrap().chain.is_empty();
     if chain_empty {
         let keys = collect_api_keys(state);
-        let mut buckets = Vec::new();
-        for prov in ["cerebras", "groq", "google", "nvidia"] {
-            if keys.contains_key(prov) {
-                buckets.push(curated_provider_models(prov));
-            }
-        }
-        if keys.contains_key("openrouter") {
-            match fetch_openrouter_free_models().await {
-                Ok(l) if !l.is_empty() => buckets.push(l),
-                _ => buckets.push(curated_openrouter_free()),
-            }
-        }
-        let chain = interleave_chains(buckets, keys.contains_key("openrouter"));
+        let (chain, _) = build_pool_chain(state, &keys).await;
         let stats = load_model_stats(&state.pool).await;
-        let ordered = build_turn_chain(&chain, ModelTier::Balanced, &stats, &HashSet::new());
+        let (gates, _) = current_gates(state).await;
+        let ordered = build_turn_chain_with_budget(&chain, ModelTier::Balanced, &stats, &HashSet::new(), gates);
         write_hermes_files(state, &ordered, Some("none")).map_err(AppError::Internal)?;
         let mut snap = state.hermes.snapshot.write().unwrap();
         snap.chain = chain;
@@ -1414,7 +2503,8 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
     } else {
         let chain = state.hermes.snapshot.read().unwrap().chain.clone();
         let stats = load_model_stats(&state.pool).await;
-        let ordered = build_turn_chain(&chain, ModelTier::Balanced, &stats, &HashSet::new());
+        let (gates, _) = current_gates(state).await;
+        let ordered = build_turn_chain_with_budget(&chain, ModelTier::Balanced, &stats, &HashSet::new(), gates);
         write_hermes_files(state, &ordered, Some("none")).map_err(AppError::Internal)?;
     }
 
@@ -1505,7 +2595,10 @@ pub async fn status(state: &AppState) -> HermesStatus {
     }
 
     let stats = load_model_stats(&state.pool).await;
-    let ranked: Vec<ChainEntry> = build_turn_chain(&snap.chain, ModelTier::Balanced, &stats, &HashSet::new())
+    let (gates, budget) = current_gates(state).await;
+    let th_configured = state.config.resolve_frontdoor_api_key("tokenharbor").0.is_some();
+    let th = th_status(&state.hermes.th.read().unwrap(), th_configured, Utc::now());
+    let ranked: Vec<ChainEntry> = build_turn_chain_with_budget(&snap.chain, ModelTier::Balanced, &stats, &HashSet::new(), gates)
         .into_iter()
         .map(|mut entry| {
             entry.stats = stats.get(&(entry.provider.clone(), entry.model.clone())).cloned();
@@ -1532,6 +2625,14 @@ pub async fn status(state: &AppState) -> HermesStatus {
         primary,
         fallbacks,
         providers: provider_statuses(state),
+        paid_enabled: gates.allow_paid,
+        monthly_spend_usd: budget.month_spend,
+        monthly_budget_usd: budget.month_budget,
+        daily_spend_usd: budget.day_spend,
+        daily_budget_usd: budget.day_budget,
+        tokenharbor: th,
+        tokenharbor_enabled: state.config.tokenharbor_config().enabled != Some(false),
+        allow_gemini_pro: state.config.frontdoor_allow_gemini_pro(),
     }
 }
 
@@ -1683,7 +2784,7 @@ pub enum TranslatedEvent {
     Delta(String),
     ToolStarted { tool: String, preview: Option<String> },
     ToolCompleted { tool: String, is_error: bool, duration: Option<f64> },
-    Completed { output: String, model: Option<String>, output_tokens: Option<u64> },
+    Completed { output: String, model: Option<String>, input_tokens: Option<u64>, output_tokens: Option<u64> },
     Failed(String),
     Cancelled,
     Ignore,
@@ -1715,8 +2816,13 @@ pub fn parse_hermes_sse_data(data: &str) -> TranslatedEvent {
         "run.completed" => TranslatedEvent::Completed {
             output: v.get("output").and_then(Value::as_str).unwrap_or("").to_string(),
             model: v.get("model").and_then(Value::as_str).map(str::to_string),
+            input_tokens: v
+                .pointer("/usage/input_tokens")
+                .or_else(|| v.pointer("/usage/prompt_tokens"))
+                .and_then(Value::as_u64),
             output_tokens: v
                 .pointer("/usage/output_tokens")
+                .or_else(|| v.pointer("/usage/completion_tokens"))
                 .and_then(Value::as_u64),
         },
         "run.failed" => TranslatedEvent::Failed(
@@ -1751,6 +2857,9 @@ pub async fn fetch_run_model(
         {
             if let Ok(v) = resp.json::<Value>().await {
                 if let Some(m) = v.get("model").and_then(Value::as_str).filter(|s| !s.is_empty() && *s != "hermes-agent") {
+                    if let Some(d) = dispatched_primary.filter(|d| d.model == m) {
+                        return (Some(m.to_string()), Some(d.provider.clone()));
+                    }
                     let prov = state
                         .hermes
                         .snapshot
@@ -1812,15 +2921,21 @@ mod tests {
         assert_eq!(res[1].model, "qwen/qwen3-coder:free");
     }
 
+    const NO_PAID: RouteGates = RouteGates { allow_paid: false, allow_th_free: true, allow_th_pass: true };
+
     fn entry(provider: &str, hermes_provider: &str, model: &str) -> ChainEntry {
         ChainEntry {
             provider: provider.into(),
             hermes_provider: hermes_provider.into(),
             model: model.into(),
             tier: classify_tier(provider, model),
+            is_paid: false,
+            price_in_per_m: None,
+            price_out_per_m: None,
             base_url: None,
             context_length: Some(131072),
             stats: None,
+            covered: false,
         }
     }
 
@@ -1846,18 +2961,26 @@ mod tests {
                 hermes_provider: "openrouter".into(),
                 model: "nvidia/nemotron:free".into(),
                 tier: ModelTier::Strong,
+                is_paid: false,
+                price_in_per_m: None,
+                price_out_per_m: None,
                 base_url: Some("https://openrouter.ai/api/v1".into()),
                 context_length: Some(131072),
                 stats: None,
+                covered: false,
             },
             ChainEntry {
                 provider: "groq".into(),
                 hermes_provider: "custom".into(),
                 model: "llama-3.3-70b-versatile".into(),
                 tier: ModelTier::Balanced,
+                is_paid: false,
+                price_in_per_m: None,
+                price_out_per_m: None,
                 base_url: Some("https://api.groq.com/openai/v1".into()),
                 context_length: Some(131072),
                 stats: None,
+                covered: false,
             },
         ];
         let mut keys = HashMap::new();
@@ -1893,8 +3016,8 @@ mod tests {
             TranslatedEvent::ToolCompleted { tool: "prs_list".into(), is_error: false, duration: Some(0.2) }
         );
         assert_eq!(
-            parse_hermes_sse_data(r#"{"event":"run.completed","output":"done","usage":{"output_tokens":42}}"#),
-            TranslatedEvent::Completed { output: "done".into(), model: None, output_tokens: Some(42) }
+            parse_hermes_sse_data(r#"{"event":"run.completed","output":"done","usage":{"input_tokens":1200,"output_tokens":42}}"#),
+            TranslatedEvent::Completed { output: "done".into(), model: None, input_tokens: Some(1200), output_tokens: Some(42) }
         );
         assert_eq!(
             parse_hermes_sse_data(r#"{"event":"run.failed","error":"boom"}"#),
@@ -2006,5 +3129,304 @@ mod tests {
         let cooled = build_turn_chain(&pool, ModelTier::Balanced, &stats, &HashSet::new());
         assert_eq!(cooled[0].provider, "groq");
         assert_eq!(cooled[0].model, "openai/gpt-oss-120b");
+    }
+
+    #[test]
+    fn paid_models_prioritized_for_balanced_and_strong_demoted_when_budget_hit() {
+        let mut pool = paid_openrouter_models(&crate::config::FrontdoorPaidConfig::default(), &HashMap::new());
+        pool.push(entry("cerebras", "custom", "qwen-3.8-27b"));
+        pool.push(entry("cerebras", "custom", "gpt-oss-120b"));
+        pool.push(entry("openrouter", "openrouter", OPENROUTER_FREE_ROUTER));
+
+        // Fast stays free-first ($0).
+        let fast = build_turn_chain_with_budget(&pool, ModelTier::Fast, &HashMap::new(), &HashSet::new(), RouteGates::ALL);
+        assert!(!fast[0].is_paid);
+        assert_eq!(fast[0].model, "qwen-3.8-27b");
+
+        // Balanced prefers paid Claude Haiku 5.5 first.
+        let bal = build_turn_chain_with_budget(&pool, ModelTier::Balanced, &HashMap::new(), &HashSet::new(), RouteGates::ALL);
+        assert!(bal[0].is_paid);
+        assert_eq!(bal[0].model, "anthropic/claude-haiku-5.5");
+
+        // Strong prefers paid GPT-5 mini first.
+        let strong = build_turn_chain_with_budget(&pool, ModelTier::Strong, &HashMap::new(), &HashSet::new(), RouteGates::ALL);
+        assert!(strong[0].is_paid);
+        assert_eq!(strong[0].model, "openai/gpt-5-mini");
+
+        // When soft budget cap is reached (allow_paid = false), all paid models are omitted.
+        let capped = build_turn_chain_with_budget(&pool, ModelTier::Balanced, &HashMap::new(), &HashSet::new(), NO_PAID);
+        assert!(capped.iter().all(|e| !e.is_paid));
+        assert_eq!(capped[0].model, "gpt-oss-120b");
+
+        // Cost estimation math check.
+        let cost = estimate_turn_cost_usd(Some(&bal[0]), 15_000, 1_000);
+        assert!((cost - 0.002).abs() < 1e-6);
+    }
+
+    fn cooling_stats(provider: &str, model: &str) -> ((String, String), ModelStatsSummary) {
+        (
+            (provider.into(), model.into()),
+            ModelStatsSummary {
+                sample_count: 1,
+                avg_ttft_ms: None,
+                avg_tps: None,
+                success_rate: Some(0.0),
+                stall_count: 0,
+                error_count: 1,
+                consecutive_failures: 1,
+                cooldown_until: Some((Utc::now() + chrono::Duration::minutes(7)).to_rfc3339()),
+                in_cooldown: true,
+                last_used_at: None,
+            },
+        )
+    }
+
+    const TH_MODELS: &str = r#"{"data":[
+        {"id":"claude-haiku-5.5","context_length":200000,"covered_by_plans":["Pro","max"],"pricing":{"prompt":"0.0000008","completion":"0.000004"}},
+        {"id":"qwen3.7-flash","context_length":131072,"covered_by_plans":["PRO"],"pricing":{"prompt":"0.00000015","completion":"0.0000005"}},
+        {"id":"deepseek-v4-pro","context_length":131072,"covered_by_plans":["pro"],"pricing":{"prompt":"0.0000008","completion":"0.0000016"}},
+        {"id":"claude-opus-5","context_length":200000,"covered_by_plans":["pro"],"pricing":{"prompt":"0.000015","completion":"0.000075"}},
+        {"id":"gpt-5-mini","context_length":128000,"covered_by_plans":["pro"]},
+        {"id":"claude-sonnet-5","context_length":200000,"covered_by_plans":["max"],"pricing":{"prompt":"0.0000003","completion":"0.0000009"}},
+        {"id":"some-model","context_length":131072,"covered_by_plans":[]},
+        {"id":"gpt-oss-120b:free","context_length":131072,"covered_by_plans":["pro"]},
+        {"id":"tiny:free","context_length":8000}
+    ]}"#;
+
+    #[test]
+    fn tokenharbor_keeps_only_covered_within_price_ceiling_cheapest_first() {
+        let cfg = crate::config::TokenHarborConfig::default();
+        let e = build_tokenharbor_entries(Some("Pro"), &[], TH_MODELS, &cfg);
+        let pass: Vec<&str> = e.pass.iter().map(|x| x.model.as_str()).collect();
+        // sonnet (other plan), opus (over ceiling), some-model (uncovered) and :free ids are excluded.
+        assert!(!pass.contains(&"claude-sonnet-5"));
+        assert!(!pass.contains(&"claude-opus-5"));
+        assert!(!pass.contains(&"some-model"));
+        assert!(!pass.iter().any(|m| m.ends_with(":free")));
+        // claude-haiku output $4.00 is within the ceiling; balanced tier is cheapest-first (flash < haiku).
+        assert_eq!(pass, vec!["qwen3.7-flash", "claude-haiku-5.5", "deepseek-v4-pro", "gpt-5-mini"]);
+        assert!(e.pass.iter().all(|x| x.covered && !x.is_paid && x.provider == "tokenharbor" && x.hermes_provider == "custom"));
+        assert_eq!(e.pass[0].price_in_per_m.map(|p| (p * 100.0).round()), Some(15.0));
+        // Unknown plan -> no Pass entries; :free group still present (context >= 64k only).
+        let none = build_tokenharbor_entries(None, &[], TH_MODELS, &cfg);
+        assert!(none.pass.is_empty());
+        assert_eq!(none.free.iter().map(|x| x.model.as_str()).collect::<Vec<_>>(), vec!["gpt-oss-120b:free"]);
+        assert!(none.free.iter().all(|x| !x.covered && !x.is_paid));
+    }
+
+    #[test]
+    fn tokenharbor_pinned_lists_still_filtered_and_unknown_price_sorts_last() {
+        let cfg = crate::config::TokenHarborConfig {
+            enabled: None,
+            balanced_models: vec!["claude-opus-5".into(), "claude-haiku-5.5".into(), "nope".into()],
+            strong_models: vec![],
+        };
+        let e = build_tokenharbor_entries(Some("pro"), &[], TH_MODELS, &cfg);
+        let bal: Vec<&str> = e.pass.iter().filter(|x| x.tier == ModelTier::Balanced).map(|x| x.model.as_str()).collect();
+        assert_eq!(bal, vec!["claude-haiku-5.5"]); // pinned list replaces auto-balanced; opus over ceiling
+        let fast: Vec<&str> = e.pass.iter().filter(|x| x.tier == ModelTier::Fast).map(|x| x.model.as_str()).collect();
+        assert_eq!(fast, vec!["gpt-5-mini"]);
+    }
+
+    #[test]
+    fn price_ceiling_applies_to_openrouter_pinned_and_defaults() {
+        assert!(price_within_ceiling(Some(1.0), Some(4.0), false));
+        assert!(!price_within_ceiling(Some(1.01), Some(0.1), true));
+        assert!(!price_within_ceiling(Some(0.1), Some(4.125), true));
+        assert!(!price_within_ceiling(None, None, false));
+        let cfg = crate::config::FrontdoorPaidConfig {
+            balanced_models: vec!["anthropic/claude-haiku-5.5".into(), "x/expensive".into(), "x/unknown".into()],
+            ..Default::default()
+        };
+        let mut live = HashMap::new();
+        live.insert("x/expensive".to_string(), (5.0, 20.0));
+        let out = paid_openrouter_models(&cfg, &live);
+        let bal: Vec<&str> = out.iter().filter(|e| e.tier == ModelTier::Balanced).map(|e| e.model.as_str()).collect();
+        assert_eq!(bal, vec!["anthropic/claude-haiku-5.5"]);
+        assert!(out.iter().all(|e| e.model != "google/gemini-3.8-flash"));
+    }
+
+    #[test]
+    fn classify_tokenharbor_bare_slugs() {
+        assert_eq!(classify_tier("tokenharbor", "claude-haiku-5.5"), ModelTier::Balanced);
+        assert_eq!(classify_tier("tokenharbor", "qwen3.7-flash"), ModelTier::Balanced);
+        assert_eq!(classify_tier("tokenharbor", "gemini-3-flash"), ModelTier::Balanced);
+        assert_eq!(classify_tier("tokenharbor", "deepseek-v4-pro"), ModelTier::Strong);
+        assert_eq!(classify_tier("tokenharbor", "claude-sonnet-5"), ModelTier::Strong);
+        assert_eq!(classify_tier("tokenharbor", "claude-opus-5"), ModelTier::Strong);
+        assert_eq!(classify_tier("tokenharbor", "foo-max"), ModelTier::Strong);
+        assert_eq!(classify_tier("tokenharbor", "qwen3.7-flash-lite"), ModelTier::Fast);
+        assert_eq!(classify_tier("tokenharbor", "gpt-5-nano"), ModelTier::Fast);
+        assert_eq!(classify_tier("tokenharbor", "gpt-5-mini"), ModelTier::Fast);
+        assert_eq!(classify_tier("tokenharbor", "gpt-oss-120b:free"), ModelTier::Balanced);
+    }
+
+    fn th(model: &str, covered: bool, tier: ModelTier) -> ChainEntry {
+        let mut e = entry("tokenharbor", "custom", model);
+        e.covered = covered;
+        e.tier = tier;
+        e
+    }
+
+    #[test]
+    fn hard_cap_removes_paid_even_when_all_free_cooling() {
+        let mut pool = paid_openrouter_models(&crate::config::FrontdoorPaidConfig::default(), &HashMap::new());
+        pool.push(entry("cerebras", "custom", "gpt-oss-120b"));
+        let mut stats = HashMap::new();
+        let (k, v) = cooling_stats("cerebras", "gpt-oss-120b");
+        stats.insert(k, v);
+        for tier in [ModelTier::Fast, ModelTier::Balanced, ModelTier::Strong] {
+            let chain = build_turn_chain_with_budget(&pool, tier, &stats, &HashSet::new(), NO_PAID);
+            assert!(chain.iter().all(|e| !e.is_paid), "{tier:?}");
+            assert_eq!(chain.len(), 1);
+        }
+        let mins = soonest_cooldown_minutes(&pool, &stats, Utc::now());
+        assert_eq!(mins, Some(7));
+        assert_eq!(
+            budget_blocked_message(mins),
+            "Free models are busy and the paid budget cap is reached — try again in 7 min"
+        );
+    }
+
+    #[test]
+    fn paid_budget_caps_month_and_day() {
+        let cfg = crate::config::FrontdoorPaidConfig::default();
+        assert!(PaidBudget::compute(&cfg, 4.99, 0.49).allowed());
+        assert!(!PaidBudget::compute(&cfg, 5.0, 0.0).allowed());
+        assert!(!PaidBudget::compute(&cfg, 0.0, 0.50).allowed());
+        let off = crate::config::FrontdoorPaidConfig { enabled: Some(false), ..Default::default() };
+        assert!(!PaidBudget::compute(&off, 0.0, 0.0).allowed());
+    }
+
+    #[test]
+    fn tokenharbor_routing_order_free_then_pass_then_paid_then_other_free() {
+        let mut pool = paid_openrouter_models(&crate::config::FrontdoorPaidConfig::default(), &HashMap::new());
+        pool.push(th("gpt-oss-120b:free", false, ModelTier::Balanced));
+        pool.push(th("claude-haiku-5.5", true, ModelTier::Balanced));
+        pool.push(th("gpt-5-nano", true, ModelTier::Fast));
+        pool.push(entry("cerebras", "custom", "gpt-oss-120b"));
+        pool.push(entry("cerebras", "custom", "qwen-3.8-27b"));
+
+        let bal = build_turn_chain(&pool, ModelTier::Balanced, &HashMap::new(), &HashSet::new());
+        let names: Vec<&str> = bal.iter().take(4).map(|e| e.model.as_str()).collect();
+        assert_eq!(names[0], "gpt-oss-120b:free");
+        assert_eq!(names[1], "claude-haiku-5.5");
+        assert_eq!(names[2], "anthropic/claude-haiku-5.5"); // paid OpenRouter
+        assert!(bal.iter().position(|e| e.model == "gpt-oss-120b" && e.provider == "cerebras").unwrap() > 2);
+
+        // Fast: free providers (cerebras) first, TH Pass fallback after, nothing paid before it.
+        let fast = build_turn_chain(&pool, ModelTier::Fast, &HashMap::new(), &HashSet::new());
+        assert_eq!(fast[0].provider, "cerebras");
+        let pass_pos = fast.iter().position(|e| e.model == "gpt-5-nano").unwrap();
+        let paid_pos = fast.iter().position(|e| e.is_paid).unwrap();
+        let last_free = fast.iter().rposition(|e| !e.is_paid && !e.covered).unwrap();
+        assert!(pass_pos > last_free && pass_pos < paid_pos);
+    }
+
+    #[test]
+    fn tokenharbor_groups_cool_down_separately() {
+        let now = Utc::now();
+        let mut rt = TokenHarborRuntime::default();
+        assert_eq!(th_gates(&rt, now), (true, true));
+
+        // 429 on a Pass model: only the Pass group cools (Retry-After honoured).
+        assert!(apply_tokenharbor_failure(&mut rt, "claude-haiku-5.5", "HTTP 429 Too Many Requests, Retry-After: 30", now));
+        assert_eq!(th_gates(&rt, now), (true, false));
+        assert!(rt.pass_cooldown_until.unwrap() <= now + chrono::Duration::seconds(31));
+        assert_eq!(th_gates(&rt, now + chrono::Duration::seconds(40)), (true, true));
+
+        // 429 on a :free model with no hints: 15 min on the free group only.
+        let mut rt = TokenHarborRuntime::default();
+        assert!(apply_tokenharbor_failure(&mut rt, "gpt-oss-120b:free", "429", now));
+        assert_eq!(th_gates(&rt, now), (false, true));
+        let mins = (rt.free_cooldown_until.unwrap() - now).num_minutes();
+        assert!((14..=15).contains(&mins));
+
+        // Known reset_at is used when there is no Retry-After.
+        let mut rt = TokenHarborRuntime { reset_at: Some(now + chrono::Duration::hours(3)), ..Default::default() };
+        assert!(apply_tokenharbor_failure(&mut rt, "deepseek-v4-pro", "monthly allowance exhausted", now));
+        assert_eq!(rt.pass_cooldown_until, rt.reset_at);
+
+        // 403 "free models disabled" disables the free group until the next sync.
+        let mut rt = TokenHarborRuntime::default();
+        assert!(apply_tokenharbor_failure(&mut rt, "x:free", "HTTP 403: free models are disabled for this key", now));
+        assert!(rt.free_disabled);
+        assert_eq!(th_gates(&rt, now), (false, true));
+
+        // Unrelated errors do nothing.
+        let mut rt = TokenHarborRuntime::default();
+        assert!(!apply_tokenharbor_failure(&mut rt, "claude-haiku-5.5", "tool call parse error", now));
+        assert!(!apply_tokenharbor_failure(&mut rt, "claude-haiku-5.5", "run 14290 failed", now));
+    }
+
+    #[test]
+    fn tokenharbor_exhausted_allowance_gates_groups_until_reset() {
+        let now = Utc::now();
+        let info = parse_free_tier(&json!({
+            "plan_name": "Pro", "plan_used_pct": 100, "plan_exhausted": true,
+            "used_pct": 12.5, "exhausted": false,
+            "reset_at": (now + chrono::Duration::hours(2)).to_rfc3339(),
+            "models": ["gpt-oss-120b:free"]
+        }));
+        let mut rt = TokenHarborRuntime::default();
+        apply_free_tier(&mut rt, &info);
+        assert_eq!(info.models, vec!["gpt-oss-120b:free"]);
+        assert_eq!(th_gates(&rt, now), (true, false));
+        // After reset_at passes, the stale flag no longer blocks.
+        assert_eq!(th_gates(&rt, now + chrono::Duration::hours(3)), (true, true));
+        // Free allowance exhausted blocks only the free group.
+        rt.plan_exhausted = false;
+        rt.free_exhausted = true;
+        assert_eq!(th_gates(&rt, now), (false, true));
+
+        // Gated chain omits the blocked group entirely.
+        let pool = vec![
+            th("gpt-oss-120b:free", false, ModelTier::Balanced),
+            th("claude-haiku-5.5", true, ModelTier::Balanced),
+            entry("cerebras", "custom", "gpt-oss-120b"),
+        ];
+        let (f, p) = th_gates(&rt, now);
+        let gates = RouteGates { allow_paid: true, allow_th_free: f, allow_th_pass: p };
+        let chain = build_turn_chain_with_budget(&pool, ModelTier::Balanced, &HashMap::new(), &HashSet::new(), gates);
+        assert_eq!(chain.iter().map(|e| e.model.as_str()).collect::<Vec<_>>(), vec!["claude-haiku-5.5", "gpt-oss-120b"]);
+    }
+
+    #[test]
+    fn config_yaml_caps_output_tokens_for_paid_and_tokenharbor() {
+        let chain = vec![th("claude-haiku-5.5", true, ModelTier::Balanced)];
+        let mut keys = HashMap::new();
+        keys.insert("tokenharbor".to_string(), "thk_live_x".to_string());
+        let yaml = render_config_yaml(&chain, "http://127.0.0.1:1/mcp", None, &keys, None);
+        assert!(yaml.contains("max_tokens: 4096"));
+        assert!(yaml.contains("api_key: thk_live_x"));
+        let free = vec![entry("cerebras", "custom", "gpt-oss-120b")];
+        assert!(!render_config_yaml(&free, "http://127.0.0.1:1/mcp", None, &keys, None).contains("max_tokens"));
+    }
+
+    #[test]
+    fn budget_alerts_fire_once_per_window_threshold() {
+        let now = Utc::now();
+        let cfg = crate::config::FrontdoorPaidConfig::default();
+        let th_off = TokenHarborStatus::default();
+        assert!(budget_alert_items(&PaidBudget::compute(&cfg, 1.0, 0.1), &th_off, now).is_empty());
+        let a = budget_alert_items(&PaidBudget::compute(&cfg, 4.0, 0.1), &th_off, now);
+        assert_eq!(a.len(), 1);
+        assert!(a[0].key.ends_with(":80") && a[0].severity == "warning");
+        let b = budget_alert_items(&PaidBudget::compute(&cfg, 5.5, 0.5), &th_off, now);
+        assert_eq!(b.len(), 2);
+        assert!(b.iter().all(|i| i.key.ends_with(":100") && i.severity == "urgent"));
+        let th_hot = TokenHarborStatus { configured: true, plan_name: Some("Pro".into()), plan_used_pct: Some(85.0), ..Default::default() };
+        let c = budget_alert_items(&PaidBudget::compute(&cfg, 0.0, 0.0), &th_hot, now);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].key.starts_with("hermes_budget:tokenharbor_plan:"));
+    }
+
+    #[test]
+    fn gemini_pro_excluded_from_free_lineup_by_default() {
+        let list = vec![entry("google", "gemini", "gemini-3.5-pro"), entry("google", "gemini", "gemini-3.8-flash")];
+        let out = apply_free_provider_safety(list.clone(), false);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].model, "gemini-3.8-flash");
+        assert_eq!(apply_free_provider_safety(list, true).len(), 2);
     }
 }

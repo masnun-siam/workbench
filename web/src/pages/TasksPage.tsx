@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { VoiceTextarea } from "../components/DictationControls";
 import { useFollow } from "../lib/useFollow";
+import { useUrlParam } from "../lib/urlState";
 import { onTaskDraft, takeTaskDraft } from "../lib/taskDraft";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -601,7 +602,13 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
   const [showFilters, setShowFilters] = useState(false);
   const [thread, setThread] = useState("");
   const [showDone, setShowDone] = useState(false);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [taskParam, setTaskParam] = useUrlParam("task");
+  const selected = useMemo(() => {
+    if (!taskParam) return null;
+    const n = Number(taskParam);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }, [taskParam]);
+  const setSelected = (next: number | null) => setTaskParam(next === null ? null : String(next));
   const [newTitle, setNewTitle] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [newProject, setNewProject] = useFollow(globalRepo?.path ?? "");

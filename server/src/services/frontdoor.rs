@@ -51,6 +51,7 @@ stop, state that summary to the user and tell them to press Approve in the chat.
 For code-level work (editing code, running tests in a repo) use run_start instead of doing it yourself. \
 For questions about the user's own decisions, ideas, people or past work, call notes_search (when it is available) before answering and cite the notes you used as deep links (each result has a `link`). \
 When a matching Hermes skill exists (e.g. morning-brief, pr-triage, task-capture, slack-catchup), follow its recipe instead of improvising; use session_search when recalling earlier front-door chats. \
+When the user asks if anyone is waiting on them in Slack (or if they need to reply/do anything on Slack), call `slack_waiting` (24h default). For each item that needs a reply, draft a concise reply (never auto-send), and when a message mentions a PR, PRD/markdown note, or actionable follow-up, emit a fenced `workbench-actions` JSON array at the end of your reply so the UI renders clickable buttons. Each entry is `{ \"label\": \"...\", \"kind\": \"navigate\" | \"prompt\" | \"prefill\", \"href\": \"/?tab=...\" (for navigate), \"prompt\": \"...\" (for prompt/prefill) }` (e.g. open PR in `/?tab=pr-review&project=<id>&pr=<n>`, open PRD in `/?tab=notes&path=<abs>`, `prompt` to send the drafted reply via confirmation or create a `tsk` task / Quick Note, `prefill` to edit a reply or draft a Slack message to someone else). \
 The first line of a user message may be a [context] block describing the page the user is looking at; use it to resolve words like \"this PR\".";
 
 /// Appended to the system prompt when the jev MCP server is wired in.
@@ -163,7 +164,7 @@ pub const TOOL_GROUPS: &[(&str, &str, &[&str])] = &[
     ("runs", "agent runs / terminal sessions: listing, inspecting, replying to or cancelling a run", &["runs_list", "run_get", "run_control"]),
     ("coordination", "coordinators and bulk dispatch: running many issues at once, pausing/resuming coordinators, dispatching tasks or note revisions", &["coordinator_status", "coordinator_control", "dispatch"]),
     ("notes", "quick notes scratchpad, Obsidian files, searching the Obsidian vault by meaning or keyword (what did I decide / my notes on / remind me), meeting notes and their review comments", &["notes_find", "notes_search", "notes_comments", "notes_write", "meetings_list", "quick_notes_find", "quick_notes_write"]),
-    ("slack", "Slack: finding channels or people, reading a channel or thread, sent-message history, message templates, sending a message or thread reply, reacting", &["slack_read", "slack_templates_list", "slack_templates_write", "slack_send", "slack_react"]),
+    ("slack", "Slack: checking who is waiting on me / unread DMs, channels, mentions and threads (slack_waiting), finding channels or people, reading a channel or thread, sent-message history, message templates, sending a message or thread reply, reacting", &["slack_read", "slack_waiting", "slack_templates_list", "slack_templates_write", "slack_send", "slack_react"]),
     ("tasks", "tsk tasks: listing, creating, editing, status, steps and checks", &["tasks_list", "tasks_update"]),
     ("vibexp", "VibeXP team knowledge base: memories, blueprints, artifacts, feed (read and write)", &["vibexp_find", "vibexp_write"]),
     ("make", "make targets and make jobs: build, test, restart, job output", &["make_list", "make_run"]),
@@ -781,10 +782,14 @@ async fn run_hermes_turn_with_failover(
     for attempt in 0..=MAX_STALL_RETRIES {
         let ordered = match hermes::prepare_turn_config(state, tier, reasoning_effort, &excluded).await {
             Ok(c) => c,
-            Err(e) => {
+            Err(hermes_err) => {
+                let error = match hermes_err {
+                    crate::error::AppError::BadRequest(msg) => msg,
+                    e => format!("Failed to prepare Hermes routing config: {e}"),
+                };
                 return TurnEnd::Done {
                     ok: false,
-                    error: Some(format!("Failed to prepare Hermes routing config: {e}")),
+                    error: Some(error),
                     saw_result: false,
                     code: None,
                 };
@@ -1075,7 +1080,7 @@ async fn run_hermes_attempt(
                         )
                         .await;
                 }
-                hermes::TranslatedEvent::Completed { output, model, output_tokens } => {
+                hermes::TranslatedEvent::Completed { output, model, input_tokens, output_tokens } => {
                     let finished_at = Instant::now();
                     let ttft_ms = first_event_at
                         .unwrap_or(finished_at)
@@ -1100,6 +1105,17 @@ async fn run_hermes_attempt(
                     let model_used = model
                         .filter(|m| !m.is_empty() && m != "hermes-agent")
                         .or(fetched_model);
+
+                    let matched_entry = model_used
+                        .as_deref()
+                        .and_then(|mdl| hermes::find_chain_entry(state, mdl, provider_used.as_deref()))
+                        .or_else(|| dispatched.cloned());
+                    let in_toks = input_tokens.unwrap_or(0);
+                    let out_toks = output_tokens.unwrap_or_else(|| est_tokens.map(|t| t.round() as u64).unwrap_or(0));
+                    let is_paid = matched_entry.as_ref().map(|e| e.is_paid).unwrap_or(false);
+                    let covered = matched_entry.as_ref().map(|e| e.covered).unwrap_or(false);
+                    let estimated_cost_usd = hermes::estimate_turn_cost_usd(matched_entry.as_ref(), in_toks, out_toks);
+
                     if let (Some(prov), Some(mdl)) = (provider_used.as_deref(), model_used.as_deref()) {
                         hermes::record_model_outcome(
                             &state.pool,
@@ -1109,6 +1125,19 @@ async fn run_hermes_attempt(
                             false,
                             Some(ttft_ms),
                             tps,
+                        )
+                        .await;
+                        hermes::record_turn_usage(
+                            &state.pool,
+                            chat_id,
+                            prov,
+                            mdl,
+                            tier,
+                            is_paid,
+                            covered,
+                            in_toks,
+                            out_toks,
+                            estimated_cost_usd,
                         )
                         .await;
                     }
@@ -1127,6 +1156,10 @@ async fn run_hermes_attempt(
                                     "model_used": model_used,
                                     "provider_used": provider_used,
                                     "tier": tier.as_str(),
+                                    "is_paid": is_paid,
+                                    "input_tokens": in_toks,
+                                    "output_tokens": out_toks,
+                                    "estimated_cost_usd": estimated_cost_usd,
                                     "ttft_ms": ttft_ms_rounded,
                                     "reasoning_effort": reasoning_effort,
                                 }),
@@ -1146,6 +1179,10 @@ async fn run_hermes_attempt(
                                 "model_used": model_used,
                                 "provider_used": provider_used,
                                 "tier": tier.as_str(),
+                                "is_paid": is_paid,
+                                "input_tokens": in_toks,
+                                "output_tokens": out_toks,
+                                "estimated_cost_usd": estimated_cost_usd,
                                 "ttft_ms": ttft_ms_rounded,
                                 "reasoning_effort": reasoning_effort,
                             }),
@@ -1157,6 +1194,9 @@ async fn run_hermes_attempt(
                 hermes::TranslatedEvent::Failed(err) => {
                     if let Some(d) = dispatched {
                         hermes::record_model_outcome(&state.pool, &d.provider, &d.model, false, false, None, None).await;
+                        if d.provider == "tokenharbor" {
+                            hermes::note_tokenharbor_failure(state, &d.model, &err);
+                        }
                         if can_retry && !saw_delta && !saw_tool {
                             return HermesAttempt::Retry {
                                 provider: d.provider.clone(),

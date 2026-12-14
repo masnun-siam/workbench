@@ -1,0 +1,1 @@
+ALTER TABLE hermes_turn_usage ADD COLUMN covered INTEGER NOT NULL DEFAULT 0;

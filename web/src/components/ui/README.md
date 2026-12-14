@@ -32,7 +32,7 @@ Put `// @ui-tokens` on the first line of a file to opt in to the style lint (`we
 | Run state | `runDisplayState()`, `RUN_FILTERS` (`lib/runDisplayState.ts`); `StatusBadge` renders from it |
 | Times, durations, numbers | `formatTime`, `formatFullTime`, `formatDuration`, `formatLongDate`, `formatNumber` (`lib/format.ts`), `<Time value>` |
 | Code highlighting | `highlightCode(code, lang, theme)` from `lib/shiki.ts`, the only Shiki import |
-| Controls | `Switch`, `Field`, `NumberInput`, `Tabs`, `SegmentedControl`, `Tooltip`, `IconButton` (label required) |
+| Controls | `Switch`, `Field`, `NumberInput`, `TagInput` (chips; Enter/comma add, paste splits, `max` counter), `Tabs`, `SegmentedControl`, `Tooltip`, `IconButton` (label required) |
 | List states | `ListSkeleton`, `Skeleton` (`Skeleton.tsx`); `EmptyState`, `NoResults`, `ErrorState` (`ListState.tsx`) |
 
 Heavy libraries load on demand: `PtyTerminal` is a wrapper that imports `PtyTerminalImpl` (xterm) on first mount, Mermaid loads when a diagram renders, Shiki grammars when a file of that language is highlighted. `e2e/lazy-chunks.spec.ts` fails if any of them reaches the cold load of Home or the entry chunk grows past 915,364 bytes.

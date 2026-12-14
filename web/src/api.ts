@@ -11,6 +11,7 @@ import type {
   FrontdoorAttachment,
   FrontdoorEngine,
   FrontdoorModel,
+  HermesConfigUpdate,
   HermesMemory,
   HermesSkillEntry,
   HermesStatus,
@@ -365,6 +366,8 @@ export const api = {
   hermesResetStats: () => req<HermesStatus>("/api/frontdoor/hermes/stats", { method: "DELETE" }),
   hermesUpdateKeys: (body: { provider?: string; api_key?: string | null; hermes_bin?: string | null }) =>
     req<HermesStatus>("/api/frontdoor/hermes/keys", { method: "PUT", body: JSON.stringify(body) }),
+  hermesUpdateConfig: (body: HermesConfigUpdate) =>
+    req<HermesStatus>("/api/frontdoor/hermes/config", { method: "PUT", body: JSON.stringify(body) }),
   hermesGetMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory"),
   hermesUpdateMemory: (body: { memory_md?: string; user_md?: string; soul_md?: string }) =>
     req<HermesMemory>("/api/frontdoor/hermes/memory", { method: "PUT", body: JSON.stringify(body) }),

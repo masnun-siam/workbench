@@ -21,7 +21,7 @@ import { Time } from "./ui/Time";
 import { IconButton } from "./ui/IconButton";
 import { formatNumber } from "../lib/format";
 import { SaveHint, SettingsCard, dangerBtn, monoInputCls, primaryBtn, secondaryBtn } from "./settings/SettingsParts";
-import type { HermesMemory, HermesSkillEntry, HermesStatus } from "../types";
+import type { HermesConfigUpdate, HermesMemory, HermesSkillEntry, HermesStatus } from "../types";
 
 export function HermesSettingsCard() {
   const qc = useQueryClient();
@@ -37,6 +37,9 @@ export function HermesSettingsCard() {
   const [savingMem, setSavingMem] = useState(false);
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [binOverride, setBinOverride] = useState("");
+  const [monthlyDraft, setMonthlyDraft] = useState("");
+  const [dailyDraft, setDailyDraft] = useState("");
+  const [savingCaps, setSavingCaps] = useState(false);
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [benchmarking, setBenchmarking] = useState(false);
@@ -49,6 +52,8 @@ export function HermesSettingsCard() {
       const s = await api.hermesStatus();
       setStatus(s);
       setBinOverride(s.configured_bin_override ?? "");
+      setMonthlyDraft(String(s.monthly_budget_usd));
+      setDailyDraft(String(s.daily_budget_usd));
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to load Hermes status" });
     }
@@ -136,6 +141,33 @@ export function HermesSettingsCard() {
     } finally {
       setBusyProvider(null);
     }
+  };
+
+  const handleUpdateConfig = async (body: HermesConfigUpdate, okText: string) => {
+    setSavingCaps(true);
+    setMsg(null);
+    try {
+      const next = await api.hermesUpdateConfig(body);
+      setStatus(next);
+      setMonthlyDraft(String(next.monthly_budget_usd));
+      setDailyDraft(String(next.daily_budget_usd));
+      qc.invalidateQueries({ queryKey: ["hermes-status"] });
+      setMsg({ ok: true, text: okText });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to update settings" });
+    } finally {
+      setSavingCaps(false);
+    }
+  };
+
+  const handleSaveCaps = () => {
+    const monthly = Number(monthlyDraft);
+    const daily = Number(dailyDraft);
+    if (!Number.isFinite(monthly) || monthly < 0 || !Number.isFinite(daily) || daily < 0) {
+      setMsg({ ok: false, text: "Spend caps must be non-negative numbers" });
+      return;
+    }
+    void handleUpdateConfig({ monthly_budget_usd: monthly, daily_budget_usd: daily }, "Saved OpenRouter spend caps");
   };
 
   const handleSync = async () => {
@@ -339,10 +371,79 @@ export function HermesSettingsCard() {
           })}
         </div>
         <p className="text-caption text-fg-muted">
-          Tip: Workbench only emits <code className="text-fg">:free</code> OpenRouter routes and{" "}
-          <code className="text-fg">openrouter/free</code>; setting a $0 credit limit on your OpenRouter key adds an
-          extra safety net.
+          Use a key from an account without billing enabled for free-tier providers (Gemini, NVIDIA, Groq, Cerebras);
+          otherwise calls may be charged.
         </p>
+        <p className="text-caption text-fg-muted">
+          Token Harbor: set a $0 key spend cap in the Token Harbor dashboard as a backstop. Workbench only routes
+          its <code className="text-fg">:free</code> models and models covered by your plan.
+        </p>
+        <p className="text-caption text-fg-muted">
+          OpenRouter: paid models are only used while spend stays under the hard caps below; setting a credit limit on
+          the OpenRouter key adds an extra safety net.
+        </p>
+      </div>
+
+      {/* OpenRouter hard spend caps + free-provider safety */}
+      <div className="space-y-2">
+        <span className="text-body font-medium text-fg">OpenRouter spend caps (hard)</span>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div>
+            <label htmlFor="hermes-monthly-cap" className="block text-caption font-medium text-fg">
+              Monthly cap (USD)
+            </label>
+            <input
+              id="hermes-monthly-cap"
+              type="number"
+              min="0"
+              step="0.5"
+              value={monthlyDraft}
+              onChange={(e) => setMonthlyDraft(e.target.value)}
+              className={`mt-1 w-32 ${monoInputCls}`}
+            />
+            {status && (
+              <p className="mt-1 text-caption tabular-nums text-fg-muted">Spent ${status.monthly_spend_usd.toFixed(2)}</p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="hermes-daily-cap" className="block text-caption font-medium text-fg">
+              Daily cap (USD, UTC day)
+            </label>
+            <input
+              id="hermes-daily-cap"
+              type="number"
+              min="0"
+              step="0.1"
+              value={dailyDraft}
+              onChange={(e) => setDailyDraft(e.target.value)}
+              className={`mt-1 w-32 ${monoInputCls}`}
+            />
+            {status && (
+              <p className="mt-1 text-caption tabular-nums text-fg-muted">Spent ${status.daily_spend_usd.toFixed(2)}</p>
+            )}
+          </div>
+          <button onClick={handleSaveCaps} disabled={savingCaps} className={secondaryBtn}>
+            Save caps
+          </button>
+        </div>
+        <p className="text-caption text-fg-muted">
+          When either cap is reached, no paid OpenRouter model is used, even if every free model is cooling. Models
+          priced above $1.00 in / $4.00 out per 1M tokens are never used.
+        </p>
+        <label className="flex items-center gap-2 text-caption text-fg">
+          <input
+            type="checkbox"
+            checked={!!status?.allow_gemini_pro}
+            disabled={savingCaps || !status}
+            onChange={(e) =>
+              void handleUpdateConfig(
+                { allow_gemini_pro: e.target.checked },
+                e.target.checked ? "Gemini Pro allowed in the free lineup" : "Gemini Pro excluded from the free lineup",
+              )
+            }
+          />
+          Allow Gemini Pro in the free lineup (off by default; can be rate-limited or billed on some accounts)
+        </label>
       </div>
 
       {/* Live fallback chain */}

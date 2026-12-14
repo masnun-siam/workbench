@@ -116,6 +116,8 @@ data class WorkbenchSettings(
     @SerialName("idle_nudge_enabled") val idleNudgeEnabled: Boolean = false,
     @SerialName("idle_nudge_minutes") val idleNudgeMinutes: Int = 15,
     @SerialName("idle_nudge_prompt") val idleNudgePrompt: String = "continue",
+    // Not shown on Android; kept so saving settings from the phone does not reset it (empty = server default).
+    @SerialName("idle_nudge_prompt_agy") val idleNudgePromptAgy: String = "",
     @SerialName("quick_notes_obsidian_inbox") val quickNotesObsidianInbox: String = "Inbox",
     val dictation: DictationSettings = DictationSettings(),
     @SerialName("vault_rag_enabled") val vaultRagEnabled: Boolean = true,

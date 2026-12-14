@@ -29,6 +29,39 @@ pub struct CliArgs {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FrontdoorPaidConfig {
+    /// Enable paid-first OpenRouter models for `balanced` and `strong` tiers (default: true when OpenRouter key is configured).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// HARD monthly OpenRouter spend cap in USD (default: 5.0). When reached, no paid entries are routed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_budget_usd: Option<f64>,
+    /// HARD daily (UTC day) OpenRouter spend cap in USD (default: 0.50).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_budget_usd: Option<f64>,
+    /// Override `balanced` tier OpenRouter paid model IDs (ordered best-first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub balanced_models: Vec<String>,
+    /// Override `strong` tier OpenRouter paid model IDs (ordered best-first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strong_models: Vec<String>,
+}
+
+/// Token Harbor routing overrides (pinned lists are still filtered to covered models + price ceiling).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TokenHarborConfig {
+    /// Set to `false` to disable Token Harbor routing entirely (default: enabled when a key exists).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Pinned `balanced` Pass-covered model slugs (best-first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub balanced_models: Vec<String>,
+    /// Pinned `strong` Pass-covered model slugs (best-first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strong_models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FileConfig {
     pub auth_token: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -37,6 +70,13 @@ pub struct FileConfig {
     pub frontdoor_api_keys: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hermes_bin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontdoor_paid: Option<FrontdoorPaidConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokenharbor: Option<TokenHarborConfig>,
+    /// Allow free-tier Google Gemini Pro (`strong`) in the free lineup (default: false).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frontdoor_allow_gemini_pro: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -254,6 +294,36 @@ impl AppConfig {
         self.write_file_config(&cfg)
     }
 
+    pub fn frontdoor_paid_config(&self) -> FrontdoorPaidConfig {
+        self.read_file_config().frontdoor_paid.unwrap_or_default()
+    }
+
+    pub fn tokenharbor_config(&self) -> TokenHarborConfig {
+        self.read_file_config().tokenharbor.unwrap_or_default()
+    }
+
+    pub fn frontdoor_allow_gemini_pro(&self) -> bool {
+        self.read_file_config().frontdoor_allow_gemini_pro
+    }
+
+    pub fn write_frontdoor_paid_config(&self, cfg: FrontdoorPaidConfig) -> anyhow::Result<()> {
+        let mut file = self.read_file_config();
+        file.frontdoor_paid = Some(cfg);
+        self.write_file_config(&file)
+    }
+
+    pub fn write_tokenharbor_config(&self, cfg: TokenHarborConfig) -> anyhow::Result<()> {
+        let mut file = self.read_file_config();
+        file.tokenharbor = Some(cfg);
+        self.write_file_config(&file)
+    }
+
+    pub fn write_frontdoor_allow_gemini_pro(&self, allow: bool) -> anyhow::Result<()> {
+        let mut file = self.read_file_config();
+        file.frontdoor_allow_gemini_pro = allow;
+        self.write_file_config(&file)
+    }
+
     fn write_file_config(&self, cfg: &FileConfig) -> anyhow::Result<()> {
         let path = self.secrets_config_path();
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -289,6 +359,7 @@ impl AppConfig {
             "nvidia" => &["NVIDIA_API_KEY"],
             "groq" => &["GROQ_API_KEY"],
             "cerebras" => &["CEREBRAS_API_KEY"],
+            "tokenharbor" => &["TOKENHARBOR_API_KEY"],
             _ => &[],
         };
         for var in env_candidates {

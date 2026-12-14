@@ -5,7 +5,7 @@ import { AlertCircle, Gauge, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { formatFullTime, formatTime } from "../lib/format";
 import { IconButton } from "./ui/IconButton";
-import type { AgentUsage, AgentUsageGroup, AgentUsageWindow, AgentsUsageSnapshot } from "../types";
+import type { AgentUsage, AgentUsageGroup, AgentUsageWindow, AgentsUsageSnapshot, HermesStatus } from "../types";
 
 const POLL_MS = 60_000;
 
@@ -155,6 +155,111 @@ function AgentError({ error }: { error: string }) {
   );
 }
 
+function pctOf(spend: number, cap: number): number {
+  if (cap <= 0) return spend > 0 ? 100 : 0;
+  return Math.min(100, Math.max(0, (spend / cap) * 100));
+}
+
+/** One labelled bar for the front-door rows (Token Harbor allowances, OpenRouter caps). */
+function QuotaMeter({
+  pct,
+  value,
+  note,
+  label,
+  snap,
+}: {
+  pct: number;
+  value: string;
+  note: string;
+  label: string;
+  snap: AgentsUsageSnapshot;
+}) {
+  const sev = severity(pct, snap, false);
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 flex items-baseline justify-between gap-2">
+        <span className="inline-flex items-baseline gap-1.5">
+          <span className="text-caption text-fg-muted md:hidden">{label}</span>
+          <span className={`text-body font-semibold tabular-nums ${sev.text}`}>{value}</span>
+        </span>
+        <span className="truncate text-caption tabular-nums text-fg-muted">{note}</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+        className="relative h-2 overflow-hidden rounded-sm bg-line"
+      >
+        <div className={`h-full rounded-sm transition-[width] duration-300 ${sev.bar}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function FrontdoorSection({ h, snap, now }: { h: HermesStatus; snap: AgentsUsageSnapshot; now: number }) {
+  const th = h.tokenharbor;
+  const openrouter = h.providers.find((p) => p.provider === "openrouter");
+  const showTh = !!th?.configured;
+  const showOr = !!openrouter?.configured;
+  if (!showTh && !showOr) return null;
+
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  return (
+    <div aria-label="Front-door allowances">
+      {showTh && (
+        <div className="py-3 first:pt-2.5">
+          <div className={ROW_GRID}>
+            <div className="min-w-0 sm:col-span-2 md:col-span-1">
+              <span className="text-body font-semibold text-fg">Token Harbor</span>
+              {th.plan_name && <span className="ml-2 text-caption text-fg-muted">{th.plan_name}</span>}
+            </div>
+            <QuotaMeter
+              snap={snap}
+              label="Token Harbor free allowance"
+              pct={Math.min(100, Math.max(0, th.free_used_pct ?? 0))}
+              value={th.free_disabled ? "disabled" : `${Math.round(th.free_used_pct ?? 0)}% free`}
+              note={th.free_exhausted ? `exhausted, ${resetsLabel(th.reset_at, now)}` : resetsLabel(th.reset_at, now)}
+            />
+            <QuotaMeter
+              snap={snap}
+              label={`Token Harbor ${th.plan_name ?? "plan"} Pass`}
+              pct={th.plan_exhausted ? 100 : Math.min(100, Math.max(0, th.plan_used_pct ?? 0))}
+              value={th.plan_name ? `${Math.round(th.plan_exhausted ? 100 : (th.plan_used_pct ?? 0))}% Pass` : "no plan"}
+              note={th.plan_exhausted ? `exhausted, ${resetsLabel(th.reset_at, now)}` : resetsLabel(th.reset_at, now)}
+            />
+          </div>
+        </div>
+      )}
+      {showOr && (
+        <div className="py-3 last:pb-0">
+          <div className={ROW_GRID}>
+            <div className="min-w-0 sm:col-span-2 md:col-span-1">
+              <span className="text-body font-semibold text-fg">OpenRouter</span>
+              <span className="ml-2 text-caption text-fg-muted">paid cap</span>
+            </div>
+            <QuotaMeter
+              snap={snap}
+              label="OpenRouter month spend"
+              pct={pctOf(h.monthly_spend_usd, h.monthly_budget_usd)}
+              value={`month ${usd(h.monthly_spend_usd)} / ${usd(h.monthly_budget_usd)}`}
+              note={h.monthly_spend_usd >= h.monthly_budget_usd ? "cap reached" : ""}
+            />
+            <QuotaMeter
+              snap={snap}
+              label="OpenRouter day spend"
+              pct={pctOf(h.daily_spend_usd, h.daily_budget_usd)}
+              value={`day ${usd(h.daily_spend_usd)} / ${usd(h.daily_budget_usd)}`}
+              note={h.daily_spend_usd >= h.daily_budget_usd ? "cap reached" : ""}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const ROW_GRID = "grid gap-3 sm:grid-cols-2 md:grid-cols-[minmax(160px,0.9fr)_minmax(0,1fr)_minmax(0,1fr)] md:items-center md:gap-x-6";
 
 function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapshot; now: number }) {
@@ -218,6 +323,7 @@ function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapsh
 /** Claude / Antigravity plan usage — 5-hour and 7-day limits, polled from the daemon's cache. */
 export function AgentUsageCard() {
   const [snap, setSnap] = useState<AgentsUsageSnapshot | null>(null);
+  const [hermes, setHermes] = useState<HermesStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -225,7 +331,13 @@ export function AgentUsageCard() {
   const load = useCallback(async (refresh = false) => {
     if (refresh) setBusy(true);
     try {
-      setSnap(await api.agentsUsage(refresh));
+      const [next, h] = await Promise.all([
+        api.agentsUsage(refresh),
+        // Front-door allowances are optional; a failure must not hide the agent limits.
+        Promise.resolve(api.hermesStatus?.()).catch(() => null),
+      ]);
+      setSnap(next);
+      setHermes(h ?? null);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -275,6 +387,11 @@ export function AgentUsageCard() {
               <AgentSection key={a.agent} a={a} snap={snap} now={now} />
             ))}
           </div>
+          {hermes && (
+            <div className="border-t border-line">
+              <FrontdoorSection h={hermes} snap={snap} now={now} />
+            </div>
+          )}
         </div>
       )}
     </section>

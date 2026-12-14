@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::Write,
     sync::Arc,
     time::{Duration, Instant},
@@ -299,6 +300,371 @@ impl SlackService {
             if e.to_string().contains("did not return JSON") { Ok(()) } else { Err(e) }
         })
     }
+
+    /// Checks unread channels, DMs, group DMs, mentions, and followed threads within the last
+    /// `hours` (default 24, clamped 1..=168) where someone else spoke last, and filters out FYI
+    /// noise with `jev` `slack.needs_me`.
+    pub async fn waiting(
+        &self,
+        pool: &SqlitePool,
+        hours: u64,
+        include_fyi: bool,
+    ) -> anyhow::Result<SlackWaitingReport> {
+        let hours = hours.clamp(1, 168);
+        let cutoff_secs = Utc::now().timestamp() - (hours as i64) * 3600;
+
+        let my_user_id = run_slackcli_json(&["auth", "whoami", "--json"])
+            .await
+            .ok()
+            .and_then(|v| v.get("user_id").and_then(Value::as_str).map(str::to_string));
+
+        let raw = match run_slackcli_json(&[
+            "conversations",
+            "unread",
+            "--messages",
+            "--max-conversations",
+            "15",
+            "--limit",
+            "10",
+            "--json",
+        ])
+        .await
+        {
+            Ok(v) => v,
+            Err(_) => run_slackcli_json(&["conversations", "unread", "--json"]).await?,
+        };
+
+        let (mut candidates, scanned_conversations, scanned_threads) =
+            extract_waiting_candidates(&raw, my_user_id.as_deref(), cutoff_secs);
+
+        let triage_items: Vec<jev_checks::TriageItem> = candidates
+            .iter()
+            .map(|c| jev_checks::TriageItem {
+                id: c.key.clone(),
+                text: c.text.clone(),
+                channel: c.channel_label.clone(),
+                user: c.author_name.clone(),
+            })
+            .collect();
+
+        let scores = jev_checks::triage(pool, triage_items).await;
+        let jev_available = !scores.is_empty();
+
+        let mut waiting = Vec::new();
+        let mut filtered_out_count = 0usize;
+        for mut item in candidates.drain(..) {
+            let p = scores.get(&item.key).copied();
+            item.needs_me_prob = p;
+            let keep = if include_fyi {
+                true
+            } else if let Some(prob) = p {
+                prob >= 0.45
+            } else if !jev_available {
+                // Fail-open on direct messages, group DMs, or explicit mentions if jev is unavailable.
+                item.kind != "channel" || item.mention_count > 0
+            } else {
+                item.mention_count > 0
+            };
+            if keep {
+                waiting.push(item);
+            } else {
+                filtered_out_count += 1;
+            }
+        }
+
+        waiting.sort_by(|a, b| {
+            b.needs_me_prob
+                .unwrap_or(if b.mention_count > 0 { 0.85 } else { 0.5 })
+                .partial_cmp(&a.needs_me_prob.unwrap_or(if a.mention_count > 0 { 0.85 } else { 0.5 }))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.mention_count.cmp(&a.mention_count))
+                .then_with(|| b.latest_ts.cmp(&a.latest_ts))
+        });
+
+        Ok(SlackWaitingReport {
+            hours,
+            my_user_id,
+            jev_filtered: jev_available && !include_fyi,
+            scanned_conversations,
+            scanned_threads,
+            filtered_out_count,
+            waiting,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlackWaitingItem {
+    pub key: String,
+    /// `"dm"`, `"mpim"`, `"channel"`, or `"thread"`.
+    pub kind: String,
+    pub channel_id: String,
+    pub channel_label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_ts: Option<String>,
+    pub latest_ts: String,
+    pub author_id: String,
+    pub author_name: String,
+    pub text: String,
+    pub message_count: usize,
+    pub mention_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_me_prob: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pr_hints: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub note_hints: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SlackWaitingReport {
+    pub hours: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub my_user_id: Option<String>,
+    pub jev_filtered: bool,
+    pub scanned_conversations: usize,
+    pub scanned_threads: usize,
+    pub filtered_out_count: usize,
+    pub waiting: Vec<SlackWaitingItem>,
+}
+
+fn parse_slack_ts_secs(ts: &str) -> Option<i64> {
+    ts.split('.').next()?.parse::<i64>().ok()
+}
+
+fn extract_hints(text: &str) -> (Vec<String>, Vec<String>) {
+    let mut prs = Vec::new();
+    let mut notes = Vec::new();
+    for raw in text.split_whitespace() {
+        let tok = raw.trim_matches(|c: char| matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | ',' | '.' | ':' | ';' | '?' | '!' | '"' | '\'' | '`'));
+        if tok.contains("/pull/") {
+            if !prs.contains(&tok.to_string()) {
+                prs.push(tok.to_string());
+            }
+        } else if let Some(rest) = tok.strip_prefix('#') {
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) && rest.len() <= 6 {
+                let s = format!("#{rest}");
+                if !prs.contains(&s) {
+                    prs.push(s);
+                }
+            }
+        }
+        if tok.ends_with(".md") || tok.contains(".md#") {
+            if !notes.contains(&tok.to_string()) {
+                notes.push(tok.to_string());
+            }
+        }
+    }
+    (prs, notes)
+}
+
+fn extract_waiting_candidates(
+    raw: &Value,
+    my_user_id: Option<&str>,
+    cutoff_secs: i64,
+) -> (Vec<SlackWaitingItem>, usize, usize) {
+    let mut user_names: HashMap<String, String> = HashMap::new();
+    if let Some(users) = raw.get("users").and_then(Value::as_array) {
+        for u in users {
+            let Some(id) = u.get("id").and_then(Value::as_str) else { continue };
+            let name = u
+                .get("real_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| u.get("name").and_then(Value::as_str))
+                .unwrap_or(id);
+            user_names.insert(id.to_string(), name.to_string());
+        }
+    }
+    let resolve_user = |uid: &str| -> String {
+        user_names
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| if uid.is_empty() { "someone".into() } else { uid.to_string() })
+    };
+
+    let mut out = Vec::new();
+    let mut scanned_conversations = 0usize;
+    let mut scanned_threads = 0usize;
+
+    if let Some(channels) = raw.get("unread_channels").and_then(Value::as_array) {
+        scanned_conversations = channels.len();
+        for ch in channels {
+            let Some(ch_id) = ch.get("id").and_then(Value::as_str) else { continue };
+            let is_im = ch.get("is_im").and_then(Value::as_bool).unwrap_or(false);
+            let is_mpim = ch.get("is_mpim").and_then(Value::as_bool).unwrap_or(false);
+            let mention_count = ch.get("mention_count").and_then(Value::as_u64).unwrap_or(0);
+            let raw_name = ch.get("name").and_then(Value::as_str).unwrap_or(ch_id);
+            let channel_label = if is_im {
+                format!("DM with {}", resolve_user(raw_name))
+            } else if is_mpim {
+                format!("Group DM ({raw_name})")
+            } else {
+                format!("#{raw_name}")
+            };
+            let kind = if is_im { "dm" } else if is_mpim { "mpim" } else { "channel" };
+
+            let msgs = ch.get("messages").and_then(Value::as_array);
+            let Some(msgs) = msgs else {
+                // No messages array (e.g. beyond --max-conversations); include if DM or explicit mention.
+                if is_im || is_mpim || mention_count > 0 {
+                    out.push(SlackWaitingItem {
+                        key: format!("ch:{ch_id}"),
+                        kind: kind.into(),
+                        channel_id: ch_id.into(),
+                        channel_label,
+                        thread_ts: None,
+                        latest_ts: ch.get("latest").and_then(Value::as_str).unwrap_or("").into(),
+                        author_id: String::new(),
+                        author_name: "unread".into(),
+                        text: format!("Unread messages in {raw_name} (call slack_read mode=channel to inspect)"),
+                        message_count: 1,
+                        mention_count,
+                        needs_me_prob: None,
+                        pr_hints: Vec::new(),
+                        note_hints: Vec::new(),
+                    });
+                }
+                continue;
+            };
+
+            let recent: Vec<&Value> = msgs
+                .iter()
+                .filter(|m| {
+                    m.get("ts")
+                        .and_then(Value::as_str)
+                        .and_then(parse_slack_ts_secs)
+                        .map(|s| s >= cutoff_secs)
+                        .unwrap_or(true)
+                })
+                .collect();
+            if recent.is_empty() {
+                continue;
+            }
+            let Some(last) = recent.last() else { continue };
+            let last_user = last.get("user").and_then(Value::as_str).unwrap_or("");
+            if my_user_id.is_some() && Some(last_user) == my_user_id {
+                continue;
+            }
+            let is_bot_only = recent.iter().all(|m| m.get("bot_id").and_then(Value::as_str).is_some());
+            if is_bot_only && mention_count == 0 && !is_im {
+                continue;
+            }
+
+            let combined = recent
+                .iter()
+                .filter_map(|m| {
+                    let txt = m.get("text").and_then(Value::as_str)?.trim();
+                    if txt.is_empty() { return None; }
+                    let u = resolve_user(m.get("user").and_then(Value::as_str).unwrap_or(""));
+                    Some(format!("{u}: {txt}"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if combined.trim().is_empty() {
+                continue;
+            }
+            let (pr_hints, note_hints) = extract_hints(&combined);
+            let latest_ts = last.get("ts").and_then(Value::as_str).unwrap_or("").to_string();
+            let thread_ts = last
+                .get("thread_ts")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            out.push(SlackWaitingItem {
+                key: format!("ch:{ch_id}:{latest_ts}"),
+                kind: kind.into(),
+                channel_id: ch_id.into(),
+                channel_label,
+                thread_ts,
+                latest_ts,
+                author_id: last_user.into(),
+                author_name: resolve_user(last_user),
+                text: combined,
+                message_count: recent.len(),
+                mention_count,
+                needs_me_prob: None,
+                pr_hints,
+                note_hints,
+            });
+        }
+    }
+
+    if let Some(items) = raw.pointer("/threads/items").and_then(Value::as_array) {
+        scanned_threads = items.len();
+        for th in items {
+            let Some(ch_id) = th.get("channel_id").and_then(Value::as_str) else { continue };
+            let Some(thread_ts) = th.get("thread_ts").and_then(Value::as_str) else { continue };
+            let replies = th
+                .get("unread_replies")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let recent: Vec<&Value> = replies
+                .iter()
+                .filter(|m| {
+                    m.get("ts")
+                        .and_then(Value::as_str)
+                        .and_then(parse_slack_ts_secs)
+                        .map(|s| s >= cutoff_secs)
+                        .unwrap_or(true)
+                })
+                .collect();
+            if recent.is_empty() {
+                continue;
+            }
+            let Some(last) = recent.last() else { continue };
+            let last_user = last.get("user").and_then(Value::as_str).unwrap_or("");
+            if my_user_id.is_some() && Some(last_user) == my_user_id {
+                continue;
+            }
+            let root_text = th
+                .pointer("/root/text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let replies_text = recent
+                .iter()
+                .filter_map(|m| {
+                    let txt = m.get("text").and_then(Value::as_str)?.trim();
+                    if txt.is_empty() { return None; }
+                    let u = resolve_user(m.get("user").and_then(Value::as_str).unwrap_or(""));
+                    Some(format!("{u}: {txt}"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let combined = if root_text.is_empty() {
+                replies_text
+            } else {
+                format!("[Thread root] {root_text}\n{replies_text}")
+            };
+            if combined.trim().is_empty() {
+                continue;
+            }
+            let (pr_hints, note_hints) = extract_hints(&combined);
+            let latest_ts = last.get("ts").and_then(Value::as_str).unwrap_or(thread_ts).to_string();
+
+            out.push(SlackWaitingItem {
+                key: format!("th:{ch_id}:{thread_ts}"),
+                kind: "thread".into(),
+                channel_id: ch_id.into(),
+                channel_label: format!("Thread in {ch_id}"),
+                thread_ts: Some(thread_ts.into()),
+                latest_ts,
+                author_id: last_user.into(),
+                author_name: resolve_user(last_user),
+                text: combined,
+                message_count: recent.len(),
+                mention_count: 1,
+                needs_me_prob: None,
+                pr_hints,
+                note_hints,
+            });
+        }
+    }
+
+    (out, scanned_conversations, scanned_threads)
 }
 
 /// What one delivery attempt produced.
@@ -1402,6 +1768,70 @@ pub mod jev_checks {
                 user: "sam".into(),
             });
             assert!(s.contains("#dev") && s.contains("sam") && s.contains("review"));
+        }
+
+        #[test]
+        fn waiting_candidates_filters_self_old_and_extracts_hints() {
+            let now = 1_700_000_000i64;
+            let cutoff = now - 24 * 3600;
+            let raw = json!({
+                "users": [
+                    { "id": "U_ME", "real_name": "Siam" },
+                    { "id": "U_ALICE", "real_name": "Alice" }
+                ],
+                "unread_channels": [
+                    {
+                        "id": "D1",
+                        "name": "U_ALICE",
+                        "is_im": true,
+                        "mention_count": 1,
+                        "messages": [
+                            { "ts": format!("{}.000100", now - 600), "user": "U_ALICE", "text": "Hey can you review PR #42 and docs/prd.md?" }
+                        ]
+                    },
+                    {
+                        "id": "D2",
+                        "name": "U_ALICE",
+                        "is_im": true,
+                        "mention_count": 0,
+                        "messages": [
+                            { "ts": format!("{}.000100", now - 300), "user": "U_ME", "text": "Sure, on it!" }
+                        ]
+                    },
+                    {
+                        "id": "C_OLD",
+                        "name": "general",
+                        "is_im": false,
+                        "mention_count": 0,
+                        "messages": [
+                            { "ts": format!("{}.000100", cutoff - 3600), "user": "U_ALICE", "text": "Old message" }
+                        ]
+                    }
+                ],
+                "threads": {
+                    "items": [
+                        {
+                            "channel_id": "C_ENG",
+                            "thread_ts": format!("{}.000001", now - 7200),
+                            "root": { "text": "Release checklist" },
+                            "unread_replies": [
+                                { "ts": format!("{}.000200", now - 120), "user": "U_ALICE", "text": "Are we good to ship https://github.com/org/repo/pull/99 ?" }
+                            ]
+                        }
+                    ]
+                }
+            });
+
+            let (items, chs, ths) = crate::services::slack::extract_waiting_candidates(&raw, Some("U_ME"), cutoff);
+            assert_eq!(chs, 3);
+            assert_eq!(ths, 1);
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0].channel_id, "D1");
+            assert_eq!(items[0].author_name, "Alice");
+            assert_eq!(items[0].pr_hints, vec!["#42"]);
+            assert_eq!(items[0].note_hints, vec!["docs/prd.md"]);
+            assert_eq!(items[1].kind, "thread");
+            assert_eq!(items[1].pr_hints, vec!["https://github.com/org/repo/pull/99"]);
         }
     }
 }

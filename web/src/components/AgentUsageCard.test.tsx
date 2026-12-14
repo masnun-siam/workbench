@@ -2,11 +2,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { AgentUsageCard } from "./AgentUsageCard";
-import type { AgentsUsageSnapshot } from "../types";
+import type { AgentsUsageSnapshot, HermesStatus } from "../types";
 
 vi.mock("../api", () => ({
   api: {
     agentsUsage: vi.fn(),
+    hermesStatus: vi.fn(),
   },
 }));
 
@@ -57,9 +58,60 @@ const SAMPLE: AgentsUsageSnapshot = {
   ],
 };
 
+const HERMES: HermesStatus = {
+  installed: true,
+  bin_path: null,
+  configured_bin_override: null,
+  version: null,
+  running: false,
+  port: 18642,
+  last_sync_at: null,
+  last_sync_error: null,
+  primary: null,
+  fallbacks: [],
+  providers: [{ provider: "openrouter", label: "OpenRouter", configured: true, source: "config", masked: "••••abcd" }],
+  paid_enabled: true,
+  monthly_spend_usd: 1.25,
+  monthly_budget_usd: 5,
+  daily_spend_usd: 0.5,
+  daily_budget_usd: 0.5,
+  tokenharbor_enabled: true,
+  allow_gemini_pro: false,
+  tokenharbor: {
+    configured: true,
+    plan_name: "Pro",
+    plan_used_pct: 62,
+    plan_exhausted: false,
+    free_used_pct: 100,
+    free_exhausted: true,
+    free_disabled: false,
+    reset_at: new Date(Date.now() + 5 * 3600_000).toISOString(),
+    free_cooldown_until: null,
+    pass_cooldown_until: null,
+  },
+};
+
 describe("AgentUsageCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.hermesStatus).mockResolvedValue(undefined as unknown as HermesStatus);
+  });
+
+  it("shows Token Harbor free + Pass allowances and OpenRouter caps", async () => {
+    vi.mocked(api.agentsUsage).mockResolvedValue(SAMPLE);
+    vi.mocked(api.hermesStatus).mockResolvedValue(HERMES);
+    render(<AgentUsageCard />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Token Harbor")).toBeVisible();
+    });
+    expect(screen.getByRole("progressbar", { name: "Token Harbor free allowance" })).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByRole("progressbar", { name: "Token Harbor Pro Pass" })).toHaveAttribute("aria-valuenow", "62");
+    expect(screen.getByText(/^exhausted, resets/)).toBeVisible();
+    expect(screen.getByText("month $1.25 / $5.00")).toBeVisible();
+    expect(screen.getByText("day $0.50 / $0.50")).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "OpenRouter day spend" })).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByText("cap reached")).toBeVisible();
   });
 
   it("renders single-group and multi-group agents with accessible progress bars", async () => {

@@ -93,19 +93,66 @@ const BUILTIN_RECIPES: Recipe[] = [
     description: "Search open-source code examples via ketch code",
     prompt: "Search open-source code using web_code: ",
   },
+  {
+    command: "/waiting",
+    label: "Anyone waiting in Slack?",
+    description: "Check who needs a reply from me in Slack (last 24h)",
+    prompt: "Is anyone waiting on me in Slack?",
+  },
 ];
+
+export interface WorkbenchAction {
+  label: string;
+  kind: "navigate" | "prompt" | "prefill";
+  href?: string;
+  prompt?: string;
+}
+
+const ACTIONS_FENCE_RE = /```workbench-actions\s*\n([\s\S]*?)```/g;
+
+export function parseWorkbenchActions(markdown: string): { cleanText: string; actions: WorkbenchAction[] } {
+  const actions: WorkbenchAction[] = [];
+  const cleanText = markdown
+    .replace(ACTIONS_FENCE_RE, (full, jsonBody: string) => {
+      try {
+        const parsed = JSON.parse(jsonBody.trim());
+        if (!Array.isArray(parsed)) return full;
+        let added = 0;
+        for (const item of parsed) {
+          if (!item || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          const label = typeof rec.label === "string" ? rec.label.trim() : "";
+          const kind = rec.kind === "navigate" || rec.kind === "prompt" || rec.kind === "prefill" ? rec.kind : null;
+          if (!label || !kind) continue;
+          const href = typeof rec.href === "string" && rec.href.trim() ? rec.href.trim() : undefined;
+          const prompt = typeof rec.prompt === "string" && rec.prompt.trim() ? rec.prompt.trim() : undefined;
+          if (kind === "navigate" && !href) continue;
+          if ((kind === "prompt" || kind === "prefill") && !prompt) continue;
+          actions.push({ label, kind, href, prompt });
+          added += 1;
+        }
+        return added > 0 ? "" : full;
+      } catch {
+        return full;
+      }
+    })
+    .trim();
+  return { cleanText, actions };
+}
 
 function formatModelBadge(p: Record<string, unknown>): string | undefined {
   const m = typeof p.model_used === "string" && p.model_used.trim() ? p.model_used.trim() : undefined;
   const prov = typeof p.provider_used === "string" && p.provider_used.trim() ? p.provider_used.trim() : undefined;
   const tier = typeof p.tier === "string" && p.tier.trim() ? p.tier.trim() : undefined;
   const ttftMs = typeof p.ttft_ms === "number" && Number.isFinite(p.ttft_ms) && p.ttft_ms > 0 ? p.ttft_ms : undefined;
+  const costUsd = typeof p.estimated_cost_usd === "number" && Number.isFinite(p.estimated_cost_usd) && p.estimated_cost_usd > 0 ? p.estimated_cost_usd : undefined;
   if (!m) return undefined;
   const shortModel = m.replace(/:free$/, "").split("/").pop() || m;
   const parts = [shortModel];
   if (prov) parts.push(prov);
   if (tier) parts.push(tier);
   if (ttftMs !== undefined) parts.push(ttftMs >= 1000 ? `${(ttftMs / 1000).toFixed(1)}s` : `${Math.round(ttftMs)}ms`);
+  if (costUsd !== undefined) parts.push(costUsd < 0.001 ? "<$0.001" : `$${costUsd.toFixed(3)}`);
   return parts.join(" · ");
 }
 
@@ -657,14 +704,44 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             );
           }
           if (it.kind === "assistant") {
+            const { cleanText, actions } = parseWorkbenchActions(it.text);
             return (
               <div key={it.key} className="space-y-1">
                 <div className="min-w-0 rounded-2xl rounded-bl-sm border border-line/80 bg-raised/70 px-3 py-2">
-                  <MarkdownContent content={it.text} compact onLinkClick={onLink} />
+                  <MarkdownContent content={cleanText} compact onLinkClick={onLink} />
+                  {actions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5 border-t border-line/60 pt-2">
+                      {actions.map((act, ai) => (
+                        <button
+                          key={`${act.kind}-${ai}-${act.label}`}
+                          type="button"
+                          disabled={act.kind === "prompt" && busy}
+                          onClick={() => {
+                            if (act.kind === "navigate" && act.href) {
+                              if (!onLink(act.href)) window.open(act.href, "_blank", "noopener,noreferrer");
+                            } else if (act.kind === "prompt" && act.prompt) {
+                              void send(act.prompt);
+                            } else if (act.kind === "prefill" && act.prompt) {
+                              setInput(act.prompt);
+                              requestAnimationFrame(() => inputRef.current?.focus());
+                            }
+                          }}
+                          className={
+                            act.kind === "navigate"
+                              ? "control inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2 text-caption font-medium text-accent hover:bg-accent/20"
+                              : "control inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 text-caption font-medium text-fg hover:bg-raised disabled:opacity-40"
+                          }
+                          title={act.kind === "navigate" ? act.href : act.prompt}
+                        >
+                          {act.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1 px-1">
                   <AssistantActions
-                    text={it.text}
+                    text={cleanText}
                     canRetry={!busy && previousUserText(items, idx) !== null}
                     onRetry={() => {
                       const prev = previousUserText(items, idx);

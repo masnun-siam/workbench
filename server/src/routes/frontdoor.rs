@@ -354,6 +354,48 @@ pub async fn hermes_update_keys(
     Ok(Json(hermes::sync_models(&state).await?))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateHermesConfigReq {
+    pub monthly_budget_usd: Option<f64>,
+    pub daily_budget_usd: Option<f64>,
+    pub paid_enabled: Option<bool>,
+    pub tokenharbor_enabled: Option<bool>,
+    pub allow_gemini_pro: Option<bool>,
+}
+
+pub async fn hermes_update_config(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateHermesConfigReq>,
+) -> AppResult<Json<hermes::HermesStatus>> {
+    for (name, v) in [("monthly_budget_usd", req.monthly_budget_usd), ("daily_budget_usd", req.daily_budget_usd)] {
+        if v.map_or(false, |x| !x.is_finite() || x < 0.0) {
+            return Err(AppError::BadRequest(format!("{name} must be a non-negative number")));
+        }
+    }
+    if req.monthly_budget_usd.is_some() || req.daily_budget_usd.is_some() || req.paid_enabled.is_some() {
+        let mut cfg = state.config.frontdoor_paid_config();
+        if req.monthly_budget_usd.is_some() {
+            cfg.monthly_budget_usd = req.monthly_budget_usd;
+        }
+        if req.daily_budget_usd.is_some() {
+            cfg.daily_budget_usd = req.daily_budget_usd;
+        }
+        if req.paid_enabled.is_some() {
+            cfg.enabled = req.paid_enabled;
+        }
+        state.config.write_frontdoor_paid_config(cfg).map_err(AppError::Internal)?;
+    }
+    if let Some(enabled) = req.tokenharbor_enabled {
+        let mut cfg = state.config.tokenharbor_config();
+        cfg.enabled = Some(enabled);
+        state.config.write_tokenharbor_config(cfg).map_err(AppError::Internal)?;
+    }
+    if let Some(allow) = req.allow_gemini_pro {
+        state.config.write_frontdoor_allow_gemini_pro(allow).map_err(AppError::Internal)?;
+    }
+    Ok(Json(hermes::sync_models(&state).await?))
+}
+
 pub async fn hermes_get_memory(State(state): State<AppState>) -> AppResult<Json<hermes::HermesMemory>> {
     Ok(Json(hermes::read_memory(&state)))
 }

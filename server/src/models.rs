@@ -168,7 +168,7 @@ pub struct WorkbenchSettings {
     pub auto_end_idle_sessions: bool,
     #[serde(default = "default_auto_end_idle_minutes")]
     pub auto_end_idle_minutes: u32,
-    /// Type `idle_nudge_prompt` into interactive sessions idle for `idle_nudge_minutes` that are
+    /// Type `idle_nudge_prompt` (Antigravity: `idle_nudge_prompt_agy`) into interactive sessions idle for `idle_nudge_minutes` that are
     /// not finished and not waiting on the user (see idle_nudge.rs).
     #[serde(default = "default_true")]
     pub idle_nudge_enabled: bool,
@@ -176,6 +176,10 @@ pub struct WorkbenchSettings {
     pub idle_nudge_minutes: u32,
     #[serde(default = "default_idle_nudge_prompt")]
     pub idle_nudge_prompt: String,
+    /// The nudge typed into Antigravity (`agy`) sessions, which lack Claude Code's tools.
+    /// Empty falls back to `default_idle_nudge_prompt_agy`.
+    #[serde(default = "default_idle_nudge_prompt_agy")]
+    pub idle_nudge_prompt_agy: String,
     /// Relative folder inside the Obsidian vault where Quick Notes are exported (default "Inbox").
     #[serde(default = "default_quick_notes_obsidian_inbox")]
     pub quick_notes_obsidian_inbox: String,
@@ -275,6 +279,14 @@ pub fn default_idle_nudge_prompt() -> String {
     "You have been idle for a while. Do not stop idle: continue the task if work remains; if you are \
      waiting on CI, a merge or a review, start a monitor or background wait that re-checks every 3-5 \
      minutes; if you need a decision, ask with AskUserQuestion; if you are done, end with a very short \
+     table with check-mark emojis."
+        .to_string()
+}
+
+pub fn default_idle_nudge_prompt_agy() -> String {
+    "You have been idle for a while. Do not stop idle: continue the task if work remains; if you are \
+     waiting on CI, a merge or a review, re-check it now and keep checking every few minutes until it \
+     changes; if you need a decision, ask the user directly; if you are done, end with a very short \
      table with check-mark emojis."
         .to_string()
 }
@@ -389,6 +401,7 @@ impl Default for WorkbenchSettings {
             idle_nudge_enabled: true,
             idle_nudge_minutes: default_idle_nudge_minutes(),
             idle_nudge_prompt: default_idle_nudge_prompt(),
+            idle_nudge_prompt_agy: default_idle_nudge_prompt_agy(),
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
             dictation: DictationSettings::default(),
             vault_rag_enabled: true,

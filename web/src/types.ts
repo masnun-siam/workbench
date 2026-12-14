@@ -29,10 +29,11 @@ export interface WorkbenchSettings {
   /** End interactive sessions that sat done/idle for `auto_end_idle_minutes` when jev judges them finished. */
   auto_end_idle_sessions?: boolean;
   auto_end_idle_minutes?: number;
-  /** Type `idle_nudge_prompt` into Claude sessions idle for `idle_nudge_minutes` that are not finished or waiting on the user. */
+  /** Type `idle_nudge_prompt` (Antigravity: `idle_nudge_prompt_agy`) into interactive sessions idle for `idle_nudge_minutes` that are not finished or waiting on the user. */
   idle_nudge_enabled?: boolean;
   idle_nudge_minutes?: number;
   idle_nudge_prompt?: string;
+  idle_nudge_prompt_agy?: string;
   /** Relative folder inside the Obsidian vault for Quick Notes export (default "Inbox"). */
   quick_notes_obsidian_inbox?: string;
   /** Voice dictation configuration (provider, model, language, smart_format, keyterms). */
@@ -1042,6 +1043,11 @@ export interface HermesChainEntry {
   hermes_provider: string;
   model: string;
   tier?: HermesModelTier;
+  is_paid?: boolean;
+  /** Token Harbor Pass-covered model (billed to the plan allowance, never the wallet). */
+  covered?: boolean;
+  price_in_per_m?: number | null;
+  price_out_per_m?: number | null;
   base_url?: string | null;
   context_length?: number | null;
   stats?: HermesModelStats | null;
@@ -1053,6 +1059,20 @@ export interface HermesProviderKeyStatus {
   configured: boolean;
   source: "config" | "env" | "none" | string;
   masked: string;
+}
+
+export interface HermesTokenHarborStatus {
+  configured: boolean;
+  plan_name: string | null;
+  plan_used_pct: number | null;
+  plan_exhausted: boolean;
+  /** Free (`:free`) allowance, separate from the Pass. */
+  free_used_pct: number | null;
+  free_exhausted: boolean;
+  free_disabled: boolean;
+  reset_at: string | null;
+  free_cooldown_until: string | null;
+  pass_cooldown_until: string | null;
 }
 
 export interface HermesStatus {
@@ -1067,6 +1087,22 @@ export interface HermesStatus {
   primary: HermesChainEntry | null;
   fallbacks: HermesChainEntry[];
   providers: HermesProviderKeyStatus[];
+  paid_enabled: boolean;
+  monthly_spend_usd: number;
+  monthly_budget_usd: number;
+  daily_spend_usd: number;
+  daily_budget_usd: number;
+  tokenharbor: HermesTokenHarborStatus;
+  tokenharbor_enabled: boolean;
+  allow_gemini_pro: boolean;
+}
+
+export interface HermesConfigUpdate {
+  monthly_budget_usd?: number;
+  daily_budget_usd?: number;
+  paid_enabled?: boolean;
+  tokenharbor_enabled?: boolean;
+  allow_gemini_pro?: boolean;
 }
 
 export interface HermesMemory {

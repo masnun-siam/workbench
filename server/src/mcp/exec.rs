@@ -163,6 +163,16 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "channel" => js(slack::read_conversation(State(state.clone()), Query(de(args)?)).await)?,
             m => return Err(format!("unknown mode '{m}'")),
         },
+        "slack_waiting" => {
+            let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24);
+            let include_fyi = args.get("include_fyi").and_then(Value::as_bool).unwrap_or(false);
+            let report = state
+                .slack
+                .waiting(&state.pool, hours, include_fyi)
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(report).map_err(|e| e.to_string())?
+        }
         "slack_templates_list" => match str_arg(args, "id") {
             Some(id) => serde_json::to_value(get_template(state, &id).await?).map_err(|e| e.to_string())?,
             None => js(slack::list_templates(State(state.clone())).await)?,

@@ -251,6 +251,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/frontdoor/hermes/benchmark", post(frontdoor::hermes_benchmark))
         .route("/api/frontdoor/hermes/stats", delete(frontdoor::hermes_reset_stats))
         .route("/api/frontdoor/hermes/keys", put(frontdoor::hermes_update_keys))
+        .route("/api/frontdoor/hermes/config", put(frontdoor::hermes_update_config))
         .route(
             "/api/frontdoor/hermes/memory",
             get(frontdoor::hermes_get_memory)

@@ -39,6 +39,7 @@ import { useUrlParam } from "../lib/urlState";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { AppLink } from "../components/ui/AppLink";
 import { Field } from "../components/ui/Field";
+import { TagInput } from "../components/ui/TagInput";
 import { IconButton } from "../components/ui/IconButton";
 import { EmptyState } from "../components/ui/ListState";
 import { NumberInput } from "../components/ui/NumberInput";
@@ -147,6 +148,7 @@ const SECTIONS: SectionDef[] = [
       "idle_nudge_enabled",
       "idle_nudge_minutes",
       "idle_nudge_prompt",
+      "idle_nudge_prompt_agy",
     ],
   },
   {
@@ -247,9 +249,6 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   );
 
   const dictation: DictationSettings = form.dictation ?? DEFAULT_DICTATION;
-  const [keytermsText, setKeytermsText] = useState(
-    (settings.dictation?.keyterms ?? []).join(", ")
-  );
   const [dictationStatus, setDictationStatus] = useState<DictationStatusResponse | null>(null);
   const [dictationApiKeyInput, setDictationApiKeyInput] = useState("");
   const [savingDictationKey, setSavingDictationKey] = useState(false);
@@ -266,7 +265,6 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     setForm(s);
     setBaseline(s);
     setMakeAllowlistText((s.mcp_make_allowlist ?? []).join(", "));
-    setKeytermsText((s.dictation?.keyterms ?? []).join(", "));
   }, []);
 
   useEffect(() => {
@@ -799,17 +797,17 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     className={monoInputCls}
                   />
                 </Field>
-                <Field label="Keyterms / vocabulary hints" help="Comma separated.">
-                  <textarea
-                    rows={3}
-                    value={keytermsText}
-                    onChange={(e) => {
-                      const txt = e.target.value;
-                      setKeytermsText(txt);
-                      setDictation({ keyterms: txt.split(",").map((t) => t.trim()).filter(Boolean) });
-                    }}
-                    placeholder="Workbench, Frontdoor, Tailscale"
-                    className={monoInputCls}
+                <Field
+                  label="Keyterms / vocabulary hints"
+                  help="Press Enter or comma to add. Phrases with spaces are fine."
+                  className="sm:col-span-2"
+                >
+                  <TagInput
+                    value={dictation.keyterms}
+                    onChange={(keyterms) => setDictation({ keyterms })}
+                    placeholder="Type a term, e.g. Workbench"
+                    max={50}
+                    mono
                   />
                 </Field>
               </div>
@@ -960,8 +958,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               <Switch
                 checked={form.idle_nudge_enabled ?? true}
                 onChange={(v) => setForm({ ...form, idle_nudge_enabled: v })}
-                label="Nudge idle Claude sessions"
-                description="Only sessions that are not finished or waiting on you; at most 3 in a row until you write to it."
+                label="Nudge idle sessions"
+                description="Claude and Antigravity sessions (not Frontdoor, coordinator or proxy) that are not finished or waiting on you; at most 3 in a row until you write to it."
               />
               {steppers(
                 "idle_nudge_minutes",
@@ -972,12 +970,23 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                 !(form.idle_nudge_enabled ?? true)
               )}
               {form.idle_nudge_prompt !== undefined && (
-                <Field label="Nudge message">
+                <Field label="Nudge message (Claude)">
                   <textarea
                     rows={5}
                     value={form.idle_nudge_prompt}
                     disabled={!(form.idle_nudge_enabled ?? true)}
                     onChange={(e) => setForm({ ...form, idle_nudge_prompt: e.target.value })}
+                    className={`${inputCls} py-2`}
+                  />
+                </Field>
+              )}
+              {form.idle_nudge_prompt_agy !== undefined && (
+                <Field label="Nudge message (Antigravity)">
+                  <textarea
+                    rows={5}
+                    value={form.idle_nudge_prompt_agy}
+                    disabled={!(form.idle_nudge_enabled ?? true)}
+                    onChange={(e) => setForm({ ...form, idle_nudge_prompt_agy: e.target.value })}
                     className={`${inputCls} py-2`}
                   />
                 </Field>

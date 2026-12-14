@@ -29,7 +29,7 @@ const PASSIVE_TTL: Duration = Duration::from_secs(90);
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AttentionItem {
     pub key: String,
-    /// `run_waiting` | `run_failed` | `run_unhealthy` | `coordinator_stall`
+    /// `run_waiting` | `run_failed` | `run_unhealthy` | `coordinator_stall` | `hermes_budget`
     /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked`
     pub kind: String,
     /// `urgent` | `warning` | `info`
@@ -93,6 +93,8 @@ pub struct AttentionHub {
     /// Guard so the very first startup tick doesn't blast notifications for pre-existing items.
     initialized: RwLock<bool>,
     passive: tokio::sync::Mutex<PassiveCache>,
+    /// Hermes budget / allowance alerts, pushed by the attention loop.
+    hermes_alerts: RwLock<Vec<AttentionItem>>,
 }
 
 impl AttentionHub {
@@ -110,7 +112,18 @@ impl AttentionHub {
                 items: Vec::new(),
                 fetched_at: None,
             }),
+            hermes_alerts: RwLock::new(Vec::new()),
         })
+    }
+
+    pub fn set_hermes_alerts(&self, items: Vec<AttentionItem>) {
+        if let Ok(mut g) = self.hermes_alerts.write() {
+            *g = items;
+        }
+    }
+
+    fn hermes_alert_items(&self) -> Vec<AttentionItem> {
+        self.hermes_alerts.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<AttentionStreamEvent> {
@@ -153,6 +166,7 @@ impl AttentionHub {
             guard.items.clone()
         };
         raw_items.extend(passive_items);
+        raw_items.extend(self.hermes_alert_items());
 
         let states = load_states(pool).await.unwrap_or_default();
         let now = Utc::now();
@@ -253,6 +267,7 @@ impl AttentionHub {
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
         let mut raw = collect_fast_items(pool, &proj_names).await;
+        raw.extend(self.hermes_alert_items());
         {
             let guard = self.passive.lock().await;
             raw.extend(guard.items.clone());
@@ -290,7 +305,13 @@ pub fn spawn_attention_loop(state: AppState) {
     tokio::spawn(async move {
         // Initial warm-up shortly after server start.
         tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut tick: u32 = 0;
         loop {
+            // Budget alerts: every ~60s (12 x 5s ticks).
+            if tick % 12 == 0 {
+                crate::services::hermes::refresh_budget_alerts(&state).await;
+            }
+            tick = tick.wrapping_add(1);
             if let Err(e) = state.attention.refresh(&state.pool, false).await {
                 tracing::debug!("attention refresh failed: {e}");
             }

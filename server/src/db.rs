@@ -94,6 +94,7 @@ mod tests {
             idle_nudge_enabled: true,
             idle_nudge_minutes: 5,
             idle_nudge_prompt: crate::models::default_idle_nudge_prompt(),
+            idle_nudge_prompt_agy: crate::models::default_idle_nudge_prompt_agy(),
             quick_notes_obsidian_inbox: crate::models::default_quick_notes_obsidian_inbox(),
             dictation: crate::models::DictationSettings::default(),
             ..Default::default()

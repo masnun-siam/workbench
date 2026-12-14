@@ -1,5 +1,6 @@
-//! Idle nudge: a Claude session that sits `done`/`idle` in its terminal for `idle_nudge_minutes`
-//! gets `idle_nudge_prompt` typed into it, so it continues, starts a background wait, asks the
+//! Idle nudge: an interactive session of any engine that sits `done`/`idle` in its terminal for
+//! `idle_nudge_minutes` gets the nudge prompt typed into it (`idle_nudge_prompt` for Claude,
+//! `idle_nudge_prompt_agy` for Antigravity, whose tools differ), so it continues, starts a background wait, asks the
 //! user or closes out, instead of sitting silent.
 //!
 //! The blubird idle-guard Stop hook can only refuse a stop once or twice per turn (and only in
@@ -15,7 +16,7 @@ use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
 use super::{auto_end, jev, runner::RunManager};
-use crate::models::RunRecord;
+use crate::models::{RunRecord, WorkbenchSettings};
 
 const INTERVAL: Duration = Duration::from_secs(60);
 /// Nudges in a row without the user writing to the session.
@@ -37,10 +38,21 @@ pub fn spawn_idle_nudge_loop(pool: SqlitePool, runner: Arc<RunManager>) {
 /// Idle long enough, under the nudge cap, and not nudged within the same window.
 pub fn due(run: &RunRecord, minutes: u32, last_nudge: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
     let secs = minutes as i64 * 60;
-    run.engine == "claude"
-        && run.idle_nudges < MAX_NUDGES
+    run.idle_nudges < MAX_NUDGES
         && auto_end::older_than(run.idle_since.as_deref(), secs, now)
         && last_nudge.is_none_or(|t| (now - t).num_seconds() >= secs)
+}
+
+/// The prompt for this run's engine: Antigravity has its own (no AskUserQuestion or Monitor tools).
+/// An empty Antigravity prompt (e.g. saved by an older client) means its default.
+pub fn prompt_for(engine: &str, settings: &WorkbenchSettings) -> String {
+    if engine != "agy" {
+        return settings.idle_nudge_prompt.trim().to_string();
+    }
+    match settings.idle_nudge_prompt_agy.trim() {
+        "" => crate::models::default_idle_nudge_prompt_agy(),
+        p => p.to_string(),
+    }
 }
 
 /// Nudge unless jev says the work is finished or it is the user's move.
@@ -83,7 +95,7 @@ async fn tick(
             }
         }
         last.insert(run.id.clone(), now);
-        match runner.nudge(&run, settings.idle_nudge_prompt.trim()).await {
+        match runner.nudge(&run, &prompt_for(&run.engine, &settings)).await {
             Ok(()) => tracing::info!(run = %run.id, nudge = run.idle_nudges + 1, "idle session nudged"),
             Err(e) => tracing::debug!(run = %run.id, "idle-nudge failed: {e}"),
         }
@@ -135,9 +147,22 @@ mod tests {
         assert!(!due(&run(Some(3), 0, "claude"), 5, None, now));
         assert!(due(&run(Some(6), 0, "claude"), 5, None, now));
         assert!(!due(&run(Some(6), MAX_NUDGES, "claude"), 5, None, now));
-        assert!(!due(&run(Some(6), 0, "agy"), 5, None, now));
+        assert!(due(&run(Some(6), 0, "agy"), 5, None, now));
         assert!(!due(&run(Some(60), 0, "claude"), 5, Some(now - chrono::Duration::minutes(2)), now));
         assert!(due(&run(Some(60), 1, "claude"), 5, Some(now - chrono::Duration::minutes(6)), now));
+    }
+
+    #[test]
+    fn antigravity_gets_its_own_prompt() {
+        let mut s = WorkbenchSettings {
+            idle_nudge_prompt: "claude nudge".into(),
+            idle_nudge_prompt_agy: "agy nudge".into(),
+            ..Default::default()
+        };
+        assert_eq!(prompt_for("claude", &s), "claude nudge");
+        assert_eq!(prompt_for("agy", &s), "agy nudge");
+        s.idle_nudge_prompt_agy = "  ".into();
+        assert_eq!(prompt_for("agy", &s), crate::models::default_idle_nudge_prompt_agy());
     }
 
     #[test]
