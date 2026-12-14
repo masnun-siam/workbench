@@ -104,6 +104,9 @@ pub struct ProjectSummaryResponse {
     pub active_runs: Vec<RunRecord>,
     pub active_pty_sessions: Vec<PtySessionInfo>,
     pub cleanup_config: ProjectCleanupConfig,
+    /// Recent branch-sync outcomes and epic-closing runs (in memory, since the daemon started).
+    #[serde(default)]
+    pub maintenance: crate::services::git_maintenance::MaintenanceStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

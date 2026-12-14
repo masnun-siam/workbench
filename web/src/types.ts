@@ -1240,6 +1240,78 @@ export interface ProjectSummaryResponse {
   active_runs: RunRecord[];
   active_pty_sessions: PtySessionInfo[];
   cleanup_config: ProjectCleanupConfig;
+  /** Recent branch-sync outcomes and epic-closing runs (since the daemon started). */
+  maintenance?: MaintenanceStatus;
+}
+
+export type BranchSyncOutcomeKind = "synced" | "pushed" | "up_to_date" | "conflict" | "skipped" | "failed";
+
+export interface BranchSyncOutcome {
+  repo_path: string;
+  branch: string;
+  outcome: BranchSyncOutcomeKind | string;
+  message: string;
+  run_id?: string | null;
+  at: string;
+}
+
+export interface EpicCloseRun {
+  github_repo: string;
+  number: number;
+  run_id: string;
+  at: string;
+}
+
+export interface MaintenanceStatus {
+  branches: BranchSyncOutcome[];
+  epic_runs: EpicCloseRun[];
+}
+
+export interface BranchSyncCandidate {
+  repo_path: string;
+  repo_name: string;
+  github_repo?: string | null;
+  branch: string;
+  base: string;
+  base_ref: string;
+  ahead: number;
+  behind: number;
+  has_local: boolean;
+  pushed: boolean;
+  strategy: "merge" | "rebase" | string;
+  worktree_path?: string | null;
+  dirty_count: number;
+  pr_number?: number | null;
+  pr_conflicting: boolean;
+  /** null when it can be synced. */
+  skip_reason?: "dirty" | "main_checkout" | "busy" | "up_to_date" | string | null;
+  last_outcome?: BranchSyncOutcome | null;
+}
+
+export interface StagingSyncInfo {
+  repo_path: string;
+  repo_name: string;
+  github_repo?: string | null;
+  head_branch: string;
+  base_branch: string;
+  behind: number;
+  open_pr?: number | null;
+  open_pr_url?: string | null;
+}
+
+export interface MaintenancePreview {
+  project_id: string;
+  branches: BranchSyncCandidate[];
+  staging: StagingSyncInfo[];
+  completed_epics: ProjectEpicSummary[];
+  epic_runs: EpicCloseRun[];
+  errors: string[];
+}
+
+export interface BackmergeResult {
+  created: boolean;
+  pr_number?: number | null;
+  url: string;
 }
 
 export interface ProjectEpicSummary {

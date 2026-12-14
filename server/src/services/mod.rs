@@ -7,6 +7,7 @@ pub mod coordinator_monitor;
 pub mod coordinator_proxy;
 pub mod dictation;
 pub mod frontdoor;
+pub mod git_maintenance;
 pub mod github;
 pub mod health;
 pub mod hermes;
