@@ -1,5 +1,6 @@
 package com.workbench.mobile
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -13,7 +14,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import com.workbench.mobile.ui.AppearanceState
+import com.workbench.mobile.ui.LocalAppearance
+import com.workbench.mobile.ui.ThemeMode
+import com.workbench.mobile.ui.WorkbenchTheme
+import com.workbench.mobile.ui.dynamicColorSupported
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
@@ -87,6 +97,15 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.PermanentDrawerSheet
+import androidx.compose.material3.PermanentNavigationDrawer
+import com.workbench.mobile.ui.NavLayout
+import com.workbench.mobile.ui.navLayoutFor
+import com.workbench.mobile.ui.widthClassFor
+import com.workbench.mobile.ui.useTwoPane
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
@@ -324,8 +343,36 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme(colorScheme = WorkbenchDarkColors) {
+            var themeMode by remember { mutableStateOf(ThemeMode.parse(store.getThemeModePref())) }
+            var dynamicColor by remember { mutableStateOf(store.isDynamicColorEnabled()) }
+            val systemDark = isSystemInDarkTheme()
+            val dark = themeMode.isDark(systemDark)
+            val useDynamic = dynamicColor && dynamicColorSupported(Build.VERSION.SDK_INT)
+            val ctx = LocalContext.current
+            val dynScheme = if (useDynamic) {
+                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+            } else null
+            // Keep status/navigation bar icons legible against the active theme, not the system one.
+            DisposableEffect(dark) {
+                val barStyle = if (dark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                onDispose { }
+            }
+            WorkbenchTheme(dark = dark, dynamicScheme = dynScheme) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Zinc950) {
+                    CompositionLocalProvider(
+                        LocalAppearance provides AppearanceState(
+                            mode = themeMode,
+                            dynamicColor = dynamicColor,
+                            dynamicSupported = dynamicColorSupported(Build.VERSION.SDK_INT),
+                            onMode = { themeMode = it; store.setThemeModePref(it.prefValue) },
+                            onDynamicColor = { dynamicColor = it; store.setDynamicColorEnabled(it) }
+                        )
+                    ) {
                     WorkbenchNativeApp(
                         store = store,
                         pendingQr = pendingQrResult.value,
@@ -362,6 +409,7 @@ class MainActivity : ComponentActivity() {
                             qrLauncher.launch(options)
                         }
                     )
+                    }
                 }
             }
         }
@@ -717,13 +765,10 @@ private fun WorkbenchNativeApp(
                 LocalDictationApi provides api,
                 LocalOpenSettings provides { currentTab = WbTab.SETTINGS }
             ) {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ModalDrawerSheet(
-                        drawerContainerColor = Zinc900,
-                        drawerContentColor = Zinc100
-                    ) {
+            val widthClass = widthClassFor(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp)
+            val navLayout = navLayoutFor(widthClass)
+            val bottomTabs = listOf(WbTab.HOME, WbTab.RUNS, WbTab.ASK, WbTab.QUICK_NOTES, WbTab.TASKS)
+            val drawerColumn: @Composable () -> Unit = {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -813,9 +858,8 @@ private fun WorkbenchNativeApp(
                                 )
                             }
                         }
-                    }
-                }
-            ) {
+            }
+            val mainScaffold: @Composable () -> Unit = {
                 Scaffold(
                     modifier = Modifier
                         .fillMaxSize()
@@ -829,8 +873,10 @@ private fun WorkbenchNativeApp(
                                 titleContentColor = Zinc100
                             ),
                             navigationIcon = {
-                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                    Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Zinc100)
+                                if (navLayout != NavLayout.PERMANENT_DRAWER) {
+                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                        Icon(Icons.Default.Menu, contentDescription = "Open navigation menu", tint = Zinc100)
+                                    }
                                 }
                             },
                             title = {
@@ -867,6 +913,7 @@ private fun WorkbenchNativeApp(
                                         .clip(CircleShape)
                                         .background(Zinc900)
                                         .border(1.dp, Zinc800, CircleShape)
+                                        .minimumInteractiveComponentSize()
                                         .clickable { showProjectSwitcher = true }
                                         .padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -903,8 +950,7 @@ private fun WorkbenchNativeApp(
                         )
                     },
                     bottomBar = {
-                        val bottomTabs = listOf(WbTab.HOME, WbTab.RUNS, WbTab.ASK, WbTab.QUICK_NOTES, WbTab.TASKS)
-                        NavigationBar(
+                        if (navLayout == NavLayout.BOTTOM_BAR) NavigationBar(
                             containerColor = Zinc900,
                             contentColor = Zinc100
                         ) {
@@ -1047,6 +1093,53 @@ private fun WorkbenchNativeApp(
                 }
             }
 
+            when (navLayout) {
+                NavLayout.BOTTOM_BAR -> ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = {
+                        ModalDrawerSheet(drawerContainerColor = Zinc900, drawerContentColor = Zinc100) { drawerColumn() }
+                    }
+                ) { mainScaffold() }
+                NavLayout.RAIL -> ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = {
+                        ModalDrawerSheet(drawerContainerColor = Zinc900, drawerContentColor = Zinc100) { drawerColumn() }
+                    }
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        NavigationRail(containerColor = Zinc900, contentColor = Zinc100) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            bottomTabs.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = currentTab == tab,
+                                    onClick = { currentTab = tab },
+                                    icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                                    label = { Text(tab.shortLabel, fontSize = 11.sp) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = Indigo400,
+                                        selectedTextColor = Indigo400,
+                                        indicatorColor = Indigo500.copy(alpha = 0.16f),
+                                        unselectedIconColor = Zinc400,
+                                        unselectedTextColor = Zinc400
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Box(modifier = Modifier.weight(1f)) { mainScaffold() }
+                    }
+                }
+                NavLayout.PERMANENT_DRAWER -> PermanentNavigationDrawer(
+                    drawerContent = {
+                        PermanentDrawerSheet(
+                            modifier = Modifier.width(280.dp),
+                            drawerContainerColor = Zinc900,
+                            drawerContentColor = Zinc100
+                        ) { drawerColumn() }
+                    }
+                ) { mainScaffold() }
+            }
+
             if (showProjectSwitcher) {
                 GlobalProjectSwitcherDialog(
                     projects = globalProjects,
@@ -1176,6 +1269,7 @@ private fun RouteStatusPill(
             .clip(CircleShape)
             .background(Zinc900)
             .border(1.dp, Zinc800, CircleShape)
+            .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1541,6 +1635,7 @@ private fun RouteProbeRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(if (isActive) Indigo500.copy(alpha = 0.12f) else Color.Transparent)
+            .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1716,10 +1811,10 @@ private fun GlobalProjectSwitcherDialog(
                         Text("${projects.size} projects · applies across all tabs", color = Zinc500, fontSize = 11.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onRescan, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onRescan, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Refresh, contentDescription = "Rescan", tint = Zinc400, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                         }
                     }

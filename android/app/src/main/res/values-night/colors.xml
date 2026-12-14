@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wb_window_bg">#09090B</color>
+    <color name="wb_widget_bg">#18181B</color>
+    <color name="wb_widget_text">#F4F4F5</color>
+    <color name="wb_widget_pill_bg">#312E81</color>
+    <color name="wb_widget_pill_text">#C7D2FE</color>
+    <color name="wb_widget_row_text">#E4E4E7</color>
+    <color name="wb_widget_muted">#A1A1AA</color>
+    <color name="wb_widget_warn">#FBBF24</color>
+    <color name="wb_widget_btn_primary">#4F46E5</color>
+    <color name="wb_widget_btn_primary_text">#FFFFFF</color>
+    <color name="wb_widget_btn_secondary">#27272A</color>
+    <color name="wb_icon_ok">#34D399</color>
+    <color name="wb_icon_info">#818CF8</color>
+    <color name="wb_icon_muted">#A1A1AA</color>
+    <color name="wb_icon_bad">#FB7185</color>
+    <color name="wb_icon_warn">#FBBF24</color>
+</resources>

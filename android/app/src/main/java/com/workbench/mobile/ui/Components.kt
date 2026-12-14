@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
@@ -24,6 +25,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +51,7 @@ fun WbCard(
         .clip(RoundedCornerShape(12.dp))
         .background(backgroundColor)
         .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-    val finalMod = if (onClick != null) base.clickable(onClick = onClick) else base
+    val finalMod = if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
     Column(
         modifier = finalMod.padding(14.dp),
         content = content
@@ -99,7 +107,8 @@ fun SectionLabel(
             color = Zinc400,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.semantics { heading() }
         )
         trailing?.invoke()
     }
@@ -116,10 +125,12 @@ fun FilterChipPill(
     val fg = if (selected) Indigo400 else Zinc400
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, border, CircleShape)
-            .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Text(
@@ -142,7 +153,7 @@ fun LoadingBox(label: String = "Loading…") {
     ) {
         CircularProgressIndicator(
             color = Indigo500,
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(28.dp).clearAndSetSemantics { },
             strokeWidth = 2.5.dp
         )
         Text(text = label, color = Zinc400, fontSize = 12.sp)
@@ -168,6 +179,7 @@ fun ErrorBanner(message: String) {
             .clip(RoundedCornerShape(10.dp))
             .background(Rose400.copy(alpha = 0.12f))
             .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(12.dp)
     ) {
         Text(text = message, color = Rose400, fontSize = 12.sp)

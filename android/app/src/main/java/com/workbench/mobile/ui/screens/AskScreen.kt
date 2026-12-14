@@ -1,5 +1,14 @@
 package com.workbench.mobile.ui.screens
 
+import com.workbench.mobile.ui.StatusPill
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.workbench.mobile.ui.useTwoPane
+import com.workbench.mobile.ui.widthClassFor
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -291,9 +300,31 @@ fun AskScreen(
 
     val isRunning = activeChatStatus in setOf("running", "queued")
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Chat selector
-        Row(
+    val twoPane = useTwoPane(widthClassFor(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
+    Row(modifier = Modifier.fillMaxSize()) {
+    if (twoPane) {
+        AskChatListPane(
+            chats = chats,
+            activeChatId = activeChatId,
+            onNew = {
+                startFresh = true
+                activeChatId = null
+                activeChatStatus = ""
+                events = emptyList()
+                confirmations = emptyList()
+            },
+            onRefresh = { loadChats() },
+            onSelect = { chat ->
+                activeChatId = chat.id
+                activeChatStatus = chat.status
+            },
+            modifier = Modifier.width(300.dp).fillMaxHeight()
+        )
+        Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(Zinc800))
+    }
+    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+        // Chat selector (compact/medium widths; expanded uses the list pane)
+        if (!twoPane) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
@@ -477,7 +508,7 @@ fun AskScreen(
                         Text((att.name ?: att.id).take(22), color = Zinc200, fontSize = 11.sp, maxLines = 1)
                         IconButton(
                             onClick = { attachments = attachments.filterNot { it.id == att.id } },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Remove attachment", tint = Zinc400, modifier = Modifier.size(14.dp))
                         }
@@ -569,6 +600,7 @@ fun AskScreen(
             }
         }
     }
+    }
 
     if (showHandoff) {
         AlertDialog(
@@ -629,6 +661,59 @@ fun AskScreen(
 }
 
 @Composable
+private fun AskChatListPane(
+    chats: List<RunRecord>,
+    activeChatId: String?,
+    onNew: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelect: (RunRecord) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(onClick = onNew, shape = RoundedCornerShape(10.dp)) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("New chat", fontSize = 12.sp)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh chats", tint = Zinc400, modifier = Modifier.size(18.dp))
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(chats, key = { it.id }) { chat ->
+                val selected = chat.id == activeChatId
+                WbCard(
+                    borderColor = if (selected) Indigo500 else Zinc800,
+                    backgroundColor = if (selected) Indigo500.copy(alpha = 0.14f) else Zinc900,
+                    onClick = { onSelect(chat) },
+                    modifier = Modifier.semantics { this.selected = selected }
+                ) {
+                    Text(
+                        chat.title.ifBlank { "Chat" },
+                        color = Zinc100,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    StatusPill(chat.status)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AskToolGroupCard(tools: List<DisplayEvent>) {
     var expanded by remember(tools.first().id) { mutableStateOf(false) }
     Column(
@@ -637,6 +722,7 @@ private fun AskToolGroupCard(tools: List<DisplayEvent>) {
             .clip(RoundedCornerShape(10.dp))
             .background(Zinc900.copy(alpha = 0.7f))
             .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
+            .minimumInteractiveComponentSize()
             .clickable { expanded = !expanded }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -657,7 +743,7 @@ private fun AskToolGroupCard(tools: List<DisplayEvent>) {
             }
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
+                contentDescription = if (expanded) "Collapse" else "Expand",
                 tint = Zinc500,
                 modifier = Modifier.size(16.dp)
             )
@@ -728,7 +814,7 @@ private fun AskMessageBubble(ev: DisplayEvent) {
                         .border(1.dp, Indigo500.copy(alpha = 0.45f), RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 4.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
-                    MarkdownText(markdown = ev.text.take(4000), color = Color.White)
+                    MarkdownText(markdown = ev.text.take(4000), color = Zinc100)
                 }
             }
         }

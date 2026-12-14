@@ -1,5 +1,11 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalConfiguration
+import com.workbench.mobile.ui.useTwoPane
+import com.workbench.mobile.ui.widthClassFor
+import com.workbench.mobile.ui.EmptyBox
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -45,6 +51,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Terminal
@@ -116,6 +124,9 @@ import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc500
 import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
+import com.workbench.mobile.ui.Violet400
+import com.workbench.mobile.ui.TerminalBackground
+import com.workbench.mobile.ui.TerminalForeground
 import com.workbench.mobile.ui.Zinc950
 import com.workbench.mobile.ui.statusColor
 import com.workbench.mobile.ui.VoiceOutlinedTextField
@@ -222,7 +233,8 @@ fun RunsScreen(
         }
     }
 
-    if (selectedRunId != null) {
+    val twoPane = useTwoPane(widthClassFor(LocalConfiguration.current.screenWidthDp))
+    if (selectedRunId != null && !twoPane) {
         RunDetailNativeView(
             api = api,
             runId = selectedRunId!!,
@@ -275,6 +287,7 @@ fun RunsScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (selected) Indigo600 else Color.Transparent)
+                        .minimumInteractiveComponentSize()
                         .clickable { subTab = id }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
@@ -290,7 +303,39 @@ fun RunsScreen(
         }
 
         when (subTab) {
-            "runs" -> RunsListTab(api, onSelectRun = { selectedRunId = it }, onToast = onToast)
+            "runs" -> if (twoPane) {
+                // Expanded width: run list on the left, run detail (or a placeholder) on the right.
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(0.42f).fillMaxHeight()) {
+                        RunsListTab(api, onSelectRun = { selectedRunId = it }, onToast = onToast)
+                    }
+                    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(Zinc800))
+                    Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
+                        val openId = selectedRunId
+                        if (openId != null) {
+                            key(openId) {
+                                RunDetailNativeView(
+                                    api = api,
+                                    runId = openId,
+                                    onBack = { selectedRunId = null },
+                                    onJumpToPty = { ptyId ->
+                                        selectedRunId = null
+                                        focusPtyId = ptyId
+                                        subTab = "terminal"
+                                    },
+                                    onToast = onToast
+                                )
+                            }
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                EmptyBox("Select a run", "Pick a session on the left to see its live detail here.")
+                            }
+                        }
+                    }
+                }
+            } else {
+                RunsListTab(api, onSelectRun = { selectedRunId = it }, onToast = onToast)
+            }
             "coordinators" -> CoordinatorsListTab(
                 api = api,
                 onSelectCoord = { coord -> selectedCoord = coord },
@@ -811,7 +856,7 @@ private fun RunDetailNativeView(
                             ) {
                                 Icon(
                                     if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                    contentDescription = null,
+                                    contentDescription = if (checked) "Selected" else "Not selected",
                                     tint = if (checked) Indigo400 else Zinc400,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1012,7 +1057,6 @@ private fun SessionMessageBubble(ev: DisplayEvent) {
     }
 }
 
-private val Violet400 = Color(0xFFA78BFA)
 private val TASK_NOTIF_BLOCK_REGEX = Regex("<task-notification>([\\s\\S]*?)</task-notification>")
 private val TASK_NOTIF_EVENT_REGEX = Regex("<event>([\\s\\S]*?)</event>")
 private val TASK_NOTIF_FIELD_REGEX = Regex("<([\\w-]+)>([\\s\\S]*?)</\\1>")
@@ -1223,6 +1267,7 @@ private fun CollapsibleNotifField(key: String, value: String) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
+                .minimumInteractiveComponentSize()
                 .clickable { expanded = !expanded }
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1230,7 +1275,7 @@ private fun CollapsibleNotifField(key: String, value: String) {
         ) {
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
+                contentDescription = if (expanded) "Collapse" else "Expand",
                 tint = Zinc500,
                 modifier = Modifier.size(14.dp)
             )
@@ -1284,6 +1329,7 @@ private fun CollapsibleToolGroup(tools: List<DisplayEvent>) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .minimumInteractiveComponentSize()
                 .clickable { expanded = !expanded }
                 .padding(horizontal = 11.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1480,7 +1526,7 @@ private fun NativeTerminalTab(
                     onClick = { activeSession = s }
                 )
             }
-            IconButton(onClick = { loadSessions() }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { loadSessions() }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(16.dp))
             }
         }
@@ -1539,13 +1585,15 @@ private fun NativeTerminalTab(
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF050507))
+                    .background(TerminalBackground)
                     .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
                     .padding(10.dp)
             ) {
                 // JetBrainsMono Nerd Font 10.5sp ≈ 6.9dp char advance, 14.5sp line height
-                val calcCols = ((maxWidth.value / 7.0f).toInt()).coerceIn(32, 140)
-                val calcRows = ((maxHeight.value / 14.8f).toInt()).coerceIn(12, 80)
+                // Cell size is sp-based, so divide by the font scale to keep cols/rows matching what fits.
+                val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val calcCols = ((maxWidth.value / (7.0f * fontScale)).toInt()).coerceIn(32, 140)
+                val calcRows = ((maxHeight.value / (14.8f * fontScale)).toInt()).coerceIn(12, 80)
                 LaunchedEffect(calcCols, calcRows) {
                     termCols = calcCols
                     termRows = calcRows
@@ -1562,7 +1610,7 @@ private fun NativeTerminalTab(
                         } else {
                             renderedScreen
                         },
-                        color = Zinc200,
+                        color = TerminalForeground,
                         fontSize = 10.5.sp,
                         fontFamily = NerdMonoFont,
                         lineHeight = 14.5.sp,
@@ -1679,10 +1727,12 @@ private fun TerminalKeyChip(
 ) {
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(7.dp))
             .background(Zinc900)
             .border(1.dp, Zinc800, RoundedCornerShape(7.dp))
-            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         Text(

@@ -1,5 +1,6 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -212,7 +213,7 @@ fun TasksScreen(
             }
             IconButton(
                 onClick = { load(includeDone = filter == "done" || doneLoaded) },
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
@@ -221,7 +222,7 @@ fun TasksScreen(
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
-                modifier = Modifier.height(34.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(3.dp))
@@ -402,7 +403,7 @@ private fun NewTaskDialog(
                     )
                     IconButton(
                         onClick = { if (!creating) onDismiss() },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                     }
@@ -438,6 +439,7 @@ private fun NewTaskDialog(
                             .clip(RoundedCornerShape(10.dp))
                             .background(Zinc950)
                             .border(1.dp, if (showProjectPicker) Indigo500 else Zinc800, RoundedCornerShape(10.dp))
+                            .minimumInteractiveComponentSize()
                             .clickable { showProjectPicker = !showProjectPicker }
                             .padding(horizontal = 12.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -642,6 +644,7 @@ private fun ProjectOptionRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
+            .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -667,7 +670,7 @@ private fun ProjectOptionRow(
             }
         }
         if (selected) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Indigo400, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = Indigo400, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -952,7 +955,7 @@ private fun TaskDetailView(
                         ) {
                             Icon(
                                 if (step.done) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                contentDescription = null,
+                                contentDescription = if (step.done) "Step done" else "Step not done",
                                 tint = if (step.done) Emerald400 else Zinc400,
                                 modifier = Modifier.size(18.dp)
                             )

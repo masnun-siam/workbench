@@ -1,5 +1,6 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -118,6 +119,8 @@ import com.workbench.mobile.ui.Zinc500
 import com.workbench.mobile.ui.Zinc700
 import com.workbench.mobile.ui.Zinc800
 import com.workbench.mobile.ui.Zinc900
+import com.workbench.mobile.ui.Fuchsia400
+import com.workbench.mobile.ui.Cyan400
 import com.workbench.mobile.ui.Zinc950
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.delay
@@ -130,8 +133,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val Fuchsia400 = Color(0xFFE879F9)
-private val Cyan400 = Color(0xFF22D3EE)
 
 private val COORD_TERMINALS = listOf(
     "herdr" to "Herdr",
@@ -146,7 +147,7 @@ private val TERMINAL_SECTIONS = setOf("done", "stopped")
 
 private data class CoordSectionMeta(val key: String, val label: String, val color: Color)
 
-private val COORD_SECTIONS = listOf(
+private val COORD_SECTIONS get() = listOf(
     CoordSectionMeta("needs_you", "Needs you", Amber400),
     CoordSectionMeta("working", "Working (slot)", Emerald400),
     CoordSectionMeta("grinding", "Grinding (slot)", Fuchsia400),
@@ -351,7 +352,7 @@ fun CoordinatorsListTab(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
                 trailingIcon = if (search.isNotEmpty()) {
                     {
-                        IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { search = "" }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Clear", tint = Zinc400, modifier = Modifier.size(15.dp))
                         }
                     }
@@ -365,7 +366,7 @@ fun CoordinatorsListTab(
                 onClick = { showNewDialog = true },
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(40.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(3.dp))
@@ -373,7 +374,7 @@ fun CoordinatorsListTab(
             }
             IconButton(
                 onClick = { scope.launch { loading = true; fetchRuns() } },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
@@ -734,7 +735,7 @@ fun CoordinatorDetailView(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc200)
             }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -755,7 +756,7 @@ fun CoordinatorDetailView(
             }
             IconButton(
                 onClick = { scope.launch { fetchAll() } },
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
@@ -827,7 +828,7 @@ fun CoordinatorDetailView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(sessionError!!, color = Rose400, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { sessionError = null }, modifier = Modifier.size(24.dp)) {
+                        IconButton(onClick = { sessionError = null }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Rose400, modifier = Modifier.size(14.dp))
                         }
                     }
@@ -897,7 +898,7 @@ fun CoordinatorDetailView(
                                     enabled = !ctrlBusy,
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber400),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     if (ctrlBusy) {
                                         CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Amber400)
@@ -929,7 +930,7 @@ fun CoordinatorDetailView(
                                         enabled = !ctrlBusy,
                                         colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(34.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         if (ctrlBusy) {
                                             CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Zinc950)
@@ -963,7 +964,7 @@ fun CoordinatorDetailView(
                                     OutlinedButton(
                                         onClick = { openSession(cs.ptyId) },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(30.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(13.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -1253,6 +1254,7 @@ fun CoordinatorDetailView(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
                                         .clickable { showAllBlocked = !showAllBlocked }
                                         .padding(vertical = 2.dp),
                                     horizontalArrangement = Arrangement.Center,
@@ -1369,6 +1371,7 @@ fun CoordinatorDetailView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
                                     .clickable { showAllEvents = !showAllEvents }
                                     .padding(vertical = 4.dp),
                                 horizontalArrangement = Arrangement.Center
@@ -1550,7 +1553,7 @@ private fun CoordinatorIssueCard(
                 OutlinedButton(
                     onClick = { onOpenSession(issue.sessionId) },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(12.dp))
                     Spacer(modifier = Modifier.width(3.dp))
@@ -1689,7 +1692,7 @@ private fun CoordinatorIssueCard(
                     ) {
                         Icon(
                             if (msgOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
+                            contentDescription = if (msgOpen) "Collapse" else "Expand",
                             tint = Zinc500,
                             modifier = Modifier.size(14.dp)
                         )
@@ -1705,6 +1708,18 @@ private fun CoordinatorIssueCard(
     }
 }
 
+private fun issueSectionLabel(issue: CoordinatorIssue): String = when {
+    issue.needsYou -> "Needs you"
+    !issue.mergeFailed.isNullOrBlank() -> "Merge failed"
+    issue.section == "working" -> if (issue.state == "busy") "Working" else "Idle"
+    issue.section == "grinding" -> "Grinding"
+    issue.section == "merge" -> "Waiting for merge"
+    issue.section == "no_pane" -> "No pane"
+    issue.section == "done" -> "Done"
+    issue.section == "stopped" -> "Stopped"
+    else -> "Pending"
+}
+
 @Composable
 private fun IssueSectionIcon(issue: CoordinatorIssue) {
     val (icon, tint) = when {
@@ -1718,7 +1733,7 @@ private fun IssueSectionIcon(issue: CoordinatorIssue) {
         issue.section == "stopped" -> Icons.Default.Stop to Rose400
         else -> Icons.Default.Schedule to Zinc400
     }
-    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+    Icon(icon, contentDescription = issueSectionLabel(issue), tint = tint, modifier = Modifier.padding(top = 2.dp).size(16.dp))
 }
 
 @Composable
@@ -1809,7 +1824,7 @@ private fun CoordinatorProxyPanel(
                     OutlinedButton(
                         onClick = { onOpenPty(active!!.ptyId!!) },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1831,7 +1846,7 @@ private fun CoordinatorProxyPanel(
                         enabled = busyAction == null,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Rose400),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1852,7 +1867,7 @@ private fun CoordinatorProxyPanel(
                         enabled = view?.eligible == true && busyAction == null,
                         colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1904,7 +1919,7 @@ private fun CoordinatorProxyPanel(
                                 )
                                 Icon(
                                     if (showAllDecisions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
+                                    contentDescription = if (showAllDecisions) "Show fewer decisions" else "Show all decisions",
                                     tint = Indigo400,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -1963,7 +1978,7 @@ private fun CoordinatorProxyPanel(
                             IconButton(
                                 onClick = { confirmDelete = a },
                                 enabled = busyAction == null,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Zinc500, modifier = Modifier.size(15.dp))
                             }
@@ -2248,7 +2263,7 @@ private fun NewCoordinatorDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("New coordinator-plus run", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                 }
             }

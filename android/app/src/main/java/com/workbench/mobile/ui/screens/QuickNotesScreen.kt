@@ -1,5 +1,7 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,7 +88,7 @@ import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val NOTE_COLORS = listOf(
+private val NOTE_COLORS get() = listOf(
     "none" to Zinc500,
     "indigo" to Indigo500,
     "amber" to Amber400,
@@ -165,7 +167,7 @@ fun QuickNotesScreen(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
                 trailingIcon = if (search.isNotEmpty()) {
                     {
-                        IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { search = "" }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Clear", tint = Zinc400, modifier = Modifier.size(15.dp))
                         }
                     }
@@ -183,7 +185,7 @@ fun QuickNotesScreen(
             ) {
                 Icon(Icons.Default.Add, contentDescription = "New note", modifier = Modifier.size(18.dp))
             }
-            IconButton(onClick = { load() }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { load() }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
         }
@@ -333,7 +335,7 @@ private fun QuickNoteCard(
                 )
             }
             Row {
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onTogglePin, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Default.PushPin,
                         contentDescription = "Pin",
@@ -341,10 +343,10 @@ private fun QuickNoteCard(
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                IconButton(onClick = onArchive, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onArchive, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Archive, contentDescription = "Archive", tint = Zinc400, modifier = Modifier.size(16.dp))
                 }
-                IconButton(onClick = onTrashOrRestore, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onTrashOrRestore, modifier = Modifier.size(48.dp)) {
                     Icon(
                         if (note.trashedAt != null) Icons.Default.Restore else Icons.Default.Delete,
                         contentDescription = "Trash",
@@ -365,13 +367,14 @@ private fun QuickNoteCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
                         .clickable { onToggleCheckbox(idx) }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        contentDescription = null,
+                        contentDescription = if (checked) "Checked" else "Unchecked",
                         tint = if (checked) Emerald400 else Zinc400,
                         modifier = Modifier.size(16.dp)
                     )
@@ -453,7 +456,7 @@ private fun NoteEditorDialog(
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { pinned = !pinned }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { pinned = !pinned }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Default.PushPin,
                             contentDescription = "Pin",
@@ -461,7 +464,7 @@ private fun NoteEditorDialog(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -515,6 +518,7 @@ private fun NoteEditorDialog(
                                         color = if (selected) swatch else Zinc800,
                                         shape = RoundedCornerShape(999.dp)
                                     )
+                                    .minimumInteractiveComponentSize()
                                     .clickable { color = name }
                                     .padding(horizontal = 9.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -548,7 +552,7 @@ private fun NoteEditorDialog(
                             body = if (body.isBlank() || body.endsWith("\n")) "$body- [ ] " else "$body\n- [ ] "
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.CheckBoxOutlineBlank, contentDescription = null, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))

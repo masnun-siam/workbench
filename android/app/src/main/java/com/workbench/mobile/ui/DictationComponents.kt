@@ -125,7 +125,7 @@ fun VoiceDictationButton(
             }
         },
         enabled = enabled && phase != DictationPhase.TRANSCRIBING,
-        modifier = modifier.size(36.dp)
+        modifier = modifier.size(48.dp)
     ) {
         when {
             isBusy -> CircularProgressIndicator(
@@ -207,7 +207,7 @@ fun VoiceDictationBanner(
                 }
                 IconButton(
                     onClick = { DictationManager.clearError(sessionId) },
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Rounded.Close,
@@ -280,7 +280,7 @@ fun VoiceDictationBanner(
             }
             IconButton(
                 onClick = { DictationManager.cancel(sessionId) },
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     Icons.Rounded.Close,

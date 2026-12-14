@@ -1,5 +1,6 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -204,7 +205,7 @@ internal fun LazyListScope.projectSummaryItems(
                                     )
                                     IconButton(
                                         onClick = { onOpenEpicDetail(epic) },
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             Icons.AutoMirrored.Filled.OpenInNew,
@@ -557,6 +558,7 @@ internal fun BranchPickerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(6.dp))
+                                .minimumInteractiveComponentSize()
                                 .clickable(enabled = !active) { onSelectBranch(b) }
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
                         )

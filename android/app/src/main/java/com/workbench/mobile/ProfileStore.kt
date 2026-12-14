@@ -98,7 +98,23 @@ class ProfileStore(context: Context) {
         prefs.edit().putString(KEY_LAST_ROUTE_URL, url).apply()
     }
 
+    /** "system" | "light" | "dark"; parsed by [com.workbench.mobile.ui.ThemeMode.parse]. */
+    fun getThemeModePref(): String? = prefs.getString(KEY_THEME_MODE, null)
+
+    fun setThemeModePref(value: String) {
+        prefs.edit().putString(KEY_THEME_MODE, value).apply()
+    }
+
+    /** Material You dynamic color (Android 12+). Off by default so the brand look stays. */
+    fun isDynamicColorEnabled(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+
     companion object {
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_DYNAMIC_COLOR = "dynamic_color_enabled"
         private const val KEY_PROFILES = "profiles_json"
         private const val KEY_PROFILES_ENC = "profiles_json_enc"
         private const val KEY_ACTIVE_ID = "active_profile_id"

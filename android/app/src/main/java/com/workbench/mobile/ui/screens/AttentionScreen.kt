@@ -1,5 +1,6 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -474,6 +475,7 @@ internal fun ActionChip(
             .clip(RoundedCornerShape(8.dp))
             .background(if (highlight) Indigo400.copy(alpha = 0.12f) else Zinc900)
             .border(1.dp, if (highlight) Indigo400.copy(alpha = 0.4f) else Zinc800, RoundedCornerShape(8.dp))
+            .minimumInteractiveComponentSize()
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
