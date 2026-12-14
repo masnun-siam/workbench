@@ -1145,9 +1145,11 @@ data class FlowContext(
 
 class WorkbenchApi(
     val baseUrl: String,
-    val token: String
+    val token: String,
+    /** Profile id used to key the persistent offline cache; null disables disk caching. */
+    val profileId: String? = null
 ) {
-    private val cleanBase = baseUrl.trimEnd('/')
+    @PublishedApi internal val cleanBase = baseUrl.trimEnd('/')
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     val json = SHARED_JSON
@@ -1171,11 +1173,28 @@ class WorkbenchApi(
             .build()
 
         // Fast in-memory stale-while-revalidate cache keyed by "$baseUrl|$path"
-        private val responseCache = ConcurrentHashMap<String, Any>()
+        @PublishedApi internal val responseCache = ConcurrentHashMap<String, Any>()
     }
 
+    /**
+     * Last known value for [path]: memory first, then the persisted offline snapshot for this
+     * profile (so a cold start shows data immediately instead of a blank screen).
+     */
     @Suppress("UNCHECKED_CAST")
-    fun <T> peekCache(path: String): T? = responseCache["$cleanBase|$path"] as? T
+    inline fun <reified T> peekCache(path: String): T? {
+        (responseCache["$cleanBase|$path"] as? T)?.let { return it }
+        val body = com.workbench.mobile.cache.OfflineCache.store()
+            ?.get(profileId ?: return null, path)?.body ?: return null
+        val parsed = runCatching { json.decodeFromString<T>(body) }.getOrNull() ?: return null
+        responseCache["$cleanBase|$path"] = parsed as Any
+        return parsed
+    }
+
+    /** Epoch millis of the persisted snapshot for [path], if any. */
+    fun cachedAtMs(path: String): Long? {
+        val id = profileId ?: return null
+        return com.workbench.mobile.cache.OfflineCache.store()?.get(id, path)?.savedAtMs
+    }
 
     private fun putCache(path: String, value: Any?) {
         if (value != null) {
@@ -1217,6 +1236,7 @@ class WorkbenchApi(
         val text = rawRequest("GET", path)
         val parsed = json.decodeFromString<T>(text)
         putCache(path, parsed)
+        profileId?.let { com.workbench.mobile.cache.OfflineCache.store()?.put(it, path, text) }
         parsed
     }
 

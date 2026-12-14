@@ -90,6 +90,8 @@ import com.workbench.mobile.api.DisplayEvent
 import com.workbench.mobile.api.PendingQuestion
 import com.workbench.mobile.api.PtySessionInfo
 import com.workbench.mobile.api.RunEventRecord
+import com.workbench.mobile.api.RunStreaming
+import com.workbench.mobile.api.streamRun
 import com.workbench.mobile.api.RunRecord
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.api.buildDisplayEvents
@@ -330,7 +332,7 @@ private fun RunsListTab(
     LaunchedEffect(api.baseUrl) {
         while (true) {
             fetchRuns()
-            delay(5000)
+            delay(15_000) // list view only; the detail view streams over SSE
         }
     }
 
@@ -612,11 +614,65 @@ private fun RunDetailNativeView(
         }.onFailure { error = it.message }
     }
 
+    var live by remember(runId) { mutableStateOf(false) }
+
+    // Live detail over SSE (/api/runs/{id}/stream). If the stream fails we keep polling every 3s
+    // and retry the stream with exponential backoff.
     LaunchedEffect(api.baseUrl, runId) {
+        var attempt = 0
         while (true) {
             fetchDetail()
-            if (run?.status in setOf("completed", "failed", "cancelled")) break
-            delay(3000)
+            if (RunStreaming.isTerminal(run?.status)) break
+
+            val acc = java.util.TreeMap<Long, RunEventRecord>()
+            events.forEach { acc[it.seq] = it }
+            var lastPublish = 0L
+            var connected = false
+            var finished = false
+            runCatching {
+                api.streamRun(runId) { item ->
+                    connected = true
+                    live = true
+                    when (item.kind) {
+                        "event" -> item.event?.let { ev ->
+                            acc[ev.seq] = ev
+                            val now = System.currentTimeMillis()
+                            if (now - lastPublish >= 100) {
+                                lastPublish = now
+                                events = acc.values.toList()
+                            }
+                        }
+                        else -> {
+                            events = acc.values.toList()
+                            lastPublish = System.currentTimeMillis()
+                            if (item.kind == "status") {
+                                runCatching { api.getRun(runId) }.onSuccess { run = it; error = null }
+                                if (RunStreaming.isTerminal(item.status)) {
+                                    finished = true
+                                    throw java.util.concurrent.CancellationException("run finished")
+                                }
+                            }
+                        }
+                    }
+                }
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException && !finished) throw it }
+            live = false
+            if (finished) {
+                fetchDetail()
+                break
+            }
+            events = acc.values.toList()
+            if (connected) attempt = 0
+            val waitMs = RunStreaming.backoffMs(attempt)
+            attempt++
+            var waited = 0L
+            while (waited < waitMs) {
+                val step = minOf(3000L, waitMs - waited)
+                delay(step)
+                waited += step
+                fetchDetail()
+                if (RunStreaming.isTerminal(run?.status)) return@LaunchedEffect
+            }
         }
     }
 
@@ -668,6 +724,7 @@ private fun RunDetailNativeView(
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
                             StatusPill(r.status)
+                            if (live) MetaTag("live", Emerald400)
                             MetaTag(r.engine, if (r.engine == "claude") Indigo400 else Sky400)
                             val repo = r.githubRepo?.substringAfterLast('/') ?: r.repoPath.substringAfterLast('/')
                             if (repo.isNotBlank()) MetaTag(repo, Zinc400)

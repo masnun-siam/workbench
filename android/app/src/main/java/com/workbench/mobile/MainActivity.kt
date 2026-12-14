@@ -212,7 +212,7 @@ data class PendingLaunchAction(
     val shareIssue: GithubIssueRef? = null,
     val startIssueDialog: Boolean = false,
     val askVoice: Boolean = false,
-    val openPrProjectId: String? = null
+    val openProjectId: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -260,7 +260,16 @@ class MainActivity : ComponentActivity() {
             else -> {
                 val runId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_RUN_ID)
                 val action = intent.getStringExtra(AttentionNotificationService.EXTRA_ACTION)
-                if (!runId.isNullOrBlank()) {
+                val tabExtra = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_TAB)
+                    ?.let { name -> WbTab.values().firstOrNull { it.name == name } }
+                if (tabExtra != null) {
+                    pendingLaunch.value = PendingLaunchAction(
+                        openRunId = runId?.takeIf { it.isNotBlank() },
+                        openTab = tabExtra,
+                        openProjectId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_PROJECT_ID)
+                            ?.takeIf { it.isNotBlank() }
+                    )
+                } else if (!runId.isNullOrBlank()) {
                     pendingLaunch.value = PendingLaunchAction(
                         openRunId = runId,
                         openTab = WbTab.RUNS
@@ -270,7 +279,7 @@ class MainActivity : ComponentActivity() {
                 } else if (action == AttentionNotificationService.ACTION_OPEN_PR) {
                     pendingLaunch.value = PendingLaunchAction(
                         openTab = WbTab.PR_REVIEW,
-                        openPrProjectId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_PROJECT_ID)
+                        openProjectId = intent.getStringExtra(AttentionNotificationService.EXTRA_OPEN_PROJECT_ID)
                     )
                 } else if (action == AttentionNotificationService.ACTION_OPEN_ASK) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ASK)
@@ -424,8 +433,8 @@ private fun WorkbenchNativeApp(
         if (!act.openRunId.isNullOrBlank()) {
             openRunId = act.openRunId
         }
-        if (!act.openPrProjectId.isNullOrBlank()) {
-            selectedProjectId = act.openPrProjectId
+        if (!act.openProjectId.isNullOrBlank()) {
+            selectedProjectId = act.openProjectId
         }
         if (act.openTab != null) {
             currentTab = act.openTab
@@ -648,7 +657,7 @@ private fun WorkbenchNativeApp(
 
         else -> {
             val api = remember(currentRoute.route.url, currentProfile.token) {
-                WorkbenchApi(currentRoute.route.url, currentProfile.token)
+                WorkbenchApi(currentRoute.route.url, currentProfile.token, currentProfile.id)
             }
             var globalProjects by remember(api.baseUrl) { mutableStateOf<List<ProjectRecord>>(emptyList()) }
             var recentProjectIds by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -692,7 +701,10 @@ private fun WorkbenchNativeApp(
             }
             LaunchedEffect(api.baseUrl) {
                 while (true) {
-                    runCatching { api.getAttention() }.onSuccess { attentionCount = it.totalCount }
+                    runCatching { api.getAttention() }.onSuccess {
+                        attentionCount = it.totalCount
+                        WorkbenchWidgetProvider.pushSnapshot(context.applicationContext, it)
+                    }
                     delay(30_000)
                 }
             }
@@ -1398,6 +1410,9 @@ private fun ConnectingOrOfflineScreen(
                 Text("Switch or manage servers", color = Zinc400, fontSize = 12.sp)
             }
         }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        com.workbench.mobile.ui.OfflineSnapshotSection(profileId = profile.id, offline = !isProbing)
     }
 }
 
