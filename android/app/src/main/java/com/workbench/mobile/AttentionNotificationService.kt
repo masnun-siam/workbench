@@ -20,6 +20,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -42,6 +43,7 @@ class AttentionNotificationService : Service() {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // infinite SSE stream
+        .addInterceptor(com.workbench.mobile.CleartextGuardInterceptor())
         .build()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -103,6 +105,7 @@ class AttentionNotificationService : Service() {
             try {
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
+                        WorkbenchWidgetProvider.markOffline(this@AttentionNotificationService)
                         updateStatusNotification("Workbench unreachable (HTTP ${resp.code})")
                         delay(backoffMs)
                         backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
@@ -125,6 +128,7 @@ class AttentionNotificationService : Service() {
                     }
                 }
             } catch (_: Exception) {
+                WorkbenchWidgetProvider.markOffline(this)
                 updateStatusNotification("Reconnecting to Workbench…")
             }
 
@@ -139,7 +143,12 @@ class AttentionNotificationService : Service() {
             "snapshot" -> {
                 val snap = obj["snapshot"]?.jsonObject ?: return
                 val activeCount = snap["active_count"]?.jsonPrimitive?.intOrNull ?: 0
-                WorkbenchWidgetProvider.updateCount(this, activeCount)
+                runCatching {
+                    val full = com.workbench.mobile.api.WorkbenchApi.SHARED_JSON.decodeFromJsonElement(
+                        com.workbench.mobile.api.AttentionSnapshot.serializer(), snap
+                    )
+                    WorkbenchWidgetProvider.pushSnapshot(this, full)
+                }
                 val statusText = if (activeCount > 0) {
                     "$activeCount item${if (activeCount == 1) "" else "s"} need attention"
                 } else {
@@ -149,11 +158,11 @@ class AttentionNotificationService : Service() {
             }
             "alert" -> {
                 val item = obj["item"]?.jsonObject ?: return
-                val key = item["key"]?.jsonPrimitive?.content ?: return
-                val title = item["title"]?.jsonPrimitive?.content ?: "Workbench Alert"
-                val subtitle = item["subtitle"]?.jsonPrimitive?.content ?: "Action needed"
-                val runId = item["run_id"]?.jsonPrimitive?.content
-                showAlertNotification(key, title, subtitle, runId)
+                val parsed = runCatching {
+                    json.decodeFromJsonElement(com.workbench.mobile.api.AttentionItem.serializer(), obj["item"]!!)
+                }.getOrNull() ?: return
+                if (parsed.key.isBlank()) return
+                serviceScope.launch { showActionableAlert(parsed) }
             }
         }
     }
@@ -205,33 +214,42 @@ class AttentionNotificationService : Service() {
         nm.notify(STATUS_NOTIFICATION_ID, buildStatusNotification(text))
     }
 
-    private fun showAlertNotification(key: String, title: String, body: String, runId: String?) {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (!runId.isNullOrBlank()) {
-                putExtra(EXTRA_OPEN_RUN_ID, runId)
-            } else {
-                putExtra(EXTRA_ACTION, ACTION_OPEN_ATTENTION)
-            }
+    /**
+     * Posts the alert right away with Reply/Snooze/Dismiss, then enriches `run_waiting`
+     * with the question's option buttons and the server's suggested answer.
+     */
+    private suspend fun showActionableAlert(item: com.workbench.mobile.api.AttentionItem) {
+        var payload = NotificationActionLogic.fromItem(item)
+        if (item.kind != "run_waiting" || payload.runId == null) {
+            AttentionNotifier.post(this, payload)
+            return
         }
-        val notifId = key.hashCode() and 0x7fffffff
-        val pi = PendingIntent.getActivity(
-            this,
-            notifId,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val n = NotificationCompat.Builder(this, CHANNEL_ALERTS)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(notifId, n)
+        val api = currentApi()
+        val options = if (api == null) emptyList() else runCatching {
+            val run = api.getRun(payload.runId!!)
+            val pq = run.pendingQuestionJson?.takeIf { it.isNotBlank() }
+                ?.let { api.json.decodeFromString<com.workbench.mobile.api.PendingQuestion>(it) }
+            pq?.let(NotificationActionLogic::answerableOptions).orEmpty()
+        }.getOrDefault(emptyList())
+        payload = payload.copy(options = options)
+        AttentionNotifier.post(this, payload)
+        if (api == null || options.size < 2) return
+        // The hint comes from a model call, so it may be slow: update quietly if it arrives.
+        val hint = withTimeoutOrNull(15_000L) {
+            runCatching { api.getQuestionHint(payload.runId!!) }.getOrNull()
+        }
+        val choices = NotificationActionLogic.replyChoices(options, hint?.likelyOption)
+        if (choices.isNotEmpty()) {
+            AttentionNotifier.post(this, payload.copy(choices = choices), quiet = true)
+        }
+    }
+
+    private fun currentApi(): com.workbench.mobile.api.WorkbenchApi? {
+        val store = ProfileStore(this)
+        val profile = store.getActiveProfile()
+        val baseUrl = store.getLastActiveRouteUrl() ?: profile?.routes?.firstOrNull()?.url
+        if (baseUrl.isNullOrBlank()) return null
+        return com.workbench.mobile.api.WorkbenchApi(baseUrl, profile?.token.orEmpty())
     }
 
     companion object {
@@ -241,8 +259,13 @@ class AttentionNotificationService : Service() {
         const val ACTION_STOP = "com.workbench.mobile.STOP_ATTENTION"
         const val EXTRA_OPEN_RUN_ID = "extra_open_run_id"
         const val EXTRA_ACTION = "extra_action"
+        /** A `WbTab` enum name (e.g. "ASK", "PR_REVIEW") to switch to on launch. */
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_OPEN_PROJECT_ID = "extra_open_project_id"
         const val ACTION_OPEN_RUNS = "open_runs"
         const val ACTION_OPEN_ATTENTION = "open_attention"
+        const val ACTION_OPEN_PR = "open_pr"
+        const val ACTION_OPEN_ASK = "open_ask"
         const val ACTION_VOICE_NOTE = "voice_note"
         const val ACTION_NEW_NOTE = "new_note"
 

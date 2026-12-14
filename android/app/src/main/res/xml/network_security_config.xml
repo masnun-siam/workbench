@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow cleartext HTTP for private LAN / Tailscale IP routes; app enforces HTTPS for public hosts -->
+    <!-- Android cannot express CIDR ranges here, so the platform permits cleartext and the app
+         enforces the policy itself: UrlPolicy.kt / isCleartextAllowed() is checked when URLs are
+         saved or paired (PairingParser) and by CleartextGuardInterceptor on every OkHttp client.
+         HTTP is allowed only for loopback, RFC1918, link-local, Tailscale CGNAT, .local and
+         dot-free hostnames; everything else (including *.ts.net) must be HTTPS. -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

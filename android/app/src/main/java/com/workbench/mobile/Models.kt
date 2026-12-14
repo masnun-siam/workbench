@@ -57,7 +57,7 @@ object PairingParser {
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "http" && scheme != "https") return null
         val host = uri.host?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if (scheme == "http" && !isPrivateOrTailscaleHost(host)) {
+        if (UrlPolicy.violation(scheme, host) != null) {
             return null
         }
         val formattedHost = if (host.contains(':') && !host.startsWith('[')) "[$host]" else host
@@ -66,23 +66,7 @@ object PairingParser {
         return "$scheme://$formattedHost$portPart$cleanPath"
     }
 
-    fun isPrivateOrTailscaleHost(host: String): Boolean {
-        val h = host.lowercase().trim('[', ']')
-        if (h == "localhost" || h.endsWith(".local") || h.endsWith(".ts.net") || h.endsWith(".lan")) {
-            return true
-        }
-        val parts = h.split(".")
-        if (parts.size == 4) {
-            val a = parts[0].toIntOrNull() ?: return false
-            val b = parts[1].toIntOrNull() ?: return false
-            if (a == 10) return true
-            if (a == 127) return true
-            if (a == 172 && b in 16..31) return true
-            if (a == 192 && b == 168) return true
-            if (a == 100 && b in 64..127) return true
-        }
-        return false
-    }
+    fun isPrivateOrTailscaleHost(host: String): Boolean = isCleartextAllowed(host)
 
     fun parse(rawInput: String): Result<ServerProfile> {
         val trimmed = rawInput.trim()
@@ -101,7 +85,13 @@ object PairingParser {
                     .distinctBy { it.url }
                     .take(10)
 
-                require(cleanRoutes.isNotEmpty()) { "QR payload contains no valid routes" }
+                require(cleanRoutes.isNotEmpty()) {
+                    val blocked = payload.routes.firstNotNullOfOrNull { r ->
+                        runCatching { java.net.URI(r.url.trim()) }.getOrNull()
+                            ?.let { UrlPolicy.violation(it.scheme, it.host) }
+                    }
+                    blocked ?: "QR payload contains no valid routes"
+                }
 
                 ServerProfile(
                     name = payload.name.ifBlank { "Workbench" },
@@ -117,7 +107,7 @@ object PairingParser {
                 val host = uri.host?.takeIf { it.isNotBlank() } ?: error("Invalid URL host")
                 val token = uri.getQueryParameter("token")?.trim().orEmpty()
                 val baseUrl = sanitizeRouteUrl(trimmed)
-                    ?: error("HTTP is only allowed for private LAN or Tailscale hosts; use HTTPS for public domains.")
+                    ?: error(UrlPolicy.violation(uri.scheme, host) ?: "Invalid URL")
                 val (kind, label) = classifyHost(host, uri.scheme.equals("https", ignoreCase = true))
 
                 ServerProfile(

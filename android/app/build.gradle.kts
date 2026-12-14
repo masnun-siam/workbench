@@ -112,4 +112,6 @@ dependencies {
     // Pure-Android QR code scanner (no Play Services required)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

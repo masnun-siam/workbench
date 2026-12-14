@@ -137,7 +137,7 @@ fun HomeScreen(
                 SectionLabel(
                     title = "Active Project",
                     trailing = {
-                        IconButton(onClick = { refresh() }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { refresh() }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(16.dp))
                         }
                     }

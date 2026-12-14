@@ -30,7 +30,7 @@ const PASSIVE_TTL: Duration = Duration::from_secs(90);
 pub struct AttentionItem {
     pub key: String,
     /// `run_waiting` | `run_failed` | `run_unhealthy` | `coordinator_stall` | `hermes_budget`
-    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked`
+    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked` | `mcp_confirmation`
     pub kind: String,
     /// `urgent` | `warning` | `info`
     pub severity: String,
@@ -51,6 +51,9 @@ pub struct AttentionItem {
     pub pr_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+    /// MCP confirmation token (`mcp_confirmation` only); used to approve or deny.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<String>,
     pub dismissed: bool,
@@ -465,6 +468,7 @@ async fn collect_fast_items(
                 pr_number: run.pr_number,
                 pr_url: None,
                 task_id: None,
+                token: None,
                 snoozed_until: None,
                 dismissed: false,
             });
@@ -490,6 +494,7 @@ async fn collect_fast_items(
                 pr_number: run.pr_number,
                 pr_url: None,
                 task_id: None,
+                token: None,
                 snoozed_until: None,
                 dismissed: false,
             });
@@ -515,7 +520,8 @@ async fn collect_fast_items(
                             pr_number: run.pr_number,
                             pr_url: None,
                             task_id: None,
-                            snoozed_until: None,
+                            token: None,
+                snoozed_until: None,
                             dismissed: false,
                         });
                     }
@@ -564,14 +570,48 @@ async fn collect_fast_items(
                     pr_number: issue.pr,
                     pr_url: None,
                     task_id: None,
-                    snoozed_until: None,
+                    token: None,
+                snoozed_until: None,
                     dismissed: false,
                 });
             }
         }
     }
 
+    items.extend(collect_mcp_confirmation_items(pool).await);
+
     items
+}
+
+/// Pending MCP confirmation cards as notifying attention items. The token is
+/// carried so clients can approve or deny straight from a notification.
+async fn collect_mcp_confirmation_items(pool: &SqlitePool) -> Vec<AttentionItem> {
+    let rows = crate::mcp::confirm::list(pool, None, Some("pending"))
+        .await
+        .unwrap_or_default();
+    rows.into_iter().map(mcp_confirmation_item).collect()
+}
+
+fn mcp_confirmation_item(c: crate::mcp::confirm::Confirmation) -> AttentionItem {
+    let summary = clip(&c.summary, 200);
+    AttentionItem {
+        key: format!("mcp:confirm:{}", c.token),
+        kind: "mcp_confirmation".to_string(),
+        severity: "urgent".to_string(),
+        notify: true,
+        title: "Approval needed".to_string(),
+        subtitle: if summary.is_empty() { c.tool.clone() } else { summary },
+        timestamp: c.created_at,
+        project_id: None,
+        project_name: None,
+        run_id: None,
+        pr_number: None,
+        pr_url: None,
+        task_id: None,
+        token: Some(c.token),
+        snoozed_until: None,
+        dismissed: false,
+    }
 }
 
 fn pr_checks_failed(rollup: Option<&Value>) -> bool {
@@ -659,6 +699,7 @@ async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem>
                 pr_number: None,
                 pr_url: None,
                 task_id: Some(id),
+                token: None,
                 snoozed_until: None,
                 dismissed: false,
             });
@@ -712,7 +753,8 @@ async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem>
                     pr_number: Some(pr.number),
                     pr_url: Some(pr.url.clone()),
                     task_id: None,
-                    snoozed_until: None,
+                    token: None,
+                snoozed_until: None,
                     dismissed: false,
                 });
             } else if matches!(
@@ -738,7 +780,8 @@ async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem>
                     pr_number: Some(pr.number),
                     pr_url: Some(pr.url.clone()),
                     task_id: None,
-                    snoozed_until: None,
+                    token: None,
+                snoozed_until: None,
                     dismissed: false,
                 });
             }
@@ -809,5 +852,34 @@ mod tests {
         assert!(!waiting.contains(&"busy-run".to_string()), "working run must not alert: {waiting:?}");
         let asked = items.iter().find(|i| i.run_id.as_deref() == Some("asked-run")).unwrap();
         assert_eq!(asked.subtitle, "Which db?");
+    }
+
+    #[tokio::test]
+    async fn pending_mcp_confirmation_is_a_notifying_attention_item() {
+        let tmp = TempDir::new().unwrap();
+        let pool = crate::db::init_pool(&tmp.path().join("att.db")).await.unwrap();
+        let now = Utc::now();
+        let exp = (now + chrono::Duration::minutes(10)).to_rfc3339();
+        for (tok, status) in [("tok-pending", "pending"), ("tok-done", "approved")] {
+            sqlx::query(
+                "INSERT INTO mcp_confirmations (token, tool, args_json, summary, client, chat_id, status, created_at, expires_at)
+                 VALUES (?, 'slack_send', '{}', 'Send Slack message to #ops', 'claude', NULL, ?, ?, ?)",
+            )
+            .bind(tok)
+            .bind(status)
+            .bind(now.to_rfc3339())
+            .bind(&exp)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let items = collect_fast_items(&pool, &HashMap::new()).await;
+        let conf: Vec<_> = items.iter().filter(|i| i.kind == "mcp_confirmation").collect();
+        assert_eq!(conf.len(), 1, "only the pending confirmation should alert: {conf:?}");
+        let it = conf[0];
+        assert!(it.notify);
+        assert_eq!(it.token.as_deref(), Some("tok-pending"));
+        assert_eq!(it.key, "mcp:confirm:tok-pending");
+        assert_eq!(it.subtitle, "Send Slack message to #ops");
     }
 }

@@ -439,7 +439,7 @@ private fun MarkdownTable(block: MdBlock.Table, color: Color) {
                                 .background(
                                     when {
                                         header -> Zinc900
-                                        r % 2 == 0 -> Color(0xFF101013)
+                                        r % 2 == 0 -> Zinc850
                                         else -> Zinc950
                                     }
                                 )

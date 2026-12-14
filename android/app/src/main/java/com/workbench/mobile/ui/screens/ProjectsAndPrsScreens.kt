@@ -1,5 +1,6 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -496,7 +497,7 @@ private fun IssueDetailScreen(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
             }
             Text(
@@ -508,7 +509,7 @@ private fun IssueDetailScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
             )
-            IconButton(onClick = { load() }, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = { load() }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
             if (issueUrl.isNotBlank()) {
@@ -520,7 +521,7 @@ private fun IssueDetailScreen(
                             )
                         }
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub", tint = Zinc400, modifier = Modifier.size(18.dp))
                 }
@@ -554,7 +555,7 @@ private fun IssueDetailScreen(
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
-                modifier = Modifier.height(34.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(modifier = Modifier.width(3.dp))
@@ -809,7 +810,7 @@ fun PrReviewScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { selectedPr = null; prDetail = null }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { selectedPr = null; prDetail = null }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
                 }
                 Text(
@@ -821,7 +822,7 @@ fun PrReviewScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                 )
-                IconButton(onClick = { prDetailRefreshTick++ }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { prDetailRefreshTick++ }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400, modifier = Modifier.size(18.dp))
                 }
                 if (prUrl.isNotBlank()) {
@@ -833,7 +834,7 @@ fun PrReviewScreen(
                                 )
                             }
                         },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub", tint = Zinc400, modifier = Modifier.size(18.dp))
                     }
@@ -910,7 +911,7 @@ fun PrReviewScreen(
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950),
-                            modifier = Modifier.height(34.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) { Text("Approve", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                         Button(
@@ -919,7 +920,7 @@ fun PrReviewScreen(
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
-                            modifier = Modifier.height(34.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) { Text("Squash Merge", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                         if (curPr.isDraft) {
@@ -927,7 +928,7 @@ fun PrReviewScreen(
                                 enabled = !actionBusy,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                                 onClick = {
                                     actionBusy = true
                                     scope.launch {
@@ -944,7 +945,7 @@ fun PrReviewScreen(
                             enabled = !actionBusy,
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 actionBusy = true
                                 scope.launch {
@@ -960,7 +961,7 @@ fun PrReviewScreen(
                             enabled = !actionBusy,
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 actionBusy = true
                                 scope.launch {

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#18181B"
+    android:background="@color/wb_widget_bg"
     android:orientation="vertical"
     android:padding="12dp">
 
@@ -12,14 +12,14 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="8dp">
+        android:paddingBottom="6dp">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="Workbench"
-            android:textColor="#F4F4F5"
+            android:textColor="@color/wb_widget_text"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -27,44 +27,145 @@
             android:id="@+id/widget_status_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="#312E81"
+            android:background="@color/wb_widget_pill_bg"
             android:paddingLeft="8dp"
             android:paddingTop="2dp"
             android:paddingRight="8dp"
             android:paddingBottom="2dp"
             android:text="All clear"
-            android:textColor="#C7D2FE"
+            android:textColor="@color/wb_widget_pill_text"
             android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/widget_row_0"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/widget_row_icon_0"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="@string/widget_item_icon" />
+
+        <TextView
+            android:id="@+id/widget_row_title_0"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/wb_widget_row_text"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/widget_row_icon_1"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="@string/widget_item_icon" />
+
+        <TextView
+            android:id="@+id/widget_row_title_1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/wb_widget_row_text"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/widget_row_icon_2"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="@string/widget_item_icon" />
+
+        <TextView
+            android:id="@+id/widget_row_title_2"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/wb_widget_row_text"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_message"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="3"
+        android:gravity="center_vertical"
+        android:textColor="@color/wb_widget_muted"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_footer_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingBottom="4dp"
+        android:textColor="@color/wb_widget_warn"
+        android:textSize="10sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/widget_btn_voice"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:backgroundTint="#4F46E5"
-            android:text="Voice Note"
+            android:backgroundTint="@color/wb_widget_btn_primary"
+            android:text="Voice note"
             android:textAllCaps="false"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/wb_widget_btn_primary_text"
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/widget_btn_note"
+            android:id="@+id/widget_btn_ask"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:layout_weight="1"
-            android:backgroundTint="#27272A"
-            android:text="New Note"
+            android:backgroundTint="@color/wb_widget_btn_secondary"
+            android:text="Ask"
             android:textAllCaps="false"
-            android:textColor="#E4E4E7"
+            android:textColor="@color/wb_widget_row_text"
             android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

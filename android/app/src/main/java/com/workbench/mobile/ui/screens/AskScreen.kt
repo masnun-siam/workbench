@@ -1,5 +1,43 @@
 package com.workbench.mobile.ui.screens
 
+import com.workbench.mobile.ui.StatusPill
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.workbench.mobile.ui.useTwoPane
+import com.workbench.mobile.ui.widthClassFor
+import androidx.compose.material3.minimumInteractiveComponentSize
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.workbench.mobile.api.FrontdoorAttachment
+import com.workbench.mobile.api.ProjectRecord
+import com.workbench.mobile.audio.DictationManager
+import com.workbench.mobile.audio.appendDictatedText
+import com.workbench.mobile.ui.VoiceDictationBanner
+import com.workbench.mobile.ui.VoiceDictationButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -108,10 +146,40 @@ private fun groupAskEvents(events: List<DisplayEvent>): List<AskItem> {
     return out
 }
 
+private val ASK_SUPPORTED_IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif")
+private const val ASK_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+
+/** Reads an image Uri, re-encoding to JPEG when the type is unsupported by the server or too large. */
+private suspend fun readImageForUpload(context: Context, uri: Uri): Triple<ByteArray, String, String> =
+    withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val type = (resolver.getType(uri) ?: "image/jpeg").lowercase()
+        val raw = resolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not read image")
+        val ext = when (type) { "image/png" -> "png"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "jpg" }
+        if (type in ASK_SUPPORTED_IMAGE_TYPES && raw.size <= ASK_MAX_UPLOAD_BYTES) {
+            return@withContext Triple(raw, type, "photo-${System.currentTimeMillis()}.$ext")
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 2400 || bounds.outHeight / sample > 2400) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: error("Unsupported image format")
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        bmp.recycle()
+        val bytes = out.toByteArray()
+        if (bytes.size > ASK_MAX_UPLOAD_BYTES) error("Image exceeds 8 MB limit")
+        Triple(bytes, "image/jpeg", "photo-${System.currentTimeMillis()}.jpg")
+    }
+
 @Composable
 fun AskScreen(
     api: WorkbenchApi,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    autoVoice: Boolean = false,
+    onAutoVoiceConsumed: () -> Unit = {},
+    onOpenRun: (String) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var chats by remember { mutableStateOf<List<RunRecord>>(emptyList()) }
@@ -123,13 +191,76 @@ fun AskScreen(
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val dictationSession = remember { UUID.randomUUID().toString() }
+    var startFresh by remember { mutableStateOf(autoVoice) }
+    var attachments by remember { mutableStateOf<List<FrontdoorAttachment>>(emptyList()) }
+    var uploading by remember { mutableStateOf(false) }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    var showHandoff by remember { mutableStateOf(false) }
+    var handoffProjects by remember { mutableStateOf<List<ProjectRecord>>(emptyList()) }
+    var handoffProjectId by remember { mutableStateOf<String?>(null) }
+    var handoffExtra by remember { mutableStateOf("") }
+    var handoffLaunching by remember { mutableStateOf(false) }
+    var escalating by remember { mutableStateOf(false) }
+
+    fun uploadUri(uri: Uri) {
+        uploading = true
+        scope.launch {
+            runCatching {
+                val (bytes, type, name) = readImageForUpload(context, uri)
+                api.frontdoorUploadAsset(bytes, type, name)
+            }.onSuccess { attachments = attachments + it }
+                .onFailure { onToast(it.message ?: "Image upload failed") }
+            uploading = false
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) uploadUri(uri)
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = cameraUri
+        if (ok && uri != null) uploadUri(uri)
+    }
+    fun launchCamera() {
+        runCatching {
+            val dir = File(context.cacheDir, "frontdoor").apply { mkdirs() }
+            val f = File.createTempFile("cam-", ".jpg", dir)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            cameraUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure { onToast(it.message ?: "Camera unavailable") }
+    }
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else onToast("Camera permission is required")
+    }
+    fun startDictation() {
+        DictationManager.start(dictationSession, api) { text -> input = appendDictatedText(input, text) }
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDictation() else onToast("Microphone permission is required for voice dictation")
+    }
+
+    LaunchedEffect(autoVoice) {
+        if (!autoVoice) return@LaunchedEffect
+        startFresh = true
+        activeChatId = null
+        activeChatStatus = ""
+        events = emptyList()
+        confirmations = emptyList()
+        onAutoVoiceConsumed()
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasPerm) startDictation() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
     fun loadChats() {
         scope.launch {
             runCatching { api.frontdoorListChats() }
                 .onSuccess { list ->
                     chats = list
-                    if (activeChatId == null && list.isNotEmpty()) {
+                    if (activeChatId == null && list.isNotEmpty() && !startFresh) {
                         activeChatId = list.first().id
                         activeChatStatus = list.first().status
                     } else if (activeChatId != null) {
@@ -169,9 +300,31 @@ fun AskScreen(
 
     val isRunning = activeChatStatus in setOf("running", "queued")
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Chat selector
-        Row(
+    val twoPane = useTwoPane(widthClassFor(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
+    Row(modifier = Modifier.fillMaxSize()) {
+    if (twoPane) {
+        AskChatListPane(
+            chats = chats,
+            activeChatId = activeChatId,
+            onNew = {
+                startFresh = true
+                activeChatId = null
+                activeChatStatus = ""
+                events = emptyList()
+                confirmations = emptyList()
+            },
+            onRefresh = { loadChats() },
+            onSelect = { chat ->
+                activeChatId = chat.id
+                activeChatStatus = chat.status
+            },
+            modifier = Modifier.width(300.dp).fillMaxHeight()
+        )
+        Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(Zinc800))
+    }
+    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+        // Chat selector (compact/medium widths; expanded uses the list pane)
+        if (!twoPane) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
@@ -181,6 +334,7 @@ fun AskScreen(
         ) {
             OutlinedButton(
                 onClick = {
+                    startFresh = true
                     activeChatId = null
                     activeChatStatus = ""
                     events = emptyList()
@@ -275,21 +429,132 @@ fun AskScreen(
             }
         }
 
+        // Chat actions: retry with Claude (hermes chats) and hand off to a run
+        val activeChat = chats.firstOrNull { it.id == activeChatId }
+        if (activeChatId != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (activeChat?.engine == "hermes") {
+                    OutlinedButton(
+                        enabled = !escalating && !isRunning,
+                        onClick = {
+                            val cid = activeChatId ?: return@OutlinedButton
+                            escalating = true
+                            scope.launch {
+                                runCatching { api.frontdoorRetryWithClaude(cid, model) }
+                                    .onSuccess { chat ->
+                                        activeChatId = chat.id
+                                        activeChatStatus = chat.status
+                                        events = emptyList()
+                                        loadChats()
+                                        onToast("Retrying with Claude")
+                                    }
+                                    .onFailure { onToast(it.message ?: "Retry failed") }
+                                escalating = false
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (escalating) "Retrying…" else "Retry with Claude", fontSize = 12.sp)
+                    }
+                }
+                OutlinedButton(
+                    enabled = !isRunning && events.isNotEmpty(),
+                    onClick = {
+                        handoffExtra = ""
+                        handoffProjectId = null
+                        showHandoff = true
+                        scope.launch {
+                            runCatching { api.listProjects() }.onSuccess { handoffProjects = it }
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Hand off to run", fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Pending image attachments
+        if (attachments.isNotEmpty() || uploading) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                attachments.forEach { att ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Zinc800)
+                            .padding(start = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, tint = Zinc400, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text((att.name ?: att.id).take(22), color = Zinc200, fontSize = 11.sp, maxLines = 1)
+                        IconButton(
+                            onClick = { attachments = attachments.filterNot { it.id == att.id } },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove attachment", tint = Zinc400, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+                if (uploading) Text("Uploading…", color = Zinc400, fontSize = 11.sp)
+            }
+        }
+
         // Composer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            VoiceOutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                placeholder = { Text("Ask anything…", fontSize = 13.sp) },
-                maxLines = 4,
-                modifier = Modifier.weight(1f)
-            )
+            IconButton(
+                onClick = {
+                    val has = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (has) launchCamera() else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                },
+                enabled = !uploading
+            ) {
+                Icon(Icons.Default.PhotoCamera, contentDescription = "Take photo", tint = Zinc400)
+            }
+            IconButton(onClick = { galleryLauncher.launch("image/*") }, enabled = !uploading) {
+                Icon(Icons.Default.Image, contentDescription = "Attach image from gallery", tint = Zinc400)
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                VoiceDictationBanner(sessionId = dictationSession)
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("Ask anything…", fontSize = 13.sp) },
+                    trailingIcon = {
+                        VoiceDictationButton(sessionId = dictationSession, value = input, onValueChange = { input = it })
+                    },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    colors = wbTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             if (activeChatId != null && isRunning) {
                 IconButton(onClick = {
                     scope.launch {
@@ -304,31 +569,145 @@ fun AskScreen(
             IconButton(
                 onClick = {
                     val msg = input.trim()
-                    if (msg.isEmpty() || sending) return@IconButton
+                    val atts = attachments
+                    if ((msg.isEmpty() && atts.isEmpty()) || sending || uploading) return@IconButton
                     sending = true
                     input = ""
+                    attachments = emptyList()
                     scope.launch {
                         runCatching {
                             val cid = activeChatId
                             if (cid == null) {
-                                val created = api.frontdoorCreateChat(msg, model)
+                                val created = api.frontdoorCreateChat(msg, model, atts)
                                 activeChatId = created.id
                                 activeChatStatus = created.status
                                 loadChats()
                             } else {
-                                api.frontdoorSend(cid, msg, model)
+                                api.frontdoorSend(cid, msg, model, atts)
                                 activeChatStatus = "running"
                             }
                         }.onFailure {
                             input = msg
+                            attachments = atts
                             onToast(it.message ?: "Send failed")
                         }
                         sending = false
                     }
                 },
-                enabled = input.isNotBlank() && !sending
+                enabled = (input.isNotBlank() || attachments.isNotEmpty()) && !sending && !uploading
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Indigo500)
+            }
+        }
+    }
+    }
+
+    if (showHandoff) {
+        AlertDialog(
+            onDismissRequest = { if (!handoffLaunching) showHandoff = false },
+            containerColor = Zinc900,
+            titleContentColor = Zinc100,
+            textContentColor = Zinc400,
+            title = { Text("Hand off this chat to a run?", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Starts a Claude coding run seeded with this conversation.", fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChipPill("Default workspace", handoffProjectId == null) { handoffProjectId = null }
+                        handoffProjects.forEach { p ->
+                            FilterChipPill(p.name.ifBlank { p.path.substringAfterLast('/') }, handoffProjectId == p.id) {
+                                handoffProjectId = p.id
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = handoffExtra,
+                        onValueChange = { handoffExtra = it },
+                        placeholder = { Text("Optional extra instructions", fontSize = 12.sp) },
+                        maxLines = 3,
+                        colors = wbTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !handoffLaunching,
+                    onClick = {
+                        val cid = activeChatId ?: return@Button
+                        handoffLaunching = true
+                        scope.launch {
+                            runCatching { api.frontdoorHandoff(cid, handoffProjectId, handoffExtra.trim()) }
+                                .onSuccess { run ->
+                                    showHandoff = false
+                                    onToast("Run started")
+                                    onOpenRun(run.id)
+                                }
+                                .onFailure { onToast(it.message ?: "Handoff failed") }
+                            handoffLaunching = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                ) { Text(if (handoffLaunching) "Starting…" else "Start run", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHandoff = false }, enabled = !handoffLaunching) { Text("Cancel", color = Zinc400) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AskChatListPane(
+    chats: List<RunRecord>,
+    activeChatId: String?,
+    onNew: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelect: (RunRecord) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(onClick = onNew, shape = RoundedCornerShape(10.dp)) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("New chat", fontSize = 12.sp)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh chats", tint = Zinc400, modifier = Modifier.size(18.dp))
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(chats, key = { it.id }) { chat ->
+                val selected = chat.id == activeChatId
+                WbCard(
+                    borderColor = if (selected) Indigo500 else Zinc800,
+                    backgroundColor = if (selected) Indigo500.copy(alpha = 0.14f) else Zinc900,
+                    onClick = { onSelect(chat) },
+                    modifier = Modifier.semantics { this.selected = selected }
+                ) {
+                    Text(
+                        chat.title.ifBlank { "Chat" },
+                        color = Zinc100,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    StatusPill(chat.status)
+                }
             }
         }
     }
@@ -343,6 +722,7 @@ private fun AskToolGroupCard(tools: List<DisplayEvent>) {
             .clip(RoundedCornerShape(10.dp))
             .background(Zinc900.copy(alpha = 0.7f))
             .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
+            .minimumInteractiveComponentSize()
             .clickable { expanded = !expanded }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -363,7 +743,7 @@ private fun AskToolGroupCard(tools: List<DisplayEvent>) {
             }
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
+                contentDescription = if (expanded) "Collapse" else "Expand",
                 tint = Zinc500,
                 modifier = Modifier.size(16.dp)
             )
@@ -434,7 +814,7 @@ private fun AskMessageBubble(ev: DisplayEvent) {
                         .border(1.dp, Indigo500.copy(alpha = 0.45f), RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 4.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
-                    MarkdownText(markdown = ev.text.take(4000), color = Color.White)
+                    MarkdownText(markdown = ev.text.take(4000), color = Zinc100)
                 }
             }
         }

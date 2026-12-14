@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light defaults; values-night/colors.xml overrides them. Used by the widget and window theme. -->
+    <color name="wb_window_bg">#F6F6F8</color>
+    <color name="wb_widget_bg">#FFFFFF</color>
+    <color name="wb_widget_text">#18181B</color>
+    <color name="wb_widget_pill_bg">#E0E7FF</color>
+    <color name="wb_widget_pill_text">#3730A3</color>
+    <color name="wb_widget_row_text">#27272A</color>
+    <color name="wb_widget_muted">#52525B</color>
+    <color name="wb_widget_warn">#B45309</color>
+    <color name="wb_widget_btn_primary">#4F46E5</color>
+    <color name="wb_widget_btn_primary_text">#FFFFFF</color>
+    <color name="wb_widget_btn_secondary">#E4E4E7</color>
+    <color name="wb_icon_ok">#047857</color>
+    <color name="wb_icon_info">#4338CA</color>
+    <color name="wb_icon_muted">#52525B</color>
+    <color name="wb_icon_bad">#BE123C</color>
+    <color name="wb_icon_warn">#B45309</color>
+</resources>

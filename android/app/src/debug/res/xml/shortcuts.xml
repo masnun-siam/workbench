@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="start_issue"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_start_issue">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.workbench.mobile.MainActivity"
+            android:targetPackage="com.workbench.mobile.debug">
+            <extra android:name="extra_action" android:value="start_issue" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="ask_frontdoor"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_ask_frontdoor">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.workbench.mobile.MainActivity"
+            android:targetPackage="com.workbench.mobile.debug">
+            <extra android:name="extra_action" android:value="ask_voice" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="voice_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_voice_note">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.workbench.mobile.MainActivity"
+            android:targetPackage="com.workbench.mobile.debug">
+            <extra android:name="extra_action" android:value="voice_note" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -1,5 +1,6 @@
 package com.workbench.mobile.ui.screens
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -614,7 +615,7 @@ fun MakeScreen(
                             if (job.status == "running") {
                                 IconButton(onClick = {
                                     scope.launch { runCatching { api.cancelMakeJob(job.id) } }
-                                }, modifier = Modifier.size(26.dp)) {
+                                }, modifier = Modifier.size(48.dp)) {
                                     Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Rose400, modifier = Modifier.size(16.dp))
                                 }
                             }
@@ -812,7 +813,7 @@ fun VibexpScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             StatusPill(if (st.authenticated) "connected" else "disconnected", if (st.authenticated) Emerald400 else Rose400)
-                            IconButton(onClick = { refreshTick++ }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { refreshTick++ }, modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -1012,6 +1013,7 @@ private fun VibexpPickerButton(
             .clip(RoundedCornerShape(10.dp))
             .background(Zinc900)
             .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
+            .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1070,7 +1072,7 @@ private fun VibexpSearchablePickerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(title, color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -1103,6 +1105,7 @@ private fun VibexpSearchablePickerDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (selected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
+                                    .minimumInteractiveComponentSize()
                                     .clickable { onSelect(value) }
                                     .padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1128,7 +1131,7 @@ private fun VibexpSearchablePickerDialog(
                                     }
                                 }
                                 if (selected) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Indigo400, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = Indigo400, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -1322,6 +1325,7 @@ fun SettingsScreen(
             LoadingBox("Loading settings…")
         } else {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppearanceSection()
                 ErrorBanner(error ?: "Failed to load settings")
                 Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = Indigo500)) {
                     Text("Retry", fontSize = 12.sp)
@@ -1336,6 +1340,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { Spacer(modifier = Modifier.height(4.dp)) }
+        item { AppearanceSection() }
         item {
             SectionLabel("Defaults")
             WbCard {
@@ -1633,6 +1638,32 @@ fun SettingsScreen(
     }
 }
 
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun AppearanceSection() {
+    val appearance = com.workbench.mobile.ui.LocalAppearance.current ?: return
+    SectionLabel("Appearance")
+    WbCard {
+        Text("Theme", color = Zinc400, fontSize = 11.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.workbench.mobile.ui.ThemeMode.entries.forEach { m ->
+                FilterChipPill(m.label, appearance.mode == m) { appearance.onMode(m) }
+            }
+        }
+        if (appearance.dynamicSupported) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Dynamic color", color = Zinc100, fontSize = 13.sp)
+                    Text("Use Material You colors from your wallpaper", color = Zinc400, fontSize = 11.sp)
+                }
+                Switch(checked = appearance.dynamicColor, onCheckedChange = { appearance.onDynamicColor(it) })
+            }
+        }
+    }
+}
 
 @Composable
 private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
