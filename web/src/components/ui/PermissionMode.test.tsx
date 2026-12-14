@@ -40,7 +40,6 @@ describe("permission modes", () => {
 
   it.each<[PermissionMode, string]>([
     ["auto", "text-warning"],
-    ["bypass", "text-danger"],
     ["plan", "text-fg-muted"],
     ["accept-edits", "text-fg-muted"],
   ])("chip for %s uses %s with an icon and its label", (mode, cls) => {
@@ -49,6 +48,11 @@ describe("permission modes", () => {
     const chip = screen.getByText(label);
     expect(chip).toHaveClass(cls);
     expect(chip.querySelector("svg")).not.toBeNull();
+  });
+
+  it("renders no chip for bypass", () => {
+    const { container } = render(<PermissionModeChip mode="bypass" />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("the select shows each help line and emits the PermissionMode value unchanged", () => {

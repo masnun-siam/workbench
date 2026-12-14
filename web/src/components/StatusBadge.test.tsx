@@ -9,7 +9,6 @@ describe("StatusBadge", () => {
     ["waiting_for_input", undefined, false, "Needs you"],
     ["interactive", "blocked", false, "Needs you"],
     ["handed_off", "working", true, "Needs you"],
-    ["interactive", "idle", false, "Done"],
     ["completed", undefined, false, "Done"],
     ["failed", undefined, false, "Failed"],
     ["cancelled", undefined, false, "Cancelled"],
@@ -21,6 +20,16 @@ describe("StatusBadge", () => {
     // Same state as the filter chip that would list this run.
     const state = runDisplayState({ status, activity, hasPendingQuestion: pending });
     expect(RUN_FILTERS.find((f) => f.id === state)?.label).toBe(label);
+  });
+
+  it.each([
+    ["interactive", "idle"],
+    ["interactive", "done"],
+    ["handed_off", "idle"],
+  ] as const)("an open terminal %s / %s shows Idle, not Done", (status, activity) => {
+    render(<StatusBadge status={status} activity={activity} />);
+    expect(screen.getByText("Idle").getAttribute("title")).toContain(activity);
+    expect(screen.queryByText("Done")).toBeNull();
   });
 
   it("Cancelled and Done differ in colour and icon", () => {

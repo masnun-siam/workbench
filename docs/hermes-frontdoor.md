@@ -6,13 +6,13 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
 
 - **Hermes Agent** (Nous Research) becomes the **default** front-door engine (`runs.engine = 'hermes'`, `mode = 'frontdoor'`), giving the user a zero-thought "just ask and get it done" experience backed by free models across OpenRouter and other providers.
 - **Claude** remains wired in as an **optional escape hatch** (`runs.engine = 'claude'`, with its existing `auto|haiku|sonnet|opus` + `jev` routing).
-- **Engine is locked per chat**: a chat stays on the engine it was created with. Switching the `Hermes | Claude` toggle in the drawer starts a fresh chat; reopening a past chat continues it on its original engine.
+- **Engine is locked per chat**: a chat stays on the engine it was created with. Switching the `Hermes | Claude` toggle in the chat panel starts a fresh chat; reopening a past chat continues it on its original engine.
 - **Follow-ups after confirmation Approve/Deny** (`frontdoor::follow_up`) resume on the chat's own engine (Hermes for Hermes chats, Claude for Claude chats).
 
 ## 2. Hermes runtime & isolation
 
 - **Native macOS install**, discovered via `PATH` (or an optional `hermes_bin` override in `~/.workbench/config.toml` / Settings).
-- **Graceful degradation**: if `hermes` is missing or fails to start, Workbench stays healthy, shows a clear setup/status banner in Settings and the chat drawer, and lets the user use Claude seamlessly.
+- **Graceful degradation**: if `hermes` is missing or fails to start, Workbench stays healthy, shows a clear setup/status banner in Settings and the chat panel, and lets the user use Claude seamlessly.
 - **Isolated `HERMES_HOME`**: Workbench owns `<db_dir>/hermes` (`~/.workbench/hermes` by default) and sets `HERMES_HOME` when launching Hermes so it never touches the user's personal `~/.hermes/`.
 - **Workbench-supervised `api_server`**:
   - Workbench spawns and supervises a single local Hermes `api_server` bound to loopback only (e.g. `127.0.0.1:8642` or configured port, protected by a generated internal `API_SERVER_KEY`).
@@ -76,7 +76,12 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
 
 ## 7. Web UI
 
-- **Chat drawer (`FrontdoorDrawer` / `FrontdoorModel`)**:
+- **Chat bubble (`FrontdoorBubble` / `FrontdoorModel`)** — replaced the right-side modal drawer on 2026-12-14:
+  - A floating 56 px bubble sits in the bottom-right of the main area (above the mini dock and the phone bottom nav). ⌘K, the palette and the nav action toggle the same panel.
+  - The panel is **non-modal** (~400 × min(640 px, 80vh), anchored above the bubble): the page stays usable and in-app links keep it open. On phones (<640 px) it is full screen, the bubble hides, and the back gesture closes it.
+  - Closes via Esc (focus inside), close button, bubble or ⌘K — not on outside clicks. Panel shortcuts (⇧⌘O, ⇧⌘J, ⌘[ ⌘], /) only apply while focus is in the panel.
+  - Once opened, the chat stays mounted while collapsed: the bubble pulses while a reply streams and shows a dot when one lands unseen. Starts collapsed after a reload; the chat id is remembered (`wb.frontdoor.chat`).
+  - The bubble hides on the Ask tab, while any modal `Dialog` is open (`useAnyModalOpen`), and on the unlock screen.
   - Replace the always-visible 4-way Claude picker with a clean **`Hermes | Claude`** toggle (default `Hermes`, zero model choices).
   - Switching the toggle starts a fresh chat on the selected engine; selecting `Claude` reveals `[Auto | Haiku | Sonnet | Opus]`.
   - Each Hermes reply shows a tiny subtle caption of whichever free model/provider actually answered (e.g. `nemotron-ultra · openrouter`).

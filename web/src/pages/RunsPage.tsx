@@ -40,8 +40,7 @@ import { Tabs } from "../components/ui/Tabs";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useConfirm } from "../lib/confirm";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
-import { filterRuns, runFilterCounts, sortRuns } from "../lib/runList";
-import { RUN_FILTERS, type RunFilterId } from "../lib/runDisplayState";
+import { filterRunsByView, RUN_VIEWS, RUNS_FETCH_LIMIT, runViewCounts, sortRuns, type RunViewId } from "../lib/runList";
 import { closeView, useTab, useUrlParam } from "../lib/urlState";
 import { useMediaQuery } from "../lib/useMediaQuery";
 
@@ -92,7 +91,7 @@ export function RunsPage({
   const [viewParam, setViewParam] = useUrlParam("view");
   const [, setRunParam] = useUrlParam("run");
   const view: View = viewParam === "coordinator" || viewParam === "terminal" ? viewParam : "runs";
-  const [runFilter, setRunFilter] = useState<RunFilterId>("all");
+  const [runFilter, setRunFilter] = useState<RunViewId>("active");
   const [activePtyId, setActivePtyId] = useState<string | null>(null);
   // Terminal folder follows the global project; "Home Directory" is a local-only override.
   const globalPath = projects.find((p) => p.id === selectedProjectId)?.path ?? "";
@@ -231,9 +230,10 @@ export function RunsPage({
     }
   };
 
-  const filterCounts = runFilterCounts(runs);
-  const visibleRuns = filterRuns(sortRuns(runs), runFilter);
-  const filterLabel = RUN_FILTERS.find((f) => f.id === runFilter)?.label ?? "";
+  const filterCounts = runViewCounts(runs);
+  // /api/runs returns the newest RUNS_FETCH_LIMIT runs; a full page means there are more.
+  const capped = runs.length >= RUNS_FETCH_LIMIT;
+  const visibleRuns = filterRunsByView(sortRuns(runs), runFilter);
   // A coordinator-mode run takes its coordinator's one status.
   const coordOf = (runId: string) => coordRuns.find((c) => c.coordinator_session?.run_id === runId);
 
@@ -260,9 +260,8 @@ export function RunsPage({
         <SegmentedControl
           label="Filter runs"
           value={runFilter}
-          onChange={(v) => setRunFilter(v as RunFilterId)}
-          className="max-w-full flex-wrap"
-          options={RUN_FILTERS.map((f) => ({ value: f.id, label: `${f.label} ${filterCounts[f.id]}` }))}
+          onChange={(v) => setRunFilter(v as RunViewId)}
+          options={RUN_VIEWS.map((f) => ({ value: f.id, label: `${f.label} ${filterCounts[f.id]}${capped && f.id !== "active" ? "+" : ""}` }))}
         />
         {endableCount > 0 && (
           <Tooltip content={`Ask jev which of the ${endableCount} idle/done terminal sessions are really finished, then end them`}>
@@ -324,7 +323,26 @@ export function RunsPage({
       {runs.length === 0 ? (
         <EmptyState title="No Workbench runs yet" body="Runs you start from Projects, Skills or Home appear here." />
       ) : (
-        visibleRuns.length === 0 && <NoResults query={filterLabel} onClear={() => setRunFilter("all")} />
+        visibleRuns.length === 0 &&
+        (runFilter === "active" ? (
+          <EmptyState
+            title="Nothing active"
+            body="No runs are running, blocked or idle."
+            action={
+              filterCounts.finished > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRunFilter("finished")}
+                  className="hit-target inline-flex items-center justify-center rounded-lg border border-line px-3 text-body text-fg hover:bg-line"
+                >
+                  Show {filterCounts.finished} finished
+                </button>
+              )
+            }
+          />
+        ) : (
+          <NoResults query={RUN_VIEWS.find((f) => f.id === runFilter)?.label ?? ""} onClear={() => setRunFilter("all")} />
+        ))
       )}
     </div>
   );
@@ -683,7 +701,7 @@ export function RunsPage({
               <span className="inline-flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5" aria-hidden />
                 <span className="lg:hidden">Runs</span>
-                <span className="hidden lg:inline">Workbench Runs</span> ({runs.length})
+                <span className="hidden lg:inline">Workbench Runs</span> ({filterCounts.active} active)
               </span>
             ),
           },

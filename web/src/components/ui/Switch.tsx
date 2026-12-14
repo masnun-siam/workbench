@@ -21,7 +21,7 @@ export function Switch({ checked, onChange, label, hideLabel, description, disab
     if (!disabled) onChange(!checked);
   };
   return (
-    <div className={`flex items-center gap-3 ${className}`}>
+    <div className={`relative flex items-center gap-3 ${className}`}>
       <button
         type="button"
         role="switch"

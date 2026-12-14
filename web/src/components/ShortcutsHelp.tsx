@@ -14,7 +14,7 @@ const GROUPS: { title: string; items: { keys: string; what: string }[] }[] = [
     ],
   },
   {
-    title: "Ask Workbench drawer",
+    title: "Ask Workbench panel (focus in the panel)",
     items: [
       { keys: "⇧⌘O", what: "New chat" },
       { keys: "⇧⌘J", what: "Chat history" },

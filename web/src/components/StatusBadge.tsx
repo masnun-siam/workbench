@@ -1,4 +1,4 @@
-import { Ban, CheckCircle2, CircleDot, MessageCircleQuestion, XCircle, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, CircleDot, Coffee, MessageCircleQuestion, XCircle, type LucideIcon } from "lucide-react";
 import { RUN_STATE_LABELS, runDisplayState, type RunDisplayState } from "../lib/runDisplayState";
 
 /** Each state has its own colour, icon and text (FR-10); Cancelled is distinct from Done. */
@@ -24,7 +24,11 @@ export function StatusBadge({
   hasPendingQuestion?: boolean;
 }) {
   const state = runDisplayState({ status, activity, hasPendingQuestion });
-  const { cls, Icon, pulse } = STATE_STYLES[state];
+  // An open terminal that finished its turn counts as Done but may need a follow-up: say Idle.
+  const idle = state === "done" && (status === "interactive" || status === "handed_off");
+  const { cls, Icon, pulse } = idle
+    ? { cls: "bg-violet-500/10 text-violet-300 border-violet-500/25", Icon: Coffee, pulse: false }
+    : STATE_STYLES[state];
   const where = status === "handed_off" ? " · in your terminal" : status === "interactive" ? " · in Workbench terminal" : "";
   const raw = `${status.replace(/_/g, " ")}${activity ? ` (${activity})` : ""}${where}`;
   return (
@@ -34,7 +38,7 @@ export function StatusBadge({
       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-caption font-medium ${cls}`}
     >
       <Icon className={`h-3.5 w-3.5 shrink-0 ${pulse ? "motion-safe:animate-pulse" : ""}`} aria-hidden />
-      {RUN_STATE_LABELS[state]}
+      {idle ? "Idle" : RUN_STATE_LABELS[state]}
     </span>
   );
 }
