@@ -179,7 +179,8 @@ class WorkbenchWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(
                 R.id.widget_btn_ask,
                 launchIntent(context, 103) {
-                    putExtra(AttentionNotificationService.EXTRA_OPEN_TAB, "ASK")
+                    // New frontdoor chat with dictation, same as the Ask launcher shortcut and QS tile.
+                    putExtra(AttentionNotificationService.EXTRA_ACTION, LaunchActions.ASK_VOICE)
                 }
             )
 
