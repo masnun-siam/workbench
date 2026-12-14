@@ -157,6 +157,7 @@ import com.workbench.mobile.ui.wbTextFieldColors
 import com.workbench.mobile.ui.LocalMarkdownLinkHandler
 import com.workbench.mobile.ui.noteDeepLinkPath
 import com.workbench.mobile.ui.screens.AskScreen
+import com.workbench.mobile.ui.screens.StartIssueFlow
 import com.workbench.mobile.ui.screens.AttentionScreen
 import com.workbench.mobile.ui.screens.SchedulesScreen
 import com.workbench.mobile.api.AttentionSnapshot
@@ -207,7 +208,10 @@ data class PendingLaunchAction(
     val openTab: WbTab? = null,
     val shareTitle: String? = null,
     val shareBody: String? = null,
-    val openNoteCreate: Boolean = false
+    val openNoteCreate: Boolean = false,
+    val shareIssue: GithubIssueRef? = null,
+    val startIssueDialog: Boolean = false,
+    val askVoice: Boolean = false
 )
 
 class MainActivity : ComponentActivity() {
@@ -237,6 +241,11 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> {
                 val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                val issueRef = parseGithubIssueUrl(text)
+                if (issueRef != null) {
+                    pendingLaunch.value = PendingLaunchAction(shareIssue = issueRef)
+                    return
+                }
                 val body = text ?: if (intent.type?.startsWith("image/") == true) {
                     "Shared image from Android"
                 } else ""
@@ -259,6 +268,10 @@ class MainActivity : ComponentActivity() {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.RUNS)
                 } else if (action == AttentionNotificationService.ACTION_OPEN_ATTENTION) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ATTENTION)
+                } else if (action == LaunchActions.START_ISSUE) {
+                    pendingLaunch.value = PendingLaunchAction(startIssueDialog = true)
+                } else if (action == LaunchActions.ASK_VOICE) {
+                    pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ASK, askVoice = true)
                 } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE ||
                     action == AttentionNotificationService.ACTION_NEW_NOTE
                 ) {
@@ -360,6 +373,9 @@ private fun WorkbenchNativeApp(
     var pendingNoteTitle by remember { mutableStateOf<String?>(null) }
     var pendingNoteBody by remember { mutableStateOf<String?>(null) }
     var pendingNoteCreate by remember { mutableStateOf(false) }
+    var pendingIssueShare by remember { mutableStateOf<GithubIssueRef?>(null) }
+    var pendingIssueDialog by remember { mutableStateOf(false) }
+    var askVoicePending by remember { mutableStateOf(false) }
 
     var isProbing by remember { mutableStateOf(false) }
     var probeResults by remember { mutableStateOf<List<RouteProbeResult>>(emptyList()) }
@@ -408,6 +424,9 @@ private fun WorkbenchNativeApp(
             pendingNoteBody = act.shareBody
             pendingNoteCreate = true
         }
+        if (act.shareIssue != null) pendingIssueShare = act.shareIssue
+        if (act.startIssueDialog) pendingIssueDialog = true
+        if (act.askVoice) askVoicePending = true
         onConsumeLaunch()
     }
 
@@ -623,6 +642,22 @@ private fun WorkbenchNativeApp(
             var globalProjects by remember(api.baseUrl) { mutableStateOf<List<ProjectRecord>>(emptyList()) }
             var recentProjectIds by remember { mutableStateOf<List<String>>(emptyList()) }
             var showProjectSwitcher by remember { mutableStateOf(false) }
+
+            if (pendingIssueShare != null || pendingIssueDialog) {
+                StartIssueFlow(
+                    api = api,
+                    projects = globalProjects,
+                    initialRef = pendingIssueShare,
+                    onDismiss = { pendingIssueShare = null; pendingIssueDialog = false },
+                    onStarted = { rid ->
+                        pendingIssueShare = null
+                        pendingIssueDialog = false
+                        openRunId = rid
+                        currentTab = WbTab.RUNS
+                    },
+                    onToast = ::showToast
+                )
+            }
 
             fun selectGlobalProject(id: String?) {
                 selectedProjectId = id
@@ -916,7 +951,13 @@ private fun WorkbenchNativeApp(
                                     } else false
                                 }
                             ) {
-                                AskScreen(api = api, onToast = ::showToast)
+                                AskScreen(
+                                    api = api,
+                                    onToast = ::showToast,
+                                    autoVoice = askVoicePending,
+                                    onAutoVoiceConsumed = { askVoicePending = false },
+                                    onOpenRun = { rid -> openRunId = rid; currentTab = WbTab.RUNS }
+                                )
                             }
                             WbTab.QUICK_NOTES -> QuickNotesScreen(
                                 api = api,

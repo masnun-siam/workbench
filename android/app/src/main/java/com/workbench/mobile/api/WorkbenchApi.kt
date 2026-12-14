@@ -631,6 +631,19 @@ data class RunEventRecord(
 )
 
 @Serializable
+data class FrontdoorAttachment(
+    val id: String = "",
+    val name: String? = null,
+    val path: String = "",
+    val url: String = ""
+)
+
+@Serializable
+data class FrontdoorHandoffResponse(
+    val run: RunRecord? = null
+)
+
+@Serializable
 data class FrontdoorCreateResponse(
     val chat: RunRecord = RunRecord()
 )
@@ -1553,20 +1566,76 @@ class WorkbenchApi(
     // ---- Frontdoor Ask Chat & MCP Confirmations ----
     suspend fun frontdoorListChats(limit: Int = 50): List<RunRecord> =
         get("/api/frontdoor/chats?limit=$limit")
-    suspend fun frontdoorCreateChat(message: String, model: String = "auto"): RunRecord {
+    suspend fun frontdoorCreateChat(
+        message: String,
+        model: String = "auto",
+        attachments: List<FrontdoorAttachment> = emptyList()
+    ): RunRecord {
         val payload = buildJsonObject {
             put("message", message)
             put("model", model)
+            putAttachments(attachments)
         }.toString()
         return post<FrontdoorCreateResponse>("/api/frontdoor/chats", payload).chat
     }
-    suspend fun frontdoorSend(id: String, message: String, model: String = "auto") {
+    suspend fun frontdoorSend(
+        id: String,
+        message: String,
+        model: String = "auto",
+        attachments: List<FrontdoorAttachment> = emptyList()
+    ) {
         val payload = buildJsonObject {
             put("message", message)
             put("model", model)
+            putAttachments(attachments)
         }.toString()
         rawRequest("POST", "/api/frontdoor/chats/${enc(id)}/messages", payload)
     }
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putAttachments(list: List<FrontdoorAttachment>) {
+        if (list.isEmpty()) return
+        put("attachments", json.encodeToJsonElement(
+            kotlinx.serialization.builtins.ListSerializer(FrontdoorAttachment.serializer()), list
+        ))
+    }
+
+    /** POST /api/frontdoor/assets: raw image bytes, filename via query + X-Filename (same as the web). */
+    suspend fun frontdoorUploadAsset(bytes: ByteArray, contentType: String, filename: String): FrontdoorAttachment =
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url("$cleanBase/api/frontdoor/assets?filename=${enc(filename)}")
+                .header("X-Filename", enc(filename))
+                .post(bytes.toRequestBody(contentType.toMediaType()))
+            if (token.isNotBlank()) builder.header("Authorization", "Bearer $token")
+            client.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching {
+                        json.decodeFromString<JsonObject>(text)["error"]?.toString()?.trim('"')
+                    }.getOrNull() ?: text.ifBlank { "Upload failed (${resp.code})" }
+                    throw IOException(msg)
+                }
+                json.decodeFromString<FrontdoorAttachment>(text)
+            }
+        }
+
+    suspend fun frontdoorRetryWithClaude(id: String, model: String? = null, message: String? = null): RunRecord {
+        val payload = buildJsonObject {
+            if (!model.isNullOrBlank() && model != "auto") put("model", model)
+            if (!message.isNullOrBlank()) put("message", message)
+        }.toString()
+        return post<FrontdoorCreateResponse>("/api/frontdoor/chats/${enc(id)}/retry-claude", payload).chat
+    }
+
+    suspend fun frontdoorHandoff(id: String, projectId: String? = null, extraInstructions: String? = null): RunRecord {
+        val payload = buildJsonObject {
+            if (!projectId.isNullOrBlank()) put("project_id", projectId)
+            put("engine", "claude")
+            if (!extraInstructions.isNullOrBlank()) put("extra_instructions", extraInstructions)
+            put("launch", true)
+        }.toString()
+        return post<FrontdoorHandoffResponse>("/api/frontdoor/chats/${enc(id)}/handoff", payload).run
+            ?: throw IOException("Handoff did not start a run")
+    }
+
     suspend fun frontdoorCancel(id: String) { rawRequest("POST", "/api/frontdoor/chats/${enc(id)}/cancel", "{}") }
     suspend fun frontdoorDelete(id: String) { rawRequest("DELETE", "/api/frontdoor/chats/${enc(id)}") }
     suspend fun mcpConfirmations(chatId: String): List<ConfirmationRecord> =
