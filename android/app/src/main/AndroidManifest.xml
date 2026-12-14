@@ -62,6 +62,10 @@
                 android:value="Persistent connection to the user's self-hosted Workbench server for run alerts" />
         </service>
 
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".VoiceNoteTileService"
             android:exported="true"

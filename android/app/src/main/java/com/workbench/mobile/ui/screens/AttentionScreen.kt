@@ -23,10 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,6 +114,7 @@ private fun kindLabel(kind: String): String = when (kind) {
     "pr_failing_ci" -> "CI failing"
     "pr_needs_review" -> "Needs review"
     "tsk_blocked" -> "Task blocked"
+    "mcp_confirmation" -> "Approval needed"
     else -> kind.replace('_', ' ')
 }
 
@@ -122,7 +125,8 @@ fun AttentionScreen(
     onOpenRunsTab: () -> Unit,
     onOpenPr: (projectId: String) -> Unit,
     onOpenTasks: () -> Unit,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    onOpenAsk: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf(api.peekCache<AttentionSnapshot>("/api/attention")) }
@@ -133,6 +137,7 @@ fun AttentionScreen(
     var busyKey by remember { mutableStateOf<String?>(null) }
     var replyKey by remember { mutableStateOf<String?>(null) }
     var replyText by remember { mutableStateOf("") }
+    var approveTarget by remember { mutableStateOf<AttentionItem?>(null) }
 
     suspend fun load(forceRefresh: Boolean = false) {
         try {
@@ -174,6 +179,7 @@ fun AttentionScreen(
     fun jump(item: AttentionItem) {
         when {
             !item.runId.isNullOrBlank() -> onOpenRun(item.runId)
+            item.kind == "mcp_confirmation" -> onOpenAsk()
             item.kind == "coordinator_stall" -> onOpenRunsTab()
             !item.projectId.isNullOrBlank() && item.prNumber != null -> onOpenPr(item.projectId)
             !item.taskId.isNullOrBlank() -> onOpenTasks()
@@ -276,6 +282,14 @@ fun AttentionScreen(
                             }
                         }
                     },
+                    onApprove = { approveTarget = item },
+                    onDeny = {
+                        val token = item.token ?: return@AttentionCard
+                        act(item.key, "Denied") {
+                            api.mcpDeny(token)
+                            api.refreshAttention()
+                        }
+                    },
                     onSnoozeHour = { act(item.key, "Snoozed for 1 hour") { api.snoozeAttention(item.key, 60).snapshot } },
                     onSnoozeTomorrow = {
                         act(item.key, "Snoozed until tomorrow") {
@@ -287,6 +301,26 @@ fun AttentionScreen(
                 )
             }
         }
+    }
+    approveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { approveTarget = null },
+            title = { Text("Approve this action?") },
+            text = { Text(target.subtitle.ifBlank { target.title }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val token = target.token
+                    approveTarget = null
+                    if (token != null) {
+                        act(target.key, "Approved") {
+                            api.mcpApprove(token)
+                            api.refreshAttention()
+                        }
+                    }
+                }) { Text("Approve") }
+            },
+            dismissButton = { TextButton(onClick = { approveTarget = null }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -302,6 +336,8 @@ private fun AttentionCard(
     onToggleReply: () -> Unit,
     onSendReply: () -> Unit,
     onRerunCi: () -> Unit,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
     onSnoozeHour: () -> Unit,
     onSnoozeTomorrow: () -> Unit,
     onDismiss: () -> Unit,
@@ -309,7 +345,8 @@ private fun AttentionCard(
 ) {
     val accent = severityColor(item.severity)
     val canOpen = !item.runId.isNullOrBlank() || item.kind == "coordinator_stall" ||
-        (!item.projectId.isNullOrBlank() && item.prNumber != null) || !item.taskId.isNullOrBlank()
+        (!item.projectId.isNullOrBlank() && item.prNumber != null) || !item.taskId.isNullOrBlank() ||
+        item.kind == "mcp_confirmation"
     WbCard(
         borderColor = accent.copy(alpha = 0.35f),
         onClick = if (canOpen) onOpen else null
@@ -404,6 +441,10 @@ private fun AttentionCard(
             } else {
                 if (item.kind == "run_waiting" && !item.runId.isNullOrBlank()) {
                     ActionChip(if (replyOpen) "Cancel reply" else "Reply", enabled = !busy, highlight = true, onClick = onToggleReply)
+                }
+                if (item.kind == "mcp_confirmation" && !item.token.isNullOrBlank()) {
+                    ActionChip("Approve", enabled = !busy, highlight = true, onClick = onApprove)
+                    ActionChip("Deny", enabled = !busy, onClick = onDeny)
                 }
                 if (item.kind == "pr_failing_ci" && !item.projectId.isNullOrBlank() && item.prNumber != null) {
                     ActionChip("Rerun CI", enabled = !busy, highlight = true, onClick = onRerunCi)
