@@ -108,30 +108,52 @@ export interface WorkbenchAction {
   prompt?: string;
 }
 
-const ACTIONS_FENCE_RE = /```workbench-actions\s*\n([\s\S]*?)```/g;
+const ACTIONS_FENCE_RE = /```([a-zA-Z0-9_-]*(?:[ \t]+[a-zA-Z0-9_-]*)?)?[ \t]*\r?\n([\s\S]*?)```/g;
+const ALLOWED_ACTION_KEYS = new Set(["label", "kind", "href", "prompt"]);
+
+function parseActionItem(item: unknown, strictKeys: boolean): WorkbenchAction | null {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+  const rec = item as Record<string, unknown>;
+  if (strictKeys && Object.keys(rec).some((k) => !ALLOWED_ACTION_KEYS.has(k))) return null;
+  const label = typeof rec.label === "string" ? rec.label.trim() : "";
+  const kind = rec.kind === "navigate" || rec.kind === "prompt" || rec.kind === "prefill" ? rec.kind : null;
+  if (!label || !kind) return null;
+  const href = typeof rec.href === "string" && rec.href.trim() ? rec.href.trim() : undefined;
+  const prompt = typeof rec.prompt === "string" && rec.prompt.trim() ? rec.prompt.trim() : undefined;
+  if (kind === "navigate" && !href) return null;
+  if ((kind === "prompt" || kind === "prefill") && !prompt) return null;
+  return { label, kind, href, prompt };
+}
 
 export function parseWorkbenchActions(markdown: string): { cleanText: string; actions: WorkbenchAction[] } {
   const actions: WorkbenchAction[] = [];
   const cleanText = markdown
-    .replace(ACTIONS_FENCE_RE, (full, jsonBody: string) => {
+    .replace(ACTIONS_FENCE_RE, (full, rawTag: string | undefined, jsonBody: string) => {
+      const tag = (rawTag ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+      const isExplicit = tag === "workbench-actions" || tag === "workbench-actions json" || tag === "json workbench-actions";
+      const isFallback = tag === "" || tag === "json";
+      if (!isExplicit && !isFallback) return full;
       try {
         const parsed = JSON.parse(jsonBody.trim());
-        if (!Array.isArray(parsed)) return full;
-        let added = 0;
-        for (const item of parsed) {
-          if (!item || typeof item !== "object") continue;
-          const rec = item as Record<string, unknown>;
-          const label = typeof rec.label === "string" ? rec.label.trim() : "";
-          const kind = rec.kind === "navigate" || rec.kind === "prompt" || rec.kind === "prefill" ? rec.kind : null;
-          if (!label || !kind) continue;
-          const href = typeof rec.href === "string" && rec.href.trim() ? rec.href.trim() : undefined;
-          const prompt = typeof rec.prompt === "string" && rec.prompt.trim() ? rec.prompt.trim() : undefined;
-          if (kind === "navigate" && !href) continue;
-          if ((kind === "prompt" || kind === "prefill") && !prompt) continue;
-          actions.push({ label, kind, href, prompt });
-          added += 1;
+        const list = Array.isArray(parsed)
+          ? parsed
+          : isExplicit && parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).actions)
+            ? ((parsed as Record<string, unknown>).actions as unknown[])
+            : null;
+        if (!list || list.length === 0) return full;
+
+        const extracted: WorkbenchAction[] = [];
+        for (const item of list) {
+          const act = parseActionItem(item, isFallback);
+          if (!act) {
+            if (isFallback) return full;
+            continue;
+          }
+          extracted.push(act);
         }
-        return added > 0 ? "" : full;
+        if (extracted.length === 0) return full;
+        actions.push(...extracted);
+        return "";
       } catch {
         return full;
       }
@@ -639,36 +661,41 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           </div>
         )}
         {!chatId && items.length === 0 && (
-          <div className="flex min-h-full flex-col items-center justify-center space-y-4 py-6 text-center text-caption text-fg-muted">
-            <div className="space-y-1">
-              <p className="text-body font-medium text-fg">Ask Workbench</p>
-              <p>Query projects, PRs, runs, notes and tasks, or have the agent act on them.</p>
-              <p>Risky actions always wait for your approval.</p>
+          <div className="flex min-h-full flex-col justify-end gap-3">
+            <div className="space-y-1 px-1">
+              <p className="text-heading font-semibold text-fg">What should we look at?</p>
+              <p className="text-caption text-fg-muted">
+                Ask about projects, PRs, runs, notes and tasks, or have the agent act on them. Anything risky waits for your OK.
+              </p>
             </div>
-            <div className="mx-auto flex max-w-md flex-wrap justify-center gap-1.5">
+            <ul aria-label="Recipes" className="-mx-1">
               {recipes.slice(0, 8).map((chip) => (
-                <button
-                  key={chip.command}
-                  type="button"
-                  disabled={busy}
-                  title={chip.description}
-                  onClick={() => {
-                    setInput(chip.prompt);
-                    inputRef.current?.focus();
-                  }}
-                  className="control rounded-full border border-line bg-raised px-3 text-caption text-fg transition hover:border-accent/50 hover:bg-accent/10 disabled:opacity-40"
-                >
-                  {chip.label}
-                </button>
+                <li key={chip.command}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setInput(chip.prompt);
+                      inputRef.current?.focus();
+                    }}
+                    className="group grid w-full grid-cols-[1fr_auto] items-baseline gap-x-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-line/60 focus-visible:bg-line/60 disabled:opacity-40"
+                  >
+                    <span className="truncate text-body text-fg">{chip.label.replace(/…$/, "")}</span>
+                    <span className="font-mono text-caption text-fg-muted transition-colors group-hover:text-accent">
+                      {chip.command}
+                    </span>
+                    <span className="col-span-2 truncate text-caption text-fg-muted">{chip.description}</span>
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         )}
         {items.map((it, idx) => {
           if (it.kind === "user") {
             return (
               <div key={it.key} className="flex flex-col items-end gap-0.5">
-                <div className="max-w-[85%] space-y-2 whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-body text-surface">
+                <div className="max-w-[85%] space-y-2 whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-body text-on-accent">
                   {it.attachments && it.attachments.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {it.attachments.map((att) => (
@@ -708,9 +735,9 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
             return (
               <div key={it.key} className="space-y-1">
                 <div className="min-w-0 rounded-2xl rounded-bl-sm border border-line/80 bg-raised/70 px-3 py-2">
-                  <MarkdownContent content={cleanText} compact onLinkClick={onLink} />
+                  {cleanText && <MarkdownContent content={cleanText} compact onLinkClick={onLink} />}
                   {actions.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5 border-t border-line/60 pt-2">
+                    <div className={`${cleanText ? "mt-2 border-t border-line/60 pt-2 " : ""}flex flex-wrap gap-1.5`}>
                       {actions.map((act, ai) => (
                         <button
                           key={`${act.kind}-${ai}-${act.label}`}
@@ -957,7 +984,15 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
           </div>
         )}
         <DictationBanner dictation={dictation} />
-        <div className="flex items-end gap-2">
+        <div
+          className={`rounded-xl border bg-surface transition-[border-color,box-shadow] ${
+            dictation.isRecording
+              ? "border-danger/60 ring-2 ring-danger/15"
+              : dictation.isBusy
+                ? "border-warning/50 ring-2 ring-warning/10"
+                : "border-line focus-within:border-focus-quiet focus-within:ring-2 focus-within:ring-accent/10"
+          }`}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -969,16 +1004,6 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               e.target.value = "";
             }}
           />
-          <button
-            type="button"
-            disabled={busy || uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="control-lg flex shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted hover:bg-raised hover:text-fg disabled:opacity-40"
-            aria-label="Attach image"
-            title="Attach image (or paste screenshot)"
-          >
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
-          </button>
           <textarea
             ref={inputRef}
             value={input}
@@ -1008,42 +1033,65 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
               }
             }}
             aria-label="Message"
-            placeholder={busy ? "Agent is working…" : touch ? "Ask anything" : "Ask anything (/ for recipes, Enter to send)"}
-            className={`block max-h-32 min-h-11 min-w-0 flex-1 resize-none rounded-lg border bg-surface px-3 py-2.5 text-base text-fg text-fg-muted outline-none transition-shadow focus:border-accent md:text-caption ${
-              dictation.isRecording
-                ? "border-danger/60 ring-2 ring-danger/15"
-                : dictation.isBusy
-                  ? "border-warning/50 ring-2 ring-warning/10"
-                  : "border-line"
-            }`}
+            placeholder={busy ? "Agent is working…" : touch ? "Ask anything" : "Ask anything, or type / for recipes"}
+            data-own-ring=""
+            className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-base text-fg placeholder:text-fg-muted outline-none md:text-body"
           />
-          <DictateButton
-            dictation={dictation}
-            variant="standalone"
-            className="h-11 w-11"
-          />
-          {isBusy(run) && chatId ? (
+          <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
             <button
-              onClick={cancel}
-              className="control-lg flex shrink-0 items-center justify-center rounded-lg border border-line bg-line text-fg hover:bg-line"
-              aria-label="Cancel turn"
-              title="Cancel turn"
+              type="button"
+              disabled={busy || uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="control flex shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-line hover:text-fg disabled:opacity-40"
+              aria-label="Attach image"
+              title="Attach image (or paste screenshot)"
             >
-              <Square className="h-4 w-4" />
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
             </button>
-          ) : (
-            <button
-              onClick={() => void send()}
-              disabled={(!input.trim() && attachments.length === 0) || busy}
-              className="control-lg flex shrink-0 items-center justify-center rounded-lg bg-accent text-surface hover:opacity-90 disabled:opacity-40"
-              aria-label="Send"
-              title={busy ? "Wait for the agent to finish" : !input.trim() && attachments.length === 0 ? "Type a message to send" : "Send"}
-            >
-              <Send className="h-4 w-4" />
-            </button>
-          )}
+            <DictateButton
+              dictation={dictation}
+              variant="standalone"
+              className={`rounded-lg ${dictation.isRecording || dictation.isBusy ? "" : "!border-transparent !bg-transparent hover:!bg-line"}`}
+            />
+            <span className="flex-1" />
+            {isBusy(run) && chatId ? (
+              <button
+                onClick={cancel}
+                className="control flex shrink-0 items-center justify-center rounded-lg bg-line text-fg hover:bg-danger/15 hover:text-danger"
+                aria-label="Cancel turn"
+                title="Cancel turn"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                onClick={() => void send()}
+                disabled={(!input.trim() && attachments.length === 0) || busy}
+                className="control flex shrink-0 items-center justify-center rounded-lg bg-accent text-on-accent transition-opacity hover:opacity-90 disabled:bg-line disabled:text-fg-muted"
+                aria-label="Send"
+                title={busy ? "Wait for the agent to finish" : !input.trim() && attachments.length === 0 ? "Type a message to send" : "Send"}
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
-        {hint && <p className="mt-1.5 hidden truncate px-0.5 text-caption text-fg-muted md:block">{hint}</p>}
+        {hint && (
+          <div aria-hidden className="hidden items-center gap-x-2.5 overflow-hidden whitespace-nowrap px-1 text-caption text-fg-muted md:flex">
+            {hint.split(" · ").map((seg) => {
+              const words = seg.split(" ");
+              const n = words.findIndex((w) => /[a-z]/.test(w));
+              const keys = words.slice(0, n < 0 ? words.length : n).join(" ");
+              const label = n < 0 ? [] : words.slice(n);
+              return (
+                <span key={seg} className="inline-flex items-center gap-1">
+                  <kbd className="rounded border border-line px-1 font-mono text-hint text-fg-muted">{keys}</kbd>
+                  {label.join(" ")}
+                </span>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

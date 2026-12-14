@@ -40,7 +40,7 @@ function isEditable(t: EventTarget | null) {
 }
 
 /** Panel-only shortcuts (while focus is in the panel), listed for hints. */
-const HINT = "⇧⌘O new · ⇧⌘J history · ⌘[ ⌘] prev/next · / focus · ? shortcuts";
+const HINT = "⇧⌘O new chat · ⇧⌘J history · ⌘[ ⌘] switch · ? all shortcuts";
 
 /** Phone widths: the panel goes full screen and the bubble hides while it is open. */
 const PHONE = "(max-width: 639px)";

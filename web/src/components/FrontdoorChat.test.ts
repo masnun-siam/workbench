@@ -36,4 +36,54 @@ describe("parseWorkbenchActions", () => {
     });
     expect(actions[2].kind).toBe("prefill");
   });
+
+  it("extracts valid workbench actions emitted inside a plain ```json fence", () => {
+    const md = [
+      "Slack catch-up — one person is waiting on you.",
+      "",
+      "```json",
+      JSON.stringify([
+        { label: "Open Slack", kind: "navigate", href: "/?tab=slack" },
+        { label: "Send reply", kind: "prompt", prompt: "Send this Slack reply to D093NEMNNLB: Hi" },
+        { label: "Edit reply", kind: "prefill", prompt: "Send this Slack reply to D093NEMNNLB: " },
+      ]),
+      "```",
+    ].join("\n");
+    const { cleanText, actions } = parseWorkbenchActions(md);
+    expect(cleanText).toBe("Slack catch-up — one person is waiting on you.");
+    expect(actions).toHaveLength(3);
+    expect(actions[0]).toEqual({ label: "Open Slack", kind: "navigate", href: "/?tab=slack", prompt: undefined });
+    expect(actions[1].kind).toBe("prompt");
+    expect(actions[2].kind).toBe("prefill");
+  });
+
+  it("leaves unrelated ```json blocks untouched", () => {
+    const md = [
+      "Here is the payload:",
+      "",
+      "```json",
+      JSON.stringify([
+        { label: "Open Slack", kind: "navigate", href: "/?tab=slack", extra: 123 },
+      ]),
+      "```",
+    ].join("\n");
+    const { cleanText, actions } = parseWorkbenchActions(md);
+    expect(actions).toHaveLength(0);
+    expect(cleanText).toBe(md);
+  });
+
+  it("supports bare fences, CRLF, and wrapped { actions } in workbench-actions", () => {
+    const md = [
+      "Done.",
+      "",
+      "```workbench-actions\r",
+      JSON.stringify({
+        actions: [{ label: "Open PR", kind: "navigate", href: "/?tab=pr-review" }],
+      }) + "\r",
+      "```",
+    ].join("\n");
+    const { cleanText, actions } = parseWorkbenchActions(md);
+    expect(cleanText).toBe("Done.");
+    expect(actions).toEqual([{ label: "Open PR", kind: "navigate", href: "/?tab=pr-review", prompt: undefined }]);
+  });
 });

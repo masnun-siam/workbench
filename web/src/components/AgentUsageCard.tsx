@@ -207,9 +207,9 @@ function FrontdoorSection({ h, snap, now }: { h: HermesStatus; snap: AgentsUsage
 
   const usd = (n: number) => `$${n.toFixed(2)}`;
   return (
-    <div aria-label="Front-door allowances">
+    <div aria-label="Front-door allowances" className="divide-y divide-line">
       {showTh && (
-        <div className="py-3 first:pt-2.5">
+        <div className="py-3 last:pb-0">
           <div className={ROW_GRID}>
             <div className="min-w-0 sm:col-span-2 md:col-span-1">
               <span className="text-body font-semibold text-fg">Token Harbor</span>
@@ -386,12 +386,8 @@ export function AgentUsageCard() {
             {snap.agents.map((a) => (
               <AgentSection key={a.agent} a={a} snap={snap} now={now} />
             ))}
+            {hermes && <FrontdoorSection h={hermes} snap={snap} now={now} />}
           </div>
-          {hermes && (
-            <div className="border-t border-line">
-              <FrontdoorSection h={hermes} snap={snap} now={now} />
-            </div>
-          )}
         </div>
       )}
     </section>
