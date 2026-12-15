@@ -191,6 +191,8 @@ export async function verifyToken(token: string): Promise<"ok" | "rejected" | "u
 
 export const api = {
   health: () => req<HealthResponse>("/api/health"),
+  /** Runs `brew update` on the server first, so the outdated check is fresh (Settings › Re-check). */
+  healthRefresh: () => req<HealthResponse>("/api/health?refresh=1"),
   verifyToken,
   connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
   getSettings: () => req<WorkbenchSettings>("/api/settings"),

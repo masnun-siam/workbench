@@ -7,6 +7,7 @@ import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
 import {
   AlertCircle,
+  ArrowUpCircle,
   Bot,
   CheckCircle2,
   Copy,
@@ -31,6 +32,9 @@ import {
 import { api, getStoredToken, setStoredToken } from "../api";
 import { dictationManager } from "../lib/dictationManager";
 import { cliVersion } from "../lib/cliVersion";
+import { isOutdated, upgradeCommand } from "../lib/cliUpdate";
+import { pinToDock } from "../lib/dockStore";
+import type { CliToolStatus } from "../types";
 import { formatNumber } from "../lib/format";
 import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
@@ -571,9 +575,46 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const recheck = async () => {
     setRechecking(true);
     try {
+      // `brew update` first, so outdated tools show up without waiting for the 1h cache.
+      qc.setQueryData(["health"], await api.healthRefresh());
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Re-check failed");
       await qc.invalidateQueries({ queryKey: ["health"] });
     } finally {
       setRechecking(false);
+    }
+  };
+
+  // Tools whose upgrade is running in a dock terminal: health is polled fast until each turns green.
+  const [upgrading, setUpgrading] = useState<Record<string, number>>({});
+  const upgradingNames = Object.keys(upgrading);
+  useEffect(() => {
+    if (!upgradingNames.length) return;
+    const timer = window.setInterval(() => void qc.invalidateQueries({ queryKey: ["health"] }), 5000);
+    return () => window.clearInterval(timer);
+  }, [upgradingNames.length, qc]);
+  useEffect(() => {
+    if (!upgradingNames.length || !health?.tools) return;
+    const now = Date.now();
+    const still = Object.fromEntries(
+      Object.entries(upgrading).filter(([name, started]) => {
+        const t = health.tools.find((x) => x.name === name);
+        return t && isOutdated(t) && now - started < 10 * 60_000;
+      }),
+    );
+    if (Object.keys(still).length !== upgradingNames.length) setUpgrading(still);
+  }, [health, upgrading, upgradingNames.length]);
+
+  const startUpgrade = async (t: CliToolStatus) => {
+    const command = upgradeCommand(t);
+    if (!command) return;
+    try {
+      const session = await api.createPtySession({ command: "shell", name: `Update ${t.name}` });
+      await api.sendPtyText(session.id, command);
+      pinToDock({ kind: "pty", targetId: session.id, title: `Update ${t.name}` });
+      setUpgrading((u) => ({ ...u, [t.name]: Date.now() }));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : `Could not start ${command}`);
     }
   };
 
@@ -1234,10 +1275,15 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
                 {health.tools.map((t) => {
                   const version = cliVersion(t.version);
+                  const outdated = isOutdated(t);
+                  const command = upgradeCommand(t);
+                  const busy = t.name in upgrading;
                   return (
                     <li key={t.name} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-caption">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        {t.available ? (
+                        {outdated ? (
+                          <ArrowUpCircle className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+                        ) : t.available ? (
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden />
                         ) : (
                           <XCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden />
@@ -1247,10 +1293,17 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                             <span className={`font-mono font-semibold ${t.available ? "text-fg" : "text-danger"}`}>
                               {t.name}
                             </span>
-                            {t.available ? (
+                            {outdated ? (
+                              <span className="font-mono text-warning">
+                                {version || t.brew?.installed_version} → {t.brew?.latest_version}
+                              </span>
+                            ) : t.available ? (
                               version && <span className="font-mono text-fg-muted">{version}</span>
                             ) : (
                               <span className="text-danger">Missing</span>
+                            )}
+                            {t.brew?.pinned && t.brew.latest_version && (
+                              <span className="text-fg-muted">pinned · {t.brew.latest_version} available</span>
                             )}
                           </div>
                           {CLI_INFO[t.name] && <p className="text-fg-muted">{CLI_INFO[t.name]}</p>}
@@ -1262,6 +1315,22 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                       >
                         {t.path || "not found"}
                       </span>
+                      {command && (
+                        <button
+                          type="button"
+                          onClick={() => void startUpgrade(t)}
+                          disabled={busy}
+                          title={`Run ${command} in a dock terminal`}
+                          className={secondaryBtn}
+                        >
+                          {busy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                          ) : (
+                            <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden />
+                          )}
+                          {busy ? "Updating…" : "Update"} <span className="font-mono text-fg-muted">{command}</span>
+                        </button>
+                      )}
                     </li>
                   );
                 })}

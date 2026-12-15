@@ -255,8 +255,19 @@ async fn detect_tailscale_domain(port: u16) -> Option<(String, bool)> {
     Some((format!("http://{dns_name}:{port}"), false))
 }
 
-pub async fn get_health(State(state): State<AppState>) -> AppResult<Json<Value>> {
-    let tools = health::check_cli_tools().await;
+#[derive(Debug, serde::Deserialize)]
+pub struct HealthQuery {
+    /// `1`/`true`: run `brew update` and re-ask `brew outdated` (Settings › Re-check).
+    #[serde(default)]
+    pub refresh: Option<String>,
+}
+
+pub async fn get_health(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<HealthQuery>,
+) -> AppResult<Json<Value>> {
+    let refresh = matches!(q.refresh.as_deref(), Some("1" | "true"));
+    let tools = health::check_cli_tools(refresh).await;
     let active_runs = state.runner.active_count().await;
     Ok(Json(json!({
         "ok": true,

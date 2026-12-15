@@ -1061,13 +1061,18 @@ pub fn build_tokenharbor_entries(
     let mut out = TokenHarborEntries::default();
 
     // Free allowance group.
+    // `/api/cli/free-tier` lists bare ids (`deepseek-v4-flash`); in `/v1/models` the bare id is the
+    // Pass-covered model and the free allowance is the `<id>:free` variant. Map each hint to its
+    // `:free` variant and drop hints without one, so "free first" never bills the Pass.
     let mut free_ids: Vec<(String, Option<u64>)> = Vec::new();
-    if !free_hint.is_empty() {
-        for id in free_hint {
-            let ctx = models.iter().find(|m| &m.id == id).and_then(|m| m.ctx);
-            free_ids.push((id.clone(), ctx));
+    for id in free_hint {
+        let id = id.trim();
+        let free_id = if th_group_for_model(id) == ThGroup::Free { id.to_string() } else { format!("{id}:free") };
+        if let Some(m) = models.iter().find(|m| m.id.eq_ignore_ascii_case(&free_id)) {
+            free_ids.push((m.id.clone(), m.ctx));
         }
-    } else {
+    }
+    if free_ids.is_empty() {
         for m in models.iter().filter(|m| th_group_for_model(&m.id) == ThGroup::Free) {
             free_ids.push((m.id.clone(), m.ctx));
         }
@@ -3213,6 +3218,28 @@ mod tests {
         assert!(none.pass.is_empty());
         assert_eq!(none.free.iter().map(|x| x.model.as_str()).collect::<Vec<_>>(), vec!["gpt-oss-120b:free"]);
         assert!(none.free.iter().all(|x| !x.covered && !x.is_paid));
+    }
+
+    /// Real `/api/cli/free-tier` lists BARE ids, while in `/v1/models` the bare id is the
+    /// Pass-covered model and the free variant is `<id>:free`. Routing the bare id bills the Pass.
+    #[test]
+    fn tokenharbor_free_hint_bare_ids_map_to_free_variants_not_pass_models() {
+        let models = r#"{"data":[
+            {"id":"deepseek-v4-flash","context_length":1000000,"covered_by_plans":["Agent Pass"]},
+            {"id":"deepseek-v4-flash:free","context_length":1000000,"covered_by_plans":[]},
+            {"id":"mimo-v2.5","context_length":1048576,"covered_by_plans":["Agent Pass"]}
+        ]}"#;
+        let cfg = crate::config::TokenHarborConfig::default();
+        let hint = vec!["deepseek-v4-flash".to_string(), "mimo-v2.5".to_string()];
+        let e = build_tokenharbor_entries(Some("Agent Pass"), &hint, models, &cfg);
+        let free: Vec<&str> = e.free.iter().map(|x| x.model.as_str()).collect();
+        // Bare hint -> its `:free` variant; a hint with no `:free` variant is a Pass model, so dropped.
+        assert_eq!(free, vec!["deepseek-v4-flash:free"]);
+        let pass: Vec<&str> = e.pass.iter().map(|x| x.model.as_str()).collect();
+        assert!(pass.contains(&"deepseek-v4-flash") && pass.contains(&"mimo-v2.5"));
+        // Hint that maps to nothing falls back to the catalog's `:free` ids.
+        let e2 = build_tokenharbor_entries(Some("Agent Pass"), &["mimo-v2.5".to_string()], models, &cfg);
+        assert_eq!(e2.free.iter().map(|x| x.model.as_str()).collect::<Vec<_>>(), vec!["deepseek-v4-flash:free"]);
     }
 
     #[test]

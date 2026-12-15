@@ -16,6 +16,7 @@ import {
 import type { RunEventRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { useDialogLayer } from "./ui/Dialog";
+import { formatToolOutput, ToolInputView, toReadable } from "./ToolDetails";
 
 // Raw protocol chatter that carries no value in the timeline.
 export const NOISE_EVENT_TYPES = new Set([
@@ -428,7 +429,7 @@ function ToolRow({
   const mdPath = onOpenMarkdownPath ? extractToolMarkdownPath(tool.input) : null;
   const rawCommand = tool.input.command ?? tool.input.CommandLine;
   const command = typeof rawCommand === "string" ? rawCommand : "";
-  const output = tool.result?.text ?? "";
+  const output = formatToolOutput(tool.result?.text ?? "");
   const images = tool.result?.images ?? [];
   const trimmed = output.length > 6000 ? `${output.slice(0, 6000)}\n… (${output.length - 6000} more chars)` : output;
 
@@ -503,9 +504,7 @@ function ToolRow({
               </button>
             </div>
           ) : (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-surface/60 p-2 font-mono text-caption text-fg-muted">
-              {JSON.stringify(tool.input, null, 2)}
-            </pre>
+            <ToolInputView input={tool.input} />
           )}
           {tool.result && (
             <>
@@ -779,8 +778,8 @@ export function EventRow({
           <summary className="cursor-pointer font-mono text-caption text-fg-muted">
             {event.event_type}
           </summary>
-          <pre className="mt-1 overflow-x-auto font-mono text-caption text-fg-muted">
-            {JSON.stringify(payload, null, 2)}
+          <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption text-fg-muted">
+            {showRaw ? JSON.stringify(payload, null, 2) : toReadable(payload)}
           </pre>
         </details>
       );
