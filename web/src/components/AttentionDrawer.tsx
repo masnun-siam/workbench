@@ -36,7 +36,7 @@ interface AttentionDrawerProps {
   onSnapshotChange: (snap: AttentionSnapshot) => void;
   onOpenRun: (runId: string) => void;
   onOpenPr: (projectId: string, prNumber: number) => void;
-  onOpenTasks: () => void;
+  onOpenTasks: (taskId?: string) => void;
   onOpenRunsTab: () => void;
   onToast: (msg: string) => void;
 }
@@ -68,6 +68,8 @@ function kindLabel(kind: AttentionItem["kind"]): string {
       return "PR review";
     case "tsk_blocked":
       return "Blocked task";
+    case "tsk_reminder":
+      return "Task reminder";
     case "mcp_confirmation":
       return "Approval needed";
     case "hermes_budget":
@@ -219,7 +221,7 @@ export function AttentionDrawer({
       onOpenPr(item.project_id, item.pr_number);
       onClose();
     } else if (item.task_id) {
-      onOpenTasks();
+      onOpenTasks(item.task_id);
       onClose();
     }
   };

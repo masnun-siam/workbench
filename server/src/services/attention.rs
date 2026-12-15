@@ -30,7 +30,7 @@ const PASSIVE_TTL: Duration = Duration::from_secs(90);
 pub struct AttentionItem {
     pub key: String,
     /// `run_waiting` | `run_failed` | `run_unhealthy` | `coordinator_stall` | `hermes_budget`
-    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked` | `mcp_confirmation` | `notification`
+    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked` | `tsk_reminder` | `mcp_confirmation` | `notification`
     pub kind: String,
     /// `urgent` | `warning` | `info`
     pub severity: String,
@@ -587,6 +587,7 @@ async fn collect_fast_items(
 
     items.extend(collect_mcp_confirmation_items(pool).await);
     items.extend(collect_notification_items(pool, proj_names).await);
+    items.extend(crate::services::task_reminders::attention_items(pool).await);
 
     items
 }

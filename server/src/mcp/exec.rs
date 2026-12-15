@@ -210,7 +210,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             )
             .await?
         }
-        "tasks_list" => tasks_list(args).await?,
+        "tasks_list" => tasks_list(state, args).await?,
         "coordinator_status" => json!({
             "runs": coordinator_runs_with_proxy(state).await?,
             "defaults": js(runs::coordinator_defaults().await)?,
@@ -243,7 +243,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         // ---- local ----
         "notes_write" => notes_write(state, args).await?,
         "quick_notes_write" => quick_notes_write(state, args).await?,
-        "tasks_update" => tasks_update(args).await?,
+        "tasks_update" => tasks_update(state, args).await?,
         "run_start" => run_start(state, args).await?,
         "run_control" => {
             let id = req_str(args, "run_id")?;
@@ -533,8 +533,15 @@ async fn vibexp_find(state: &AppState, args: &Value) -> R {
     }
 }
 
-async fn tasks_list(args: &Value) -> R {
+async fn tasks_list(state: &AppState, args: &Value) -> R {
     match req_str(args, "mode")?.as_str() {
+        "reminders" => {
+            let q = ops::TskRemindersQuery {
+                task: str_arg(args, "id"),
+                include_done: args.get("include_done").and_then(Value::as_bool).unwrap_or(false),
+            };
+            js(ops::list_tsk_reminders(State(state.clone()), Query(q)).await)
+        }
         "list" => {
             let mut v = js(ops::list_tsk_tasks(Query(de(args)?)).await)?;
             add_links(&mut v, |m| m.get("id").and_then(Value::as_str).map(link_task));
@@ -561,10 +568,13 @@ async fn notes_write(state: &AppState, args: &Value) -> R {
     }
 }
 
-async fn tasks_update(args: &Value) -> R {
+async fn tasks_update(state: &AppState, args: &Value) -> R {
     let action = req_str(args, "action")?;
     if action == "create" {
         return js(ops::create_tsk_task(Json(de(args)?)).await);
+    }
+    if action == "unremind" {
+        return js(ops::delete_tsk_reminder(State(state.clone()), Path(req_str(args, "reminder_id")?)).await);
     }
     let id = req_str(args, "id")?;
     match action.as_str() {
@@ -573,6 +583,10 @@ async fn tasks_update(args: &Value) -> R {
         "reply" => js(ops::reply_tsk_task(Path(id), Json(de(args)?)).await),
         "steps" => js(ops::update_tsk_step(Path(id), Json(de(&with(args, "step_action", "action"))?)).await),
         "check" => js(ops::set_tsk_check(Path(id), Json(de(args)?)).await),
+        "remind" => {
+            let req = ops::TskReminderReq { task: id, remind_at: req_str(args, "remind_at")?, note: str_arg(args, "note") };
+            js(ops::create_tsk_reminder(State(state.clone()), Json(req)).await)
+        }
         a => Err(format!("unknown action '{a}'")),
     }
 }

@@ -46,6 +46,8 @@ import { ListSkeleton } from "../components/ui/Skeleton";
 import { PermissionModeChip } from "../components/ui/PermissionModeChip";
 import { useConfirm } from "../lib/confirm";
 import { useAgentLaunch } from "../lib/agentLaunch";
+import { ReminderBadge, TaskReminders, nextReminderByTask, useTskReminders } from "../components/TaskReminders";
+import type { TskReminder } from "../types";
 
 interface TasksPageProps {
   projects: ProjectRecord[];
@@ -161,7 +163,7 @@ function projectLabel(p?: string | null) {
   return p.split("/").pop() || p;
 }
 
-function TaskRow({ t, active, onClick }: { t: TskTask; active: boolean; onClick: () => void }) {
+function TaskRow({ t, active, onClick, reminder }: { t: TskTask; active: boolean; onClick: () => void; reminder?: TskReminder }) {
   const summary =
     t.status === "blocked"
       ? t.block?.why || t.block?.needs
@@ -201,6 +203,7 @@ function TaskRow({ t, active, onClick }: { t: TskTask; active: boolean; onClick:
             {t.due}
           </span>
         )}
+        {reminder && <ReminderBadge r={reminder} />}
         {w && w.kind !== "you" && <span>waits on {w.kind === "task" ? `T${w.name}` : w.name}</span>}
         {t.dispatch && <span className="text-success">dispatched{t.dispatch.host ? ` · ${t.dispatch.host}` : ""}</span>}
         {(t.after ?? []).some((a) => !a.done) && (
@@ -524,6 +527,8 @@ function TaskDetail({
           )}
         </div>
 
+        <TaskReminders taskNumber={t.number} disabled={t.status === "done"} />
+
         {t.notes && (
           <div>
             <div className="mb-1 text-caption font-semibold text-fg-muted">Notes</div>
@@ -678,6 +683,8 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
     queryKey: ["tsk-tasks", "done", scope, thread],
     queryFn: () => api.listTskTasks("done", scope || undefined, thread || undefined),
   });
+  const { data: reminders } = useTskReminders();
+  const reminderByTask = useMemo(() => nextReminderByTask(reminders), [reminders]);
   const { data: ptySessions = [] } = useQuery({
     queryKey: ["pty-sessions"],
     queryFn: api.listPtySessions,
@@ -927,7 +934,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                   ) : (
                     <div className={listCls(grouped[key].length)}>
                       {sortByNumber(grouped[key]).map((t) => (
-                        <TaskRow key={t.id} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} />
+                        <TaskRow key={t.id} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} reminder={reminderByTask.get(t.number)} />
                       ))}
                     </div>
                   )}
@@ -949,7 +956,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
             {showDone && (
               <div className={listCls((done.data ?? []).length)}>
                 {sortByNumber(done.data ?? []).slice(0, 50).map((t) => (
-                  <TaskRow key={t.id} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} />
+                  <TaskRow key={t.id} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} reminder={reminderByTask.get(t.number)} />
                 ))}
               </div>
             )}

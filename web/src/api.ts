@@ -76,6 +76,7 @@ import type {
   SlackSendLog,
   SlackConversation,
   SlackTemplate,
+  TskReminder,
   TskTask,
   VibexpStatus,
   VibexpList,
@@ -1055,6 +1056,20 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+  listTskReminders: (task?: string | number, includeDone = false) => {
+    const p = new URLSearchParams();
+    if (task !== undefined) p.set("task", String(task));
+    if (includeDone) p.set("include_done", "true");
+    const qs = p.toString();
+    return req<TskReminder[]>(`/api/tsk/reminders${qs ? `?${qs}` : ""}`);
+  },
+  createTskReminder: (body: { task: string | number; remind_at: string; note?: string }) =>
+    req<TskReminder>("/api/tsk/reminders", {
+      method: "POST",
+      body: JSON.stringify({ ...body, task: String(body.task) }),
+    }),
+  deleteTskReminder: (id: string) =>
+    req<{ ok: boolean }>(`/api/tsk/reminders/${encodeURIComponent(id)}`, { method: "DELETE" }),
   vibexpTeams: () => req<VibexpList>("/api/vibexp/teams"),
   vibexpProjects: (team: string) =>
     req<VibexpList>(`/api/vibexp/projects?team=${encodeURIComponent(team)}`),
