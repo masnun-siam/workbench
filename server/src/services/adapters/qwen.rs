@@ -440,6 +440,12 @@ pub fn parse_event(line: &str) -> Option<NormalizedEvent> {
                 return None;
             }
             let tool_name = request.and_then(|r| r.get("tool_name")).and_then(Value::as_str).unwrap_or("tool");
+            if tool_name == "ask_user_question" {
+                // qwen gates its own question tool too. The tool_use just before this already
+                // opened the real question card; a `confirmation_response` carries no answers,
+                // so the question is answered in the TUI picker instead.
+                return None;
+            }
             let tool_use_id = request.and_then(|r| r.get("tool_use_id")).and_then(Value::as_str);
             let input = request.and_then(|r| r.get("input")).cloned().unwrap_or(Value::Null);
             let pq = PendingQuestion {
@@ -708,6 +714,27 @@ mod tests {
 
         assert!(parse_event(r#"{"type":"stream_event","event":{"type":"content_block_delta"}}"#).is_none());
         assert!(parse_event("not json").is_some()); // rendered as a log line
+    }
+
+    /// qwen gates its own `ask_user_question` behind a `can_use_tool` control request right
+    /// after the tool_use. That request must not replace the real question card with a bare
+    /// Allow/Deny one: Allow carries no answers ("No valid answers were provided").
+    #[test]
+    fn ask_user_question_approval_keeps_the_question_card() {
+        let input = r#"{"questions":[{"question":"How should I proceed?","header":"Next step","options":[{"label":"Run full review instead (Recommended)","description":"review"},{"label":"Stop here","description":"end"}],"multiSelect":false}]}"#;
+        let ask = parse_event(&format!(
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"call_1","name":"ask_user_question","input":{input}}}]}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(ask.pending_question.as_ref().unwrap().question, "How should I proceed?");
+        let gate = parse_event(&format!(
+            r#"{{"type":"control_request","request_id":"req-9","request":{{"subtype":"can_use_tool","tool_name":"ask_user_question","tool_use_id":"call_1","input":{input},"permission_suggestions":[{{"type":"allow","label":"Allow"}}]}}}}"#
+        ));
+        assert!(
+            gate.as_ref().and_then(|e| e.pending_question.as_ref()).is_none(),
+            "the approval gate replaced the question card: {:?}",
+            gate.and_then(|e| e.pending_question).map(|pq| pq.question)
+        );
     }
 
     #[test]
