@@ -108,6 +108,10 @@
         </receiver>
 
         <receiver
+            android:name=".update.UpdateActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".update.PackageReplacedReceiver"
             android:exported="true">
             <intent-filter>

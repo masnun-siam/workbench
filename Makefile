@@ -239,7 +239,8 @@ android-release:
 	@echo "APK: $(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
 
 android-install-release: android-release
-	@adb $(if $(ADB_SERIAL),-s "$(ADB_SERIAL)") install -r "$(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
+	@# -i makes the app its own installer of record so later OTA updates can install silently (no confirm prompt).
+	@adb $(if $(ADB_SERIAL),-s "$(ADB_SERIAL)") install -r -i com.workbench.mobile "$(CURDIR)/android/app/build/outputs/apk/release/app-release.apk"
 
 android-keystore:
 	@KS="$(HOME)/.workbench/android/release.jks"; \

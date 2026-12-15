@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import com.workbench.mobile.MainActivity
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.Bundle
@@ -42,7 +43,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Self-hosted OTA updates: check the Workbench server for a newer APK, download and verify it,
- * and install it silently via PackageInstaller once the app is idle.
+ * and install it via PackageInstaller. Installs happen silently while no Workbench activity is
+ * started and dictation is idle; otherwise the user can trigger "Restart now" at any time.
  */
 object UpdateManager {
     private const val TAG = "WorkbenchUpdate"
@@ -53,21 +55,35 @@ object UpdateManager {
     private const val K_STATUS = "status"
     private const val K_PENDING_CODE = "pending_code"
     private const val K_PENDING_NAME = "pending_name"
-    private const val K_FAILED_CODE = "failed_code"
+    private const val K_ATTEMPT_CODE = "attempt_code"
+    private const val K_ATTEMPTS = "attempts"
+    private const val K_NEXT_ATTEMPT_MS = "next_attempt_ms"
+    private const val K_FAILED_REASON = "failed_reason"
 
     private const val WORK_PERIODIC = "workbench_update_periodic"
     private const val WORK_LAUNCH = "workbench_update_launch"
     private const val WORK_RETRY = "workbench_update_retry"
-    private const val RETRY_MINUTES = 15L
+    private const val IDLE_RETRY_MINUTES = 15L
 
     const val ACTION_INSTALL_RESULT = "com.workbench.mobile.UPDATE_INSTALL_RESULT"
 
     private val mutex = Mutex()
+    private val installLock = Any()
     private val _state = MutableStateFlow(UpdateUiState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
+    /** True when the in-app "Dictation in progress will be lost" dialog should show. */
+    private val _restartPrompt = MutableStateFlow(false)
+    val restartPrompt: StateFlow<Boolean> = _restartPrompt.asStateFlow()
+
     private val startedActivities = AtomicInteger(0)
     @Volatile private var initialized = false
+
+    // In-memory only (lost with the process by design).
+    @Volatile private var statusText = ""
+    @Volatile private var working = false
+    @Volatile private var awaitingConfirm = false
+    @Volatile private var storedConfirm: Intent? = null
 
     val isAppInForeground: Boolean get() = startedActivities.get() > 0
 
@@ -88,22 +104,17 @@ object UpdateManager {
             initialized = true
         }
         val app = context.applicationContext as Application
-        val p = prefs(app)
-        _state.value = UpdateUiState(
-            status = p.getString(K_STATUS, "") ?: "",
-            latestName = p.getString(K_LATEST_NAME, null),
-            latestCode = if (p.contains(K_LATEST_CODE)) p.getLong(K_LATEST_CODE, 0L) else null,
-            lastCheckMs = p.getLong(K_LAST_CHECK, 0L)
-        )
+        statusText = prefs(app).getString(K_STATUS, "") ?: ""
+        publish(app)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 startedActivities.incrementAndGet()
             }
 
             override fun onActivityStopped(activity: Activity) {
-                if (startedActivities.decrementAndGet() <= 0 && hasPending(app)) {
-                    // App just went to background: try to install a waiting update shortly.
-                    enqueueOneTime(app, WORK_RETRY, delayMinutes = 0L, delaySeconds = 20L)
+                if (startedActivities.decrementAndGet() <= 0 && pending(app) != null) {
+                    // App just went to background: try to install the waiting update shortly (direct, no server call).
+                    enqueueRetry(app, delaySeconds = 20L)
                 }
             }
 
@@ -128,25 +139,73 @@ object UpdateManager {
                 .setConstraints(networkConstraints())
                 .build()
         )
-        enqueueOneTime(ctx, WORK_LAUNCH, 0L, 0L)
+        wm.enqueueUniqueWork(
+            WORK_LAUNCH,
+            ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<UpdateWorker>().setConstraints(networkConstraints()).build()
+        )
     }
 
-    private fun enqueueOneTime(ctx: Context, name: String, delayMinutes: Long, delaySeconds: Long) {
-        val req = OneTimeWorkRequestBuilder<UpdateWorker>()
-            .setConstraints(networkConstraints())
+    /** Retry/idle work: no network constraint, installs the APK already on disk. */
+    private fun enqueueRetry(ctx: Context, delayMinutes: Long = 0L, delaySeconds: Long = 0L) {
+        val req = OneTimeWorkRequestBuilder<UpdateRetryWorker>()
             .setInitialDelay(delayMinutes * 60 + delaySeconds, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork(name, ExistingWorkPolicy.REPLACE, req)
+        WorkManager.getInstance(ctx).enqueueUniqueWork(WORK_RETRY, ExistingWorkPolicy.REPLACE, req)
     }
 
     // ---- State helpers ----
 
-    private fun setStatus(ctx: Context, status: String, working: Boolean = false) {
-        prefs(ctx).edit().putString(K_STATUS, status).apply()
-        _state.value = _state.value.copy(status = status, working = working)
+    private class Pending(val code: Long, val name: String, val apk: File)
+
+    /** The verified APK waiting on disk for a version newer than the installed one. */
+    private fun pending(ctx: Context): Pending? {
+        val p = prefs(ctx)
+        val code = p.getLong(K_PENDING_CODE, 0L)
+        if (code <= 0L) return null
+        val apk = apkFile(ctx, code)
+        if (!apk.exists() || code <= installedVersionCode(ctx)) return null
+        return Pending(code, p.getString(K_PENDING_NAME, "").orEmpty(), apk)
     }
 
-    private fun hasPending(ctx: Context): Boolean = prefs(ctx).getLong(K_PENDING_CODE, 0L) > 0L
+    private fun failuresFor(ctx: Context, code: Long): Int {
+        val p = prefs(ctx)
+        return UpdatePolicy.failuresFor(p.getLong(K_ATTEMPT_CODE, 0L), p.getInt(K_ATTEMPTS, 0), code)
+    }
+
+    private fun resetAttempts(ctx: Context) {
+        prefs(ctx).edit()
+            .remove(K_ATTEMPT_CODE).remove(K_ATTEMPTS).remove(K_NEXT_ATTEMPT_MS).remove(K_FAILED_REASON)
+            .apply()
+    }
+
+    private fun publish(ctx: Context) {
+        val p = prefs(ctx)
+        val pend = pending(ctx)
+        val failures = pend?.let { failuresFor(ctx, it.code) } ?: 0
+        val exhausted = pend != null && UpdatePolicy.isExhausted(failures)
+        _state.value = UpdateUiState(
+            status = statusText,
+            working = working,
+            latestName = p.getString(K_LATEST_NAME, null),
+            latestCode = if (p.contains(K_LATEST_CODE)) p.getLong(K_LATEST_CODE, 0L) else null,
+            lastCheckMs = p.getLong(K_LAST_CHECK, 0L),
+            pendingVersionName = pend?.name,
+            pendingVersionCode = pend?.code,
+            readyToInstall = pend != null && !exhausted && !awaitingConfirm && !working,
+            awaitingConfirm = awaitingConfirm,
+            failedReason = p.getString(K_FAILED_REASON, null),
+            attempts = failures,
+            exhausted = exhausted
+        )
+    }
+
+    private fun setStatus(ctx: Context, status: String, working: Boolean = false) {
+        statusText = status
+        this.working = working
+        prefs(ctx).edit().putString(K_STATUS, status).apply()
+        publish(ctx)
+    }
 
     private fun updatesDir(ctx: Context): File =
         File(ctx.applicationContext.filesDir, "updates").also { it.mkdirs() }
@@ -173,6 +232,7 @@ object UpdateManager {
         val p = prefs(ctx)
         if (p.getLong(K_PENDING_CODE, 0L) <= installed) {
             p.edit().remove(K_PENDING_CODE).remove(K_PENDING_NAME).apply()
+            resetAttempts(ctx)
         }
     }
 
@@ -180,7 +240,7 @@ object UpdateManager {
 
     /**
      * Check the server, download + verify if newer, and install if idle.
-     * [manual] checks (Settings button) retry a previously failed version.
+     * [manual] checks (Settings button) reset the failed-attempt count.
      */
     suspend fun check(
         context: Context,
@@ -240,9 +300,7 @@ object UpdateManager {
                 }
             }
 
-        val now = System.currentTimeMillis()
-        prefs(ctx).edit().putLong(K_LAST_CHECK, now).apply()
-        _state.value = _state.value.copy(lastCheckMs = now)
+        prefs(ctx).edit().putLong(K_LAST_CHECK, System.currentTimeMillis()).apply()
 
         // Report installed version after every check (best effort).
         runCatching {
@@ -261,20 +319,22 @@ object UpdateManager {
             .putLong(K_LATEST_CODE, latest.versionCode)
             .putString(K_LATEST_NAME, latest.versionName)
             .apply()
-        _state.value = _state.value.copy(latestCode = latest.versionCode, latestName = latest.versionName)
 
         if (latest.versionCode <= installedCode) {
             setStatus(ctx, "Up to date")
             return
         }
-        if (!manual && prefs(ctx).getLong(K_FAILED_CODE, 0L) == latest.versionCode) {
-            setStatus(ctx, "Last install of v${latest.versionName} failed; use Check for updates to retry")
-            return
-        }
+        if (manual) resetAttempts(ctx)
 
         val apk = apkFile(ctx, latest.versionCode)
         val p = prefs(ctx)
+        // A different pending build is replaced by the newer one (download() clears old files).
         if (!(apk.exists() && p.getLong(K_PENDING_CODE, 0L) == latest.versionCode)) {
+            // Exhausted automatic retries stop everything until a manual Retry/Check.
+            if (UpdatePolicy.isExhausted(failuresFor(ctx, latest.versionCode)) && !manual) {
+                setStatus(ctx, failedStatus(ctx))
+                return
+            }
             setStatus(ctx, "Downloading v${latest.versionName}…", working = true)
             download(ctx, client, base, tok, latest, apk)
             p.edit()
@@ -282,7 +342,7 @@ object UpdateManager {
                 .putString(K_PENDING_NAME, latest.versionName)
                 .apply()
         }
-        tryInstall(ctx, latest.versionName, apk, latest.versionCode)
+        autoInstall(ctx, userInitiatedCheck = manual)
     }
 
     private fun download(
@@ -326,24 +386,162 @@ object UpdateManager {
 
     // ---- Install ----
 
-    /** Install a downloaded+verified APK if idle; otherwise leave it and schedule a retry. */
-    private fun tryInstall(ctx: Context, versionName: String, apk: File, versionCode: Long) {
-        if (!canRequestInstalls(ctx)) {
-            setStatus(ctx, "v$versionName downloaded; allow installs from this app to continue")
+    private fun failedStatus(ctx: Context): String =
+        "Update failed: " + (prefs(ctx).getString(K_FAILED_REASON, null) ?: "unknown error")
+
+    /** Apply the auto-install policy to the pending APK (silent when idle; never prompts). */
+    private fun autoInstall(ctx: Context, userInitiatedCheck: Boolean = false) {
+        val pend = pending(ctx) ?: run {
+            working = false
+            publish(ctx)
             return
         }
-        if (isAppInForeground || isBusy) {
-            setStatus(ctx, "v$versionName ready, waiting for idle")
-            enqueueOneTime(ctx, WORK_RETRY, RETRY_MINUTES, 0L)
-            return
+        val p = prefs(ctx)
+        val now = System.currentTimeMillis()
+        val failures = failuresFor(ctx, pend.code)
+        val nextAt = p.getLong(K_NEXT_ATTEMPT_MS, 0L)
+        val decision = UpdatePolicy.decide(
+            hasPendingApk = true,
+            canRequestInstalls = canRequestInstalls(ctx),
+            appStarted = isAppInForeground,
+            busy = isBusy,
+            failures = failures,
+            nowMs = now,
+            nextAttemptAtMs = nextAt,
+            userInitiated = false
+        )
+        when (decision) {
+            UpdatePolicy.Decision.INSTALL -> {
+                setStatus(ctx, "Installing v${pend.name}…", working = true)
+                startSession(ctx, pend, auto = true)
+            }
+            UpdatePolicy.Decision.WAIT_IDLE -> {
+                // Waiting for idle is not a failed attempt.
+                setStatus(
+                    ctx,
+                    if (userInitiatedCheck || isAppInForeground) "v${pend.name} ready; tap Restart now to install"
+                    else "v${pend.name} ready, waiting for idle"
+                )
+                UpdateNotifier.ready(ctx, pend.name)
+                enqueueRetry(ctx, delayMinutes = IDLE_RETRY_MINUTES)
+            }
+            UpdatePolicy.Decision.WAIT_BACKOFF -> {
+                setStatus(ctx, "v${pend.name} ready; retrying automatically")
+                UpdateNotifier.ready(ctx, pend.name)
+                enqueueRetry(ctx, delaySeconds = ((nextAt - now) / 1000L).coerceAtLeast(1L))
+            }
+            UpdatePolicy.Decision.NEEDS_PERMISSION ->
+                setStatus(ctx, "v${pend.name} downloaded; allow installs from this app to continue")
+            UpdatePolicy.Decision.EXHAUSTED -> setStatus(ctx, failedStatus(ctx))
+            UpdatePolicy.Decision.NONE -> setStatus(ctx, statusText)
         }
-        setStatus(ctx, "Installing v$versionName…", working = true)
-        install(ctx, apk, versionCode)
     }
 
-    /** Called from the worker retry path via [check]; also used directly if a pending APK exists. */
-    private fun install(ctx: Context, apk: File, versionCode: Long) {
+    /**
+     * Retry/idle trigger (UpdateRetryWorker, on-background): install the APK on disk directly,
+     * with no server call. Falls back to a normal check only when no APK is pending.
+     */
+    suspend fun retryInstall(context: Context) {
+        val ctx = context.applicationContext
+        if (!isOtaEnabled(ctx)) return
+        init(ctx)
+        if (pending(ctx) == null) {
+            check(ctx, manual = false)
+            return
+        }
+        mutex.withLock { withContext(Dispatchers.IO) { runCatching { autoInstall(ctx) }.onFailure {
+            Log.w(TAG, "retry install failed", it)
+        } } }
+    }
+
+    enum class RestartResult { STARTED, NO_PENDING, NEEDS_PERMISSION, DICTATION_PROMPT }
+
+    /**
+     * User-triggered install ("Restart now"): bypasses the foreground gate. If dictation is active and
+     * [force] is false, raises [restartPrompt] instead so the UI can confirm first.
+     */
+    suspend fun restartNow(context: Context, force: Boolean = false): RestartResult {
+        val ctx = context.applicationContext
+        init(ctx)
+        if (!force && isBusy) {
+            _restartPrompt.value = true
+            return RestartResult.DICTATION_PROMPT
+        }
+        _restartPrompt.value = false
+        return withContext(Dispatchers.IO) { startUserInstall(ctx) }
+    }
+
+    fun dismissRestartPrompt() {
+        _restartPrompt.value = false
+    }
+
+    /** Retry after exhausted/failed: reinstall the pending APK, or run a manual check if it is gone. */
+    suspend fun retry(context: Context, baseUrl: String? = null, token: String? = null) {
+        val ctx = context.applicationContext
+        init(ctx)
+        resetAttempts(ctx)
+        publish(ctx)
+        if (pending(ctx) != null) {
+            restartNow(ctx)
+        } else {
+            check(ctx, manual = true, baseUrl = baseUrl, token = token)
+        }
+    }
+
+    /** Notification action: install now, or open the app to confirm when dictation is active. */
+    suspend fun restartFromNotification(context: Context) {
+        val ctx = context.applicationContext
+        init(ctx)
+        if (isBusy) {
+            _restartPrompt.value = true
+            runCatching {
+                ctx.startActivity(
+                    Intent(ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure {
+                // Background activity start was blocked; offer a tappable notification instead.
+                UpdateNotifier.dictationBusy(ctx)
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { startUserInstall(ctx) }
+    }
+
+    private fun startUserInstall(ctx: Context): RestartResult {
+        val pend = pending(ctx) ?: run {
+            setStatus(ctx, "No update ready to install")
+            return RestartResult.NO_PENDING
+        }
+        if (!canRequestInstalls(ctx)) {
+            setStatus(ctx, "v${pend.name} downloaded; allow installs from this app to continue")
+            return RestartResult.NEEDS_PERMISSION
+        }
+        // A user action starts a fresh attempt cycle.
+        resetAttempts(ctx)
+        UpdateNotifier.cancelReady(ctx)
+        UpdateNotifier.cancelFailed(ctx)
+        // If the confirm prompt is still held in memory and we are visible, just show it.
+        if (storedConfirm != null && isAppInForeground && launchStoredConfirm(ctx)) return RestartResult.STARTED
+        setStatus(ctx, "Installing v${pend.name}…", working = true)
+        startSession(ctx, pend, auto = false)
+        return RestartResult.STARTED
+    }
+
+    private fun startSession(ctx: Context, pend: Pending, auto: Boolean) {
+        runCatching {
+            synchronized(installLock) { install(ctx, pend.apk, pend.code, auto) }
+        }.onFailure {
+            Log.w(TAG, "could not start install session", it)
+            onInstallFailed(ctx, pend.code, PackageInstaller.STATUS_FAILURE, it.message ?: "could not start install", auto)
+        }
+    }
+
+    private fun install(ctx: Context, apk: File, versionCode: Long, auto: Boolean) {
         val installer = ctx.packageManager.packageInstaller
+        // Drop sessions left over from earlier attempts so only one install is in flight.
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
+        storedConfirm = null
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(ctx.packageName)
             setSize(apk.length())
@@ -363,6 +561,7 @@ object UpdateManager {
                 action = ACTION_INSTALL_RESULT
                 setPackage(ctx.packageName)
                 putExtra(InstallReceiver.EXTRA_VERSION_CODE, versionCode)
+                putExtra(InstallReceiver.EXTRA_AUTO, auto)
             }
             // Mutable is required so the system can attach the status extras.
             val pi = PendingIntent.getBroadcast(
@@ -375,16 +574,83 @@ object UpdateManager {
 
     // ---- Results from InstallReceiver ----
 
-    internal fun onInstallFailed(ctx: Context, versionCode: Long, reason: String) {
+    /** The system needs the user to confirm: launch now if visible, else hold it and notify. */
+    internal fun onConfirmRequired(context: Context, confirm: Intent) {
+        val ctx = context.applicationContext
         init(ctx)
-        prefs(ctx).edit().putLong(K_FAILED_CODE, versionCode).apply()
-        apkFile(ctx, versionCode).delete()
-        prefs(ctx).edit().remove(K_PENDING_CODE).remove(K_PENDING_NAME).apply()
-        setStatus(ctx, "Failed: $reason")
+        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        awaitingConfirm = true
+        working = false
+        statusText = "Waiting for install confirmation"
+        prefs(ctx).edit().putString(K_STATUS, statusText).apply()
+        when (UpdatePolicy.confirmAction(isAppInForeground)) {
+            UpdatePolicy.ConfirmAction.LAUNCH_NOW -> {
+                storedConfirm = null
+                runCatching { ctx.startActivity(confirm) }
+                    .onFailure {
+                        Log.w(TAG, "could not launch confirm UI", it)
+                        storedConfirm = confirm
+                    }
+            }
+            UpdatePolicy.ConfirmAction.STORE_AND_NOTIFY -> {
+                // Never start an activity from the background; hold the intent until the app is opened.
+                storedConfirm = confirm
+                UpdateNotifier.finishUpdating(ctx)
+            }
+        }
+        publish(ctx)
     }
 
-    internal fun onAwaitingUserAction(ctx: Context) {
+    /** Launch a held confirm intent, if any. Called when MainActivity starts/resumes. */
+    fun launchStoredConfirm(context: Context): Boolean {
+        val intent = storedConfirm ?: return false
+        storedConfirm = null
+        val ctx = context.applicationContext
+        UpdateNotifier.cancelFinish(ctx)
+        return runCatching { context.startActivity(intent) }
+            .onFailure { Log.w(TAG, "could not launch confirm UI", it) }
+            .isSuccess
+    }
+
+    internal fun onInstallFailed(context: Context, versionCode: Long, status: Int, reason: String, auto: Boolean) {
+        val ctx = context.applicationContext
         init(ctx)
-        setStatus(ctx, "Waiting for install confirmation")
+        awaitingConfirm = false
+        storedConfirm = null
+        val p = prefs(ctx)
+
+        if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            // The user dismissed the confirmation: not a failure; keep the APK and offer Restart now again.
+            setStatus(ctx, "Install cancelled")
+            return
+        }
+        if (UpdatePolicy.isCorruptFailure(status)) {
+            // Bad APK: discard so the next check downloads a fresh copy.
+            apkFile(ctx, versionCode).delete()
+            p.edit().remove(K_PENDING_CODE).remove(K_PENDING_NAME).apply()
+        }
+        p.edit().putString(K_FAILED_REASON, reason).apply()
+
+        var notifyUser = !auto
+        if (auto) {
+            val failures = failuresFor(ctx, versionCode) + 1
+            val delay = UpdatePolicy.retryDelayMinutes(failures)
+            p.edit()
+                .putLong(K_ATTEMPT_CODE, versionCode)
+                .putInt(K_ATTEMPTS, failures)
+                .putLong(K_NEXT_ATTEMPT_MS, UpdatePolicy.nextAttemptAtMs(System.currentTimeMillis(), failures))
+                .apply()
+            if (delay != null) {
+                enqueueRetry(ctx, delayMinutes = delay)
+            } else {
+                notifyUser = true // exhausted: stop retrying and tell the user
+            }
+        }
+        val exhausted = UpdatePolicy.isExhausted(failuresFor(ctx, versionCode))
+        setStatus(
+            ctx,
+            if (auto && !exhausted) "Update failed: $reason (will retry)" else "Update failed: $reason"
+        )
+        if (notifyUser) UpdateNotifier.failed(ctx, reason)
     }
 }
