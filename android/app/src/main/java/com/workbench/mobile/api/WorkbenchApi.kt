@@ -663,8 +663,21 @@ data class ConfirmationRecord(
     val summary: String = "",
     val status: String = "pending",
     @SerialName("risk_level") val riskLevel: Double? = null,
-    @SerialName("risk_confidence") val riskConfidence: Double? = null
+    @SerialName("risk_confidence") val riskConfidence: Double? = null,
+    val args: kotlinx.serialization.json.JsonElement? = null
 )
+
+@Serializable
+data class HermesProviderLite(val provider: String = "", val configured: Boolean = false)
+
+@Serializable
+data class HermesStatusLite(
+    val installed: Boolean = false,
+    val providers: List<HermesProviderLite> = emptyList()
+)
+
+@Serializable
+data class HermesSkillEntry(val name: String = "", val description: String = "")
 
 @Serializable
 data class CoordinatorSessionInfo(
@@ -1599,11 +1612,13 @@ class WorkbenchApi(
     suspend fun frontdoorCreateChat(
         message: String,
         model: String = "auto",
-        attachments: List<FrontdoorAttachment> = emptyList()
+        attachments: List<FrontdoorAttachment> = emptyList(),
+        engine: String? = null
     ): RunRecord {
         val payload = buildJsonObject {
             put("message", message)
-            put("model", model)
+            if (engine != null) put("engine", engine)
+            if (engine != "hermes") put("model", model)
             putAttachments(attachments)
         }.toString()
         return post<FrontdoorCreateResponse>("/api/frontdoor/chats", payload).chat
@@ -1672,6 +1687,15 @@ class WorkbenchApi(
         get("/api/mcp/confirmations?chat_id=${enc(chatId)}&status=pending")
     suspend fun mcpApprove(token: String) { rawRequest("POST", "/api/mcp/confirmations/${enc(token)}/approve", "{}") }
     suspend fun mcpDeny(token: String) { rawRequest("POST", "/api/mcp/confirmations/${enc(token)}/deny", "{}") }
+    suspend fun mcpBatchConfirm(tokens: List<String>, approve: Boolean) {
+        val payload = buildJsonObject {
+            put("tokens", kotlinx.serialization.json.JsonArray(tokens.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            put("decision", if (approve) "approve" else "deny")
+        }.toString()
+        rawRequest("POST", "/api/mcp/confirmations/batch", payload)
+    }
+    suspend fun hermesStatus(): HermesStatusLite = get("/api/frontdoor/hermes/status")
+    suspend fun hermesSkills(): List<HermesSkillEntry> = get("/api/frontdoor/hermes/skills")
 
     // ---- Quick Notes ----
     suspend fun listQuickNotes(view: String = "all", q: String = ""): List<QuickNote> {

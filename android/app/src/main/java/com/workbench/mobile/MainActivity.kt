@@ -184,6 +184,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.runtime.mutableIntStateOf
 import com.workbench.mobile.ui.screens.FlowsScreen
@@ -458,6 +459,7 @@ private fun WorkbenchNativeApp(
     var showConnectionSheet by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
     var pendingDeleteProfile by remember { mutableStateOf<ServerProfile?>(null) }
+    var showWebUi by remember { mutableStateOf(false) }
 
     var currentTab by remember { mutableStateOf(WbTab.HOME) }
     var pendingNotePath by remember { mutableStateOf<String?>(null) }
@@ -477,6 +479,12 @@ private fun WorkbenchNativeApp(
     val latestAutoSwitch by rememberUpdatedState(autoSwitch)
     val latestShowPairing by rememberUpdatedState(showPairingScreen)
     val latestConnectedRoute by rememberUpdatedState(connectedRoute)
+
+    // The web UI's storage belongs to one profile and token; wipe it as soon as either changes.
+    LaunchedEffect(activeProfile?.id, activeProfile?.token) {
+        val p = activeProfile ?: return@LaunchedEffect
+        com.workbench.mobile.ui.screens.WebUiStorage.syncOwner(context, p.id, p.token)
+    }
 
     LaunchedEffect(connectedRoute?.route?.url) {
         store.setLastActiveRouteUrl(connectedRoute?.route?.url)
@@ -895,6 +903,14 @@ private fun WorkbenchNativeApp(
                                 )
                             },
                             actions = {
+                                IconButton(onClick = { showWebUi = true }) {
+                                    Icon(
+                                        Icons.Default.Public,
+                                        contentDescription = "Open web UI",
+                                        tint = Zinc400,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 IconButton(onClick = { currentTab = WbTab.ATTENTION }) {
                                     BadgedBox(
                                         badge = {
@@ -1151,6 +1167,14 @@ private fun WorkbenchNativeApp(
 
             com.workbench.mobile.ui.UpdateRestartDialog()
 
+            if (showWebUi) {
+                com.workbench.mobile.ui.screens.WebUiScreen(
+                    routeUrl = currentRoute.route.url,
+                    token = currentProfile.token,
+                    onClose = { showWebUi = false }
+                )
+            }
+
             if (showProjectSwitcher) {
                 GlobalProjectSwitcherDialog(
                     projects = globalProjects,
@@ -1241,6 +1265,7 @@ private fun WorkbenchNativeApp(
                 Button(
                     onClick = {
                         store.deleteProfile(toDelete.id)
+                        com.workbench.mobile.ui.screens.WebUiStorage.wipe(context)
                         profiles = store.getProfiles()
                         activeProfile = store.getActiveProfile()
                         if (connectedRoute != null && activeProfile == null) connectedRoute = null
