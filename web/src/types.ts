@@ -932,6 +932,22 @@ export interface TskActivity {
 
 export type TskStatus = "open" | "ready" | "started" | "blocked" | "review" | "done";
 
+/** A timed reminder on a tsk task (Workbench-owned; tsk only stores a due day). */
+export interface TskReminder {
+  id: string;
+  task_id: string;
+  task_number: number | null;
+  task_title: string;
+  project: string | null;
+  /** RFC 3339 UTC. */
+  remind_at: string;
+  note: string;
+  created_at: string;
+  /** done = dismissed in the Needs Attention inbox. */
+  state: "scheduled" | "due" | "snoozed" | "done";
+  snoozed_until: string | null;
+}
+
 export interface TskTask {
   id: string;
   number: number;
@@ -1539,6 +1555,7 @@ export type AttentionKind =
   | "pr_failing_ci"
   | "pr_needs_review"
   | "tsk_blocked"
+  | "tsk_reminder"
   | "mcp_confirmation"
   | "hermes_budget"
   | "notification";

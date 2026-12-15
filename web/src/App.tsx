@@ -536,6 +536,8 @@ function AppShell() {
                 openFrontdoorChat(msg.item.chat_id);
               } else if (msg.item.run_id) {
                 navigate("runs", { run: msg.item.run_id });
+              } else if (msg.item.kind === "tsk_reminder" && msg.item.task_id) {
+                navigate("tasks", { task: msg.item.task_id });
               } else {
                 setAttentionOpen(true);
               }
@@ -1497,7 +1499,7 @@ function AppShell() {
         }}
         onOpenRun={openRun}
         onOpenPr={openPr}
-        onOpenTasks={() => setTab("tasks")}
+        onOpenTasks={(taskId) => (taskId ? navigate("tasks", { task: taskId }) : setTab("tasks"))}
         onOpenRunsTab={() => setTab("runs")}
         onToast={showGlobalToast}
       />

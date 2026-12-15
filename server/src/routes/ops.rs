@@ -9,7 +9,7 @@ use crate::{
     error::{AppError, AppResult},
     models::ProjectRecord,
     services::{
-        jev, tsk,
+        jev, task_reminders, tsk,
         vibexp::{self, VibexpStatus},
     },
     state::AppState,
@@ -468,4 +468,64 @@ pub async fn vibexp_search(Query(q): Query<VxScopeQuery>) -> AppResult<Json<Valu
             .await
             .map_err(vx_err)?,
     ))
+}
+
+
+// ---------- task reminders ----------
+
+#[derive(Debug, Deserialize)]
+pub struct TskRemindersQuery {
+    /// Task number or UUID; omit for every reminder.
+    pub task: Option<String>,
+    /// Also return reminders already dismissed in the inbox.
+    #[serde(default)]
+    pub include_done: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TskReminderReq {
+    /// Task number or UUID.
+    pub task: String,
+    /// RFC 3339 time, or an offset like `30m`, `2h`, `1d`.
+    pub remind_at: String,
+    pub note: Option<String>,
+}
+
+pub async fn list_tsk_reminders(
+    State(state): State<AppState>,
+    Query(q): Query<TskRemindersQuery>,
+) -> AppResult<Json<Vec<task_reminders::Reminder>>> {
+    let items = task_reminders::list(&state.pool, q.task.as_deref(), q.include_done)
+        .await?;
+    Ok(Json(items))
+}
+
+pub async fn create_tsk_reminder(
+    State(state): State<AppState>,
+    Json(req): Json<TskReminderReq>,
+) -> AppResult<Json<task_reminders::Reminder>> {
+    require_id(&req.task)?;
+    let r = task_reminders::create(&state.pool, &req.task, &req.remind_at, req.note.as_deref())
+        .await
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("remind_at") {
+                AppError::BadRequest(msg)
+            } else {
+                tsk_err(e)
+            }
+        })?;
+    // A reminder set for "now" alerts on this refresh instead of the next tick.
+    let _ = state.attention.refresh(&state.pool, false).await;
+    Ok(Json(r))
+}
+
+pub async fn delete_tsk_reminder(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    let removed = task_reminders::delete(&state.pool, &id)
+        .await?;
+    if !removed {
+        return Err(AppError::NotFound(format!("unknown reminder: {id}")));
+    }
+    let _ = state.attention.refresh(&state.pool, false).await;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }

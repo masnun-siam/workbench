@@ -183,6 +183,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/quick-notes/{id}/promotions", post(quick_notes::record_quick_note_promotion))
         .route("/api/tsk/tasks", get(ops::list_tsk_tasks).post(ops::create_tsk_task))
         .route("/api/tsk/suggest", post(ops::suggest_tsk_task))
+        .route("/api/tsk/reminders", get(ops::list_tsk_reminders).post(ops::create_tsk_reminder))
+        .route("/api/tsk/reminders/{id}", delete(ops::delete_tsk_reminder))
         .route("/api/tsk/tasks/{id}", get(ops::get_tsk_task).patch(ops::edit_tsk_task))
         .route("/api/tsk/tasks/{id}/status", post(ops::update_tsk_status))
         .route("/api/tsk/tasks/{id}/steps", post(ops::update_tsk_step))
