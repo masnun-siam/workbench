@@ -43,15 +43,19 @@ pub fn due(run: &RunRecord, minutes: u32, last_nudge: Option<DateTime<Utc>>, now
         && last_nudge.is_none_or(|t| (now - t).num_seconds() >= secs)
 }
 
-/// The prompt for this run's engine: Antigravity has its own (no AskUserQuestion or Monitor tools).
-/// An empty Antigravity prompt (e.g. saved by an older client) means its default.
+/// The prompt for this run's engine: Claude uses `idle_nudge_prompt`; Antigravity keeps its own
+/// setting (`idle_nudge_prompt_agy`, empty means its default); any other adapter uses the default
+/// it declares (no AskUserQuestion or Monitor tools to mention).
 pub fn prompt_for(engine: &str, settings: &WorkbenchSettings) -> String {
-    if engine != "agy" {
-        return settings.idle_nudge_prompt.trim().to_string();
-    }
-    match settings.idle_nudge_prompt_agy.trim() {
-        "" => crate::models::default_idle_nudge_prompt_agy(),
-        p => p.to_string(),
+    match engine {
+        "agy" => match settings.idle_nudge_prompt_agy.trim() {
+            "" => crate::models::default_idle_nudge_prompt_agy(),
+            p => p.to_string(),
+        },
+        other => match super::adapters::get(other) {
+            Some(a) if other != "claude" => a.idle_nudge_default(),
+            _ => settings.idle_nudge_prompt.trim().to_string(),
+        },
     }
 }
 
@@ -137,6 +141,9 @@ mod tests {
             idle_since: idle_min.map(|m| (now - chrono::Duration::minutes(m)).to_rfc3339()),
             auto_end_checked_at: None,
             idle_nudges: nudges,
+            model: None,
+            skill_path: None,
+            sent_prompt: None,
         }
     }
 
@@ -163,6 +170,9 @@ mod tests {
         assert_eq!(prompt_for("agy", &s), "agy nudge");
         s.idle_nudge_prompt_agy = "  ".into();
         assert_eq!(prompt_for("agy", &s), crate::models::default_idle_nudge_prompt_agy());
+        // Other adapters use their own default; unknown engines fall back to the Claude prompt.
+        assert!(prompt_for("opencode", &s).contains("question tool"));
+        assert_eq!(prompt_for("whatever", &s), "claude nudge");
     }
 
     #[test]

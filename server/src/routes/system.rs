@@ -286,12 +286,8 @@ pub async fn update_settings(
     State(state): State<AppState>,
     Json(payload): Json<WorkbenchSettings>,
 ) -> AppResult<Json<WorkbenchSettings>> {
-    if !matches!(payload.default_engine.as_str(), "claude" | "agy") {
-        return Err(AppError::BadRequest(format!(
-            "Invalid default_engine '{}': must be 'claude' or 'agy'",
-            payload.default_engine
-        )));
-    }
+    crate::services::adapters::require(&payload.default_engine)
+        .map_err(|e| AppError::BadRequest(e.replacen("Invalid engine", "Invalid default_engine", 1)))?;
     if !crate::models::is_valid_permission_mode(&payload.default_permission_mode) {
         return Err(AppError::BadRequest(format!(
             "Invalid default_permission_mode '{}': must be 'accept-edits', 'auto', 'plan', or 'bypass'",

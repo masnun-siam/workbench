@@ -1,6 +1,5 @@
 // @ui-tokens
 import { useEffect, useRef, useState } from "react";
-import Select from "../components/Select";
 import { useFollow } from "../lib/useFollow";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -43,6 +42,7 @@ import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import { filterRunsByView, RUN_VIEWS, RUNS_FETCH_LIMIT, runViewCounts, sortRuns, type RunViewId } from "../lib/runList";
 import { closeView, useTab, useUrlParam } from "../lib/urlState";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { EngineSelect } from "../components/AgentSelect";
 
 type View = "runs" | "coordinator" | "terminal";
 
@@ -96,7 +96,7 @@ export function RunsPage({
   // Terminal folder follows the global project; "Home Directory" is a local-only override.
   const globalPath = projects.find((p) => p.id === selectedProjectId)?.path ?? "";
   const [ptyCwd, setPtyCwd] = useFollow(globalPath);
-  const [ptyCmd, setPtyCmd] = useState<"shell" | "claude" | "agy">("shell");
+  const [ptyCmd, setPtyCmd] = useState<string>("shell");
   const [ptySendText, setPtySendText] = useState("");
   const [ptyForceSend, setPtyForceSend] = useState(false);
   const [ptyError, setPtyError] = useState("");
@@ -169,7 +169,7 @@ export function RunsPage({
   const runOwnedPtyCount = ptySessions.filter((s) => s.run_id && !tabPtySessions.includes(s)).length;
   const blockedPtyCount = tabPtySessions.filter((s) => s.status === "blocked").length;
 
-  const openPty = async (cwdOverride?: string, cmdOverride?: "shell" | "claude" | "agy") => {
+  const openPty = async (cwdOverride?: string, cmdOverride?: string) => {
     if (openingPty) return;
     setPtyError("");
     setOpeningPty(true);
@@ -470,15 +470,12 @@ export function RunsPage({
           />
         </div>
         <Field label="Type">
-          <Select
+          <EngineSelect
             value={ptyCmd}
-            onChange={(e) => setPtyCmd(e.target.value as "shell" | "claude" | "agy")}
+            onChange={setPtyCmd}
+            extra={[{ value: "shell", label: "Shell" }]}
             className="w-full rounded-lg border border-line bg-raised px-2 text-caption text-fg"
-          >
-            <option value="shell">Shell</option>
-            <option value="claude">Claude</option>
-            <option value="agy">Antigravity</option>
-          </Select>
+          />
         </Field>
         <button
           type="button"

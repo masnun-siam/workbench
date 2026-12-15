@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, ChevronDown, Play } from "lucide-react";
 import type { Engine, PermissionMode } from "../../types";
+import { useAgents } from "../../lib/agents";
 import { useDialogLayer } from "../ui/Dialog";
 import { PermissionModeChip } from "../ui/PermissionModeChip";
 import { PermissionModeSelect } from "../ui/PermissionModeSelect";
@@ -79,6 +80,7 @@ interface Props {
 export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, openSignal, suggestion }: Props) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<PrAgent | null>(null);
+  const agents = useAgents();
   const [opts, setOpts] = useState<LaunchOptions>({ engine: defaultEngine, permission_mode: defaultPermissionMode, mode: "simple" });
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -201,7 +203,7 @@ export function AgentMenu({ defaultEngine, defaultPermissionMode, onLaunch, open
                   label="Engine"
                   value={opts.engine}
                   onChange={(v) => setOpts({ ...opts, engine: v as Engine })}
-                  options={(["claude", "agy"] as Engine[]).map((e) => ({ value: e, label: e }))}
+                  options={agents.map((a) => ({ value: a.id, label: a.id }))}
                 />
               </div>
               <div>

@@ -1,8 +1,108 @@
+use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::models::{PendingQuestion, QuestionItem, QuestionOption};
+use crate::{
+    models::{PendingQuestion, QuestionItem, QuestionOption},
+    services::transcript,
+};
 
-use super::NormalizedEvent;
+use super::{AgentAdapter, Capabilities, LaunchReq, NormalizedEvent, PollCtx, PollOutcome, ResumeReq, SkillDelivery};
+
+/// Claude Code: runs skills natively and appends JSONL to `~/.claude/projects/...`.
+pub struct ClaudeAdapter;
+
+#[async_trait]
+impl AgentAdapter for ClaudeAdapter {
+    fn id(&self) -> &'static str {
+        "claude"
+    }
+    fn label(&self) -> &'static str {
+        "Claude Code"
+    }
+    fn binary(&self) -> &'static str {
+        "claude"
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { usage: true, models: false }
+    }
+    fn skill_delivery(&self) -> SkillDelivery {
+        SkillDelivery::Native
+    }
+    fn idle_nudge_default(&self) -> String {
+        crate::models::default_idle_nudge_prompt()
+    }
+    fn terminal_argv(&self) -> Vec<String> {
+        vec!["claude".into(), "--permission-mode".into(), "auto".into()]
+    }
+    fn assigns_session_id(&self) -> bool {
+        true
+    }
+    fn initial_cursor(&self) -> i64 {
+        0
+    }
+
+    fn launch_argv(&self, req: &LaunchReq) -> Vec<String> {
+        let mut argv: Vec<String> =
+            vec!["claude".into(), "--permission-mode".into(), map_permission_mode(req.permission_mode).into()];
+        if let Some(sid) = req.session_id {
+            argv.push("--session-id".into());
+            argv.push(sid.into());
+        }
+        argv.push(req.prompt.into());
+        argv
+    }
+
+    fn resume_argv(&self, req: &ResumeReq) -> Vec<String> {
+        let mut argv: Vec<String> = vec![
+            "claude".into(),
+            "--resume".into(),
+            req.session_id.into(),
+            "--permission-mode".into(),
+            map_permission_mode(req.permission_mode).into(),
+        ];
+        if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
+            argv.push(p.into());
+        }
+        argv
+    }
+
+    async fn transcript_end(&self, cwd: &str, session_id: &str) -> i64 {
+        transcript::claude_transcript_path(cwd, session_id)
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len() as i64)
+            .unwrap_or(0)
+    }
+
+    /// The cursor is a byte offset into the session's JSONL file; only whole lines are read.
+    async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>> {
+        let run = ctx.run;
+        let cursor = ctx.cursor;
+        let Some(sid) = run.provider_session_id.as_deref() else { return Ok(None) };
+        let Some(path) = transcript::claude_transcript_path(&run.repo_path, sid) else { return Ok(None) };
+        let len = tokio::fs::metadata(&path).await?.len() as i64;
+        if len <= cursor {
+            return Ok(None);
+        }
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let mut f = tokio::fs::File::open(&path).await?;
+        f.seek(std::io::SeekFrom::Start(cursor as u64)).await?;
+        let mut buf = Vec::with_capacity((len - cursor) as usize);
+        f.take((len - cursor) as u64).read_to_end(&mut buf).await?;
+        let Some(last_nl) = buf.iter().rposition(|b| *b == b'\n') else { return Ok(None) };
+        let complete = &buf[..=last_nl];
+        let mut events = Vec::new();
+        for line in complete.split(|b| *b == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else { continue };
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(ev) = transcript::map_claude_line(line, ctx.sent_prompt) {
+                events.push((ev, Some(line.to_string())));
+            }
+        }
+        Ok(Some(PollOutcome { session_id: None, events, cursor: cursor + complete.len() as i64 }))
+    }
+}
 
 pub fn map_permission_mode(mode: &str) -> &'static str {
     match mode {
@@ -273,7 +373,7 @@ fn parse_options(arr: Option<&Vec<Value>>) -> Vec<QuestionOption> {
     .unwrap_or_default()
 }
 
-fn extract_ask_user_question(input: &Value) -> Option<PendingQuestion> {
+pub(crate) fn extract_ask_user_question(input: &Value) -> Option<PendingQuestion> {
     let questions: Vec<QuestionItem> = input
         .get("questions")
         .and_then(|q| q.as_array())

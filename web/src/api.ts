@@ -25,6 +25,8 @@ import type {
   MakeSource,
   MakeTarget,
   DocCommentRecord,
+  AgentEndpoint,
+  AgentInfo,
   Engine,
   GitHubIssue,
   GitHubIssueDetail,
@@ -197,6 +199,21 @@ export const api = {
   connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
   getSettings: () => req<WorkbenchSettings>("/api/settings"),
   jevUsage: () => req<JevUsage>("/api/jev/usage"),
+  listAgents: () => req<AgentInfo[]>("/api/agents"),
+  listAgentEndpoints: () => req<AgentEndpoint[]>("/api/agent-endpoints"),
+  createAgentEndpoint: (body: { name: string; id?: string; base_url: string; models: string[]; api_key?: string }) =>
+    req<AgentEndpoint>("/api/agent-endpoints", { method: "POST", body: JSON.stringify(body) }),
+  /** `api_key`: omit to keep the stored key, "" to remove it. */
+  updateAgentEndpoint: (
+    id: string,
+    body: Partial<{ name: string; base_url: string; models: string[]; api_key: string }>
+  ) =>
+    req<AgentEndpoint>(`/api/agent-endpoints/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteAgentEndpoint: (id: string) =>
+    req<{ deleted: boolean }>(`/api/agent-endpoints/${encodeURIComponent(id)}`, { method: "DELETE" }),
   agentsUsage: (refresh = false) =>
     req<AgentsUsageSnapshot>(`/api/agents/usage${refresh ? "?refresh=1" : ""}`),
   prTriage: (id: string, prs: unknown[]) =>
@@ -640,6 +657,7 @@ export const api = {
     title: string;
     skill_id: string;
     engine: Engine;
+    model?: string;
     project_id?: string | null;
     permission_mode?: PermissionMode;
     default_args?: string;
@@ -675,6 +693,8 @@ export const api = {
     title?: string;
     prompt: string;
     engine?: Engine | "hermes";
+    /** "<endpoint>/<model>" (opencode). */
+    model?: string;
     permission_mode?: PermissionMode;
     issue_number?: number;
     github_repo?: string;
@@ -708,6 +728,7 @@ export const api = {
     project_id?: string;
     skill_id: string;
     engine: Engine;
+    model?: string;
     permission_mode: PermissionMode;
     max_parallel: number;
     issues: { number: number; title?: string; github_repo: string }[];
@@ -757,7 +778,8 @@ export const api = {
   listPtySessions: () => req<PtySessionInfo[]>("/api/pty/sessions"),
   createPtySession: (body: {
     cwd?: string;
-    command?: "shell" | "claude" | "agy";
+    /** "shell" or an agent id from `listAgents`. */
+    command?: string;
     name?: string;
     cols?: number;
     rows?: number;
@@ -1083,6 +1105,7 @@ export const api = {
     make_target?: string | null;
     project_id?: string | null;
     engine?: Engine | "hermes";
+    model?: string | null;
     permission_mode?: PermissionMode;
     schedule_preset?: string;
     cron_expr: string;
@@ -1107,6 +1130,8 @@ export const api = {
       make_target: string;
       project_id: string | null;
       engine: Engine | "hermes";
+      /** "" clears it. */
+      model: string;
       permission_mode: PermissionMode;
       schedule_preset: string;
       cron_expr: string;

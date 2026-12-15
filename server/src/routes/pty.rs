@@ -22,7 +22,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct CreatePtyReq {
     pub cwd: Option<String>,
-    pub command: Option<String>, // "shell" | "claude" | "agy"
+    pub command: Option<String>, // "shell" or an agent adapter id
     pub name: Option<String>,
     pub cols: Option<u16>,
     pub rows: Option<u16>,
@@ -90,9 +90,11 @@ pub async fn create_pty_session(
         return Err(AppError::BadRequest(format!("Directory does not exist: {cwd}")));
     }
     let command = req.command.unwrap_or_else(|| "shell".to_string());
-    if !matches!(command.as_str(), "shell" | "claude" | "agy") {
+    if command != "shell" && crate::services::adapters::get(&command).is_none() {
+        let ids: Vec<&str> = crate::services::adapters::all().iter().map(|a| a.id()).collect();
         return Err(AppError::BadRequest(format!(
-            "Invalid PTY command '{command}': must be 'shell', 'claude', or 'agy'"
+            "Invalid PTY command '{command}': must be 'shell' or one of {}",
+            ids.join(", ")
         )));
     }
     let info = state

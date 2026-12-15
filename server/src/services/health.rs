@@ -34,7 +34,8 @@ static CACHE: OnceLock<Mutex<Option<OutdatedCache>>> = OnceLock::new();
 /// Probes every CLI Workbench depends on. With `refresh`, runs `brew update`
 /// first and ignores the cached `brew outdated` answer (Settings › Re-check).
 pub async fn check_cli_tools(refresh: bool) -> Vec<CliToolStatus> {
-    let tools = ["claude", "agy", "hc", "gh", "slackcli", "obsidian", "vibexp", "tsk", "jev", "ketch"];
+    let mut tools: Vec<&'static str> = super::adapters::all().iter().map(|a| a.binary()).collect();
+    tools.extend(["hc", "gh", "slackcli", "obsidian", "vibexp", "tsk", "jev", "ketch"]);
     let mut handles = Vec::with_capacity(tools.len());
 
     for name in tools {

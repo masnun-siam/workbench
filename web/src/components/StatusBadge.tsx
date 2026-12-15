@@ -43,6 +43,8 @@ export function StatusBadge({
   );
 }
 
+const ENGINE_BADGE_LABELS: Record<string, string> = { claude: "Claude", agy: "Antigravity", opencode: "opencode" };
+
 export function EngineBadge({ engine }: { engine: string }) {
   const isClaude = engine === "claude";
   return (
@@ -53,7 +55,7 @@ export function EngineBadge({ engine }: { engine: string }) {
           : "bg-sky-500/10 text-sky-300 border-sky-500/25"
       }`}
     >
-      {isClaude ? "Claude" : "Antigravity"}
+      {ENGINE_BADGE_LABELS[engine] ?? engine}
     </span>
   );
 }

@@ -17,7 +17,7 @@ use crate::{
     services::{
         coordinator_control,
         coordinator_monitor::{self, CoordinatorRunSummary},
-        coordinator_proxy,
+        agent_endpoints, coordinator_proxy,
         github, issue_readiness, jev, projects, question_hint,
         runner::make_run_record,
     },
@@ -32,6 +32,8 @@ pub struct CreateRunReq {
     pub title: Option<String>,
     pub prompt: String,
     pub engine: Option<String>,
+    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    pub model: Option<String>,
     pub permission_mode: Option<String>,
     pub issue_number: Option<i64>,
     pub github_repo: Option<String>,
@@ -65,6 +67,7 @@ pub struct BatchDispatchReq {
     pub project_id: Option<String>,
     pub skill_id: String,
     pub engine: Option<String>,
+    pub model: Option<String>,
     pub permission_mode: Option<String>,
     pub max_parallel: Option<i64>,
     pub issues: Vec<BatchIssueItem>,
@@ -161,11 +164,10 @@ pub async fn create_run(
     }
 
     let engine = req.engine.unwrap_or(settings.default_engine);
-    if !matches!(engine.as_str(), "claude" | "agy") {
-        return Err(AppError::BadRequest(format!(
-            "Invalid engine '{engine}': must be 'claude' or 'agy'"
-        )));
-    }
+    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
+    let model = agent_endpoints::validate_model(&state.pool, &engine, req.model.as_deref())
+        .await
+        .map_err(AppError::BadRequest)?;
     let permission_mode = req
         .permission_mode
         .unwrap_or(settings.default_permission_mode);
@@ -219,6 +221,7 @@ pub async fn create_run(
         queued,
     );
     record.mode = mode;
+    record.model = model;
     record.pr_number = req.pr_number.filter(|n| *n > 0);
 
     let saved = state
@@ -464,11 +467,10 @@ pub async fn dispatch_batch(
     }
     let settings = db::get_settings(&state.pool).await?;
     let engine = req.engine.unwrap_or(settings.default_engine);
-    if !matches!(engine.as_str(), "claude" | "agy") {
-        return Err(AppError::BadRequest(format!(
-            "Invalid engine '{engine}': must be 'claude' or 'agy'"
-        )));
-    }
+    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
+    let model = agent_endpoints::validate_model(&state.pool, &engine, req.model.as_deref())
+        .await
+        .map_err(AppError::BadRequest)?;
     let permission_mode = req
         .permission_mode
         .unwrap_or(settings.default_permission_mode);
@@ -512,8 +514,8 @@ pub async fn dispatch_batch(
     let now = Utc::now().to_rfc3339();
 
     sqlx::query(
-        "INSERT INTO dispatch_batches (id, project_id, skill_id, engine, permission_mode, max_parallel, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'running', ?)",
+        "INSERT INTO dispatch_batches (id, project_id, skill_id, engine, permission_mode, max_parallel, status, created_at, model)
+         VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)",
     )
     .bind(&batch_id)
     .bind(&req.project_id)
@@ -522,6 +524,7 @@ pub async fn dispatch_batch(
     .bind(&permission_mode)
     .bind(max_parallel)
     .bind(&now)
+    .bind(&model)
     .execute(&state.pool)
     .await?;
 
@@ -562,6 +565,7 @@ pub async fn dispatch_batch(
         );
         let mut rec = rec;
         rec.mode = batch_mode.clone();
+        rec.model = model.clone();
         let saved = state.runner.create_and_maybe_start(rec, false).await?;
         created_runs.push(saved);
     }

@@ -233,6 +233,7 @@ pub async fn handoff_to_run(
         title: Some(title),
         prompt,
         engine: req.engine,
+        model: None,
         permission_mode: req.permission_mode,
         issue_number: None,
         github_repo: None,

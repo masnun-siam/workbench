@@ -63,9 +63,7 @@ async fn run_defaults(
 ) -> AppResult<(String, String)> {
     let settings = db::get_settings(&state.pool).await?;
     let engine = engine.unwrap_or(settings.default_engine);
-    if !matches!(engine.as_str(), "claude" | "agy") {
-        return Err(AppError::BadRequest(format!("Invalid engine '{engine}'")));
-    }
+    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
     let mode = permission_mode.unwrap_or(settings.default_permission_mode);
     if !crate::models::is_valid_permission_mode(&mode) {
         return Err(AppError::BadRequest(format!("Invalid permission_mode '{mode}'")));
