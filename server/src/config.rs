@@ -192,6 +192,15 @@ impl AppConfig {
             .join("config.toml")
     }
 
+    /// Directory holding downloaded models (e.g. the local dictation model), next to the DB.
+    pub fn models_dir(&self) -> PathBuf {
+        self.db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join("models")
+    }
+
     pub fn read_file_config(&self) -> FileConfig {
         let path = self.secrets_config_path();
         if !path.exists() {

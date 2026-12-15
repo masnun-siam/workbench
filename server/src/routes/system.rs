@@ -308,12 +308,18 @@ pub async fn update_settings(
     }
     if !matches!(
         payload.dictation.provider.as_str(),
-        "deepgram" | "openai_compatible"
+        "deepgram" | "openai_compatible" | "local"
     ) {
         return Err(AppError::BadRequest(format!(
-            "Invalid dictation.provider '{}': must be 'deepgram' or 'openai_compatible'",
+            "Invalid dictation.provider '{}': must be 'deepgram', 'openai_compatible' or 'local'",
             payload.dictation.provider
         )));
+    }
+    if matches!(payload.dictation.local_unload_timeout_secs, Some(s) if s < -1) {
+        return Err(AppError::BadRequest(
+            "dictation.local_unload_timeout_secs must be -1 (never), 0 (immediately) or a number of seconds"
+                .to_string(),
+        ));
     }
     if !matches!(payload.dictation.mode.as_str(), "streaming" | "batch") {
         return Err(AppError::BadRequest(format!(

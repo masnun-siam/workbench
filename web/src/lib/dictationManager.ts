@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api } from "../api";
-import type { DictationMode } from "../types";
+import type { DictationMode, DictationProviderId } from "../types";
 import type { ActiveAudioSession } from "./dictationAudio";
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "transcribing";
@@ -41,6 +41,9 @@ class DictationManager {
   private errorClearHandle: number | null = null;
   private onFinalCallback: ((text: string) => void) | null = null;
   private cachedMode: DictationMode | null = null;
+  private cachedProvider: DictationProviderId | null = null;
+  /** Local provider: lease opened when recording starts so the model loads while the user speaks. */
+  private localSession: Promise<string | null> | null = null;
   private failedAudio: FailedBatchAudio | null = null;
 
   subscribe = (listener: () => void) => {
@@ -52,8 +55,27 @@ class DictationManager {
 
   getSnapshot = () => this.snap;
 
-  setCachedMode(mode: DictationMode) {
+  setCachedMode(mode: DictationMode, provider?: DictationProviderId) {
     this.cachedMode = mode;
+    if (provider) this.cachedProvider = provider;
+  }
+
+  /** Start loading the local model in parallel with recording. Failures surface at transcribe time. */
+  private warmLocalModel() {
+    this.localSession = api
+      .warmLocalDictation()
+      .then((r) => r.session_id)
+      .catch(() => null);
+  }
+
+  /** Give the local model lease back (cancel / failure). Harmless if the upload already consumed it. */
+  private releaseLocalModel() {
+    const pending = this.localSession;
+    this.localSession = null;
+    if (!pending) return;
+    void pending.then((sid) => {
+      if (sid) void api.releaseLocalDictation(sid).catch(() => {});
+    });
   }
 
   private emit(patch: Partial<DictationSnapshot>) {
@@ -113,6 +135,7 @@ class DictationManager {
     }
 
     this.failedAudio = null;
+    this.releaseLocalModel();
     this.onFinalCallback = onFinal;
     this.clearTimer();
     const initialMode: DictationMode = preferredMode ?? this.cachedMode ?? "streaming";
@@ -133,17 +156,24 @@ class DictationManager {
         const status = await api.getDictationStatus();
         if (this.snap.activeId !== id) return;
         this.cachedMode = status.mode;
+        this.cachedProvider = status.provider;
         if (!status.configured) {
           this.onFinalCallback = null;
           this.emit({ activeId: null, phase: "idle", interimText: "", elapsedSec: 0 });
           this.showNotice(
             id,
-            "Voice dictation is not configured yet. Add an API key in Settings.",
+            status.provider === "local"
+              ? "Local model not downloaded. Download it in Settings or switch to Deepgram."
+              : "Voice dictation is not configured yet. Add an API key in Settings.",
             7000
           );
           return;
         }
         mode = status.mode;
+      }
+
+      if (mode === "batch" && this.cachedProvider === "local") {
+        this.warmLocalModel();
       }
 
       // Lazy-load WebAudio/AudioWorklet capture module to keep initial bundle lean.
@@ -181,6 +211,7 @@ class DictationManager {
           if (this.snap.activeId !== id) return;
           this.clearTimer();
           this.session = null;
+          this.releaseLocalModel();
           const savedCallback = this.onFinalCallback;
           this.onFinalCallback = null;
           if (retryWav && savedCallback) {
@@ -209,6 +240,7 @@ class DictationManager {
           if (this.snap.activeId !== id) return;
           this.clearTimer();
           this.session = null;
+          this.releaseLocalModel();
           this.onFinalCallback = null;
           this.emit({
             activeId: null,
@@ -221,7 +253,7 @@ class DictationManager {
 
       const session =
         mode === "batch"
-          ? await startDictationBatchSession(callbacks)
+          ? await startDictationBatchSession(callbacks, this.localSession)
           : await startDictationAudioSession(callbacks);
 
       if (this.snap.activeId !== id) {
@@ -233,6 +265,7 @@ class DictationManager {
       const msg = err instanceof Error ? err.message : "Failed to start dictation";
       this.clearTimer();
       this.session = null;
+      this.releaseLocalModel();
       this.onFinalCallback = null;
       this.emit({
         activeId: null,
@@ -327,6 +360,7 @@ class DictationManager {
     if (id && this.snap.activeId !== id) return;
     this.clearTimer();
     this.clearFailedAudio(id);
+    this.releaseLocalModel();
     const s = this.session;
     this.session = null;
     this.onFinalCallback = null;

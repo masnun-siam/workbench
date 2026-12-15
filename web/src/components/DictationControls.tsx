@@ -85,9 +85,9 @@ export function useDictationInput({
   // Keep DictationManager's cached mode in sync with the latest server status
   useEffect(() => {
     if (status?.mode) {
-      dictationManager.setCachedMode(status.mode);
+      dictationManager.setCachedMode(status.mode, status.provider);
     }
-  }, [status?.mode]);
+  }, [status?.mode, status?.provider]);
 
   // Cancel if component unmounts while actively recording
   useEffect(() => {
@@ -117,7 +117,9 @@ export function useDictationInput({
     if (status && !status.configured) {
       dictationManager.showNotice(
         id,
-        "Voice dictation is not configured yet. Add an API key in Settings.",
+        status.provider === "local"
+          ? "Local model not downloaded. Download it in Settings or switch to Deepgram."
+          : "Voice dictation is not configured yet. Add an API key in Settings.",
         7000
       );
       return;

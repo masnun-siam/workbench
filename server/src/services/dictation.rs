@@ -10,7 +10,15 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
-use crate::models::DictationSettings;
+use std::sync::Arc;
+
+use crate::{
+    models::DictationSettings,
+    services::local_stt::{
+        audio::{pcm16_to_f32, wav_to_f32_16k},
+        LocalStt, UnloadPolicy,
+    },
+};
 
 /// 16 kHz, 16-bit mono PCM = 32,000 bytes/sec. 5 minutes = 9.6 MB.
 pub const PCM_SAMPLE_RATE: u32 = 16_000;
@@ -123,6 +131,19 @@ pub fn get_provider(id: &str) -> Option<Box<dyn DictationProvider>> {
         "openai_compatible" => Some(Box::new(OpenAiCompatibleProvider)),
         _ => None,
     }
+}
+
+/// Like [`get_provider`], but also resolves the in-process `local` provider, which needs the
+/// shared engine. `session` is the lease from `POST /api/dictate/local/warm`, if the client opened one.
+pub fn get_provider_for(
+    id: &str,
+    local: &Arc<LocalStt>,
+    session: Option<String>,
+) -> Option<Box<dyn DictationProvider>> {
+    if id == "local" {
+        return Some(Box::new(LocalProvider { stt: Arc::clone(local), session }));
+    }
+    get_provider(id)
 }
 
 /// Wrap raw 16-bit little-endian signed PCM bytes in a standard 44-byte RIFF/WAVE header.
@@ -632,6 +653,75 @@ impl DictationProvider for OpenAiCompatibleProvider {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Local (in-process Parakeet, Batch)
+// ---------------------------------------------------------------------------
+
+pub struct LocalProvider {
+    stt: Arc<LocalStt>,
+    session: Option<String>,
+}
+
+impl LocalProvider {
+    pub fn unload_policy(cfg: &DictationSettings) -> UnloadPolicy {
+        UnloadPolicy::from_secs(cfg.local_unload_timeout_secs)
+    }
+}
+
+#[async_trait]
+impl DictationProvider for LocalProvider {
+    fn id(&self) -> &'static str {
+        "local"
+    }
+
+    fn allows_empty_api_key(&self, _cfg: &DictationSettings) -> bool {
+        true
+    }
+
+    async fn transcribe_wav(
+        &self,
+        wav_bytes: &[u8],
+        cfg: &DictationSettings,
+        _api_key: &str,
+    ) -> anyhow::Result<String> {
+        self.stt.ensure_usable()?;
+        let samples = wav_to_f32_16k(wav_bytes)
+            .map_err(|e| crate::services::local_stt::LocalSttError::BadAudio(e.to_string()))?;
+        self.stt
+            .transcribe(samples, self.session.as_deref(), Self::unload_policy(cfg))
+            .await
+    }
+
+    async fn transcribe_batch(
+        &self,
+        pcm16_16khz: &[u8],
+        cfg: &DictationSettings,
+        _api_key: &str,
+    ) -> anyhow::Result<String> {
+        self.stt
+            .transcribe(
+                pcm16_to_f32(pcm16_16khz),
+                self.session.as_deref(),
+                Self::unload_policy(cfg),
+            )
+            .await
+    }
+
+    /// Reports readiness only; never loads the model.
+    async fn test_connection(&self, _cfg: &DictationSettings, _api_key: &str) -> anyhow::Result<String> {
+        let status = self.stt.status();
+        if !status.compiled_in {
+            return Err(crate::services::local_stt::LocalSttError::NotCompiled.into());
+        }
+        match status.state {
+            "not_downloaded" | "downloading" => {
+                Err(crate::services::local_stt::LocalSttError::NotDownloaded.into())
+            }
+            _ => Ok(format!("{} is installed and ready", status.model_label)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,6 +736,7 @@ mod tests {
             language: "multi".to_string(),
             smart_format: true,
             keyterms: vec!["Workbench".to_string(), "Frontdoor".to_string()],
+            ..Default::default()
         };
         let url = DeepgramProvider::build_listen_url(&cfg).unwrap();
         let s = url.as_str();
@@ -669,6 +760,7 @@ mod tests {
             language: "en".to_string(),
             smart_format: true,
             keyterms: vec!["Workbench".to_string()],
+            ..Default::default()
         };
         let url = DeepgramProvider::build_http_listen_url(&cfg).unwrap();
         let s = url.as_str();
@@ -693,6 +785,64 @@ mod tests {
         cfg.mode = "batch".to_string();
         assert_eq!(dg.effective_mode(&cfg), DictationMode::Batch);
         assert_eq!(oai.effective_mode(&cfg), DictationMode::Batch);
+    }
+
+    #[test]
+    fn local_provider_is_batch_only_and_keyless() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stt = Arc::new(LocalStt::new(tmp.path().to_path_buf()));
+        let p = get_provider_for("local", &stt, None).unwrap();
+        let cfg = DictationSettings { provider: "local".into(), ..Default::default() };
+        assert_eq!(p.id(), "local");
+        assert!(!p.supports_streaming());
+        assert!(p.allows_empty_api_key(&cfg));
+        assert_eq!(p.effective_mode(&cfg), DictationMode::Batch);
+        assert!(get_provider("local").is_none(), "local needs the shared engine");
+        assert!(get_provider_for("deepgram", &stt, None).is_some());
+    }
+
+    #[tokio::test]
+    async fn local_provider_without_model_gives_clear_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stt = Arc::new(LocalStt::new(tmp.path().to_path_buf()));
+        let p = get_provider_for("local", &stt, None).unwrap();
+        let cfg = DictationSettings { provider: "local".into(), ..Default::default() };
+        let err = p.transcribe_batch(&[0u8; 640], &cfg, "").await.unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("download it in Settings or switch to Deepgram")
+                || msg.contains("not compiled"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn dictation_settings_serialize_unload_timeout() {
+        let d = DictationSettings::default();
+        assert_eq!(d.local_unload_timeout_secs, Some(0), "default is unload immediately");
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["local_unload_timeout_secs"], 0);
+
+        // Older stored settings without the field fall back to the default.
+        let legacy: DictationSettings =
+            serde_json::from_str(r#"{"provider":"deepgram","model":"nova-3"}"#).unwrap();
+        assert_eq!(legacy.local_unload_timeout_secs, Some(0));
+
+        let never: DictationSettings =
+            serde_json::from_str(r#"{"local_unload_timeout_secs":-1}"#).unwrap();
+        assert_eq!(LocalProvider::unload_policy(&never), UnloadPolicy::Never);
+        let null: DictationSettings =
+            serde_json::from_str(r#"{"local_unload_timeout_secs":null}"#).unwrap();
+        assert_eq!(null.local_unload_timeout_secs, None);
+        assert_eq!(LocalProvider::unload_policy(&null), UnloadPolicy::Never);
+        let five: DictationSettings =
+            serde_json::from_str(r#"{"local_unload_timeout_secs":300}"#).unwrap();
+        assert_eq!(
+            LocalProvider::unload_policy(&five),
+            UnloadPolicy::After(std::time::Duration::from_secs(300))
+        );
+        let round = serde_json::to_string(&never).unwrap();
+        assert!(round.contains("\"local_unload_timeout_secs\":-1"));
     }
 
     #[test]
