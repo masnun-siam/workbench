@@ -6,7 +6,7 @@
 //! model and the agent (`plan` / `build`) are set through the inline config in
 //! `OPENCODE_CONFIG_CONTENT` (`model`, `default_agent`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -153,9 +153,14 @@ impl AgentAdapter for OpenCodeAdapter {
                 (id.clone(), Some(id))
             }
         };
-        let Some(export) = export_session(&run.repo_path, &session_id).await else {
+        let Some(mut export) = export_session(&run.repo_path, &session_id).await else {
             return Ok(discovered.map(|id| PollOutcome { session_id: Some(id), events: Vec::new(), cursor: ctx.cursor }));
         };
+        // The export leaves out the message still being generated, which is where an open
+        // `question` call lives until it is answered: add it from opencode's own database.
+        if let Some(rows) = in_flight_rows(&session_id).await {
+            append_in_flight(&mut export, rows);
+        }
         let mut out = poll_export(&export, ctx.sent_prompt, ctx.cursor);
         out.session_id = discovered;
         Ok(Some(out))
@@ -200,6 +205,92 @@ async fn run_json(cwd: &str, args: &[&str]) -> Option<Value> {
 
 async fn export_session(cwd: &str, session_id: &str) -> Option<Value> {
     run_json(cwd, &["session", "export", session_id, "--standalone"]).await
+}
+
+/// opencode's database (`$XDG_DATA_HOME/opencode/opencode.db`, default `~/.local/share`).
+fn opencode_db_path() -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))?;
+    let path = data.join("opencode/opencode.db");
+    path.is_file().then_some(path)
+}
+
+/// A `session_message` row with its parts' JSON in order.
+pub struct MessageRow {
+    pub id: String,
+    pub kind: String,
+    pub data: String,
+    pub parts: Vec<String>,
+}
+
+/// The session's messages straight from opencode's database (read-only), in `seq` order.
+/// `None` when the database or its tables are not there (another opencode version).
+async fn in_flight_rows(session_id: &str) -> Option<Vec<MessageRow>> {
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, Row};
+    let opts = SqliteConnectOptions::new().filename(opencode_db_path()?).read_only(true);
+    let mut conn = sqlx::SqliteConnection::connect_with(&opts).await.ok()?;
+    let rows = sqlx::query("SELECT id, type, data FROM session_message WHERE session_id = ? ORDER BY seq")
+        .bind(session_id)
+        .fetch_all(&mut conn)
+        .await
+        .ok()?;
+    let parts = sqlx::query("SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal")
+        .bind(session_id)
+        .fetch_all(&mut conn)
+        .await
+        .ok()?;
+    let _ = conn.close().await;
+    let mut by_msg: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for p in parts {
+        by_msg.entry(p.try_get("message_id").ok()?).or_default().push(p.try_get("data").ok()?);
+    }
+    rows.into_iter()
+        .map(|r| {
+            let id: String = r.try_get("id").ok()?;
+            Some(MessageRow { parts: by_msg.remove(&id).unwrap_or_default(), kind: r.try_get("type").ok()?, data: r.try_get("data").ok()?, id })
+        })
+        .collect()
+}
+
+/// Appends to `export` the database messages that come after its last exported one and are
+/// missing from it, shaped like exported messages (`data` + `id` + `type`, `content` = parts).
+/// Does nothing when none of the exported messages is found in `rows`, so a schema change
+/// cannot reorder or duplicate the transcript.
+pub fn append_in_flight(export: &mut Value, rows: Vec<MessageRow>) {
+    let exported: std::collections::HashSet<String> = export
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from)).collect())
+        .unwrap_or_default();
+    let start = match rows.iter().rposition(|r| exported.contains(&r.id)) {
+        Some(i) => i + 1,
+        None if exported.is_empty() => 0,
+        None => return,
+    };
+    let extra: Vec<Value> = rows[start..]
+        .iter()
+        .filter(|r| !exported.contains(&r.id))
+        .filter_map(|r| {
+            let mut m: Value = serde_json::from_str(&r.data).ok()?;
+            let obj = m.as_object_mut()?;
+            obj.insert("id".into(), json!(r.id));
+            obj.insert("type".into(), json!(r.kind));
+            let parts: Vec<Value> = r.parts.iter().filter_map(|p| serde_json::from_str(p).ok()).collect();
+            obj.insert("content".into(), Value::Array(parts));
+            Some(m)
+        })
+        .collect();
+    if extra.is_empty() {
+        return;
+    }
+    if !export.get("messages").is_some_and(Value::is_array) {
+        export["messages"] = json!([]);
+    }
+    if let Some(a) = export["messages"].as_array_mut() {
+        a.extend(extra);
+    }
 }
 
 /// Fallback for runs without a pre-assigned id (started before ids were assigned): the earliest unclaimed session in the run's
@@ -345,7 +436,10 @@ fn push_tool(part: &Value, out: &mut Vec<Entry>) {
     } else {
         ev("tool_use", json!({ "tools": [tool], "text": "" }))
     };
-    out.push(Entry { settled: true, event: Some(call) });
+    // A call whose input is still streaming in (only seen in in-flight messages read from the
+    // database) waits, so a `question` is not emitted early as a bare tool_use.
+    let started = !matches!(status, "pending" | "streaming");
+    out.push(Entry { settled: started, event: Some(call) });
 
     let finished = matches!(status, "completed" | "error");
     let result = ev(
@@ -556,6 +650,81 @@ mod tests {
         assert_eq!(pick_session(&list, "/nonexistent/w", 9000, &[]), None);
     }
 
+    fn row(id: &str, kind: &str, data: Value, parts: &[Value]) -> MessageRow {
+        MessageRow { id: id.into(), kind: kind.into(), data: data.to_string(), parts: parts.iter().map(Value::to_string).collect() }
+    }
+
+    /// Reproduces #32: the export omits the open message holding a running `question` call.
+    #[test]
+    fn in_flight_question_from_db_becomes_pending() {
+        let prompt = "Pick one";
+        let mut export = json!({ "info": {"id": "ses_1"}, "messages": [
+            { "id": "u1", "type": "user", "time": {"created": 1}, "text": prompt },
+        ]});
+        let question = json!({ "type": "tool", "id": "call_q", "name": "question", "state": { "status": "running",
+            "input": { "questions": [{ "question": "Pick a color", "header": "Color",
+                "options": [{"label": "Red", "description": "r"}, {"label": "Blue"}] }] } } });
+        let rows = vec![
+            row("u0", "user", json!({"text": "older"}), &[]),
+            row("u1", "user", json!({"text": prompt}), &[]),
+            row("a1", "assistant", json!({"time": {"created": 2}}), &[json!({"type": "reasoning", "text": "hm"}), question.clone()]),
+        ];
+        // While its input still streams, the call waits.
+        let mut streaming = question.clone();
+        streaming["state"] = json!({ "status": "streaming", "input": {} });
+        let mut early = export.clone();
+        append_in_flight(&mut early, vec![row("u1", "user", json!({"text": prompt}), &[]),
+            row("a1", "assistant", json!({"time": {"created": 2}}), &[json!({"type": "reasoning", "text": "hm"}), streaming])]);
+        let out0 = poll_export(&early, prompt, 0);
+        assert_eq!(out0.events.iter().map(|(e, _)| e.event_type.as_str()).collect::<Vec<_>>(), ["thinking"]);
+        assert_eq!(out0.cursor, 2);
+
+        // Without the supplement nothing surfaces while the question is open.
+        assert!(poll_export(&export, prompt, 0).events.is_empty());
+        append_in_flight(&mut export, rows);
+        let out = poll_export(&export, prompt, 0);
+        let types: Vec<&str> = out.events.iter().map(|(e, _)| e.event_type.as_str()).collect();
+        assert_eq!(types, ["thinking", "question"]);
+        let pq = out.events[1].0.pending_question.as_ref().unwrap();
+        assert_eq!(pq.question, "Pick a color");
+        assert_eq!(pq.options.len(), 2);
+        assert_eq!(out.events[1].0.payload["tool_uses"][0]["id"], "call_q");
+        assert_eq!(out.cursor, 3); // user + reasoning + call; the result waits
+
+        // Once answered, the export carries the completed message with the same parts: only
+        // the result is new, so nothing is emitted twice.
+        let mut answered = question;
+        answered["state"]["status"] = json!("completed");
+        answered["state"]["output"] = json!("Red");
+        let done = json!({ "messages": [
+            { "id": "u1", "type": "user", "time": {"created": 1}, "text": prompt },
+            { "id": "a1", "type": "assistant", "time": {"created": 2, "completed": 3},
+              "content": [{"type": "reasoning", "text": "hm"}, answered] },
+        ]});
+        let out2 = poll_export(&done, prompt, out.cursor);
+        let types: Vec<&str> = out2.events.iter().map(|(e, _)| e.event_type.as_str()).collect();
+        assert_eq!(types, ["tool_result"]);
+        assert_eq!(out2.events[0].0.payload["results"][0]["tool_use_id"], "call_q");
+    }
+
+    #[test]
+    fn in_flight_supplement_skips_exported_and_unknown_sessions() {
+        let base = json!({ "messages": [{ "id": "u1", "type": "user", "text": "x" }] });
+        // Already exported: unchanged.
+        let mut e = base.clone();
+        append_in_flight(&mut e, vec![row("u1", "user", json!({"text": "x"}), &[])]);
+        assert_eq!(e, base);
+        // No exported id found among the rows: refuse rather than guess the order.
+        let mut e = base.clone();
+        append_in_flight(&mut e, vec![row("zz", "assistant", json!({}), &[])]);
+        assert_eq!(e, base);
+        // Empty export: everything is appended.
+        let mut e = json!({ "info": {} });
+        append_in_flight(&mut e, vec![row("a", "assistant", json!({"time": {}}), &[json!({"type": "text", "text": "hi"})])]);
+        assert_eq!(e["messages"][0]["id"], "a");
+        assert_eq!(e["messages"][0]["content"][0]["text"], "hi");
+    }
+
     /// `OPENCODE_EXPORT=<file from 'opencode session export'> cargo test real_opencode -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -569,5 +738,21 @@ mod tests {
         }
         println!("cursor {} of {} entries; {counts:?}", out.cursor, flatten(&v, "").len());
         assert!(!out.events.is_empty());
+    }
+
+    /// `OPENCODE_SESSION=<id> OPENCODE_CWD=<dir> cargo test real_opencode_in_flight -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn real_opencode_in_flight_maps() {
+        let sid = std::env::var("OPENCODE_SESSION").expect("OPENCODE_SESSION");
+        let cwd = std::env::var("OPENCODE_CWD").unwrap_or_else(|_| ".".into());
+        let mut v = export_session(&cwd, &sid).await.expect("export");
+        let before = poll_export(&v, "", 0).events.len();
+        append_in_flight(&mut v, in_flight_rows(&sid).await.expect("db rows"));
+        let out = poll_export(&v, "", 0);
+        for (e, _) in &out.events {
+            println!("{} {}", e.event_type, e.pending_question.as_ref().map(|q| q.question.as_str()).unwrap_or(""));
+        }
+        println!("events without supplement: {before}, with: {}", out.events.len());
     }
 }

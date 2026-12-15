@@ -617,6 +617,18 @@ impl RunManager {
                 }
             } else {
                 pty.send_text(term, &message, true).await?;
+                if run.engine == "opencode" {
+                    // opencode's picker takes the typed answer and moves to the next question
+                    // of the call; after the last one it shows a Submit tab that needs Enter.
+                    if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
+                        if pq.advance() {
+                            still_open = Some(pq);
+                        } else {
+                            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                            pty.send_keys(term, &["enter"]).await?;
+                        }
+                    }
+                }
             }
         } else if alive {
             let term = run.pty_session_id.as_deref().unwrap_or_default();
