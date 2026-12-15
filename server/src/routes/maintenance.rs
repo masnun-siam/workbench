@@ -39,7 +39,7 @@ async fn load_project(state: &AppState, id: &str) -> AppResult<ProjectRecord> {
 }
 
 /// Paths an agent run or a terminal is working in right now: never sync under them.
-async fn busy_paths(state: &AppState) -> HashSet<String> {
+pub(crate) async fn busy_paths(state: &AppState) -> HashSet<String> {
     let mut out = HashSet::new();
     let runs: Vec<RunRecord> = sqlx::query_as(
         "SELECT * FROM runs WHERE status IN ('running', 'queued', 'waiting_input', 'interactive')",

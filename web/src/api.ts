@@ -29,6 +29,10 @@ import type {
   GitHubIssue,
   GitHubIssueDetail,
   GitHubPr,
+  GitDiffResult,
+  GitOpRequest,
+  GitOpResult,
+  GitOverview,
   GitStatusInfo,
   HealthResponse,
   JevUsage,
@@ -437,6 +441,23 @@ export const api = {
     }
   ) =>
     req<ProjectGitActionResult>(`/api/projects/${encodeURIComponent(id)}/git/action`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  gitOverview: (id: string, repoPath?: string) =>
+    req<GitOverview>(
+      `/api/projects/${encodeURIComponent(id)}/git/overview${repoPath ? `?repo_path=${encodeURIComponent(repoPath)}` : ""}`
+    ),
+  gitDiff: (id: string, q: { repo_path?: string; path?: string; staged?: boolean; commit?: string }) => {
+    const qs = new URLSearchParams();
+    if (q.repo_path) qs.set("repo_path", q.repo_path);
+    if (q.path) qs.set("path", q.path);
+    if (q.staged) qs.set("staged", "true");
+    if (q.commit) qs.set("commit", q.commit);
+    return req<GitDiffResult>(`/api/projects/${encodeURIComponent(id)}/git/diff?${qs}`);
+  },
+  gitOp: (id: string, body: GitOpRequest) =>
+    req<GitOpResult>(`/api/projects/${encodeURIComponent(id)}/git/op`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

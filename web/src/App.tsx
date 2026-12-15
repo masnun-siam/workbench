@@ -93,6 +93,7 @@ const SlackPage = lazy(() => import("./pages/SlackPage").then((m) => ({ default:
 const TasksPage = lazy(() => import("./pages/TasksPage").then((m) => ({ default: m.TasksPage })));
 const AskPage = lazy(() => import("./pages/AskPage").then((m) => ({ default: m.AskPage })));
 const FlowsPage = lazy(() => import("./pages/FlowsPage").then((m) => ({ default: m.FlowsPage })));
+const GitPage = lazy(() => import("./pages/GitPage").then((m) => ({ default: m.GitPage })));
 const MakePage = lazy(() => import("./pages/MakePage").then((m) => ({ default: m.MakePage })));
 const VibexpPage = lazy(() => import("./pages/VibexpPage").then((m) => ({ default: m.VibexpPage })));
 
@@ -1187,6 +1188,10 @@ function AppShell() {
               defaultPermissionMode={defaultPerm}
               onLaunchRun={launchRun}
             />
+        </TabPanel>
+
+        <TabPanel id="git" active={tab === "git"} visited={visitedTabs.has("git")}>
+            <GitPage />
         </TabPanel>
 
         <TabPanel id="make" active={tab === "make"} visited={visitedTabs.has("make")}>

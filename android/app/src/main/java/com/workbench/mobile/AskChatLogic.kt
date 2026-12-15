@@ -72,7 +72,8 @@ object AskChatLogic {
 
     /** "mcp__workbench__prs_list" → "Prs list". */
     fun humanizeToolName(name: String): String {
-        val bare = name.replace(Regex("^mcp__[^_]+(?:_[^_]+)*?__"), "").removePrefix("mcp__")
+        // Claude: mcp__workbench__prs_list. Hermes: mcp_workbench_prs_list.
+        val bare = name.replace(Regex("^mcp__[^_]+(?:_[^_]+)*?__"), "").removePrefix("mcp__").removePrefix("mcp_workbench_")
         val spaced = bare.replace(Regex("[_-]+"), " ").trim()
         return if (spaced.isEmpty()) name else spaced.replaceFirstChar { it.uppercase() }
     }

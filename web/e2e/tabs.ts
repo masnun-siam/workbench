@@ -13,6 +13,7 @@ export const TAB_IDS = [
   "skills",
   "slack",
   "pr-review",
+  "git",
   "quick-notes",
   "notes",
   "tasks",

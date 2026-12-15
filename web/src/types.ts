@@ -1579,3 +1579,117 @@ export interface NotesTreeEnvelope {
   folders: string[];
   mode: "files" | "semantic" | "keyword";
 }
+
+// ---------- Git panel (`/api/projects/{id}/git/*`) ----------
+
+export interface GitFileChange {
+  path: string;
+  orig_path: string | null;
+  /** Staged status letter, "." for none; "?" untracked. */
+  index: string;
+  /** Work-tree status letter, "." for none. */
+  worktree: string;
+  conflicted: boolean;
+  untracked: boolean;
+}
+
+export interface GitBranchInfo {
+  name: string;
+  is_remote: boolean;
+  is_current: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  gone: boolean;
+  sha: string;
+  date: string;
+  author: string;
+  subject: string;
+  merged: boolean;
+  worktree_path: string | null;
+}
+
+export interface GitStashEntry {
+  index: number;
+  name: string;
+  date: string;
+  message: string;
+}
+
+export interface GitCommitInfo {
+  sha: string;
+  short: string;
+  author: string;
+  date: string;
+  refs: string;
+  subject: string;
+}
+
+export interface GitOverview {
+  repo_path: string;
+  branch: string | null;
+  head: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  operation: "merge" | "rebase" | "cherry-pick" | "revert" | null;
+  default_branch: string | null;
+  remotes: string[];
+  files: GitFileChange[];
+  branches: GitBranchInfo[];
+  stashes: GitStashEntry[];
+  commits: GitCommitInfo[];
+  worktrees: GitStatusInfo["worktrees"];
+  busy: boolean;
+}
+
+export type GitOpName =
+  | "fetch"
+  | "pull"
+  | "push"
+  | "checkout"
+  | "create_branch"
+  | "delete_branch"
+  | "delete_remote_branch"
+  | "merge"
+  | "rebase"
+  | "abort"
+  | "continue"
+  | "stage"
+  | "stage_all"
+  | "unstage"
+  | "unstage_all"
+  | "discard"
+  | "commit"
+  | "stash"
+  | "stash_pop"
+  | "stash_apply"
+  | "stash_drop"
+  | "prune_worktrees";
+
+export interface GitOpRequest {
+  op: GitOpName;
+  repo_path?: string;
+  branch?: string;
+  from?: string;
+  paths?: string[];
+  message?: string;
+  index?: number;
+  force?: boolean;
+  checkout?: boolean;
+  mode?: string;
+  amend?: boolean;
+  include_untracked?: boolean;
+}
+
+export interface GitOpResult {
+  ok: boolean;
+  op: GitOpName;
+  output: string;
+  overview: GitOverview | null;
+}
+
+export interface GitDiffResult {
+  diff: string;
+  truncated: boolean;
+}

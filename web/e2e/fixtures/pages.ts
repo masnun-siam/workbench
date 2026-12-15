@@ -72,6 +72,32 @@ export const noteComments: DocCommentRecord[] = [];
 
 export const meetingInsights: { insights: MeetingInsights | null } = { insights: null };
 
+/** Git panel: one repo with a staged and an unstaged change. */
+export const gitOverview = {
+  repo_path: "/home/dev/projects/workbench",
+  branch: "feat/git-panel",
+  head: "abc1234",
+  upstream: "origin/feat/git-panel",
+  ahead: 1,
+  behind: 0,
+  operation: null,
+  default_branch: "main",
+  remotes: ["origin"],
+  files: [
+    { path: "web/src/pages/GitPage.tsx", orig_path: null, index: "A", worktree: ".", conflicted: false, untracked: false },
+    { path: "server/src/routes/git.rs", orig_path: null, index: ".", worktree: "M", conflicted: false, untracked: false },
+  ],
+  branches: [
+    { name: "feat/git-panel", is_remote: false, is_current: true, upstream: "origin/feat/git-panel", ahead: 1, behind: 0, gone: false, sha: "abc1234", date: "2026-12-15T08:00:00Z", author: "Dev", subject: "Git panel", merged: false, worktree_path: null },
+    { name: "main", is_remote: false, is_current: false, upstream: "origin/main", ahead: 0, behind: 0, gone: false, sha: "def5678", date: "2026-12-14T08:00:00Z", author: "Dev", subject: "Release", merged: true, worktree_path: null },
+    { name: "origin/main", is_remote: true, is_current: false, upstream: null, ahead: 0, behind: 0, gone: false, sha: "def5678", date: "2026-12-14T08:00:00Z", author: "Dev", subject: "Release", merged: false, worktree_path: null },
+  ],
+  stashes: [],
+  commits: [{ sha: "abc1234abc1234", short: "abc1234", author: "Dev", date: "2026-12-15T08:00:00Z", refs: "HEAD -> feat/git-panel", subject: "Git panel" }],
+  worktrees: [],
+  busy: false,
+};
+
 export const pagesFixtures = {
   "GET /api/skills-meta": skillsMeta,
   "GET /api/schedules": schedules,
@@ -81,6 +107,7 @@ export const pagesFixtures = {
   "GET /api/tsk/tasks": tskTasks,
   "GET /api/vibexp/status": vibexpStatus,
   "GET /api/make/sources": makeSources,
+  "GET /api/projects/*/git/overview": gitOverview,
   "GET /api/make/jobs": makeJobs,
   "GET /api/make/sources/workbench/targets": makeTargets,
   "GET /api/notes/file": noteFile,

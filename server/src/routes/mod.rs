@@ -2,6 +2,7 @@ pub mod android;
 pub mod attention;
 pub mod dictation;
 pub mod frontdoor;
+pub mod git;
 pub mod jev;
 pub mod maintenance;
 pub mod make;
@@ -88,6 +89,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/projects/{id}/summary", get(projects::project_summary))
         .route("/api/projects/{id}/epics", get(projects::project_epics))
         .route("/api/projects/{id}/git/action", post(projects::project_git_action))
+        .route("/api/projects/{id}/git/overview", get(git::overview))
+        .route("/api/projects/{id}/git/diff", get(git::diff))
+        .route("/api/projects/{id}/git/op", post(git::op))
         .route("/api/projects/{id}/maintenance/preview", get(maintenance::preview))
         .route("/api/projects/{id}/maintenance/sync-branches", post(maintenance::sync_branches))
         .route("/api/projects/{id}/maintenance/backmerge", post(maintenance::backmerge))

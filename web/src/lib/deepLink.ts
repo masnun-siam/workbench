@@ -4,6 +4,8 @@ export const TAB_ALIASES: Record<string, string> = {
   prs: "pr-review",
   pr: "pr-review",
   "pr-review": "pr-review",
+  git: "git",
+  branches: "git",
   run: "runs",
   runs: "runs",
   project: "projects",

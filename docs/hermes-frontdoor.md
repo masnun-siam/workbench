@@ -97,6 +97,8 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
 
 - **Idle sessions** (2026-12-14): opening the panel (bubble, ⌘K, palette) after 15 minutes of inactivity starts a new chat, like common chat widgets. Activity = a message sent, a chat event received, or the panel being hidden. While the panel stays open, messages keep going to the current chat. Logic: `web/src/lib/frontdoorSession.ts`, applied in `App.tsx` `setChatOpen`. Android (2026-12-15) applies the same rule to the Ask tab: entering Ask or returning to the app after 15 min idle starts a new chat; leaving Ask or backgrounding counts as activity (`FrontdoorSession.kt`, `AskScreen.kt`).
 
+- **Android Ask tab** (2026-12-15) follows the web chat: same event → item rules (`AskChatLogic.kt`, ported from `FrontdoorChat.tsx` `buildItems` / `parseWorkbenchActions`), live updates from `/api/runs/{id}/stream` (SSE, reconnect with backoff, catch-up fetch), `engine` sent on create (`Hermes | Claude` sheet; Claude model only when Claude; choice kept in prefs), steps shown as a collapsible trail with live status, `workbench-actions` buttons, Copy / Retry / Retry with Claude, model badge, recipes + Hermes skills on `/`, risk-coloured approvals with two-tap for risk ≥ 3 and Approve all, Hermes setup notice. Hand off and Continue with Claude live in the chat bar's overflow menu.
+
 ## 8. Verification
 
 - Follow the existing rule: never restart/stop the running daemon on `:4173`; verify backend + Hermes supervisor + UI against an isolated instance (`HOME=<tmp> ./target/debug/workbench-server --host 127.0.0.1 --port 4199 --static-dir ../web/dist`).
