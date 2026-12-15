@@ -138,6 +138,11 @@ import com.workbench.mobile.ui.Indigo500
 import com.workbench.mobile.ui.LocalMarkdownLinkHandler
 import com.workbench.mobile.ui.MarkdownText
 import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbMono
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.wbTapTarget
 import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.StatusPill
 import com.workbench.mobile.ui.VoiceDictationBanner
@@ -574,8 +579,8 @@ fun AskScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        contentPadding = PaddingValues(start = WbSpace.lg, end = WbSpace.lg, top = WbSpace.md, bottom = WbSpace.lg),
+                        verticalArrangement = Arrangement.spacedBy(WbSpace.md)
                     ) {
                         if (hermesNeedsSetup) item(key = "setup") {
                             HermesSetupNotice(hermesStatus?.installed != false) {
@@ -640,14 +645,14 @@ fun AskScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = WbSpace.lg, vertical = WbSpace.xs)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     Icon(Icons.Default.Warning, contentDescription = null, tint = Rose400, modifier = Modifier.size(14.dp))
-                    Text(msg, color = Rose400, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { error = null }) { Text("Dismiss", fontSize = 12.sp, color = Zinc400) }
+                    Text(msg, color = Rose400, fontSize = WbType.Caption, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { error = null }) { Text("Dismiss", fontSize = WbType.Caption, color = Zinc400) }
                 }
             }
 
@@ -734,13 +739,13 @@ fun AskScreen(
             containerColor = Zinc900,
             titleContentColor = Zinc100,
             textContentColor = Zinc400,
-            title = { Text("Hand off to a coding run?", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Hand off to a coding run?", fontSize = WbType.Heading, fontWeight = WbType.Strong) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Starts a Claude coding run seeded with this conversation.", fontSize = 13.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+                    Text("Starts a Claude coding run seeded with this conversation.", fontSize = WbType.Body)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         FilterChipPill("Default workspace", handoffProjectId == null) { handoffProjectId = null }
                         handoffProjects.forEach { p ->
@@ -752,7 +757,7 @@ fun AskScreen(
                     OutlinedTextField(
                         value = handoffExtra,
                         onValueChange = { handoffExtra = it },
-                        placeholder = { Text("Extra instructions (optional)", fontSize = 13.sp) },
+                        placeholder = { Text("Extra instructions (optional)", fontSize = WbType.Body) },
                         maxLines = 3,
                         colors = wbTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
@@ -761,6 +766,7 @@ fun AskScreen(
             },
             confirmButton = {
                 Button(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     enabled = !handoffLaunching,
                     onClick = {
                         val cid = activeChatId ?: return@Button
@@ -777,7 +783,7 @@ fun AskScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
-                ) { Text(if (handoffLaunching) "Starting…" else "Start run", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (handoffLaunching) "Starting…" else "Start run", fontSize = WbType.Body, fontWeight = WbType.Strong) }
             },
             dismissButton = {
                 TextButton(onClick = { showHandoff = false }, enabled = !handoffLaunching) { Text("Cancel", color = Zinc400) }
@@ -810,28 +816,28 @@ private fun AskChatBar(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .padding(start = 6.dp, end = 4.dp),
+            .padding(start = WbSpace.sm, end = WbSpace.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(WbRadius.Small)
                 .then(if (showHistory) Modifier.clickable(role = Role.Button, onClickLabel = "Show chats", onClick = onHistory) else Modifier)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 title,
                 color = Zinc100,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = WbType.Heading,
+                fontWeight = WbType.Strong,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).semantics { heading() }
             )
             if (showHistory) {
-                Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Zinc500, modifier = Modifier.padding(start = 2.dp).size(18.dp))
+                Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Zinc500, modifier = Modifier.padding(start = WbSpace.xxs).size(18.dp))
             }
         }
         // Engine: the chat's own engine, or the one new chats start on.
@@ -841,16 +847,16 @@ private fun AskChatBar(
                 .border(1.dp, Zinc800, CircleShape)
                 .clickable(role = Role.Button, onClickLabel = "Change engine", onClick = onEngine)
                 .minimumInteractiveComponentSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = WbSpace.md),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(if (engine == "claude") Amber400 else Emerald400))
             Text(
                 if (engine == "claude" && model != "auto") "Claude ${model.replaceFirstChar { it.uppercase() }}" else engineLabel(engine),
                 color = Zinc200,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
+                fontSize = WbType.Body,
+                fontWeight = WbType.Regular
             )
         }
         IconButton(onClick = onNew, enabled = hasChat) {
@@ -895,42 +901,43 @@ private fun AskEmptyState(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState(), reverseScrolling = true)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = WbSpace.lg, vertical = WbSpace.md),
         verticalArrangement = Arrangement.Bottom
     ) {
         Spacer(Modifier.weight(1f))
         if (hermesNeedsSetup) {
             HermesSetupNotice(hermesInstalled, onUseClaude)
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(WbSpace.xl))
         }
         Text(
             "What should we look at?",
             color = Zinc100,
-            fontSize = 24.sp,
-            lineHeight = 30.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = WbType.Title,
+            lineHeight = WbType.TitleLine,
+            fontWeight = WbType.Strong,
             modifier = Modifier.semantics { heading() }
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(WbSpace.sm))
         Text(
             "Ask about projects, PRs, runs, notes and tasks, or have the agent act on them. Anything risky waits for your OK.",
             color = Zinc400,
-            fontSize = 14.sp,
-            lineHeight = 20.sp
+            fontSize = WbType.Body,
+            lineHeight = WbType.BodyLine
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(WbSpace.lg))
         recipes.take(6).forEach { r ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(WbRadius.Medium)
                     .clickable(role = Role.Button, onClick = { onPick(r) })
-                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                    .wbTapTarget()
+                    .padding(horizontal = WbSpace.xs, vertical = WbSpace.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(r.label, color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(r.description, color = Zinc500, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.label, color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Regular, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.description, color = Zinc500, fontSize = WbType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Zinc700, modifier = Modifier.size(16.dp))
             }
@@ -939,8 +946,8 @@ private fun AskEmptyState(
             Text(
                 "Type / in the box for ${recipes.size - 6} more",
                 color = Zinc500,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+                fontSize = WbType.Caption,
+                modifier = Modifier.padding(start = WbSpace.xs, top = WbSpace.sm)
             )
         }
     }
@@ -951,26 +958,27 @@ private fun HermesSetupNotice(installed: Boolean, onUseClaude: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(WbRadius.Medium)
             .background(Amber400.copy(alpha = 0.10f))
-            .border(1.dp, Amber400.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .border(1.dp, Amber400.copy(alpha = 0.35f), WbRadius.Medium)
+            .padding(WbSpace.md),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         Text(
             if (!installed) "Hermes isn't installed on the server" else "Hermes has no model provider key",
-            color = Amber400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+            color = Amber400, fontSize = WbType.Body, fontWeight = WbType.Strong
         )
         Text(
             if (!installed) "Install Hermes Agent on the Workbench machine, or use Claude for this chat."
             else "Add an OpenRouter, Gemini, NVIDIA, Groq or Cerebras key in the web UI's Settings, or use Claude for this chat.",
-            color = Zinc200, fontSize = 13.sp, lineHeight = 18.sp
+            color = Zinc200, fontSize = WbType.Body, lineHeight = WbType.BodyLine
         )
         Button(
+            modifier = Modifier.heightIn(min = 48.dp),
             onClick = onUseClaude,
             colors = ButtonDefaults.buttonColors(containerColor = Amber400, contentColor = Zinc950),
-            shape = RoundedCornerShape(10.dp)
-        ) { Text("Use Claude", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            shape = WbRadius.Small
+        ) { Text("Use Claude", fontSize = WbType.Body, fontWeight = WbType.Strong) }
     }
 }
 
@@ -985,11 +993,11 @@ private fun UserMessage(item: Item.User) {
         val summary = item.text.removePrefix("Approved and executed:").substringBefore("Result:").trim()
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Default.Check, contentDescription = null, tint = Emerald400, modifier = Modifier.size(16.dp))
-            Text("Approved: $summary", color = Zinc400, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text("Approved: $summary", color = Zinc400, fontSize = WbType.Body, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         return
     }
@@ -997,21 +1005,21 @@ private fun UserMessage(item: Item.User) {
         Column(
             modifier = Modifier
                 .widthIn(max = 320.dp)
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
+                .clip(RoundedCornerShape(topStart = WbRadius.lg, topEnd = WbRadius.lg, bottomStart = WbRadius.lg, bottomEnd = WbRadius.sm))
                 .background(Indigo500)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             if (item.attachmentUrls.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
                     Icon(Icons.Default.Image, contentDescription = null, tint = OnAccent.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
                     Text(
                         if (item.attachmentUrls.size == 1) "1 image" else "${item.attachmentUrls.size} images",
-                        color = OnAccent.copy(alpha = 0.85f), fontSize = 12.sp
+                        color = OnAccent.copy(alpha = 0.85f), fontSize = WbType.Caption
                     )
                 }
             }
-            if (item.text.isNotBlank()) Text(item.text, color = OnAccent, fontSize = 15.sp, lineHeight = 21.sp)
+            if (item.text.isNotBlank()) Text(item.text, color = OnAccent, fontSize = WbType.Heading, lineHeight = WbType.HeadingLine)
         }
     }
 }
@@ -1034,12 +1042,12 @@ private fun AssistantMessage(
     var copied by remember(item.key) { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
 
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (clean.isNotBlank()) MarkdownText(markdown = clean, color = Zinc100, fontSize = 15.sp, lineHeight = 23.sp)
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+        if (clean.isNotBlank()) MarkdownText(markdown = clean, color = Zinc100, fontSize = WbType.Heading, lineHeight = WbType.HeadingLine)
         if (actions.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 actions.forEach { a ->
                     val primary = a.kind == "navigate"
@@ -1056,10 +1064,10 @@ private fun AssistantMessage(
                                 }
                             }
                             .minimumInteractiveComponentSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = WbSpace.lg),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(a.label, color = if (primary) Indigo400 else Zinc200, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(a.label, color = if (primary) Indigo400 else Zinc200, fontSize = WbType.Body, fontWeight = WbType.Regular)
                     }
                 }
             }
@@ -1075,8 +1083,8 @@ private fun AssistantMessage(
                 item.modelBadge?.let { badge ->
                     Spacer(Modifier.weight(1f))
                     Text(
-                        badge, color = Zinc500, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp).semantics { contentDescription = "Answered by $badge" }
+                        badge, color = Zinc500, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = WbSpace.sm).semantics { contentDescription = "Answered by $badge" }
                     )
                 }
             }
@@ -1117,23 +1125,23 @@ private fun WorkTrail(steps: List<AskChatLogic.ToolStep>, live: Boolean) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
+                .clip(WbRadius.Small)
                 .clickable(enabled = !live, role = Role.Button, onClickLabel = if (open) "Hide steps" else "Show steps") { expanded = !expanded }
                 .minimumInteractiveComponentSize(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             Icon(
                 Icons.Default.ExpandMore, contentDescription = null, tint = Zinc500,
                 modifier = Modifier.size(16.dp).rotate(if (open) 0f else -90f)
             )
-            Text(summary, color = if (failed > 0) Rose400 else Zinc400, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            if (!open) Text(preview, color = Zinc500, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(summary, color = if (failed > 0) Rose400 else Zinc400, fontSize = WbType.Body, fontWeight = WbType.Regular)
+            if (!open) Text(preview, color = Zinc500, fontSize = WbType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         AnimatedVisibility(visible = open, enter = expandVertically(), exit = shrinkVertically()) {
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 7.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = WbSpace.sm)) {
                 Box(Modifier.width(2.dp).fillMaxHeight().background(Zinc800))
-                Column(modifier = Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.padding(start = WbSpace.md), verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)) {
                     steps.forEach { ToolStepRow(it) }
                 }
             }
@@ -1148,27 +1156,28 @@ private fun ToolStepRow(step: AskChatLogic.ToolStep) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(WbRadius.Small)
                 .clickable(role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details") { open = !open }
-                .padding(vertical = 6.dp),
+                .wbTapTarget()
+                .padding(vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             when {
                 !step.done -> CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Indigo400)
                 step.isError -> Icon(Icons.Default.Close, contentDescription = "Failed", tint = Rose400, modifier = Modifier.size(14.dp))
                 else -> Icon(Icons.Default.Check, contentDescription = "Done", tint = Emerald400, modifier = Modifier.size(14.dp))
             }
-            Text(AskChatLogic.humanizeToolName(step.name), color = Zinc200, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(AskChatLogic.humanizeToolName(step.name), color = Zinc200, fontSize = WbType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (step.isError) {
                 Text(
                     step.result.orEmpty().lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(),
-                    color = Rose400, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                    color = Rose400, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                 )
             }
         }
         if (open) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm), modifier = Modifier.padding(bottom = WbSpace.sm)) {
                 CodeSnippet(step.input.take(1200))
                 step.result?.let { r ->
                     CodeSnippet(
@@ -1187,21 +1196,21 @@ private fun CodeSnippet(text: String, color: Color = Zinc400) {
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 220.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(WbRadius.Small)
             .background(Zinc900)
-            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+            .border(1.dp, Zinc800, WbRadius.Small)
             .verticalScroll(rememberScrollState())
-            .padding(10.dp)
+            .padding(WbSpace.md)
     ) {
-        Text(text, color = color, fontSize = 11.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace)
+        Text(text, color = color, fontSize = WbType.Caption, lineHeight = WbType.CaptionLine, fontFamily = WbMono)
     }
 }
 
 @Composable
 private fun StatusLine(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
         Icon(Icons.Default.Refresh, contentDescription = null, tint = Amber400, modifier = Modifier.size(14.dp))
-        Text(text, color = Zinc400, fontSize = 13.sp)
+        Text(text, color = Zinc400, fontSize = WbType.Body)
     }
 }
 
@@ -1210,21 +1219,21 @@ private fun ErrorTurn(text: String, canEscalate: Boolean, onEscalate: () -> Unit
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(WbRadius.Medium)
             .background(Rose400.copy(alpha = 0.08f))
-            .border(1.dp, Rose400.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, Rose400.copy(alpha = 0.3f), WbRadius.Medium)
+            .padding(WbSpace.md),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Icon(Icons.Default.Warning, contentDescription = null, tint = Rose400, modifier = Modifier.size(16.dp))
-            Text(text.take(1500), color = Zinc200, fontSize = 13.sp, lineHeight = 19.sp)
+            Text(text.take(1500), color = Zinc200, fontSize = WbType.Body, lineHeight = WbType.BodyLine)
         }
         if (canEscalate) {
-            OutlinedButton(onClick = onEscalate, shape = RoundedCornerShape(10.dp)) {
+            OutlinedButton(onClick = onEscalate, shape = WbRadius.Small, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Amber400, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Retry with Claude", fontSize = 13.sp, color = Zinc100)
+                Spacer(Modifier.width(WbSpace.sm))
+                Text("Retry with Claude", fontSize = WbType.Body, color = Zinc100)
             }
         }
     }
@@ -1235,10 +1244,10 @@ private fun ThinkingLine(label: String) {
     val t = rememberInfiniteTransition(label = "thinking")
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = label }
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
             repeat(3) { i ->
                 val a by t.animateFloat(
                     initialValue = 0.25f, targetValue = 1f,
@@ -1248,7 +1257,7 @@ private fun ThinkingLine(label: String) {
                 Box(Modifier.size(6.dp).alpha(a).clip(CircleShape).background(Indigo400))
             }
         }
-        Text(label, color = Zinc400, fontSize = 13.sp)
+        Text(label, color = Zinc400, fontSize = WbType.Body)
     }
 }
 
@@ -1261,20 +1270,20 @@ private fun BatchApprovalBar(count: Int, armed: Boolean, acting: Boolean, onAppr
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(WbRadius.Medium)
             .background(Amber400.copy(alpha = 0.10f))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(WbSpace.md),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
-        Text("$count actions are waiting for your OK", color = Amber400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("$count actions are waiting for your OK", color = Amber400, fontSize = WbType.Body, fontWeight = WbType.Strong)
+        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Button(
                 onClick = onApproveAll, enabled = !acting,
                 colors = ButtonDefaults.buttonColors(containerColor = if (armed) Rose400 else Emerald400, contentColor = Zinc950),
-                shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)
-            ) { Text(if (armed) "Tap again: includes high risk" else "Approve all", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-            OutlinedButton(onClick = onDenyAll, enabled = !acting, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
-                Text("Deny all", fontSize = 13.sp, color = Zinc100)
+                shape = WbRadius.Small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+            ) { Text(if (armed) "Tap again: includes high risk" else "Approve all", fontSize = WbType.Body, fontWeight = WbType.Strong) }
+            OutlinedButton(onClick = onDenyAll, enabled = !acting, shape = WbRadius.Small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text("Deny all", fontSize = WbType.Body, color = Zinc100)
             }
         }
     }
@@ -1293,43 +1302,43 @@ private fun ApprovalCard(c: ConfirmationRecord, json: kotlinx.serialization.json
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(WbRadius.Large)
             .background(Zinc900)
-            .border(1.dp, Amber400.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, Amber400.copy(alpha = 0.5f), WbRadius.Large)
+            .padding(WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Icon(Icons.Default.Shield, contentDescription = null, tint = Amber400, modifier = Modifier.size(16.dp))
-            Text("Needs your OK", color = Amber400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(AskChatLogic.humanizeToolName(c.tool), color = Zinc400, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Needs your OK", color = Amber400, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
+            Text(AskChatLogic.humanizeToolName(c.tool), color = Zinc400, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(c.summary, color = Zinc100, fontSize = 15.sp, lineHeight = 21.sp)
-        if (risk.level != null) Text("Risk ${risk.level}: ${risk.label}", color = approveColor, fontSize = 12.sp)
+        Text(c.summary, color = Zinc100, fontSize = WbType.Heading, lineHeight = WbType.HeadingLine)
+        if (risk.level != null) Text("Risk ${risk.level}: ${risk.label}", color = approveColor, fontSize = WbType.Caption)
         if (c.args != null) {
             Text(
                 if (showArgs) "Hide details" else "Show details",
-                color = Zinc400, fontSize = 12.sp,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { showArgs = !showArgs }.padding(vertical = 6.dp)
+                color = Zinc400, fontSize = WbType.Caption,
+                modifier = Modifier.clip(WbRadius.Small).clickable(role = Role.Button) { showArgs = !showArgs }.wbTapTarget().padding(vertical = WbSpace.sm)
             )
             if (showArgs) CodeSnippet(remember(c.args) {
                 runCatching { kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), c.args) }
                     .getOrDefault(c.args.toString())
             })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Button(
                 onClick = { if (risk.confirmTwice && !armed) armed = true else onDecide(true) },
                 enabled = !acting,
                 colors = ButtonDefaults.buttonColors(containerColor = approveColor, contentColor = Zinc950),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f)
+                shape = WbRadius.Small,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
             ) {
                 if (acting) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Zinc950)
-                else Text(if (armed) "Tap again to approve" else "Approve", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                else Text(if (armed) "Tap again to approve" else "Approve", fontSize = WbType.Body, fontWeight = WbType.Strong)
             }
-            OutlinedButton(onClick = { onDecide(false) }, enabled = !acting, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
-                Text("Deny", fontSize = 13.sp, color = Zinc100)
+            OutlinedButton(onClick = { onDecide(false) }, enabled = !acting, shape = WbRadius.Small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text("Deny", fontSize = WbType.Body, color = Zinc100)
             }
         }
     }
@@ -1361,30 +1370,31 @@ private fun AskComposer(
     val canSend = (input.isNotBlank() || attachments.isNotEmpty()) && !busy && !uploading
     val latestInput by rememberUpdatedState(input)
 
-    Column(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(start = WbSpace.sm, end = WbSpace.sm, top = WbSpace.xs, bottom = WbSpace.sm)) {
         if (slash.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 220.dp)
-                    .padding(bottom = 6.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .padding(bottom = WbSpace.sm)
+                    .clip(WbRadius.Large)
                     .background(Zinc900)
-                    .border(1.dp, Zinc800, RoundedCornerShape(16.dp))
+                    .border(1.dp, Zinc800, WbRadius.Large)
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = WbSpace.xs)
             ) {
                 slash.forEach { r ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(role = Role.Button) { onInput(r.prompt) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .wbTapTarget()
+                            .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(r.command, color = Indigo400, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(r.description, color = Zinc400, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(r.command, color = Indigo400, fontSize = WbType.Body, fontWeight = WbType.Regular)
+                        Text(r.description, color = Zinc400, fontSize = WbType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1393,27 +1403,27 @@ private fun AskComposer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
+                .clip(WbRadius.Large)
                 .background(Zinc900)
-                .border(1.dp, Zinc800, RoundedCornerShape(26.dp))
+                .border(1.dp, Zinc800, WbRadius.Large)
         ) {
             if (attachments.isNotEmpty() || uploading) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 10.dp, end = 10.dp, top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(start = WbSpace.sm, end = WbSpace.sm, top = WbSpace.sm),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     attachments.forEach { att ->
                         Row(
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Zinc800).padding(start = 10.dp),
+                            modifier = Modifier.clip(WbRadius.Small).background(Zinc800).padding(start = WbSpace.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Default.Image, contentDescription = null, tint = Zinc400, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text((att.name ?: "Image").take(22), color = Zinc200, fontSize = 12.sp, maxLines = 1)
+                            Spacer(Modifier.width(WbSpace.sm))
+                            Text((att.name ?: "Image").take(22), color = Zinc200, fontSize = WbType.Caption, maxLines = 1)
                             IconButton(onClick = { onRemoveAttachment(att.id) }) {
                                 Icon(Icons.Default.Close, contentDescription = "Remove ${att.name ?: "image"}", tint = Zinc400, modifier = Modifier.size(14.dp))
                             }
@@ -1421,23 +1431,23 @@ private fun AskComposer(
                     }
                     if (uploading) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Zinc400)
-                        Text("Uploading", color = Zinc400, fontSize = 12.sp)
+                        Text("Uploading", color = Zinc400, fontSize = WbType.Caption)
                     }
                 }
             }
-            Box(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp)) {
-                if (input.isEmpty()) Text(placeholder, color = Zinc500, fontSize = 16.sp)
+            Box(modifier = Modifier.fillMaxWidth().padding(start = WbSpace.lg, end = WbSpace.lg, top = WbSpace.lg, bottom = WbSpace.xs)) {
+                if (input.isEmpty()) Text(placeholder, color = Zinc500, fontSize = WbType.Heading)
                 BasicTextField(
                     value = input,
                     onValueChange = onInput,
-                    textStyle = TextStyle(color = Zinc100, fontSize = 16.sp, lineHeight = 22.sp),
+                    textStyle = TextStyle(color = Zinc100, fontSize = WbType.Heading, lineHeight = WbType.HeadingLine),
                     cursorBrush = SolidColor(Indigo500),
                     maxLines = 8,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).semantics { contentDescription = "Message" }
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = WbSpace.xs, end = WbSpace.sm, bottom = WbSpace.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
@@ -1462,7 +1472,7 @@ private fun AskComposer(
                 if (running) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Zinc100)
                             .clickable(role = Role.Button, onClickLabel = "Stop", onClick = onStop)
@@ -1472,7 +1482,7 @@ private fun AskComposer(
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(if (canSend) Indigo500 else Zinc800)
                             .clickable(enabled = canSend, role = Role.Button, onClickLabel = "Send", onClick = onSend)
@@ -1501,24 +1511,25 @@ private fun ChatHistoryList(
 ) {
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)
+        contentPadding = PaddingValues(start = WbSpace.sm, end = WbSpace.sm, bottom = WbSpace.xl)
     ) {
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(WbRadius.Medium)
                     .clickable(role = Role.Button, onClick = onNew)
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                    .wbTapTarget()
+                    .padding(horizontal = WbSpace.md, vertical = WbSpace.lg),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.md)
             ) {
                 Icon(Icons.Default.EditNote, contentDescription = null, tint = Indigo400)
-                Text("New chat", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("New chat", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Regular)
             }
         }
         if (chats.isEmpty()) item {
-            Text("No chats yet. Your conversations with the agent show up here.", color = Zinc500, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+            Text("No chats yet. Your conversations with the agent show up here.", color = Zinc500, fontSize = WbType.Body, modifier = Modifier.padding(WbSpace.md))
         }
         items(chats, key = { it.id }) { chat -> ChatRow(chat, chat.id == activeChatId) { onSelect(chat) } }
     }
@@ -1529,17 +1540,18 @@ private fun ChatRow(chat: RunRecord, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(WbRadius.Medium)
             .background(if (selected) Zinc800.copy(alpha = 0.7f) else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
+            .wbTapTarget()
             .semantics { this.selected = selected }
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         Column(Modifier.weight(1f)) {
-            Text(chat.title.ifBlank { "Untitled chat" }, color = Zinc100, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(engineLabel(FrontdoorSession.normalizeEngine(chat.engine)), color = Zinc500, fontSize = 12.sp)
+            Text(chat.title.ifBlank { "Untitled chat" }, color = Zinc100, fontSize = WbType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(engineLabel(FrontdoorSession.normalizeEngine(chat.engine)), color = Zinc500, fontSize = WbType.Caption)
         }
         if (chat.status in setOf("running", "queued", "waiting_for_input", "failed")) StatusPill(chat.status)
     }
@@ -1554,28 +1566,28 @@ private fun EngineSheet(
     onModel: (String) -> Unit,
     onDone: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Who answers", color = Zinc100, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
-        if (chatLocked) Text("A chat keeps its engine. Picking the other one starts a new chat.", color = Zinc400, fontSize = 13.sp)
-        Spacer(Modifier.height(4.dp))
+    Column(modifier = Modifier.fillMaxWidth().padding(start = WbSpace.lg, end = WbSpace.lg, bottom = WbSpace.xxl), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+        Text("Who answers", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
+        if (chatLocked) Text("A chat keeps its engine. Picking the other one starts a new chat.", color = Zinc400, fontSize = WbType.Body)
+        Spacer(Modifier.height(WbSpace.xs))
         EngineOption("Hermes", "Free models, picked for speed. Good for everyday questions.", Emerald400, current == "hermes") { onPick("hermes") }
         EngineOption("Claude", "Stronger reasoning for harder asks. Uses your Claude plan.", Amber400, current == "claude") { onPick("claude") }
         if (current == "claude") {
-            Spacer(Modifier.height(6.dp))
-            Text("Claude model", color = Zinc400, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(WbSpace.sm))
+            Text("Claude model", color = Zinc400, fontSize = WbType.Body)
+            Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 listOf("auto" to "Auto", "haiku" to "Haiku", "sonnet" to "Sonnet", "opus" to "Opus").forEach { (v, l) ->
                     FilterChipPill(l, model == v) { onModel(v) }
                 }
             }
-            Text("Auto picks a model for each message.", color = Zinc500, fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
+            Text("Auto picks a model for each message.", color = Zinc500, fontSize = WbType.Caption)
+            Spacer(Modifier.height(WbSpace.xs))
             Button(
                 onClick = onDone,
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Done", fontWeight = FontWeight.SemiBold) }
+                shape = WbRadius.Medium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) { Text("Done", fontWeight = WbType.Strong) }
         }
     }
 }
@@ -1585,19 +1597,19 @@ private fun EngineOption(name: String, blurb: String, dot: Color, selected: Bool
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(WbRadius.Medium)
             .background(if (selected) Zinc800.copy(alpha = 0.7f) else Color.Transparent)
-            .border(1.dp, if (selected) Zinc700 else Zinc800, RoundedCornerShape(14.dp))
+            .border(1.dp, if (selected) Zinc700 else Zinc800, WbRadius.Medium)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(14.dp),
+            .padding(WbSpace.lg),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.md)
     ) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
         Column(Modifier.weight(1f)) {
-            Text(name, color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(blurb, color = Zinc400, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(name, color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong)
+            Text(blurb, color = Zinc400, fontSize = WbType.Body, lineHeight = WbType.BodyLine)
         }
         if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = Indigo400, modifier = Modifier.size(18.dp))
     }
@@ -1614,10 +1626,10 @@ private fun AskChatListPane(
 ) {
     Column(modifier = modifier.background(Zinc950)) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = WbSpace.lg, end = WbSpace.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Chats", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+            Text("Chats", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.weight(1f).semantics { heading() })
             IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = "Refresh chats", tint = Zinc400, modifier = Modifier.size(18.dp)) }
         }
         ChatHistoryList(chats, activeChatId, onNew, onSelect, Modifier.fillMaxWidth().weight(1f))

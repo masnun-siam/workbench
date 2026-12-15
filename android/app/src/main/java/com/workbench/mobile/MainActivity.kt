@@ -145,7 +145,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.toggleable
+import com.workbench.mobile.ui.EmptyBox
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.wbTapTarget
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -205,21 +213,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class WbTab(val title: String, val shortLabel: String, val icon: ImageVector) {
-    HOME("Command Center", "Home", Icons.Default.Home),
-    ATTENTION("Needs Attention", "Inbox", Icons.Default.NotificationsActive),
-    RUNS("Runs & Terminal", "Runs", Icons.Default.PlayCircleOutline),
+    HOME("Command center", "Home", Icons.Default.Home),
+    ATTENTION("Needs attention", "Inbox", Icons.Default.NotificationsActive),
+    RUNS("Runs & terminal", "Runs", Icons.Default.PlayCircleOutline),
     ASK("Ask", "Ask", Icons.Default.Hub),
-    QUICK_NOTES("Quick Notes", "Notes", Icons.AutoMirrored.Filled.StickyNote2),
+    QUICK_NOTES("Quick notes", "Notes", Icons.AutoMirrored.Filled.StickyNote2),
     TASKS("Tasks", "Tasks", Icons.Default.CheckBox),
-    PROJECTS("Projects & Issues", "Projects", Icons.Default.Folder),
-    PR_REVIEW("PR Review", "PRs", Icons.AutoMirrored.Filled.MergeType),
+    PROJECTS("Projects & issues", "Projects", Icons.Default.Folder),
+    PR_REVIEW("PR review", "PRs", Icons.AutoMirrored.Filled.MergeType),
     FLOWS("Flows", "Flows", Icons.Default.Route),
-    NOTES("Notes & Meetings", "Docs", Icons.Default.Description),
+    NOTES("Notes & meetings", "Docs", Icons.Default.Description),
     SLACK("Slack", "Slack", Icons.Default.ChatBubbleOutline),
-    SKILLS("Skills Catalog", "Skills", Icons.Default.AutoAwesome),
+    SKILLS("Skills catalog", "Skills", Icons.Default.AutoAwesome),
     VIBEXP("VibeXP", "VibeXP", Icons.Default.Psychology),
     MAKE("Make", "Make", Icons.Default.Build),
-    SCHEDULES("Scheduled Routines", "Schedules", Icons.Default.Schedule),
+    SCHEDULES("Scheduled routines", "Schedules", Icons.Default.Schedule),
     SETTINGS("Settings", "Settings", Icons.Default.Settings)
 }
 
@@ -787,16 +795,16 @@ private fun WorkbenchNativeApp(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 16.dp)
+                                .padding(horizontal = WbSpace.md, vertical = WbSpace.lg)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .clip(WbRadius.Small)
                                         .background(Indigo600),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -806,10 +814,10 @@ private fun WorkbenchNativeApp(
                                         modifier = Modifier.size(34.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(10.dp))
+                                Spacer(modifier = Modifier.width(WbSpace.sm))
                                 Column {
-                                    Text("Workbench", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                    Text(currentProfile.name, color = Zinc400, fontSize = 11.sp)
+                                    Text("Workbench", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong)
+                                    Text(currentProfile.name, color = Zinc400, fontSize = WbType.Caption)
                                 }
                             }
 
@@ -817,15 +825,16 @@ private fun WorkbenchNativeApp(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs)
+                                    .clip(WbRadius.Small)
                                     .background(Zinc950)
-                                    .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
-                                    .clickable {
+                                    .border(1.dp, Zinc800, WbRadius.Small)
+                                    .wbTapTarget()
+                                    .clickable(role = Role.Button, onClickLabel = "Switch project") {
                                         scope.launch { drawerState.close() }
                                         showProjectSwitcher = true
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -834,14 +843,14 @@ private fun WorkbenchNativeApp(
                                     tint = Indigo400,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(WbSpace.sm))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Active Project", color = Zinc500, fontSize = 9.sp)
+                                    Text("Active project", color = Zinc500, fontSize = WbType.Caption)
                                     Text(
                                         text = activeProject?.name ?: "Select project…",
                                         color = Zinc100,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = WbType.Body,
+                                        fontWeight = WbType.Strong,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -849,11 +858,11 @@ private fun WorkbenchNativeApp(
                                 Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Zinc400, modifier = Modifier.size(16.dp))
                             }
 
-                            HorizontalDivider(color = Zinc800, modifier = Modifier.padding(vertical = 8.dp))
+                            HorizontalDivider(color = Zinc800, modifier = Modifier.padding(vertical = WbSpace.sm))
 
                             WbTab.entries.forEach { tab ->
                                 NavigationDrawerItem(
-                                    label = { Text(tab.title, fontSize = 13.sp) },
+                                    label = { Text(tab.title, fontSize = WbType.Body) },
                                     icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     selected = currentTab == tab,
                                     onClick = {
@@ -868,7 +877,7 @@ private fun WorkbenchNativeApp(
                                         unselectedIconColor = Zinc400,
                                         unselectedTextColor = Zinc400
                                     ),
-                                    modifier = Modifier.padding(vertical = 1.dp)
+                                    modifier = Modifier.padding(vertical = WbSpace.xxs)
                                 )
                             }
                         }
@@ -896,10 +905,11 @@ private fun WorkbenchNativeApp(
                             title = {
                                 Text(
                                     text = currentTab.title,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = WbType.Heading,
+                                    fontWeight = WbType.Strong,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                             },
                             actions = {
@@ -915,15 +925,15 @@ private fun WorkbenchNativeApp(
                                     BadgedBox(
                                         badge = {
                                             if (attentionCount > 0) {
-                                                Badge(containerColor = Rose400, contentColor = Color.White) {
-                                                    Text(if (attentionCount > 99) "99+" else attentionCount.toString(), fontSize = 9.sp)
+                                                Badge(containerColor = Rose400, contentColor = Zinc950) {
+                                                    Text(if (attentionCount > 99) "99+" else attentionCount.toString(), fontSize = WbType.Caption)
                                                 }
                                             }
                                         }
                                     ) {
                                         Icon(
                                             Icons.Default.NotificationsNone,
-                                            contentDescription = "Needs attention",
+                                            contentDescription = if (attentionCount > 0) "Needs attention, $attentionCount open" else "Needs attention",
                                             tint = if (currentTab == WbTab.ATTENTION) Indigo400 else Zinc400,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -931,30 +941,30 @@ private fun WorkbenchNativeApp(
                                 }
                                 Row(
                                     modifier = Modifier
-                                        .padding(end = 6.dp)
+                                        .padding(end = WbSpace.xs)
                                         .clip(CircleShape)
                                         .background(Zinc900)
                                         .border(1.dp, Zinc800, CircleShape)
                                         .minimumInteractiveComponentSize()
-                                        .clickable { showProjectSwitcher = true }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        .clickable(role = Role.Button, onClickLabel = "Switch project") { showProjectSwitcher = true }
+                                        .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
                                 ) {
                                     Icon(
                                         imageVector = if (activeProject?.kind == "product_docs") Icons.Default.Book else Icons.Default.Folder,
-                                        contentDescription = "Switch project",
+                                        contentDescription = null,
                                         tint = Indigo400,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = activeProject?.name ?: "Project",
                                         color = Zinc100,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = WbType.Caption,
+                                        fontWeight = WbType.Strong,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 96.dp)
+                                        modifier = Modifier.widthIn(max = 112.dp)
                                     )
                                     Icon(
                                         Icons.Default.ExpandMore,
@@ -965,7 +975,7 @@ private fun WorkbenchNativeApp(
                                 }
                                 RouteStatusPill(
                                     route = currentRoute,
-                                    modifier = Modifier.padding(end = 10.dp),
+                                    modifier = Modifier.padding(end = WbSpace.sm),
                                     onClick = { showConnectionSheet = true }
                                 )
                             }
@@ -980,8 +990,8 @@ private fun WorkbenchNativeApp(
                                 NavigationBarItem(
                                     selected = currentTab == tab,
                                     onClick = { currentTab = tab },
-                                    icon = { Icon(tab.icon, contentDescription = tab.shortLabel, modifier = Modifier.size(20.dp)) },
-                                    label = { Text(tab.shortLabel, fontSize = 10.sp) },
+                                    icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    label = { Text(tab.shortLabel, fontSize = WbType.Caption) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = Indigo400,
                                         selectedTextColor = Indigo400,
@@ -1139,7 +1149,7 @@ private fun WorkbenchNativeApp(
                                     selected = currentTab == tab,
                                     onClick = { currentTab = tab },
                                     icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                                    label = { Text(tab.shortLabel, fontSize = 11.sp) },
+                                    label = { Text(tab.shortLabel, fontSize = WbType.Caption) },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = Indigo400,
                                         selectedTextColor = Indigo400,
@@ -1259,8 +1269,8 @@ private fun WorkbenchNativeApp(
         AlertDialog(
             onDismissRequest = { pendingDeleteProfile = null },
             containerColor = Zinc900,
-            title = { Text("Remove ${toDelete.name}?", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("You will need to scan its QR code again to reconnect.", color = Zinc400, fontSize = 13.sp) },
+            title = { Text("Remove ${toDelete.name}?", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong) },
+            text = { Text("You will need to scan its QR code again to reconnect.", color = Zinc400, fontSize = WbType.Body) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1306,10 +1316,10 @@ private fun RouteStatusPill(
             .background(Zinc900)
             .border(1.dp, Zinc800, CircleShape)
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .clickable(role = Role.Button, onClickLabel = "Connection details", onClick = onClick)
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
     ) {
         Box(
             modifier = Modifier
@@ -1320,9 +1330,9 @@ private fun RouteStatusPill(
         Text(
             text = if (route.latencyMs != null) "$shortLabel · ${route.latencyMs}ms" else shortLabel,
             color = Zinc100,
-            fontSize = 10.sp,
+            fontSize = WbType.Caption,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium
+            fontWeight = WbType.Strong
         )
     }
 }
@@ -1340,14 +1350,14 @@ private fun PairingScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(WbSpace.xl),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(WbRadius.Large)
                 .background(Indigo600),
             contentAlignment = Alignment.Center
         ) {
@@ -1358,87 +1368,87 @@ private fun PairingScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        Text("Workbench Mobile", color = Zinc100, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(WbSpace.lg))
+        Text("Workbench Mobile", color = Zinc100, fontSize = WbType.Title, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         Text(
             text = "Open Workbench on desktop → click Connect Android in the sidebar → scan the QR code.",
             color = Zinc400,
-            fontSize = 13.sp,
-            lineHeight = 19.sp
+            fontSize = WbType.Body,
+            lineHeight = WbType.BodyLine
         )
 
         if (error != null) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(WbSpace.lg))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(WbRadius.Small)
                     .background(Rose400.copy(alpha = 0.12f))
-                    .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                    .padding(12.dp)
+                    .border(1.dp, Rose400.copy(alpha = 0.35f), WbRadius.Small)
+                    .padding(WbSpace.md)
             ) {
-                Text(text = error, color = Rose400, fontSize = 12.sp)
+                Text(text = error, color = Rose400, fontSize = WbType.Caption)
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(WbSpace.xl))
         Button(
             onClick = onScanQr,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = WbRadius.Medium,
             colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
         ) {
             Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Scan QR Code", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.width(WbSpace.sm))
+            Text("Scan QR code", fontSize = WbType.Heading, fontWeight = WbType.Strong)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         OutlinedButton(
             onClick = onManualEntry,
-            modifier = Modifier.fillMaxWidth().height(46.dp),
-            shape = RoundedCornerShape(12.dp)
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = WbRadius.Medium
         ) {
             Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Paste Pairing JSON or URL", fontSize = 14.sp)
+            Spacer(modifier = Modifier.width(WbSpace.sm))
+            Text("Paste pairing JSON or URL", fontSize = WbType.Body)
         }
 
         if (profiles.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(WbSpace.xxl))
             Text(
-                text = "SAVED WORKBENCHES",
+                text = "Saved workbenches",
                 color = Zinc400,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth()
+                fontSize = WbType.Body,
+                fontWeight = WbType.Strong,
+                modifier = Modifier.fillMaxWidth().semantics { heading() }
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             profiles.forEach { profile ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .padding(vertical = WbSpace.xs)
+                        .clip(WbRadius.Medium)
                         .background(Zinc900)
-                        .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
-                        .clickable { onSelectProfile(profile) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .border(1.dp, Zinc800, WbRadius.Medium)
+                        .clickable(role = Role.Button) { onSelectProfile(profile) }
+                        .padding(start = WbSpace.lg, top = WbSpace.xs, bottom = WbSpace.xs, end = WbSpace.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(profile.name, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(profile.name, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
                         Text(
                             text = "${profile.routes.size} route(s) · ${profile.routes.joinToString(", ") { it.label }}",
                             color = Zinc400,
-                            fontSize = 11.sp,
+                            fontSize = WbType.Caption,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(onClick = { onDeleteProfile(profile) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Zinc400, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Delete, contentDescription = "Remove ${profile.name}", tint = Zinc400, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1461,15 +1471,15 @@ private fun ConnectingOrOfflineScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(WbSpace.xl),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (isProbing) {
             CircularProgressIndicator(color = Indigo500, modifier = Modifier.size(40.dp), strokeWidth = 3.dp)
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Connecting to ${profile.name}…", color = Zinc100, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text("Checking Local Wi-Fi and Tailscale routes", color = Zinc400, fontSize = 13.sp)
+            Spacer(modifier = Modifier.height(WbSpace.lg))
+            Text("Connecting to ${profile.name}…", color = Zinc100, fontSize = WbType.Title, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
+            Text("Checking local Wi-Fi and Tailscale routes", color = Zinc400, fontSize = WbType.Body)
         } else {
             Icon(
                 imageVector = Icons.Default.WifiOff,
@@ -1477,14 +1487,15 @@ private fun ConnectingOrOfflineScreen(
                 tint = if (authFailed) Amber400 else Rose400,
                 modifier = Modifier.size(40.dp)
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(WbSpace.md))
             Text(
-                text = if (authFailed) "Auth Token Changed" else "Cannot Reach ${profile.name}",
+                text = if (authFailed) "Auth token changed" else "Cannot reach ${profile.name}",
                 color = Zinc100,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = WbType.Title,
+                fontWeight = WbType.Strong,
+                modifier = Modifier.semantics { heading() }
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             Text(
                 text = if (authFailed) {
                     "The server responded, but your bearer token was rejected. Re-scan the QR code from desktop."
@@ -1492,19 +1503,19 @@ private fun ConnectingOrOfflineScreen(
                     "None of the saved routes responded. Check that Workbench is running (make up) and Wi-Fi or Tailscale is active."
                 },
                 color = Zinc400,
-                fontSize = 13.sp,
-                lineHeight = 19.sp
+                fontSize = WbType.Body,
+                lineHeight = WbType.BodyLine
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(WbSpace.xl))
         val displayResults = if (probeResults.isNotEmpty()) probeResults else profile.routes.map { RouteProbeResult(it, ProbeStatus.PROBING) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(WbRadius.Medium)
                 .background(Zinc900)
-                .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
+                .border(1.dp, Zinc800, WbRadius.Medium)
         ) {
             displayResults.forEachIndexed { idx, res ->
                 if (idx > 0) HorizontalDivider(color = Zinc800)
@@ -1513,35 +1524,35 @@ private fun ConnectingOrOfflineScreen(
         }
 
         if (!isProbing) {
-            Spacer(modifier = Modifier.height(20.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.height(WbSpace.xl))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 Button(
                     onClick = onRetry,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = WbRadius.Small,
                     colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
                     Text("Retry")
                 }
                 OutlinedButton(
                     onClick = onScanNewQr,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = WbRadius.Small
                 ) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
                     Text("Scan QR")
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             TextButton(onClick = onSwitchServer) {
-                Text("Switch or manage servers", color = Zinc400, fontSize = 12.sp)
+                Text("Switch or manage servers", color = Zinc400, fontSize = WbType.Body)
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(WbSpace.xl))
         com.workbench.mobile.ui.OfflineSnapshotSection(profileId = profile.id, offline = !isProbing)
     }
 }
@@ -1564,7 +1575,7 @@ private fun ConnectionSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = WbSpace.xl, vertical = WbSpace.sm)
             .navigationBarsPadding()
     ) {
         Row(
@@ -1573,29 +1584,29 @@ private fun ConnectionSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text(profile.name, color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(profile.name, color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
                 Text(
                     text = activeRoute?.route?.label?.let { "Connected via $it" } ?: "Not connected",
-                    color = Emerald400,
-                    fontSize = 12.sp
+                    color = if (activeRoute != null) Emerald400 else Amber400,
+                    fontSize = WbType.Caption
                 )
             }
-            OutlinedButton(onClick = onReprobe, enabled = !isProbing, shape = RoundedCornerShape(10.dp)) {
+            OutlinedButton(onClick = onReprobe, enabled = !isProbing, shape = WbRadius.Small) {
                 if (isProbing) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Re-probe", fontSize = 12.sp)
+                Spacer(modifier = Modifier.width(WbSpace.sm))
+                Text("Re-probe", fontSize = WbType.Body)
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(WbSpace.lg))
         val rows = if (probeResults.isNotEmpty()) probeResults else profile.routes.map { RouteProbeResult(it, ProbeStatus.UNREACHABLE) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(WbRadius.Medium)
                 .background(Zinc950)
-                .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
+                .border(1.dp, Zinc800, WbRadius.Medium)
         ) {
             rows.forEachIndexed { idx, res ->
                 if (idx > 0) HorizontalDivider(color = Zinc800)
@@ -1603,48 +1614,54 @@ private fun ConnectionSheetContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(WbSpace.lg))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(value = autoSwitch, role = Role.Switch, onValueChange = onToggleAutoSwitch),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Auto-switch on network change", color = Zinc100, fontSize = 13.sp)
-                Text("Automatically switch between LAN and Tailscale", color = Zinc400, fontSize = 11.sp)
+                Text("Auto-switch on network change", color = Zinc100, fontSize = WbType.Body)
+                Text("Automatically switch between LAN and Tailscale", color = Zinc400, fontSize = WbType.Caption)
             }
-            Switch(checked = autoSwitch, onCheckedChange = onToggleAutoSwitch)
+            Switch(checked = autoSwitch, onCheckedChange = null)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(value = bgNotifications, role = Role.Switch, onValueChange = onToggleBgNotifications),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Background run alerts (SSE)", color = Zinc100, fontSize = 13.sp)
-                Text("Instant notifications when runs wait for input or fail", color = Zinc400, fontSize = 11.sp)
+                Text("Background run alerts", color = Zinc100, fontSize = WbType.Body)
+                Text("Instant notifications when runs wait for input or fail", color = Zinc400, fontSize = WbType.Caption)
             }
-            Switch(checked = bgNotifications, onCheckedChange = onToggleBgNotifications)
+            Switch(checked = bgNotifications, onCheckedChange = null)
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(WbSpace.lg))
         Button(
             onClick = onScanNewQr,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = WbRadius.Small,
             colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
         ) {
             Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Scan New QR Code", fontSize = 13.sp)
+            Spacer(modifier = Modifier.width(WbSpace.sm))
+            Text("Scan new QR code", fontSize = WbType.Body, fontWeight = WbType.Strong)
         }
 
         TextButton(onClick = onManageServers, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text("Manage saved servers", color = Zinc400, fontSize = 12.sp)
+            Text("Manage saved servers", color = Zinc400, fontSize = WbType.Body)
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(WbSpace.md))
     }
 }
 
@@ -1673,34 +1690,34 @@ private fun RouteProbeRow(
             .background(if (isActive) Indigo500.copy(alpha = 0.12f) else Color.Transparent)
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(WbSpace.sm))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(result.route.label, color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(result.route.label, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
                 if (isActive) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("ACTIVE", color = Indigo500, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
+                    Text("Active", color = Indigo400, fontSize = WbType.Caption, fontWeight = WbType.Strong)
                 }
             }
             Text(
                 text = result.route.url,
                 color = Zinc400,
-                fontSize = 11.sp,
+                fontSize = WbType.Caption,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(WbSpace.sm))
         when (result.status) {
             ProbeStatus.PROBING -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Indigo500)
-            ProbeStatus.OK -> Text("${result.latencyMs ?: 0}ms", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-            ProbeStatus.AUTH_FAILED -> Text("401", color = Amber400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-            ProbeStatus.UNREACHABLE -> Text("offline", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            ProbeStatus.OK -> Text("${result.latencyMs ?: 0}ms", color = Emerald400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace, fontWeight = WbType.Strong)
+            ProbeStatus.AUTH_FAILED -> Text("401 rejected", color = Amber400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
+            ProbeStatus.UNREACHABLE -> Text("offline", color = Zinc400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
         }
     }
 }
@@ -1717,19 +1734,19 @@ private fun ManualPairingDialog(
         containerColor = Zinc900,
         titleContentColor = Zinc100,
         textContentColor = Zinc400,
-        title = { Text("Paste Pairing JSON or URL", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        title = { Text("Paste pairing JSON or URL", fontSize = WbType.Heading, fontWeight = WbType.Strong) },
         text = {
             Column {
                 Text(
                     text = "Paste the pairing JSON from Workbench → Connect Android, or a Workbench URL with ?token=…",
-                    fontSize = 12.sp,
+                    fontSize = WbType.Body,
                     color = Zinc400
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text("{\"v\":1,\"routes\":[...]} or https://…", fontSize = 12.sp) },
+                    placeholder = { Text("{\"v\":1,\"routes\":[...]} or https://…", fontSize = WbType.Caption) },
                     minLines = 3,
                     maxLines = 6,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -1741,8 +1758,8 @@ private fun ManualPairingDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (error != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = error, color = Rose400, fontSize = 11.sp)
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
+                    Text(text = error, color = Rose400, fontSize = WbType.Caption)
                 }
             }
         },
@@ -1829,13 +1846,13 @@ private fun GlobalProjectSwitcherDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, Zinc800, RoundedCornerShape(18.dp)),
+                .clip(WbRadius.Large)
+                .border(1.dp, Zinc800, WbRadius.Large),
             color = Zinc900
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1843,12 +1860,12 @@ private fun GlobalProjectSwitcherDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Switch Project", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${projects.size} projects · applies across all tabs", color = Zinc500, fontSize = 11.sp)
+                        Text("Switch project", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
+                        Text("${projects.size} projects · applies across all tabs", color = Zinc400, fontSize = WbType.Caption)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onRescan, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Rescan", tint = Zinc400, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Refresh, contentDescription = "Rescan projects", tint = Zinc400, modifier = Modifier.size(18.dp))
                         }
                         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
@@ -1859,7 +1876,7 @@ private fun GlobalProjectSwitcherDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search projects, repos, paths…", fontSize = 13.sp) },
+                    placeholder = { Text("Search projects, repos, paths…", fontSize = WbType.Body) },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(18.dp))
                     },
@@ -1879,22 +1896,40 @@ private fun GlobalProjectSwitcherDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
                     if (groups.all { it.second.isEmpty() }) {
                         item {
-                            Text("No matching projects", color = Zinc500, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                            if (query.isNotEmpty()) {
+                                EmptyBox(
+                                    title = "No matching projects",
+                                    subtitle = "Try a different name, repo or path.",
+                                    icon = Icons.Default.Search,
+                                    actionLabel = "Clear search",
+                                    onAction = { query = "" }
+                                )
+                            } else {
+                                EmptyBox(
+                                    title = "No projects yet",
+                                    subtitle = "Projects are discovered from the folders Workbench scans.",
+                                    icon = Icons.Default.Folder,
+                                    actionLabel = "Rescan projects",
+                                    onAction = onRescan
+                                )
+                            }
                         }
                     } else {
                         groups.forEachIndexed { gIdx, (groupTitle, items) ->
                             if (items.isNotEmpty()) {
                                 item(key = "hdr-$gIdx-$groupTitle") {
                                     Text(
-                                        text = groupTitle.uppercase(),
-                                        color = Zinc500,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = if (gIdx == 0) 2.dp else 8.dp, bottom = 2.dp)
+                                        text = groupTitle,
+                                        color = Zinc400,
+                                        fontSize = WbType.Caption,
+                                        fontWeight = WbType.Strong,
+                                        modifier = Modifier
+                                            .padding(start = WbSpace.xs, end = WbSpace.xs, top = if (gIdx == 0) WbSpace.xxs else WbSpace.sm, bottom = WbSpace.xxs)
+                                            .semantics { heading() }
                                     )
                                 }
                                 items(items, key = { "$gIdx-${it.id}" }) { proj ->
@@ -1902,13 +1937,14 @@ private fun GlobalProjectSwitcherDialog(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(WbRadius.Small)
                                             .background(if (isSelected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
-                                            .clickable {
+                                            .wbTapTarget()
+                                            .clickable(role = Role.Button) {
                                                 highlightedId = proj.id
                                                 onSelectProject(proj)
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
@@ -1917,17 +1953,17 @@ private fun GlobalProjectSwitcherDialog(
                                             tint = if (isSelected) Indigo400 else Zinc400,
                                             modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Spacer(modifier = Modifier.width(WbSpace.sm))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
                                             ) {
                                                 Text(
                                                     text = proj.name,
                                                     color = if (isSelected) Indigo400 else Zinc100,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    fontSize = WbType.Body,
+                                                    fontWeight = if (isSelected) WbType.Strong else WbType.Regular,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1944,8 +1980,8 @@ private fun GlobalProjectSwitcherDialog(
                                             if (sub.isNotBlank()) {
                                                 Text(
                                                     text = sub,
-                                                    color = Zinc500,
-                                                    fontSize = 10.sp,
+                                                    color = Zinc400,
+                                                    fontSize = WbType.Caption,
                                                     fontFamily = FontFamily.Monospace,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -1969,17 +2005,17 @@ private fun GlobalProjectSwitcherDialog(
 
                 if (activeProject != null) {
                     HorizontalDivider(color = Zinc800)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         Text(
-                            text = "Jump to ${activeProject.name}:",
+                            text = "Jump to ${activeProject.name}",
                             color = Zinc400,
-                            fontSize = 11.sp
+                            fontSize = WbType.Caption
                         )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             listOf(
                                 WbTab.PROJECTS to "Issues",

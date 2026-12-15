@@ -129,6 +129,14 @@ import com.workbench.mobile.ui.Violet400
 import com.workbench.mobile.ui.TerminalBackground
 import com.workbench.mobile.ui.TerminalForeground
 import com.workbench.mobile.ui.Zinc950
+import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.wbTapTarget
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.workbench.mobile.ui.statusColor
 import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
@@ -270,12 +278,12 @@ fun RunsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm)
+                .clip(WbRadius.Medium)
                 .background(Zinc900)
-                .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                .border(1.dp, Zinc800, WbRadius.Medium)
+                .padding(WbSpace.xs),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
         ) {
             listOf(
                 "runs" to "Sessions",
@@ -286,18 +294,18 @@ fun RunsScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(WbRadius.Small)
                         .background(if (selected) Indigo600 else Color.Transparent)
                         .minimumInteractiveComponentSize()
-                        .clickable { subTab = id }
-                        .padding(vertical = 8.dp),
+                        .clickable(role = Role.Tab) { subTab = id }
+                        .padding(vertical = WbSpace.sm),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
-                        color = if (selected) Color.White else Zinc400,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        color = if (selected) OnAccent else Zinc400,
+                        fontSize = WbType.Caption,
+                        fontWeight = if (selected) WbType.Strong else WbType.Regular
                     )
                 }
             }
@@ -328,8 +336,8 @@ fun RunsScreen(
                                 )
                             }
                         } else {
-                            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                EmptyBox("Select a run", "Pick a session on the left to see its live detail here.")
+                            Box(modifier = Modifier.fillMaxSize().padding(WbSpace.xl), contentAlignment = Alignment.Center) {
+                                EmptyBox("Select a run", "Pick a session on the left to see its live detail here.", icon = Icons.Default.Terminal)
                             }
                         }
                     }
@@ -422,23 +430,23 @@ private fun RunsListTab(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 20.dp)
+            .padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm),
+        contentPadding = PaddingValues(bottom = WbSpace.xl)
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("Filter sessions…", fontSize = 13.sp) },
+                    placeholder = { Text("Filter sessions…", fontSize = WbType.Body) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc400, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = WbRadius.Medium,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.weight(1f)
                 )
@@ -467,7 +475,7 @@ private fun RunsListTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 FilterChipPill("All ($allCount)", filter == "all") { filter = "all" }
                 FilterChipPill(
@@ -485,11 +493,17 @@ private fun RunsListTab(
             }
         }
 
-        if (error != null) item { ErrorBanner(error!!) }
+        if (error != null) item { ErrorBanner(error!!, onRetry = { scope.launch { fetchRuns() } }) }
         if (loading && runs.isEmpty()) {
             item { LoadingBox("Loading sessions…") }
         } else if (filtered.isEmpty()) {
-            item { EmptyBox("No matching sessions", "Start a new session from Home or Skills.") }
+            item {
+                if (runs.isEmpty()) {
+                    EmptyBox("No sessions yet", "Start a new session from Home or Skills and it will show up here.", icon = Icons.Default.Terminal, actionLabel = "Refresh", onAction = { scope.launch { fetchRuns() } })
+                } else {
+                    EmptyBox("No matching sessions", "Try another filter, or turn on finished sessions with the eye button.", icon = Icons.Default.Search)
+                }
+            }
         } else {
             items(filtered, key = { "run-${it.id}" }) { run ->
                 SessionListCard(run = run, onClick = { onSelectRun(run.id) })
@@ -530,14 +544,14 @@ private fun SessionListCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(WbRadius.Medium)
             .background(Zinc900)
             .border(
                 width = 1.dp,
                 color = if (group == "attention") Amber400.copy(alpha = 0.45f) else Zinc800,
-                shape = RoundedCornerShape(14.dp)
+                shape = WbRadius.Medium
             )
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
     ) {
         // Left priority accent bar
         Box(
@@ -550,7 +564,7 @@ private fun SessionListCard(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 13.dp, vertical = 12.dp)
+                .padding(horizontal = WbSpace.md, vertical = WbSpace.md)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -560,13 +574,13 @@ private fun SessionListCard(
                 Text(
                     text = run.title.ifBlank { run.prompt.lines().firstOrNull()?.take(70) ?: "Untitled session" },
                     color = Zinc100,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = WbType.Body,
+                    fontWeight = WbType.Strong,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(WbSpace.sm))
                 val badgeLabel = when {
                     group == "attention" -> "needs you"
                     !run.activity.isNullOrBlank() && run.status in listOf("interactive", "handed_off") -> run.activity
@@ -578,7 +592,7 @@ private fun SessionListCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
 
             // Metadata chips row
             Row(
@@ -587,7 +601,7 @@ private fun SessionListCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -606,11 +620,11 @@ private fun SessionListCard(
                     run.prNumber?.let { MetaTag("PR #$it", Indigo400) }
                 }
                 if (relTime.isNotBlank()) {
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
                     Text(
                         text = relTime,
                         color = Zinc500,
-                        fontSize = 10.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -623,15 +637,15 @@ private fun SessionListCard(
 private fun MetaTag(text: String, color: Color) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(WbRadius.Small)
             .background(Zinc950)
-            .border(1.dp, Zinc800, RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .border(1.dp, Zinc800, WbRadius.Small)
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xxs)
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 10.sp,
+            fontSize = WbType.Caption,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -753,7 +767,7 @@ private fun RunDetailNativeView(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Zinc900)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -766,16 +780,17 @@ private fun RunDetailNativeView(
                     Text(
                         text = run?.title?.ifBlank { "Session" } ?: "Loading…",
                         color = Zinc100,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = WbType.Heading,
+                        fontWeight = WbType.Strong,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
                     )
                     run?.let { r ->
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = WbSpace.xxs)
                         ) {
                             StatusPill(r.status)
                             if (live) MetaTag("live", Emerald400)
@@ -787,7 +802,7 @@ private fun RunDetailNativeView(
                 }
                 run?.ptySessionId?.takeIf { it.isNotBlank() }?.let { ptyId ->
                     IconButton(onClick = { onJumpToPty(ptyId) }) {
-                        Icon(Icons.Default.Terminal, contentDescription = "Open Terminal", tint = Indigo400)
+                        Icon(Icons.Default.Terminal, contentDescription = "Open terminal", tint = Indigo400)
                     }
                 }
                 IconButton(onClick = { scope.launch { fetchDetail() } }) {
@@ -808,13 +823,13 @@ private fun RunDetailNativeView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = WbSpace.lg, vertical = WbSpace.md),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.md)
         ) {
-            if (error != null) item { ErrorBanner(error!!) }
+            if (error != null) item { ErrorBanner(error!!, onRetry = { scope.launch { fetchDetail() } }) }
 
             if (timeline.isEmpty()) {
-                item { EmptyBox("Waiting for output…", "Agent events will appear here live.") }
+                item { EmptyBox("Waiting for output…", "Agent events will appear here live.", icon = Icons.Default.Terminal) }
             } else {
                 items(timeline, key = { it.key }) { item ->
                     when (item) {
@@ -842,25 +857,26 @@ private fun RunDetailNativeView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Zinc900)
-                    .border(1.dp, Amber400.copy(alpha = 0.5f), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .border(1.dp, Amber400.copy(alpha = 0.5f), RoundedCornerShape(topStart = WbRadius.lg, topEnd = WbRadius.lg))
+                    .padding(horizontal = WbSpace.lg, vertical = WbSpace.md)
             ) {
-                Text(headerText.uppercase(), color = Amber400, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(qTitle, color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(headerText, color = Amber400, fontSize = WbType.Caption, fontWeight = WbType.Strong)
+                Spacer(modifier = Modifier.height(WbSpace.xs))
+                Text(qTitle, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Regular)
                 if (qOptions.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
                     if (isMulti) {
                         qOptions.forEachIndexed { idx, opt ->
                             val checked = idx in selectedMultiIndices
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
+                                    .clip(WbRadius.Small)
+                                    .wbTapTarget()
+                                    .clickable(role = Role.Checkbox) {
                                         selectedMultiIndices = if (checked) selectedMultiIndices - idx else selectedMultiIndices + idx
                                     }
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = WbSpace.xs),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -869,16 +885,16 @@ private fun RunDetailNativeView(
                                     tint = if (checked) Indigo400 else Zinc400,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(WbSpace.sm))
                                 Column {
-                                    Text(opt.label, color = Zinc100, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Text(opt.label, color = Zinc100, fontSize = WbType.Caption, fontWeight = WbType.Regular)
                                     opt.description?.takeIf { it.isNotBlank() }?.let {
-                                        Text(it, color = Zinc400, fontSize = 11.sp)
+                                        Text(it, color = Zinc400, fontSize = WbType.Caption)
                                     }
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         Button(
                             onClick = {
                                 val picks = selectedMultiIndices.sorted()
@@ -895,30 +911,31 @@ private fun RunDetailNativeView(
                             },
                             enabled = selectedMultiIndices.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                        ) { Text("Submit Selection", fontSize = 12.sp) }
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
+                        ) { Text("Submit selection", fontSize = WbType.Body) }
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                             qOptions.forEachIndexed { idx, opt ->
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(WbRadius.Small)
                                         .background(Zinc950)
-                                        .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
-                                        .clickable {
+                                        .border(1.dp, Zinc800, WbRadius.Small)
+                                        .wbTapTarget()
+                                        .clickable(role = Role.Button) {
                                             scope.launch {
                                                 runCatching { api.replyRun(runId, opt.label, listOf(idx)) }
                                                     .onSuccess { onToast("Sent: ${opt.label}"); fetchDetail() }
                                                     .onFailure { onToast(it.message ?: "Reply failed") }
                                             }
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        .padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
                                 ) {
-                                    Text("${idx + 1}. ${opt.label}", color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text("${idx + 1}. ${opt.label}", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Regular)
                                     opt.description?.takeIf { it.isNotBlank() }?.let {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(it, color = Zinc400, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Spacer(modifier = Modifier.height(WbSpace.xxs))
+                                        Text(it, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -934,16 +951,16 @@ private fun RunDetailNativeView(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Zinc900)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             VoiceOutlinedTextField(
                 value = replyText,
                 onValueChange = { replyText = it },
-                placeholder = { Text("Reply to session…", fontSize = 13.sp) },
+                placeholder = { Text("Reply to session…", fontSize = WbType.Body) },
                 maxLines = 4,
-                shape = RoundedCornerShape(22.dp),
+                shape = WbRadius.Large,
                 modifier = Modifier.weight(1f)
             )
             FilledIconButton(
@@ -960,7 +977,7 @@ private fun RunDetailNativeView(
                 enabled = replyText.isNotBlank() && !sending,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = Indigo600,
-                    contentColor = Color.White,
+                    contentColor = OnAccent,
                     disabledContainerColor = Zinc800,
                     disabledContentColor = Zinc500
                 )
@@ -974,8 +991,8 @@ private fun RunDetailNativeView(
         AlertDialog(
             onDismissRequest = { confirmCancel = false },
             containerColor = Zinc900,
-            title = { Text("Cancel session?", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("This will stop the active run session.", color = Zinc400, fontSize = 13.sp) },
+            title = { Text("Cancel session?", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong) },
+            text = { Text("This will stop the active run session.", color = Zinc400, fontSize = WbType.Body) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -987,10 +1004,10 @@ private fun RunDetailNativeView(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Rose400, contentColor = Zinc950)
-                ) { Text("Cancel Session") }
+                ) { Text("Cancel session") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmCancel = false }) { Text("Keep Running", color = Zinc400) }
+                TextButton(onClick = { confirmCancel = false }) { Text("Keep running", color = Zinc400) }
             }
         )
     }
@@ -1011,16 +1028,16 @@ private fun SessionMessageBubble(ev: DisplayEvent) {
                 Box(
                     modifier = Modifier
                         .widthIn(max = 310.dp)
-                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
+                        .clip(RoundedCornerShape(topStart = WbRadius.lg, topEnd = WbRadius.lg, bottomStart = WbRadius.lg, bottomEnd = 4.dp))
                         .background(Indigo600.copy(alpha = 0.28f))
-                        .border(1.dp, Indigo500.copy(alpha = 0.5f), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
-                        .padding(horizontal = 13.dp, vertical = 9.dp)
+                        .border(1.dp, Indigo500.copy(alpha = 0.5f), RoundedCornerShape(topStart = WbRadius.lg, topEnd = WbRadius.lg, bottomStart = WbRadius.lg, bottomEnd = 4.dp))
+                        .padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
                 ) {
                     MarkdownText(
                         markdown = ev.text.take(4000),
                         color = Zinc100,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
+                        fontSize = WbType.Body,
+                        lineHeight = WbType.BodyLine
                     )
                 }
             }
@@ -1034,12 +1051,12 @@ private fun SessionMessageBubble(ev: DisplayEvent) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 2.dp)
+                    .padding(vertical = WbSpace.xxs)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(bottom = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                    modifier = Modifier.padding(bottom = WbSpace.xs)
                 ) {
                     Box(
                         modifier = Modifier
@@ -1048,18 +1065,17 @@ private fun SessionMessageBubble(ev: DisplayEvent) {
                             .background(if (ev.role == "Question") Amber400 else Indigo400)
                     )
                     Text(
-                        text = ev.role.uppercase(),
+                        text = ev.role,
                         color = if (ev.role == "Question") Amber400 else Zinc400,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp
+                        fontSize = WbType.Caption,
+                        fontWeight = WbType.Strong
                     )
                 }
                 MarkdownText(
                     markdown = ev.text.take(5000),
                     color = Zinc100,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp
+                    fontSize = WbType.Body,
+                    lineHeight = WbType.BodyLine
                 )
             }
         }
@@ -1102,7 +1118,7 @@ private fun TaskNotificationMessage(raw: String) {
     val (items, rest) = remember(raw) { parseTaskNotifications(raw) }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         items.forEachIndexed { idx, notif ->
             val summary = notif.fields["summary"]
@@ -1116,16 +1132,16 @@ private fun TaskNotificationMessage(raw: String) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(WbRadius.Medium)
                     .background(accent.copy(alpha = 0.07f))
-                    .border(1.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .border(1.dp, accent.copy(alpha = 0.32f), WbRadius.Medium)
+                    .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Notifications,
@@ -1134,11 +1150,10 @@ private fun TaskNotificationMessage(raw: String) {
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "TASK NOTIFICATION",
+                        text = "Task notification",
                         color = accent,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp
+                        fontSize = WbType.Caption,
+                        fontWeight = WbType.Strong
                     )
                     if (!status.isNullOrBlank()) {
                         MetaTag(text = status, color = if (hasError) Rose400 else Zinc200)
@@ -1148,7 +1163,7 @@ private fun TaskNotificationMessage(raw: String) {
                         Text(
                             text = taskId,
                             color = Zinc500,
-                            fontSize = 10.sp,
+                            fontSize = WbType.Caption,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1160,8 +1175,8 @@ private fun TaskNotificationMessage(raw: String) {
                     Text(
                         text = summary,
                         color = Zinc100,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp
+                        fontSize = WbType.Caption,
+                        lineHeight = WbType.BodyLine
                     )
                 }
 
@@ -1169,11 +1184,11 @@ private fun TaskNotificationMessage(raw: String) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(WbRadius.Small)
                             .background(Zinc950.copy(alpha = 0.75f))
-                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                            .border(1.dp, Zinc800, WbRadius.Small)
+                            .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                     ) {
                         notif.events.forEach { line ->
                             NotificationEventLine(line)
@@ -1207,9 +1222,9 @@ private fun NotificationEventLine(line: String) {
         Text(
             text = line,
             color = Zinc200,
-            fontSize = 11.sp,
+            fontSize = WbType.Caption,
             fontFamily = FontFamily.Monospace,
-            lineHeight = 15.sp
+            lineHeight = WbType.CaptionLine
         )
         return
     }
@@ -1225,33 +1240,33 @@ private fun NotificationEventLine(line: String) {
     val code = if (after.size > 1 && DIGITS_ONLY_REGEX.matches(after[0].trim())) after.removeAt(0).trim() else ""
     val msg = after.joinToString(" ").trim()
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .background(levelColor.copy(alpha = 0.16f))
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                    .padding(horizontal = WbSpace.xs, vertical = WbSpace.xxs)
             ) {
                 Text(
                     text = level,
                     color = levelColor,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = WbType.Caption,
+                    fontWeight = WbType.Strong,
                     fontFamily = FontFamily.Monospace
                 )
             }
             if (code.isNotBlank()) {
-                Text("#$code", color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("#$code", color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
             }
             if (before.isNotBlank()) {
                 Text(
                     text = before,
                     color = Zinc500,
-                    fontSize = 10.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1262,8 +1277,8 @@ private fun NotificationEventLine(line: String) {
             Text(
                 text = msg,
                 color = Zinc200,
-                fontSize = 11.sp,
-                lineHeight = 15.sp
+                fontSize = WbType.Caption,
+                lineHeight = WbType.CaptionLine
             )
         }
     }
@@ -1275,12 +1290,12 @@ private fun CollapsibleNotifField(key: String, value: String) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(WbRadius.Small)
                 .minimumInteractiveComponentSize()
                 .clickable { expanded = !expanded }
-                .padding(vertical = 2.dp),
+                .padding(vertical = WbSpace.xxs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
         ) {
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -1291,7 +1306,7 @@ private fun CollapsibleNotifField(key: String, value: String) {
             Text(
                 text = key,
                 color = Zinc400,
-                fontSize = 10.sp,
+                fontSize = WbType.Caption,
                 fontFamily = FontFamily.Monospace
             )
         }
@@ -1299,18 +1314,18 @@ private fun CollapsibleNotifField(key: String, value: String) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .padding(top = WbSpace.xs)
+                    .clip(WbRadius.Small)
                     .background(Zinc950)
-                    .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                    .padding(8.dp)
+                    .border(1.dp, Zinc800, WbRadius.Small)
+                    .padding(WbSpace.sm)
             ) {
                 Text(
                     text = value.take(2000),
                     color = Zinc400,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace,
-                    lineHeight = 15.sp
+                    lineHeight = WbType.CaptionLine
                 )
             }
         }
@@ -1331,22 +1346,22 @@ private fun CollapsibleToolGroup(tools: List<DisplayEvent>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(WbRadius.Small)
             .background(Zinc900.copy(alpha = 0.7f))
-            .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
+            .border(1.dp, Zinc800, WbRadius.Small)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .minimumInteractiveComponentSize()
                 .clickable { expanded = !expanded }
-                .padding(horizontal = 11.dp, vertical = 8.dp),
+                .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Default.Build, contentDescription = null, tint = Zinc400, modifier = Modifier.size(13.dp))
@@ -1354,7 +1369,7 @@ private fun CollapsibleToolGroup(tools: List<DisplayEvent>) {
                     text = "${tools.size} tool ${if (tools.size == 1) "call" else "calls"}" +
                         if (toolNames.isNotBlank()) " · $toolNames" else "",
                     color = Zinc400,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1373,16 +1388,16 @@ private fun CollapsibleToolGroup(tools: List<DisplayEvent>) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Zinc950)
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
             ) {
                 tools.forEach { t ->
                     Text(
                         text = t.text.take(600),
                         color = Zinc200,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace,
-                        lineHeight = 16.sp
+                        lineHeight = WbType.CaptionLine
                     )
                 }
             }
@@ -1484,6 +1499,18 @@ private fun NativeTerminalTab(
         }
     }
 
+    fun startSession(cmd: String) {
+        scope.launch {
+            runCatching { api.createPtySession(command = cmd) }
+                .onSuccess { created ->
+                    loadSessions()
+                    activeSession = created
+                    onToast("Started $cmd")
+                }
+                .onFailure { onToast(it.message ?: "Failed") }
+        }
+    }
+
     fun sendRawKey(seq: String) {
         val ws = activeWs
         if (ws != null && wsConnected) {
@@ -1496,14 +1523,14 @@ private fun NativeTerminalTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = WbSpace.md)
     ) {
         // Session chips + Quick launch (Shell / Claude / Agy / Qwen)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf("shell" to "+ Shell", "claude" to "+ Claude", "agy" to "+ Agy", "qwen" to "+ Qwen").forEach { (cmd, label) ->
@@ -1512,20 +1539,11 @@ private fun NativeTerminalTab(
                         .clip(CircleShape)
                         .background(Indigo600.copy(alpha = 0.2f))
                         .border(1.dp, Indigo500.copy(alpha = 0.5f), CircleShape)
-                        .clickable {
-                            scope.launch {
-                                runCatching { api.createPtySession(command = cmd) }
-                                    .onSuccess { created ->
-                                        loadSessions()
-                                        activeSession = created
-                                        onToast("Started $cmd")
-                                    }
-                                    .onFailure { onToast(it.message ?: "Failed") }
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .wbTapTarget()
+                        .clickable(role = Role.Button) { startSession(cmd) }
+                        .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
                 ) {
-                    Text(label, color = Indigo400, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(label, color = Indigo400, fontSize = WbType.Caption, fontWeight = WbType.Strong)
                 }
             }
             sessions.forEach { s ->
@@ -1541,16 +1559,16 @@ private fun NativeTerminalTab(
         }
 
         if (error != null) {
-            Spacer(modifier = Modifier.height(6.dp))
-            ErrorBanner(error!!)
+            Spacer(modifier = Modifier.height(WbSpace.sm))
+            ErrorBanner(error!!, onRetry = { loadSessions() })
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
 
         if (loading) {
             LoadingBox("Loading terminal sessions…")
         } else if (activeSession == null) {
-            EmptyBox("No active terminal sessions", "Tap + Shell, + Claude, + Agy or + Qwen above.")
+            EmptyBox("No active terminal sessions", "Start one with + Shell, + Claude, + Agy or + Qwen above.", icon = Icons.Default.Terminal, actionLabel = "Start shell", onAction = { startSession("shell") })
         } else {
             val scrollState = rememberScrollState()
             LaunchedEffect(renderSeq) {
@@ -1562,7 +1580,7 @@ private fun NativeTerminalTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     StatusPill(
                         text = if (wsConnected) "live" else "connecting",
                         color = if (wsConnected) Emerald400 else Amber400
@@ -1570,7 +1588,7 @@ private fun NativeTerminalTab(
                     Text(
                         text = activeSession?.cwd?.substringAfterLast('/').orEmpty(),
                         color = Zinc400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1578,12 +1596,12 @@ private fun NativeTerminalTab(
                     Text(
                         text = "${termCols}×${termRows}",
                         color = Zinc500,
-                        fontSize = 10.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace
                     )
                 }
                 TextButton(onClick = { confirmKill = true }) {
-                    Text("Kill", fontSize = 11.sp, color = Rose400)
+                    Text("Kill", fontSize = WbType.Caption, color = Rose400)
                 }
             }
 
@@ -1593,16 +1611,16 @@ private fun NativeTerminalTab(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(WbRadius.Medium)
                     .background(TerminalBackground)
-                    .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
-                    .padding(10.dp)
+                    .border(1.dp, Zinc800, WbRadius.Medium)
+                    .padding(WbSpace.sm)
             ) {
-                // JetBrainsMono Nerd Font 10.5sp ≈ 6.9dp char advance, 14.5sp line height
+                // JetBrainsMono Nerd Font 12sp ≈ 7.2dp char advance (8.0 used as a safe cell), 16.6sp line height
                 // Cell size is sp-based, so divide by the font scale to keep cols/rows matching what fits.
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-                val calcCols = ((maxWidth.value / (7.0f * fontScale)).toInt()).coerceIn(32, 140)
-                val calcRows = ((maxHeight.value / (14.8f * fontScale)).toInt()).coerceIn(12, 80)
+                val calcCols = ((maxWidth.value / (8.0f * fontScale)).toInt()).coerceIn(32, 140)
+                val calcRows = ((maxHeight.value / (16.9f * fontScale)).toInt()).coerceIn(12, 80)
                 LaunchedEffect(calcCols, calcRows) {
                     termCols = calcCols
                     termRows = calcRows
@@ -1620,22 +1638,22 @@ private fun NativeTerminalTab(
                             renderedScreen
                         },
                         color = TerminalForeground,
-                        fontSize = 10.5.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = NerdMonoFont,
-                        lineHeight = 14.5.sp,
+                        lineHeight = 16.6.sp,
                         softWrap = false
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
 
             // Native terminal quick-key accessory bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 TerminalKeyChip("Ctrl+C", Rose400) {
                     scope.launch {
@@ -1663,16 +1681,16 @@ private fun NativeTerminalTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = WbSpace.sm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 VoiceOutlinedTextField(
                     value = cmdInput,
                     onValueChange = { cmdInput = it },
-                    placeholder = { Text("Command…", fontSize = 13.sp) },
+                    placeholder = { Text("Command…", fontSize = WbType.Body) },
                     singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = WbRadius.Large,
                     modifier = Modifier.weight(1f)
                 )
                 FilledIconButton(
@@ -1692,7 +1710,7 @@ private fun NativeTerminalTab(
                     },
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = Indigo600,
-                        contentColor = Color.White
+                        contentColor = OnAccent
                     )
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
@@ -1705,8 +1723,8 @@ private fun NativeTerminalTab(
         AlertDialog(
             onDismissRequest = { confirmKill = false },
             containerColor = Zinc900,
-            title = { Text("Kill terminal session?", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("This will terminate the active PTY process.", color = Zinc400, fontSize = 13.sp) },
+            title = { Text("Kill terminal session?", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong) },
+            text = { Text("This will terminate the active PTY process.", color = Zinc400, fontSize = WbType.Body) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1737,19 +1755,19 @@ private fun TerminalKeyChip(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(7.dp))
+            .clip(WbRadius.Small)
             .background(Zinc900)
-            .border(1.dp, Zinc800, RoundedCornerShape(7.dp))
+            .border(1.dp, Zinc800, WbRadius.Small)
             .minimumInteractiveComponentSize()
             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs)
     ) {
         Text(
             text = label,
             color = color,
-            fontSize = 11.sp,
+            fontSize = WbType.Caption,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium
+            fontWeight = WbType.Regular
         )
     }
 }

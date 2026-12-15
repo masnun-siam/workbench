@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -34,11 +33,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.workbench.mobile.api.HealthResponse
 import com.workbench.mobile.api.PinnedAction
 import com.workbench.mobile.api.ProjectRecord
@@ -49,7 +45,13 @@ import com.workbench.mobile.ui.Emerald400
 import com.workbench.mobile.ui.EmptyBox
 import com.workbench.mobile.ui.ErrorBanner
 import com.workbench.mobile.ui.FilterChipPill
+import com.workbench.mobile.ui.Indigo400
 import com.workbench.mobile.ui.Indigo500
+import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbMono
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.LoadingBox
 import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.SectionLabel
@@ -112,35 +114,40 @@ fun HomeScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.md)
     ) {
-        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.xs)) }
 
         if (error != null) {
             item {
-                ErrorBanner(error!!)
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = { refresh() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                ) { Text("Retry", fontSize = 12.sp) }
+                ErrorBanner(error!!, onRetry = { refresh() })
             }
         }
 
         if (loading && runs.isEmpty()) {
-            item { LoadingBox("Loading Command Center…") }
+            item { LoadingBox("Loading command center…") }
             return@LazyColumn
+        }
+
+        // Key counts: values are the strongest element, labels secondary
+        item {
+            val runningCount = runs.count { it.status == "running" }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+                HomeStat("Running", runningCount, Emerald400, Modifier.weight(1f))
+                HomeStat("Needs input", waitingRuns.size, if (waitingRuns.isNotEmpty()) Amber400 else Zinc400, Modifier.weight(1f))
+                HomeStat("Total runs", runs.size, Zinc100, Modifier.weight(1f))
+            }
         }
 
         // Project Selector
         if (projects.isNotEmpty()) {
             item {
                 SectionLabel(
-                    title = "Active Project",
+                    title = "Active project",
                     trailing = {
-                        IconButton(onClick = { refresh() }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { refresh() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(20.dp))
                         }
                     }
                 )
@@ -148,7 +155,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     projects.forEach { proj ->
                         FilterChipPill(
@@ -164,7 +171,7 @@ fun HomeScreen(
         // Waiting for input alert
         if (waitingRuns.isNotEmpty()) {
             item {
-                SectionLabel("Needs Your Input (${waitingRuns.size})")
+                SectionLabel("Needs your input (${waitingRuns.size})")
             }
             items(waitingRuns, key = { "wait-${it.id}" }) { run ->
                 WbCard(
@@ -179,40 +186,40 @@ fun HomeScreen(
                         Text(
                             text = run.title.ifBlank { run.prompt.take(50) },
                             color = Zinc100,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = WbType.Body,
+                            fontWeight = WbType.Strong,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                         StatusPill("waiting", Amber400)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Tap to answer question", color = Amber400, fontSize = 11.sp)
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    Text("Tap to answer question", color = Amber400, fontSize = WbType.Caption)
                 }
             }
         }
 
         // Quick Run Launcher
         item {
-            SectionLabel("Quick Launch")
+            SectionLabel("Quick launch")
             WbCard {
                 VoiceOutlinedTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
-                    placeholder = { Text("Ask Claude or Agy to run a task…", fontSize = 13.sp) },
+                    placeholder = { Text("Ask Claude or Agy to run a task…", fontSize = WbType.Body) },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         FilterChipPill("claude", engine == "claude") { engine = "claude" }
                         FilterChipPill("agy", engine == "agy") { engine = "agy" }
                         FilterChipPill("qwen", engine == "qwen") { engine = "qwen" }
@@ -239,12 +246,12 @@ fun HomeScreen(
                             }
                         },
                         enabled = prompt.isNotBlank() && !launching,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                        shape = WbRadius.Small,
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (launching) "Starting…" else "Run", fontSize = 13.sp)
+                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                        Text(if (launching) "Starting…" else "Run", fontSize = WbType.Body, fontWeight = WbType.Strong)
                     }
                 }
             }
@@ -252,7 +259,7 @@ fun HomeScreen(
 
         // Pinned Actions
         if (pinned.isNotEmpty()) {
-            item { SectionLabel("Pinned Actions") }
+            item { SectionLabel("Pinned actions") }
             items(pinned, key = { "pin-${it.id}" }) { action ->
                 WbCard(onClick = {
                     scope.launch {
@@ -277,24 +284,30 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(action.title, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(action.title, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
                             Text(
                                 text = "${action.skillId} · ${action.engine}",
                                 color = Zinc400,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontSize = WbType.Caption,
+                                fontFamily = WbMono
                             )
                         }
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Run", tint = Indigo500)
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Run ${action.title}", tint = Indigo400)
                     }
                 }
             }
         }
 
         // Recent Runs
-        item { SectionLabel("Recent Runs") }
+        item { SectionLabel("Recent runs") }
         if (runs.isEmpty()) {
-            item { EmptyBox("No runs yet", "Launch a quick run above or from Projects / Skills.") }
+            item { EmptyBox(
+                    "No runs yet",
+                    "Launch a quick run above or from Projects / Skills.",
+                    icon = Icons.Default.PlayArrow,
+                    actionLabel = "Refresh",
+                    onAction = { refresh() }
+                ) }
         } else {
             items(runs.take(8), key = { "run-${it.id}" }) { run ->
                 WbCard(onClick = { onOpenRun(run.id) }) {
@@ -306,20 +319,20 @@ fun HomeScreen(
                         Text(
                             text = run.title.ifBlank { run.prompt.take(60) },
                             color = Zinc100,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = WbType.Body,
+                            fontWeight = WbType.Strong,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                         StatusPill(run.status)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
                     Text(
                         text = "${run.engine} · ${run.githubRepo ?: run.repoPath.substringAfterLast('/')}",
                         color = Zinc400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -335,7 +348,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     tools.forEach { t ->
                         StatusPill(
@@ -347,6 +360,20 @@ fun HomeScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
+    }
+}
+
+@Composable
+private fun HomeStat(label: String, value: Int, valueColor: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    WbCard(modifier = modifier) {
+        Text(
+            text = value.toString(),
+            color = valueColor,
+            fontSize = WbType.Title,
+            lineHeight = WbType.TitleLine,
+            fontWeight = WbType.Strong
+        )
+        Text(text = label, color = Zinc400, fontSize = WbType.Caption, lineHeight = WbType.CaptionLine, maxLines = 1)
     }
 }

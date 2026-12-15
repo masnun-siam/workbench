@@ -32,6 +32,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -293,7 +296,7 @@ fun buildInlineMarkdown(text: String, baseColor: Color = Zinc100): AnnotatedStri
                     SpanStyle(
                         color = Indigo400,
                         background = Zinc800,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = WbMono
                     )
                 ) {
                     append(" ${token.substring(1, token.length - 1)} ")
@@ -308,7 +311,7 @@ fun buildInlineMarkdown(text: String, baseColor: Color = Zinc100): AnnotatedStri
                     SpanStyle(
                         color = Indigo400,
                         textDecoration = TextDecoration.Underline,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = WbType.Strong
                     )
                 ) {
                     append(label)
@@ -323,7 +326,7 @@ fun buildInlineMarkdown(text: String, baseColor: Color = Zinc100): AnnotatedStri
                     SpanStyle(
                         color = Indigo400,
                         textDecoration = TextDecoration.Underline,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = WbType.Strong
                     )
                 ) {
                     append(cleanUrl)
@@ -334,7 +337,7 @@ fun buildInlineMarkdown(text: String, baseColor: Color = Zinc100): AnnotatedStri
                 }
             }
             (token.startsWith("**") && token.endsWith("**")) || (token.startsWith("__") && token.endsWith("__")) -> {
-                withStyle(SpanStyle(color = Zinc100, fontWeight = FontWeight.Bold)) {
+                withStyle(SpanStyle(color = Zinc100, fontWeight = WbType.Strong)) {
                     append(token.substring(2, token.length - 2))
                 }
             }
@@ -380,7 +383,7 @@ private fun InlineMarkdownText(
     color: Color,
     fontSize: TextUnit,
     lineHeight: TextUnit,
-    fontWeight: FontWeight = FontWeight.Normal,
+    fontWeight: FontWeight = WbType.Regular,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -424,8 +427,8 @@ private fun MarkdownTable(block: MdBlock.Table, color: Color) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, gridLine, RoundedCornerShape(8.dp))
+            .clip(WbRadius.Small)
+            .border(1.dp, gridLine, WbRadius.Small)
             .horizontalScroll(rememberScrollState())
     ) {
         Layout(
@@ -443,14 +446,14 @@ private fun MarkdownTable(block: MdBlock.Table, color: Color) {
                                         else -> Zinc950
                                     }
                                 )
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
                         ) {
                             InlineMarkdownText(
                                 text = row.getOrElse(c) { "" },
                                 color = if (header) Zinc100 else color,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal
+                                fontSize = WbType.Caption,
+                                lineHeight = WbType.CaptionLine,
+                                fontWeight = if (header) WbType.Strong else WbType.Regular
                             )
                         }
                     }
@@ -500,31 +503,31 @@ fun MarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
     color: Color = Zinc100,
-    fontSize: TextUnit = 13.sp,
-    lineHeight: TextUnit = 19.sp
+    fontSize: TextUnit = WbType.Body,
+    lineHeight: TextUnit = WbType.BodyLine
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> {
-                    val (size, weight) = when (block.level) {
-                        1 -> 18.sp to FontWeight.Bold
-                        2 -> 16.sp to FontWeight.Bold
-                        3 -> 14.sp to FontWeight.SemiBold
-                        else -> 13.sp to FontWeight.SemiBold
+                    val (size, line) = when (block.level) {
+                        1 -> WbType.Title to WbType.TitleLine
+                        2 -> WbType.Heading to WbType.HeadingLine
+                        else -> WbType.Body to WbType.BodyLine
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.xxs))
                     InlineMarkdownText(
                         text = block.text,
                         color = Zinc100,
                         fontSize = size,
-                        lineHeight = (size.value + 5f).sp,
-                        fontWeight = weight
+                        lineHeight = line,
+                        fontWeight = WbType.Strong,
+                        modifier = Modifier.semantics { heading() }
                     )
                 }
 
@@ -532,22 +535,22 @@ fun MarkdownText(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(WbRadius.Small)
                             .background(Zinc950)
-                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                            .border(1.dp, Zinc800, WbRadius.Small)
                     ) {
                         if (block.lang.isNotBlank()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(Zinc900)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs)
                             ) {
                                 Text(
                                     text = block.lang,
                                     color = Zinc400,
-                                    fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace
+                                    fontSize = WbType.Caption,
+                                    fontFamily = WbMono
                                 )
                             }
                         }
@@ -555,14 +558,14 @@ fun MarkdownText(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(10.dp)
+                                .padding(WbSpace.sm)
                         ) {
                             Text(
                                 text = block.code,
                                 color = Zinc200,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                lineHeight = 16.sp
+                                fontSize = WbType.Caption,
+                                fontFamily = WbMono,
+                                lineHeight = WbType.CaptionLine
                             )
                         }
                     }
@@ -572,7 +575,7 @@ fun MarkdownText(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(WbRadius.Small)
                             .background(Zinc950.copy(alpha = 0.6f))
                     ) {
                         Box(
@@ -586,7 +589,7 @@ fun MarkdownText(
                             color = Zinc400,
                             fontSize = fontSize,
                             lineHeight = lineHeight,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
                         )
                     }
                 }
@@ -595,15 +598,15 @@ fun MarkdownText(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = (block.indent * 12).dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(start = (block.indent * WbSpace.md.value).dp),
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         Text(
                             text = block.marker,
                             color = if (block.marker == "☑") Emerald400 else Indigo400,
                             fontSize = fontSize,
                             lineHeight = lineHeight,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = WbType.Strong
                         )
                         InlineMarkdownText(
                             text = block.text,
@@ -624,30 +627,31 @@ fun MarkdownText(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(WbRadius.Small)
                             .background(Zinc950)
-                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .border(1.dp, Zinc800, WbRadius.Small)
+                            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { expanded = !expanded },
+                                .clickable(role = Role.Button) { expanded = !expanded }
+                                .wbTapTarget(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             Text(
                                 text = if (expanded) "▾" else "▸",
                                 color = Indigo400,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = WbType.Caption,
+                                fontWeight = WbType.Strong
                             )
                             Text(
                                 text = block.summary,
                                 color = Zinc100,
                                 fontSize = fontSize,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = WbType.Strong,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -664,7 +668,7 @@ fun MarkdownText(
                 }
 
                 MdBlock.Divider -> {
-                    HorizontalDivider(color = Zinc800, modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(color = Zinc800, modifier = Modifier.padding(vertical = WbSpace.xs))
                 }
 
                 is MdBlock.Paragraph -> {

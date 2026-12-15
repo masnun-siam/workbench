@@ -61,10 +61,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +87,10 @@ import com.workbench.mobile.api.VibexpScope
 import com.workbench.mobile.api.VibexpStatus
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.api.WorkbenchSettings
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.wbTapTarget
 import com.workbench.mobile.ui.Amber400
 import com.workbench.mobile.ui.Emerald400
 import com.workbench.mobile.ui.EmptyBox
@@ -144,8 +150,9 @@ fun NotesMeetingsScreen(
     var fileError by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var listError by remember { mutableStateOf<String?>(null) }
+    var reloadTick by remember { mutableStateOf(0) }
 
-    LaunchedEffect(api.baseUrl, source, search, selectedProjectId) {
+    LaunchedEffect(api.baseUrl, source, search, selectedProjectId, reloadTick) {
         if (search.isNotBlank()) delay(250)
         loading = true
         runCatching {
@@ -170,11 +177,11 @@ fun NotesMeetingsScreen(
             loadingFile = false
         }
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().padding(WbSpace.sm), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { openPath = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
                 }
-                Text(openPath!!.substringAfterLast('/'), color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(openPath!!.substringAfterLast('/'), color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f).semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton(
                     onClick = { editMode = !editMode },
                     enabled = !loadingFile && fileError == null
@@ -202,53 +209,61 @@ fun NotesMeetingsScreen(
             }
             when {
                 loadingFile -> LoadingBox("Opening note…")
-                fileError != null -> Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(fileError!!) }
+                fileError != null -> Box(modifier = Modifier.padding(WbSpace.lg)) { ErrorBanner(fileError!!, onRetry = { val p = openPath; openPath = null; openPath = p }) }
                 editMode -> VoiceOutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
                 )
                 else -> Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm)
                 ) {
                     MarkdownText(markdown = content.ifBlank { "_Empty note_" })
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.xl))
                 }
             }
         }
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(modifier = Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg)) {
+        Row(modifier = Modifier.padding(vertical = WbSpace.sm), horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             FilterChipPill("Obsidian", source == "obsidian") { source = "obsidian" }
             FilterChipPill("Meetings", source == "meetings") { source = "meetings" }
-            FilterChipPill("Project Docs", source == "project") { source = "project" }
+            FilterChipPill("Project docs", source == "project") { source = "project" }
         }
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Search notes…", fontSize = 13.sp) },
+            placeholder = { Text("Search notes…", fontSize = WbType.Body) },
             singleLine = true,
             colors = wbTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (listError != null) item { ErrorBanner(listError!!) }
+        Spacer(modifier = Modifier.height(WbSpace.sm))
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+            if (listError != null) item { ErrorBanner(listError!!, onRetry = { reloadTick++ }) }
             if (loading) item { LoadingBox("Loading notes…") }
-            else if (entries.isEmpty()) item { EmptyBox("No notes found") }
+            else if (entries.isEmpty()) item {
+                EmptyBox(
+                    if (search.isBlank()) "No notes yet" else "No notes match",
+                    if (search.isBlank()) "Notes and meeting summaries from this source appear here." else "Try a different search term.",
+                    icon = Icons.Default.Search,
+                    actionLabel = if (search.isBlank()) "Refresh" else "Clear search",
+                    onAction = { if (search.isBlank()) reloadTick++ else search = "" }
+                )
+            }
             else {
                 items(entries.take(80), key = { it.path }) { entry ->
                     WbCard(onClick = { openPath = entry.path }) {
-                        Text(entry.meetingTitle ?: entry.name, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(entry.relPath.ifBlank { entry.folder }, color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(entry.meetingTitle ?: entry.name, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
+                        Text(entry.relPath.ifBlank { entry.folder }, color = Zinc400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                         if (entry.preview.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
                             val cleanPreview = remember(entry.preview) {
                                 entry.preview
                                     .replace(Regex("\\|[-: ]+\\|[-|: ]*"), " ")
@@ -256,7 +271,7 @@ fun NotesMeetingsScreen(
                                     .replace(Regex("\\s+"), " ")
                                     .trim()
                             }
-                            Text(cleanPreview, color = Zinc400, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(cleanPreview, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -297,39 +312,39 @@ fun SlackScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
-        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.xs)) }
         item {
-            SectionLabel("Send Slack Message")
+            SectionLabel("Send Slack message")
             WbCard {
                 OutlinedTextField(
                     value = recipientQuery,
                     onValueChange = { recipientQuery = it },
-                    placeholder = { Text("Filter channel or person…", fontSize = 12.sp) },
+                    placeholder = { Text("Filter channel or person…", fontSize = WbType.Caption) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     matchingRecipients.forEach { rec ->
                         FilterChipPill(rec.label, selectedRecipient?.id == rec.id) { selectedRecipient = rec }
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 VoiceOutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    placeholder = { Text("Message text…", fontSize = 13.sp) },
+                    placeholder = { Text("Message text…", fontSize = WbType.Body) },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -338,13 +353,13 @@ fun SlackScreen(
                     Text(
                         text = selectedRecipient?.let { "To: ${it.label}" } ?: "Select a channel or person",
                         color = if (selectedRecipient != null) Indigo400 else Zinc500,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = WbType.Caption,
+                        fontWeight = WbType.Regular,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
                     Button(
                         onClick = {
                             val rec = selectedRecipient ?: return@Button
@@ -361,8 +376,8 @@ fun SlackScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (sending) "Sending…" else "Send", fontSize = 13.sp)
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
+                        Text(if (sending) "Sending…" else "Send", fontSize = WbType.Body)
                     }
                 }
             }
@@ -381,32 +396,32 @@ fun SlackScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(tpl.name, color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(tpl.recipientLabel, color = Indigo400, fontSize = 11.sp)
+                        Text(tpl.name, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
+                        Text(tpl.recipientLabel, color = Indigo400, fontSize = WbType.Caption)
                     }
                     if (tpl.bodyTemplate.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(tpl.bodyTemplate, color = Zinc400, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(modifier = Modifier.height(WbSpace.xs))
+                        Text(tpl.bodyTemplate, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
 
         if (history.isNotEmpty()) {
-            item { SectionLabel("Recent Sends") }
+            item { SectionLabel("Recent sends") }
             items(history.take(15), key = { "log-${it.id}" }) { log ->
                 WbCard {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(log.recipientLabel, color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(log.recipientLabel, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                         StatusPill(log.status)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(log.body, color = Zinc400, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    Text(log.body, color = Zinc400, fontSize = WbType.Caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 }
 
@@ -440,28 +455,28 @@ fun SkillsScreen(
     if (detail != null) {
         BackHandler { selectedSkill = null }
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().padding(WbSpace.sm), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { selectedSkill = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
                 }
-                Text(detail.command.ifBlank { detail.name }, color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(detail.command.ifBlank { detail.name }, color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.weight(1f).semantics { heading() })
             }
             LazyColumn(
-                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.weight(1f).padding(horizontal = WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 item {
                     WbCard {
-                        Text(detail.description, color = Zinc100, fontSize = 13.sp)
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(detail.description, color = Zinc100, fontSize = WbType.Body)
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         VoiceOutlinedTextField(
                             value = argsText,
                             onValueChange = { argsText = it },
-                            placeholder = { Text(detail.argumentHint.ifBlank { "Arguments (optional)" }, fontSize = 12.sp) },
+                            placeholder = { Text(detail.argumentHint.ifBlank { "Arguments (optional)" }, fontSize = WbType.Caption) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         Button(
                             onClick = {
                                 scope.launch {
@@ -482,15 +497,15 @@ fun SkillsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Launch Skill")
+                            Spacer(modifier = Modifier.width(WbSpace.sm))
+                            Text("Launch skill", fontSize = WbType.Body, fontWeight = WbType.Strong)
                         }
                     }
                 }
                 if (detail.body.isNotBlank()) {
                     item {
                         WbCard {
-                            MarkdownText(markdown = detail.body.take(8000), fontSize = 12.sp, lineHeight = 18.sp)
+                            MarkdownText(markdown = detail.body.take(8000), fontSize = WbType.Caption, lineHeight = WbType.CaptionLine)
                         }
                     }
                 }
@@ -508,16 +523,16 @@ fun SkillsScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search skills…", fontSize = 13.sp) },
+                placeholder = { Text("Search skills…", fontSize = WbType.Body) },
                 singleLine = true,
                 colors = wbTextFieldColors(),
                 modifier = Modifier.weight(1f)
@@ -531,8 +546,17 @@ fun SkillsScreen(
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400)
             }
         }
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             if (loading) item { LoadingBox("Loading skills…") }
+            else if (filtered.isEmpty()) item {
+                EmptyBox(
+                    if (query.isBlank()) "No skills found" else "No skills match",
+                    if (query.isBlank()) "Skills from your Claude and Codex setups appear here." else "Try a different search term.",
+                    icon = Icons.Default.Search,
+                    actionLabel = if (query.isBlank()) "Refresh" else "Clear search",
+                    onAction = { if (query.isBlank()) load() else query = "" }
+                )
+            }
             else items(filtered, key = { it.id }) { s ->
                 WbCard(onClick = {
                     scope.launch {
@@ -541,9 +565,9 @@ fun SkillsScreen(
                             .onFailure { onToast(it.message ?: "Failed") }
                     }
                 }) {
-                    Text(s.command.ifBlank { s.name }, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(s.description, color = Zinc400, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(s.command.ifBlank { s.name }, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, fontFamily = FontFamily.Monospace)
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    Text(s.description, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -590,14 +614,14 @@ fun MakeScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(WbSpace.xs))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 sources.forEach { s ->
                     FilterChipPill(s.name, s.id == selectedSource?.id) { selectedSource = s }
@@ -609,8 +633,8 @@ fun MakeScreen(
             item {
                 WbCard {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("make ${job.target}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("make ${job.target}", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, fontFamily = FontFamily.Monospace)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                             StatusPill(job.status)
                             if (job.status == "running") {
                                 IconButton(onClick = {
@@ -621,13 +645,20 @@ fun MakeScreen(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
                     MonoBlock(job.output?.takeLast(3000)?.ifBlank { "Running…" } ?: "Running…")
                 }
             }
         }
 
         item { SectionLabel("Targets (${targets.size})") }
+        if (targets.isEmpty()) item {
+            EmptyBox(
+                "No make targets",
+                "Targets from the selected source's Makefile appear here.",
+                icon = Icons.Default.PlayArrow
+            )
+        }
         items(targets, key = { "target-${it.name}" }) { t ->
             WbCard(onClick = {
                 val src = selectedSource ?: return@WbCard
@@ -643,9 +674,9 @@ fun MakeScreen(
             }) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(t.name, color = Zinc100, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                        Text(t.name, color = Zinc100, fontSize = WbType.Body, fontFamily = FontFamily.Monospace, fontWeight = WbType.Strong)
                         t.description?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, color = Zinc400, fontSize = 11.sp)
+                            Text(it, color = Zinc400, fontSize = WbType.Caption)
                         }
                     }
                     Icon(Icons.Default.PlayArrow, contentDescription = "Run", tint = Indigo500)
@@ -654,18 +685,18 @@ fun MakeScreen(
         }
 
         if (jobs.isNotEmpty()) {
-            item { SectionLabel("Recent Jobs") }
+            item { SectionLabel("Recent jobs") }
             items(jobs.take(10), key = { "job-${it.id}" }) { j ->
                 WbCard(onClick = { activeJob = j }) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${j.sourceName} · ${j.target}", color = Zinc100, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("${j.sourceName} · ${j.target}", color = Zinc100, fontSize = WbType.Body, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                         StatusPill(j.status)
                     }
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 }
 
@@ -794,10 +825,10 @@ fun VibexpScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
-        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.xs)) }
 
         status?.let { st ->
             item {
@@ -807,9 +838,9 @@ fun VibexpScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(st.name ?: st.email ?: "VibeXP", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(st.name ?: st.email ?: "VibeXP", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             StatusPill(if (st.authenticated) "connected" else "disconnected", if (st.authenticated) Emerald400 else Rose400)
@@ -824,16 +855,16 @@ fun VibexpScreen(
 
         // Workbench Project + VibeXP Team & Project selectors
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 VibexpPickerButton(
-                    label = "Workbench Project",
+                    label = "Workbench project",
                     value = wbProjectName,
                     onClick = { activePicker = "wb" },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     VibexpPickerButton(
                         label = "Team",
@@ -842,7 +873,7 @@ fun VibexpScreen(
                         modifier = Modifier.weight(1f)
                     )
                     VibexpPickerButton(
-                        label = "VibeXP Project",
+                        label = "VibeXP project",
                         value = vxProjectName,
                         onClick = { activePicker = "vx" },
                         modifier = Modifier.weight(1f)
@@ -856,7 +887,7 @@ fun VibexpScreen(
                             else
                                 "No VibeXP project matches ${vxScope!!.githubRepo ?: "this repo"}. Showing the team.",
                             color = Amber400,
-                            fontSize = 11.sp
+                            fontSize = WbType.Caption
                         )
                     }
                 }
@@ -867,7 +898,7 @@ fun VibexpScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search VibeXP knowledge…", fontSize = 13.sp) },
+                placeholder = { Text("Search VibeXP knowledge…", fontSize = WbType.Body) },
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(18.dp))
                 },
@@ -887,7 +918,7 @@ fun VibexpScreen(
         item {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 listOf(
                     "memory" to "Memories",
@@ -901,9 +932,17 @@ fun VibexpScreen(
             }
         }
 
-        if (error != null) item { ErrorBanner(error!!) }
+        if (error != null) item { ErrorBanner(error!!, onRetry = { refreshTick++ }) }
         if (loading) item { LoadingBox("Loading VibeXP…") }
-        else if (itemsList.isEmpty()) item { EmptyBox("No items found") }
+        else if (itemsList.isEmpty()) item {
+            EmptyBox(
+                if (query.isBlank()) "Nothing here yet" else "No results",
+                if (query.isBlank()) "Memories, artifacts, blueprints and prompts for this team and project appear here." else "Try a different search term.",
+                icon = Icons.Default.Search,
+                actionLabel = if (query.isBlank()) "Refresh" else "Clear search",
+                onAction = { if (query.isBlank()) refreshTick++ else query = "" }
+            )
+        }
         else {
             items(itemsList.take(50)) { obj ->
                 val itemKind = obj.strField("type", "kind").ifBlank { kind }
@@ -922,22 +961,22 @@ fun VibexpScreen(
                         Text(
                             text = title,
                             color = Zinc100,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = WbType.Body,
+                            fontWeight = WbType.Strong,
                             modifier = Modifier.weight(1f)
                         )
                         if (updated.isNotBlank()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(updated, color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            Spacer(modifier = Modifier.width(WbSpace.sm))
+                            Text(updated, color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                         }
                     }
                     if (preview.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.xs))
                         Text(
                             text = preview,
                             color = Zinc400,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
+                            fontSize = WbType.Caption,
+                            lineHeight = WbType.CaptionLine,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -945,15 +984,15 @@ fun VibexpScreen(
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 
     // Searchable Picker Dialog for Workbench Project / Team / VibeXP Project
     if (activePicker != null) {
         val pickerTitle = when (activePicker) {
-            "wb" -> "Workbench Project"
-            "team" -> "VibeXP Team"
-            else -> "VibeXP Project"
+            "wb" -> "Workbench project"
+            "team" -> "VibeXP team"
+            else -> "VibeXP project"
         }
         val options: List<Triple<String, String, String?>> = when (activePicker) {
             "wb" -> buildList {
@@ -1010,22 +1049,22 @@ private fun VibexpPickerButton(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(WbRadius.Small)
             .background(Zinc900)
-            .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
+            .border(1.dp, Zinc800, WbRadius.Small)
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = Zinc500, fontSize = 10.sp)
+            Text(label, color = Zinc500, fontSize = WbType.Caption)
             Text(
                 text = value,
                 color = Zinc100,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = WbType.Body,
+                fontWeight = WbType.Regular,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1058,20 +1097,20 @@ private fun VibexpSearchablePickerDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, Zinc800, RoundedCornerShape(16.dp)),
+                .clip(WbRadius.Large)
+                .border(1.dp, Zinc800, WbRadius.Large),
             color = Zinc900
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(title, color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(title, color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
                     IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                     }
@@ -1080,7 +1119,7 @@ private fun VibexpSearchablePickerDialog(
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Search…", fontSize = 12.sp) },
+                        placeholder = { Text("Search…", fontSize = WbType.Caption) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
                         singleLine = true,
                         colors = wbTextFieldColors(),
@@ -1091,11 +1130,11 @@ private fun VibexpSearchablePickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)
                 ) {
                     if (filtered.isEmpty()) {
                         item {
-                            Text("No matches", color = Zinc500, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                            Text("No matches", color = Zinc500, fontSize = WbType.Caption, modifier = Modifier.padding(WbSpace.sm))
                         }
                     } else {
                         items(filtered, key = { it.first + "|" + it.second }) { (value, label, hint) ->
@@ -1103,19 +1142,19 @@ private fun VibexpSearchablePickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(WbRadius.Small)
                                     .background(if (selected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
                                     .minimumInteractiveComponentSize()
-                                    .clickable { onSelect(value) }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    .clickable(role = Role.Button) { onSelect(value) }
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = label,
                                         color = if (selected) Indigo400 else Zinc100,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        fontSize = WbType.Body,
+                                        fontWeight = if (selected) WbType.Strong else WbType.Regular,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1123,7 +1162,7 @@ private fun VibexpSearchablePickerDialog(
                                         Text(
                                             text = hint,
                                             color = Zinc500,
-                                            fontSize = 10.sp,
+                                            fontSize = WbType.Caption,
                                             fontFamily = FontFamily.Monospace,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -1183,19 +1222,20 @@ private fun VibexpDetailView(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc100)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(kind.uppercase(), color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text(kind, color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                 Text(
                     text = bodyObj?.let { vibexpItemTitle(it) } ?: id,
                     color = Zinc100,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = WbType.Heading,
+                    fontWeight = WbType.Strong,
+                    modifier = Modifier.semantics { heading() },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1203,8 +1243,8 @@ private fun VibexpDetailView(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.weight(1f).padding(horizontal = WbSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             if (loading) item { LoadingBox("Loading…") }
             if (error != null) item { ErrorBanner(error!!) }
@@ -1218,13 +1258,13 @@ private fun VibexpDetailView(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(vibexpItemTitle(fi), color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                Text(fi.strField("created_at").take(16).replace("T", " "), color = Zinc500, fontSize = 10.sp)
+                                Text(vibexpItemTitle(fi), color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
+                                Text(fi.strField("created_at").take(16).replace("T", " "), color = Zinc500, fontSize = WbType.Caption)
                             }
                             val b = vibexpItemBody(fi)
                             if (b.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                MarkdownText(markdown = b, fontSize = 12.sp, lineHeight = 18.sp)
+                                Spacer(modifier = Modifier.height(WbSpace.sm))
+                                MarkdownText(markdown = b, fontSize = WbType.Caption, lineHeight = WbType.CaptionLine)
                             }
                         }
                     }
@@ -1238,25 +1278,25 @@ private fun VibexpDetailView(
                         .orEmpty()
                     if (statusStr.isNotBlank() || labels.isNotEmpty() || updated.isNotBlank()) {
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             if (statusStr.isNotBlank()) StatusPill(statusStr)
                             labels.forEach { lbl ->
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(WbRadius.Small)
                                         .background(Zinc800)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs)
                                 ) {
-                                    Text(lbl, color = Zinc200, fontSize = 10.sp)
+                                    Text(lbl, color = Zinc200, fontSize = WbType.Caption)
                                 }
                             }
                             if (updated.isNotBlank()) {
                                 Text(
                                     text = "updated $updated",
                                     color = Zinc500,
-                                    fontSize = 11.sp,
+                                    fontSize = WbType.Caption,
                                     modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
@@ -1267,14 +1307,14 @@ private fun VibexpDetailView(
                     WbCard {
                         val content = vibexpItemBody(bodyObj)
                         if (content.isNotBlank()) {
-                            MarkdownText(markdown = content, fontSize = 13.sp, lineHeight = 19.sp)
+                            MarkdownText(markdown = content, fontSize = WbType.Body, lineHeight = WbType.BodyLine)
                         } else {
-                            Text("No content.", color = Zinc500, fontSize = 12.sp)
+                            Text("No content.", color = Zinc500, fontSize = WbType.Caption)
                         }
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
         }
     }
 }
@@ -1324,11 +1364,11 @@ fun SettingsScreen(
         if (loading) {
             LoadingBox("Loading settings…")
         } else {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(WbSpace.lg), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 AppearanceSection()
-                ErrorBanner(error ?: "Failed to load settings")
+                ErrorBanner(error ?: "Failed to load settings", onRetry = { load() })
                 Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = Indigo500)) {
-                    Text("Retry", fontSize = 12.sp)
+                    Text("Retry", fontSize = WbType.Body)
                 }
             }
         }
@@ -1336,25 +1376,25 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.md)
     ) {
-        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.xs)) }
         item { AppearanceSection() }
         item {
             SectionLabel("Defaults")
             WbCard {
-                Text("Default Engine", color = Zinc400, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Default engine", color = Zinc400, fontSize = WbType.Caption)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     FilterChipPill("claude", s.defaultEngine == "claude") { settings = s.copy(defaultEngine = "claude") }
                     FilterChipPill("agy", s.defaultEngine == "agy") { settings = s.copy(defaultEngine = "agy") }
                     FilterChipPill("qwen", s.defaultEngine == "qwen") { settings = s.copy(defaultEngine = "qwen") }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Permission Mode", color = Zinc400, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.height(WbSpace.md))
+                Text("Permission mode", color = Zinc400, fontSize = WbType.Caption)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     listOf("accept-edits", "auto", "plan", "bypass").forEach { pm ->
                         FilterChipPill(pm, s.defaultPermissionMode == pm) { settings = s.copy(defaultPermissionMode = pm) }
                     }
@@ -1365,27 +1405,27 @@ fun SettingsScreen(
             SectionLabel("Automation")
             WbCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Jev AI hints", color = Zinc100, fontSize = 13.sp)
+                    Text("Jev AI hints", color = Zinc100, fontSize = WbType.Body)
                     Switch(checked = s.jevEnabled, onCheckedChange = { settings = s.copy(jevEnabled = it) })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Auto-end idle sessions", color = Zinc100, fontSize = 13.sp)
+                    Text("Auto-end idle sessions", color = Zinc100, fontSize = WbType.Body)
                     Switch(checked = s.autoEndIdleSessions, onCheckedChange = { settings = s.copy(autoEndIdleSessions = it) })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Idle nudge", color = Zinc100, fontSize = 13.sp)
+                    Text("Idle nudge", color = Zinc100, fontSize = WbType.Body)
                     Switch(checked = s.idleNudgeEnabled, onCheckedChange = { settings = s.copy(idleNudgeEnabled = it) })
                 }
             }
         }
         item {
-            SectionLabel("Voice Dictation")
+            SectionLabel("Voice dictation")
             val d = s.dictation
             val keyInfo = dictationStatus?.keys?.get(d.provider)
             WbCard {
-                Text("Provider", color = Zinc400, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Provider", color = Zinc400, fontSize = WbType.Caption)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     FilterChipPill("Deepgram", d.provider == "deepgram") {
                         settings = s.copy(
                             dictation = d.copy(
@@ -1407,12 +1447,12 @@ fun SettingsScreen(
                         testResult = null
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 val isOpenAiCompat = d.provider == "openai_compatible"
                 val effectiveMode = if (isOpenAiCompat) "batch" else d.mode
-                Text("Mode", color = Zinc400, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Mode", color = Zinc400, fontSize = WbType.Caption)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     FilterChipPill("Stream (live)", effectiveMode == "streaming") {
                         if (!isOpenAiCompat) {
                             settings = s.copy(dictation = d.copy(mode = "streaming"))
@@ -1427,41 +1467,41 @@ fun SettingsScreen(
                     }
                 }
                 if (isOpenAiCompat) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
                     Text(
                         text = "OpenAI-compatible endpoints only support one-request mode.",
                         color = Zinc500,
-                        fontSize = 10.sp
+                        fontSize = WbType.Caption
                     )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 OutlinedTextField(
                     value = d.model,
                     onValueChange = { settings = s.copy(dictation = d.copy(model = it)) },
-                    label = { Text("Model", fontSize = 11.sp) },
+                    label = { Text("Model", fontSize = WbType.Caption) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 OutlinedTextField(
                     value = d.language,
                     onValueChange = { settings = s.copy(dictation = d.copy(language = it)) },
-                    label = { Text("Language (en, multi, or ISO)", fontSize = 11.sp) },
+                    label = { Text("Language (en, multi, or ISO)", fontSize = WbType.Caption) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 OutlinedTextField(
                     value = d.baseUrl,
                     onValueChange = { settings = s.copy(dictation = d.copy(baseUrl = it)) },
-                    label = { Text(if (d.provider == "deepgram") "Base URL (optional)" else "Base URL", fontSize = 11.sp) },
+                    label = { Text(if (d.provider == "deepgram") "Base URL (optional)" else "Base URL", fontSize = WbType.Caption) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 OutlinedTextField(
                     value = keytermsText,
                     onValueChange = { txt ->
@@ -1472,45 +1512,45 @@ fun SettingsScreen(
                             )
                         )
                     },
-                    label = { Text("Keyterms (comma-separated)", fontSize = 11.sp) },
+                    label = { Text("Keyterms (comma-separated)", fontSize = WbType.Caption) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Smart formatting", color = Zinc100, fontSize = 13.sp)
+                    Text("Smart formatting", color = Zinc100, fontSize = WbType.Body)
                     Switch(
                         checked = d.smartFormat,
                         onCheckedChange = { settings = s.copy(dictation = d.copy(smartFormat = it)) }
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 Text(
                     text = if (keyInfo?.configured == true)
                         "API Key: Configured (${keyInfo.source}: ${keyInfo.hint})"
                     else
                         "API Key: Not configured",
                     color = if (keyInfo?.configured == true) Emerald400 else Amber400,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(WbSpace.sm))
                 OutlinedTextField(
                     value = dictationKeyInput,
                     onValueChange = { dictationKeyInput = it },
-                    label = { Text("API Key (stored on server, 0600)", fontSize = 11.sp) },
+                    label = { Text("API Key (stored on server, 0600)", fontSize = WbType.Caption) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     OutlinedButton(
                         onClick = {
                             savingKey = true
@@ -1527,7 +1567,7 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !savingKey && dictationKeyInput.isNotBlank()
-                    ) { Text("Save Key", fontSize = 12.sp) }
+                    ) { Text("Save key", fontSize = WbType.Caption) }
                     if (keyInfo?.source == "config") {
                         OutlinedButton(
                             onClick = {
@@ -1543,7 +1583,7 @@ fun SettingsScreen(
                                 }
                             },
                             enabled = !savingKey
-                        ) { Text("Clear", fontSize = 12.sp) }
+                        ) { Text("Clear", fontSize = WbType.Caption) }
                     }
                     OutlinedButton(
                         onClick = {
@@ -1571,14 +1611,14 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !testingDictation
-                    ) { Text(if (testingDictation) "Testing…" else "Test", fontSize = 12.sp) }
+                    ) { Text(if (testingDictation) "Testing…" else "Test", fontSize = WbType.Caption) }
                 }
                 testResult?.let { (ok, msg) ->
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
                     Text(
                         text = msg,
                         color = if (ok) Emerald400 else Rose400,
-                        fontSize = 11.sp
+                        fontSize = WbType.Caption
                     )
                 }
             }
@@ -1611,31 +1651,31 @@ fun SettingsScreen(
                 },
                 enabled = !saving,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
+                shape = WbRadius.Small,
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-            ) { Text(if (saving) "Saving…" else "Save Settings") }
+            ) { Text(if (saving) "Saving…" else "Save settings") }
         }
         item { AppUpdatesSection(api = api, onToast = onToast) }
         jev?.let { j ->
             item {
-                SectionLabel("Jev 24h Usage")
+                SectionLabel("Jev 24h usage")
                 val safeCost = if (kotlin.math.abs(j.costUsd24h) < 0.00005) 0.0 else j.costUsd24h
                 WbCard {
                     Text(
                         "Calls: ${"%,d".format(j.calls24h)} (cached ${"%,d".format(j.cached24h)}) · Errors: ${j.errors24h}",
                         color = Zinc100,
-                        fontSize = 12.sp
+                        fontSize = WbType.Caption
                     )
                     Text(
                         "Tokens: ${"%,d".format(j.tokens24h)} · Cost: $${"%.4f".format(safeCost)}",
                         color = Zinc400,
-                        fontSize = 12.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace
                     )
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 }
 
@@ -1646,19 +1686,19 @@ private fun AppearanceSection() {
     val appearance = com.workbench.mobile.ui.LocalAppearance.current ?: return
     SectionLabel("Appearance")
     WbCard {
-        Text("Theme", color = Zinc400, fontSize = 11.sp)
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Theme", color = Zinc400, fontSize = WbType.Caption)
+        Spacer(modifier = Modifier.height(WbSpace.sm))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             com.workbench.mobile.ui.ThemeMode.entries.forEach { m ->
                 FilterChipPill(m.label, appearance.mode == m) { appearance.onMode(m) }
             }
         }
         if (appearance.dynamicSupported) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Dynamic color", color = Zinc100, fontSize = 13.sp)
-                    Text("Use Material You colors from your wallpaper", color = Zinc400, fontSize = 11.sp)
+                    Text("Dynamic color", color = Zinc100, fontSize = WbType.Body)
+                    Text("Use Material You colors from your wallpaper", color = Zinc400, fontSize = WbType.Caption)
                 }
                 Switch(checked = appearance.dynamicColor, onCheckedChange = { appearance.onDynamicColor(it) })
             }
@@ -1687,43 +1727,43 @@ private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
         val um = com.workbench.mobile.update.UpdateManager
         Text(
             "Installed: v${um.installedVersionName(ctx)} (${um.installedVersionCode(ctx)})",
-            color = Zinc100, fontSize = 12.sp
+            color = Zinc100, fontSize = WbType.Caption
         )
         Text(
             "Latest: " + (st.latestName?.let { "v$it (${st.latestCode})" } ?: "unknown"),
-            color = Zinc400, fontSize = 12.sp
+            color = Zinc400, fontSize = WbType.Caption
         )
         Text(
             "Last check: " + if (st.lastCheckMs > 0L) {
                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
                     .format(java.util.Date(st.lastCheckMs))
             } else "never",
-            color = Zinc400, fontSize = 12.sp
+            color = Zinc400, fontSize = WbType.Caption
         )
         if (st.status.isNotBlank()) {
             Text(
                 st.status,
                 color = if (st.status.startsWith("Failed") || st.status.startsWith("Update failed")) Rose400 else Zinc200,
-                fontSize = 12.sp
+                fontSize = WbType.Caption
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         if (st.readyToInstall) {
             Button(
                 onClick = { com.workbench.mobile.ui.restartNowAction(ctx, scope) },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
+                shape = WbRadius.Small,
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
             ) { Text("Restart now to install v${st.pendingVersionName.orEmpty()}") }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
         } else if (st.exhausted) {
             Button(
                 onClick = { scope.launch { com.workbench.mobile.update.UpdateManager.retry(ctx, api.baseUrl, api.token) } },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
+                shape = WbRadius.Small,
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
             ) { Text("Retry") }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
         }
         if (!canInstall) {
             OutlinedButton(
@@ -1736,8 +1776,8 @@ private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
                     )
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Allow installing updates", fontSize = 12.sp) }
-            Spacer(modifier = Modifier.height(6.dp))
+            ) { Text("Allow installing updates", fontSize = WbType.Caption) }
+            Spacer(modifier = Modifier.height(WbSpace.sm))
         }
         Button(
             onClick = {
@@ -1754,7 +1794,7 @@ private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
             },
             enabled = !st.working,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = WbRadius.Small,
             colors = ButtonDefaults.buttonColors(containerColor = if (st.readyToInstall || st.exhausted) com.workbench.mobile.ui.Zinc700 else Indigo500)
         ) { Text(if (st.working) "Working…" else "Check for updates") }
     }

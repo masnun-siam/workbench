@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,12 +36,12 @@ fun OfflineBanner(text: String, modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(Zinc800)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Default.CloudOff, contentDescription = "Offline", tint = Amber400, modifier = Modifier.size(14.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text, color = Amber400, fontSize = 11.sp)
+        Spacer(modifier = Modifier.width(WbSpace.sm))
+        Text(text, color = Amber400, fontSize = WbType.Caption)
     }
 }
 
@@ -58,7 +57,7 @@ fun OfflineSnapshotSection(profileId: String, offline: Boolean, modifier: Modifi
     if (snap.isEmpty) return
     val banner = Staleness.bannerText(System.currentTimeMillis(), snap.savedAtMs, offline)
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
         if (banner != null) OfflineBanner(banner)
         val attention = snap.attention?.items.orEmpty().filter { !it.dismissed }.take(5)
         if (attention.isNotEmpty()) {
@@ -80,15 +79,15 @@ private fun SnapshotCard(title: String, lines: List<String>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(WbRadius.Medium)
             .background(Zinc900)
-            .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
-            .padding(12.dp)
+            .border(1.dp, Zinc800, WbRadius.Medium)
+            .padding(WbSpace.md)
     ) {
-        Text(title, color = Zinc400, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(modifier = Modifier.height(6.dp))
+        Text(title, color = Zinc400, fontSize = WbType.Caption, fontWeight = WbType.Strong)
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         lines.forEach {
-            Text(it, color = Zinc200, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 2.dp))
+            Text(it, color = Zinc200, fontSize = WbType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = WbSpace.xxs))
         }
     }
 }

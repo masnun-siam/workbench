@@ -4,9 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -22,16 +20,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.workbench.mobile.GithubIssueRef
 import com.workbench.mobile.api.ProjectRecord
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.matchProjectByRepo
 import com.workbench.mobile.ui.FilterChipPill
 import com.workbench.mobile.ui.Indigo500
+import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc900
@@ -99,23 +97,23 @@ fun StartIssueFlow(
             title = {
                 Text(
                     "Start implement-issue #${number ?: "?"} in ${project?.name ?: "…"}",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = WbType.Heading,
+                    fontWeight = WbType.Strong
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     if (project == null) {
                         Text(
                             if (projects.isEmpty()) "Projects are still loading."
                             else "No Workbench project has ${initialRef?.slug ?: "this repo"} as its GitHub remote. Pick one:",
-                            fontSize = 12.sp
+                            fontSize = WbType.Caption
                         )
                         ProjectChips(projects, projectId) { projectId = it }
                     } else {
                         Text(
                             "Runs /blubird:implement-issue ${number ?: "?"} on ${initialRef?.slug ?: project.githubRepo ?: project.path}.",
-                            fontSize = 12.sp
+                            fontSize = WbType.Caption
                         )
                     }
                 }
@@ -124,8 +122,8 @@ fun StartIssueFlow(
                 Button(
                     onClick = { start() },
                     enabled = !launching && project != null && number != null,
-                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                ) { Text(if (launching) "Starting…" else "Start", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
+                ) { Text(if (launching) "Starting…" else "Start", fontSize = WbType.Body, fontWeight = WbType.Strong) }
             },
             dismissButton = {
                 TextButton(onClick = onDismiss, enabled = !launching) { Text("Cancel", color = Zinc400) }
@@ -137,9 +135,9 @@ fun StartIssueFlow(
             containerColor = Zinc900,
             titleContentColor = Zinc100,
             textContentColor = Zinc400,
-            title = { Text("Start issue", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Start issue", fontSize = WbType.Heading, fontWeight = WbType.Strong) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     ProjectChips(projects, projectId) { projectId = it }
                     OutlinedTextField(
                         value = numberText,
@@ -156,8 +154,8 @@ fun StartIssueFlow(
                 Button(
                     onClick = { confirming = true },
                     enabled = project != null && number != null,
-                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                ) { Text("Next", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
+                ) { Text("Next", fontSize = WbType.Body, fontWeight = WbType.Strong) }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Zinc400) } }
         )
@@ -168,11 +166,13 @@ fun StartIssueFlow(
 private fun ProjectChips(projects: List<ProjectRecord>, selectedId: String?, onSelect: (String) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         projects.forEach { p ->
             FilterChipPill(p.name.ifBlank { p.path.substringAfterLast('/') }, selectedId == p.id) { onSelect(p.id) }
         }
     }
-    if (projects.isEmpty()) Spacer(modifier = Modifier.height(1.dp))
+    if (projects.isEmpty()) {
+        Text("No projects yet. Add one in the Projects tab first.", color = Zinc400, fontSize = WbType.Caption)
+    }
 }
