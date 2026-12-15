@@ -23,6 +23,7 @@ import {
   Rocket,
   ShieldCheck,
   Sparkles,
+  TerminalSquare,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -64,6 +65,11 @@ const LOOKS: Record<string, SkillLook> = {
     tile: "bg-line text-fg ring-fg-muted/25",
     chip: "border-fg-muted/40 bg-line text-fg",
   },
+  "Claude Commands": {
+    icon: TerminalSquare,
+    tile: "bg-accent/10 text-fg ring-accent/20",
+    chip: "border-accent/30 bg-accent/10 text-fg",
+  },
   "Knowledge & Tasks": {
     icon: BookOpen,
     tile: "bg-danger/15 text-danger ring-danger/25",
@@ -79,6 +85,13 @@ const DEFAULT_LOOK: SkillLook = {
 
 export function skillLook(category: string): SkillLook {
   return LOOKS[category] ?? DEFAULT_LOOK;
+}
+
+/** What the command shows before the name: `/blubird:` for `/blubird:implement-issue`, `/` for `/release-note`. */
+export function commandPrefix(skill: Pick<SkillSummary, "command" | "name">): string {
+  return skill.command.endsWith(skill.name)
+    ? skill.command.slice(0, skill.command.length - skill.name.length)
+    : "/";
 }
 
 function firstSentence(text: string): string {
@@ -161,7 +174,7 @@ export function SkillChip({
     >
       <Icon className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"} />
       <span className="truncate">
-        <span className="opacity-60">{skill.namespace}:</span>
+        <span className="opacity-60">{commandPrefix(skill).slice(1)}</span>
         {skill.name}
       </span>
       {onRemove && (
@@ -588,7 +601,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
                         <span className="truncate font-mono text-caption text-fg">
-                          <span className="text-fg-muted">/{s.namespace}:</span>
+                          <span className="text-fg-muted">{commandPrefix(s)}</span>
                           <Highlight text={s.name} query={token?.query ?? ""} />
                         </span>
                         <span className="hidden shrink-0 rounded border border-line px-1 py-px text-caption text-fg-muted sm:inline">

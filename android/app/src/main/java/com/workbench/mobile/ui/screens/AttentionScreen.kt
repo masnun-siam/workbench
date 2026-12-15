@@ -116,6 +116,7 @@ private fun kindLabel(kind: String): String = when (kind) {
     "pr_needs_review" -> "Needs review"
     "tsk_blocked" -> "Task blocked"
     "mcp_confirmation" -> "Approval needed"
+    "notification" -> "Front door needs you"
     else -> kind.replace('_', ' ')
 }
 
@@ -180,7 +181,7 @@ fun AttentionScreen(
     fun jump(item: AttentionItem) {
         when {
             !item.runId.isNullOrBlank() -> onOpenRun(item.runId)
-            item.kind == "mcp_confirmation" -> onOpenAsk()
+            item.kind == "mcp_confirmation" || item.kind == "notification" -> onOpenAsk()
             item.kind == "coordinator_stall" -> onOpenRunsTab()
             !item.projectId.isNullOrBlank() && item.prNumber != null -> onOpenPr(item.projectId)
             !item.taskId.isNullOrBlank() -> onOpenTasks()

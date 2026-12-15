@@ -28,12 +28,14 @@ const NAMESPACES = [
   { value: "blubird", label: "Blubird" },
   { value: "workflow", label: "Workflow" },
   { value: "vibexp", label: "VibeXP" },
+  { value: "claude", label: "Claude commands" },
 ];
 
 const NAMESPACE_LABEL: Record<string, string> = {
   blubird: "Blubird",
   workflow: "Workflow",
   vibexp: "VibeXP",
+  claude: "Claude command",
 };
 
 const inputCls =
@@ -62,6 +64,16 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
     queryFn: () => api.getSkill(inspectSkillId!),
     enabled: Boolean(inspectSkillId),
   });
+
+  // Fixed plugins first, then any other namespace present (enabled Claude plugins' commands).
+  const namespaceOptions = useMemo(() => {
+    const known = new Set(NAMESPACES.map((n) => n.value));
+    const extra = Array.from(new Set(skills.map((s) => s.namespace)))
+      .filter((ns) => !known.has(ns))
+      .sort((a, b) => a.localeCompare(b))
+      .map((ns) => ({ value: ns, label: ns }));
+    return [...NAMESPACES, ...extra];
+  }, [skills]);
 
   const categories = useMemo(
     () => Array.from(new Set(skills.map((s) => s.category))).sort((a, b) => a.localeCompare(b)),
@@ -233,7 +245,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
         </Field>
         <SegmentedControl
           label="Plugin"
-          options={NAMESPACES}
+          options={namespaceOptions}
           value={nsFilter}
           onChange={setNsFilter}
           className="max-w-full flex-wrap"

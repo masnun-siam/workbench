@@ -53,7 +53,7 @@ import {
   onQuickCapture,
   type OpenQuickCaptureDetail,
 } from "./lib/quickNoteDraft";
-import { onOpenFrontdoorChat } from "./lib/mentions";
+import { onOpenFrontdoorChat, openFrontdoorChat } from "./lib/mentions";
 import { useInstallPrompt } from "./lib/pwa";
 import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, HealthResponse, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
 import { ToastProvider, useToast } from "./lib/toast";
@@ -532,7 +532,9 @@ function AppShell() {
           } else if (msg.type === "alert") {
             const prefs = loadNotificationPrefs();
             dispatchAlertNotification(msg.item, prefs, () => {
-              if (msg.item.run_id) {
+              if (msg.item.chat_id) {
+                openFrontdoorChat(msg.item.chat_id);
+              } else if (msg.item.run_id) {
                 navigate("runs", { run: msg.item.run_id });
               } else {
                 setAttentionOpen(true);

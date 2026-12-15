@@ -1538,7 +1538,10 @@ export type AttentionKind =
   | "coordinator_stall"
   | "pr_failing_ci"
   | "pr_needs_review"
-  | "tsk_blocked";
+  | "tsk_blocked"
+  | "mcp_confirmation"
+  | "hermes_budget"
+  | "notification";
 
 export interface AttentionItem {
   key: string;
@@ -1554,6 +1557,10 @@ export interface AttentionItem {
   pr_number?: number | null;
   pr_url?: string | null;
   task_id?: string | null;
+  /** MCP confirmation token (`mcp_confirmation` only). */
+  token?: string | null;
+  /** Front-door chat that raised it (`notification` only). */
+  chat_id?: string | null;
   snoozed_until?: string | null;
   dismissed: boolean;
 }

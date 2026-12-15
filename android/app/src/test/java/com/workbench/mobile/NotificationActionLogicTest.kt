@@ -123,6 +123,7 @@ class NotificationActionLogicTest {
             NotificationActionLogic.deepLinkFor(payload("pr_failing_ci").copy(runId = null))
         )
         assertEquals(NotifDeepLink.Attention, NotificationActionLogic.deepLinkFor(payload("tsk_blocked").copy(runId = null, prNumber = null)))
+        assertEquals(NotifDeepLink.Ask, NotificationActionLogic.deepLinkFor(payload("notification").copy(runId = null, prNumber = null)))
     }
 
     @Test fun feedbackText() {

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { openFrontdoorChat } from "../lib/mentions";
 import { Dialog } from "./ui/Dialog";
 import { IconButton } from "./ui/IconButton";
 import { Switch } from "./ui/Switch";
@@ -67,6 +68,12 @@ function kindLabel(kind: AttentionItem["kind"]): string {
       return "PR review";
     case "tsk_blocked":
       return "Blocked task";
+    case "mcp_confirmation":
+      return "Approval needed";
+    case "hermes_budget":
+      return "Budget";
+    case "notification":
+      return "Front door needs you";
   }
 }
 
@@ -199,7 +206,10 @@ export function AttentionDrawer({
   };
 
   const handleJump = (item: AttentionItem) => {
-    if (item.run_id) {
+    if (item.chat_id) {
+      openFrontdoorChat(item.chat_id);
+      onClose();
+    } else if (item.run_id) {
       onOpenRun(item.run_id);
       onClose();
     } else if (item.kind === "coordinator_stall") {

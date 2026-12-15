@@ -132,6 +132,7 @@ object NotificationActionLogic {
     fun deepLinkFor(p: NotifPayload): NotifDeepLink = when {
         p.kind == "mcp_confirmation" -> NotifDeepLink.Ask
         p.runId != null -> NotifDeepLink.Run(p.runId)
+        p.kind == "notification" -> NotifDeepLink.Ask
         p.projectId != null && p.prNumber != null -> NotifDeepLink.Pr(p.projectId, p.prNumber)
         else -> NotifDeepLink.Attention
     }
