@@ -153,10 +153,10 @@ mod tests {
     fn builds_launch_and_resume_argv() {
         let a = AgyAdapter;
         let resume = |mode, prompt| {
-            a.resume_argv(&ResumeReq { session_id: "c-9", permission_mode: mode, cwd: "/w", model: None, prompt })
+            a.resume_argv(&ResumeReq { session_id: "c-9", permission_mode: mode, cwd: "/w", model: None, prompt, run_dir: None })
         };
         let launch = |mode, prompt| {
-            a.launch_argv(&LaunchReq { prompt, permission_mode: mode, cwd: "/w", model: None, session_id: None })
+            a.launch_argv(&LaunchReq { prompt, permission_mode: mode, cwd: "/w", model: None, session_id: None, run_dir: None })
         };
         assert_eq!(resume("auto", None), ["agy", "--conversation", "c-9", "--mode", "auto"]);
         assert_eq!(resume("auto", Some("next")), ["agy", "--conversation", "c-9", "--mode", "auto", "-i", "next"]);

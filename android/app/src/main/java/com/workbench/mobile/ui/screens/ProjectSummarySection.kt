@@ -657,6 +657,7 @@ internal fun StartReleaseDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChipPill("Claude", engine == "claude") { engine = "claude" }
                     FilterChipPill("Agy", engine == "agy") { engine = "agy" }
+                    FilterChipPill("Qwen", engine == "qwen") { engine = "qwen" }
                 }
             }
         },

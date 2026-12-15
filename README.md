@@ -54,7 +54,7 @@ Ask anything about your repos, PRs, notes, or tasks from anywhere in the app. **
 
 ### Agent Runs & Live Terminals
 
-Launch and monitor headless or interactive PTY sessions (`Claude Code`, `Codex`, and custom skills) with real-time SSE transcripts, clickable file references, health/idle detection, and a collapsible bottom **MiniDock** powered by `portable-pty` + `xterm.js`. Drop straight into a terminal or resume any session with one click.
+Launch and monitor headless or interactive PTY sessions (`Claude Code`, `Antigravity`, `opencode`, `Qwen Code`, and custom skills) with real-time SSE transcripts, clickable file references, health/idle detection, and a collapsible bottom **MiniDock** powered by `portable-pty` + `xterm.js`. Drop straight into a terminal or resume any session with one click.
 
 <img src="docs/screenshots/runs.png" alt="Runs and live transcript view" width="100%" />
 
@@ -179,7 +179,7 @@ make android-install-release  # Build minified release APK and install via adb
 make setup
 ```
 
-Works on **macOS, Linux, and WSL** (idempotent — re-run any time and it skips what's already configured). It checks/installs Python 3.11+, Rust, and Node 20+, builds the web bundle and optimized Rust release binary, initializes `~/.workbench` and its auth token, and walks through optional integrations: GitHub CLI, Claude Code CLI, Tailscale HTTPS, Ollama (`embeddinggemma` for Vault RAG), dictation & Hermes free-tier API keys, and the Android SDK.
+Works on **macOS, Linux, and WSL** (idempotent — re-run any time and it skips what's already configured). It checks/installs Python 3.11+, Rust, and Node 20+, builds the web bundle and optimized Rust release binary, initializes `~/.workbench` and its auth token, and walks through optional integrations: GitHub CLI, Claude Code CLI, Qwen Code CLI, Tailscale HTTPS, Ollama (`embeddinggemma` for Vault RAG), dictation & Hermes free-tier API keys, and the Android SDK.
 
 ### Common Commands
 

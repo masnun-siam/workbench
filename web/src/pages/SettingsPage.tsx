@@ -218,6 +218,7 @@ const CLI_INFO: Record<string, string> = {
   claude: "Claude Code, the default agent engine.",
   agy: "Antigravity, the alternative agent engine.",
   opencode: "opencode, the agent engine for OpenAI-compatible endpoints.",
+  qwen: "Qwen Code, Alibaba's agent engine (its own auth and model config).",
   hc: "Runs and tracks agent sessions.",
   gh: "GitHub CLI for issues and pull requests.",
   slackcli: "Reads and posts Slack messages.",

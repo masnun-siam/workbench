@@ -43,18 +43,22 @@ export function StatusBadge({
   );
 }
 
-const ENGINE_BADGE_LABELS: Record<string, string> = { claude: "Claude", agy: "Antigravity", opencode: "opencode" };
+const ENGINE_BADGE_LABELS: Record<string, string> = {
+  claude: "Claude",
+  agy: "Antigravity",
+  opencode: "opencode",
+  qwen: "Qwen",
+};
 
 export function EngineBadge({ engine }: { engine: string }) {
-  const isClaude = engine === "claude";
+  const cls =
+    engine === "claude"
+      ? "bg-orange-500/10 text-orange-300 border-orange-500/25"
+      : engine === "qwen"
+        ? "bg-teal-500/10 text-teal-300 border-teal-500/25"
+        : "bg-sky-500/10 text-sky-300 border-sky-500/25";
   return (
-    <span
-      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-caption font-medium ${
-        isClaude
-          ? "bg-orange-500/10 text-orange-300 border-orange-500/25"
-          : "bg-sky-500/10 text-sky-300 border-sky-500/25"
-      }`}
-    >
+    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-caption font-medium ${cls}`}>
       {ENGINE_BADGE_LABELS[engine] ?? engine}
     </span>
   );

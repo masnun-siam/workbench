@@ -137,6 +137,7 @@ impl RunManager {
         }
 
         let adapter = adapters::require(&run.engine).map_err(|e| anyhow::anyhow!(e))?;
+        let run_dir = adapters::run_dir(&run.id);
         let fresh = run.started_at.is_none();
         let mut session_id = run.provider_session_id.clone().filter(|s| !s.is_empty());
         let mut cursor = run.transcript_cursor;
@@ -170,6 +171,7 @@ impl RunManager {
                     cwd: &run.repo_path,
                     model: run.model.as_deref(),
                     session_id: session_id.as_deref(),
+                    run_dir: run_dir.as_deref(),
                 }),
                 "terminal_started",
             )
@@ -188,6 +190,7 @@ impl RunManager {
                     cwd: &run.repo_path,
                     model: run.model.as_deref(),
                     prompt,
+                    run_dir: run_dir.as_deref(),
                 }),
                 "terminal_resumed",
             )
@@ -196,6 +199,9 @@ impl RunManager {
         let env = adapter
             .extra_env(&EnvCtx { pool: &self.pool, config: self.config.get() }, &run)
             .await?;
+        if let Some(dir) = run_dir.as_deref() {
+            adapter.prepare_launch(dir).await?;
+        }
         let pty = self.pty()?;
         let launch = PtyLaunch {
             argv,
@@ -592,40 +598,66 @@ impl RunManager {
             .and_then(|s| serde_json::from_str(s).ok());
         let mut still_open: Option<PendingQuestion> = None;
 
-        if let (false, true, Some(term)) = (option_indices.is_empty(), alive, run.pty_session_id.as_deref()) {
-            let pty = self.pty()?;
-            if run.engine == "claude" && option_indices.iter().all(|&i| i < 9) {
-                // Claude's question picker selects (or, multi-select, toggles) an option by its
-                // number; a multi-select tab is left with → once the picks are made.
-                let multi = pending.as_ref().is_some_and(|pq| pq.multi_select);
-                let picks = if multi { &option_indices[..] } else { &option_indices[..1] };
-                let mut keys: Vec<String> = picks.iter().map(|i| (i + 1).to_string()).collect();
-                if multi {
-                    keys.push("right".to_string());
-                }
-                let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                pty.send_keys(term, &keys).await?;
-
-                if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
-                    if pq.advance() {
-                        still_open = Some(pq);
-                    } else {
-                        // Last question answered: the picker now shows its review tab.
-                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-                        pty.send_keys(term, &["1"]).await?;
+        // An engine with a structured control channel (qwen) answers its approval cards by
+        // appending a command to the control file of the run, not by typing into the terminal.
+        // (Only while the terminal lives: a relaunch skips whatever the file already holds.)
+        let mut answered_via_control = false;
+        if alive && !option_indices.is_empty() {
+            if let (Some(pq), Some(adapter)) = (pending.as_ref(), crate::services::adapters::get(&run.engine)) {
+                if let Some((file, cmd)) = adapter.control_reply(pq, &option_indices) {
+                    if let Some(dir) = crate::services::adapters::run_dir(run_id) {
+                        use tokio::io::AsyncWriteExt;
+                        let mut f = tokio::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(dir.join(file))
+                            .await?;
+                        let mut line = serde_json::to_string(&cmd)?;
+                        line.push('\n');
+                        f.write_all(line.as_bytes()).await?;
+                        f.flush().await?;
+                        answered_via_control = true;
                     }
                 }
+            }
+        }
+
+        if !answered_via_control {
+            if let (false, true, Some(term)) = (option_indices.is_empty(), alive, run.pty_session_id.as_deref()) {
+                let pty = self.pty()?;
+                if run.engine == "claude" && option_indices.iter().all(|&i| i < 9) {
+                    // Claude's question picker selects (or, multi-select, toggles) an option by its
+                    // number; a multi-select tab is left with → once the picks are made.
+                    let multi = pending.as_ref().is_some_and(|pq| pq.multi_select);
+                    let picks = if multi { &option_indices[..] } else { &option_indices[..1] };
+                    let mut keys: Vec<String> = picks.iter().map(|i| (i + 1).to_string()).collect();
+                    if multi {
+                        keys.push("right".to_string());
+                    }
+                    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                    pty.send_keys(term, &keys).await?;
+
+                    if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
+                        if pq.advance() {
+                            still_open = Some(pq);
+                        } else {
+                            // Last question answered: the picker now shows its review tab.
+                            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                            pty.send_keys(term, &["1"]).await?;
+                        }
+                    }
+                } else {
+                    pty.send_text(term, &message, true).await?;
+                }
+            } else if alive {
+                let term = run.pty_session_id.as_deref().unwrap_or_default();
+                self.pty()?.send_text(term, &message, false).await?;
             } else {
-                pty.send_text(term, &message, true).await?;
+                if run.provider_session_id.as_deref().is_none_or(str::is_empty) {
+                    anyhow::bail!("This run has no provider session ID to resume");
+                }
+                self.open_terminal_with(run_id, Some(&message)).await?;
             }
-        } else if alive {
-            let term = run.pty_session_id.as_deref().unwrap_or_default();
-            self.pty()?.send_text(term, &message, false).await?;
-        } else {
-            if run.provider_session_id.as_deref().is_none_or(str::is_empty) {
-                anyhow::bail!("This run has no provider session ID to resume");
-            }
-            self.open_terminal_with(run_id, Some(&message)).await?;
         }
 
         let pending_json = still_open.as_ref().and_then(|p| serde_json::to_string(p).ok());
