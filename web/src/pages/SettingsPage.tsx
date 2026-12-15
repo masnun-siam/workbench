@@ -1013,7 +1013,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                 </Field>
                 <Field
                   label="Keyterms / vocabulary hints"
-                  help="Press Enter or comma to add. Phrases with spaces are fine."
+                  help="Used by every provider: sent as hints to cloud models, and used to correct the local model's output. Press Enter or comma to add. Phrases with spaces are fine."
                   className="sm:col-span-2"
                 >
                   <TagInput

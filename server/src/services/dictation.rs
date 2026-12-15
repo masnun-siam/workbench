@@ -687,9 +687,11 @@ impl DictationProvider for LocalProvider {
         self.stt.ensure_usable()?;
         let samples = wav_to_f32_16k(wav_bytes)
             .map_err(|e| crate::services::local_stt::LocalSttError::BadAudio(e.to_string()))?;
-        self.stt
+        let text = self
+            .stt
             .transcribe(samples, self.session.as_deref(), Self::unload_policy(cfg))
-            .await
+            .await?;
+        Ok(crate::services::keyterm_fix::apply(&text, &cfg.keyterms))
     }
 
     async fn transcribe_batch(
@@ -698,13 +700,15 @@ impl DictationProvider for LocalProvider {
         cfg: &DictationSettings,
         _api_key: &str,
     ) -> anyhow::Result<String> {
-        self.stt
+        let text = self
+            .stt
             .transcribe(
                 pcm16_to_f32(pcm16_16khz),
                 self.session.as_deref(),
                 Self::unload_policy(cfg),
             )
-            .await
+            .await?;
+        Ok(crate::services::keyterm_fix::apply(&text, &cfg.keyterms))
     }
 
     /// Reports readiness only; never loads the model.
