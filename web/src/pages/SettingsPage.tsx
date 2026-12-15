@@ -1321,14 +1321,15 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                           onClick={() => void startUpgrade(t)}
                           disabled={busy}
                           title={`Run ${command} in a dock terminal`}
-                          className={secondaryBtn}
+                          aria-label={`Update ${t.name}: ${command}`}
+                          className={`${secondaryBtn} shrink-0 whitespace-nowrap`}
                         >
                           {busy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
                           ) : (
                             <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden />
                           )}
-                          {busy ? "Updating…" : "Update"} <span className="font-mono text-fg-muted">{command}</span>
+                          {busy ? "Updating…" : "Update"}
                         </button>
                       )}
                     </li>
