@@ -499,14 +499,14 @@ mod tests {
     #[test]
     fn launch_and_resume_argv_map_permissions() {
         let a = OpenCodeAdapter;
-        let l = |mode| a.launch_argv(&LaunchReq { prompt: "do it", permission_mode: mode, cwd: "/w", model: None, session_id: None });
-        let with_id = a.launch_argv(&LaunchReq { prompt: "p", permission_mode: "plan", cwd: "/w", model: None, session_id: Some("ses_x") });
+        let l = |mode| a.launch_argv(&LaunchReq { prompt: "do it", permission_mode: mode, cwd: "/w", model: None, session_id: None, run_dir: None });
+        let with_id = a.launch_argv(&LaunchReq { prompt: "p", permission_mode: "plan", cwd: "/w", model: None, session_id: Some("ses_x"), run_dir: None });
         assert_eq!(with_id, ["opencode", "/w", "--standalone", "--session", "ses_x", "--prompt", "p"]);
         assert_eq!(l("plan"), ["opencode", "/w", "--standalone", "--prompt", "do it"]);
         assert_eq!(l("accept-edits"), ["opencode", "/w", "--standalone", "--prompt", "do it"]);
         assert_eq!(l("auto"), ["opencode", "/w", "--standalone", "--prompt", "do it", "--auto"]);
         assert_eq!(l("bypass").last().unwrap(), "--auto");
-        let r = a.resume_argv(&ResumeReq { session_id: "ses_1", permission_mode: "auto", cwd: "/w", model: None, prompt: Some("go on") });
+        let r = a.resume_argv(&ResumeReq { session_id: "ses_1", permission_mode: "auto", cwd: "/w", model: None, prompt: Some("go on"), run_dir: None });
         assert_eq!(r, ["opencode", "/w", "--standalone", "--session", "ses_1", "--prompt", "go on", "--auto"]);
         assert_eq!(agent_for("plan"), "plan");
         assert_eq!(agent_for("auto"), "build");

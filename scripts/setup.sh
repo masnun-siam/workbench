@@ -572,6 +572,23 @@ fi
 next
 
 # ── 8 ─────────────────────────────────────────────────────────────────────
+stage "Qwen Code CLI (optional)"
+say "An optional run engine: qwen runs launch the qwen TUI with its own auth and model config."
+if ! have qwen; then
+  if have npm && confirm "Install Qwen Code globally with npm (npm install -g @qwen-code/qwen-code)?"; then
+    npm install -g @qwen-code/qwen-code || true
+    hash -r
+  fi
+fi
+if have qwen; then
+  ok "qwen $(qwen --version 2>/dev/null | head -n1)"
+  note "Run qwen once in a terminal to sign in and pick a model before launching qwen runs."
+else
+  SKIPPED+=("Qwen Code CLI (qwen runs won't start)")
+fi
+next
+
+# ── 9 ─────────────────────────────────────────────────────────────────────
 stage "Tailscale (optional: phone access and HTTPS/PWA install)"
 say "make up serves Workbench over HTTPS on your tailnet, which Android needs to install it as an app."
 if ! have tailscale; then
@@ -609,7 +626,7 @@ else
 fi
 next
 
-# ── 9 ─────────────────────────────────────────────────────────────────────
+# ── 10 ─────────────────────────────────────────────────────────────────────
 stage "Ollama (optional: semantic search over your Obsidian notes)"
 say "notes_search embeds your vault with Ollama's embeddinggemma; without it, search is keyword-only."
 if ! have ollama && confirm "Install Ollama?"; then
@@ -644,7 +661,7 @@ else
 fi
 next
 
-# ── 10 ────────────────────────────────────────────────────────────────────
+# ── 11 ────────────────────────────────────────────────────────────────────
 stage "Dictation API keys (optional: voice input)"
 say "Voice input transcribes with Deepgram or OpenAI. Keys go to $CONFIG_FILE."
 if [[ -n "$PY" ]]; then
@@ -657,7 +674,7 @@ else
 fi
 next
 
-# ── 11 ────────────────────────────────────────────────────────────────────
+# ── 12 ────────────────────────────────────────────────────────────────────
 stage "Front-door model keys (optional: Hermes free-model router)"
 say "The Hermes front door routes across free models. Any one provider is enough to start;"
 say "OpenRouter covers the most models. Keys go to $CONFIG_FILE."
@@ -677,7 +694,7 @@ else
 fi
 next
 
-# ── 12 ────────────────────────────────────────────────────────────────────
+# ── 13 ────────────────────────────────────────────────────────────────────
 stage "Optional CLIs"
 say "Workbench calls these when present and hides the feature when not:"
 printf '\n'
@@ -712,7 +729,7 @@ if ! have hermes && [[ -n "$PY" ]]; then
 fi
 next
 
-# ── 13 ────────────────────────────────────────────────────────────────────
+# ── 14 ────────────────────────────────────────────────────────────────────
 stage "Android companion app (optional)"
 if confirm "Set up the Android build (make android-build / android-install)?"; then
   sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -756,7 +773,7 @@ else
 fi
 next
 
-# ── 14 ────────────────────────────────────────────────────────────────────
+# ── 15 ────────────────────────────────────────────────────────────────────
 stage "Start Workbench"
 cd "$ROOT_DIR"
 if workbench_running; then

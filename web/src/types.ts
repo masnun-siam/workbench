@@ -1,4 +1,4 @@
-/** An agent adapter id from `GET /api/agents` ("claude", "agy", "opencode", ...). */
+/** An agent adapter id from `GET /api/agents` ("claude", "agy", "opencode", "qwen", ...). */
 export type Engine = string;
 
 export interface AgentInfo {

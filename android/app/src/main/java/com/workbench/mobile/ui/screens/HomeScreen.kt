@@ -213,6 +213,7 @@ fun HomeScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChipPill("claude", engine == "claude") { engine = "claude" }
                         FilterChipPill("agy", engine == "agy") { engine = "agy" }
+                        FilterChipPill("qwen", engine == "qwen") { engine = "qwen" }
                     }
                     Button(
                         onClick = {

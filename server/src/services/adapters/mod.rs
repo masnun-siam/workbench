@@ -8,7 +8,10 @@
 pub mod agy;
 pub mod claude;
 pub mod opencode;
+pub mod qwen;
 pub mod skill_inline;
+
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -61,6 +64,9 @@ pub struct LaunchReq<'a> {
     pub model: Option<&'a str>,
     /// Pre-assigned session id (only for adapters whose `assigns_session_id()` is true).
     pub session_id: Option<&'a str>,
+    /// `~/.workbench/runs/<run id>`: where the adapter may keep launch artifacts (structured
+    /// transcript/control files). `None` when the home directory is unavailable.
+    pub run_dir: Option<&'a Path>,
 }
 
 /// Re-opening a run's conversation, optionally submitting `prompt` first.
@@ -71,6 +77,8 @@ pub struct ResumeReq<'a> {
     #[allow(dead_code)]
     pub model: Option<&'a str>,
     pub prompt: Option<&'a str>,
+    /// `~/.workbench/runs/<run id>`; see `LaunchReq::run_dir`.
+    pub run_dir: Option<&'a Path>,
 }
 
 /// What an adapter needs to compute the environment of a launch.
@@ -131,6 +139,17 @@ pub trait AgentAdapter: Send + Sync {
     async fn extra_env(&self, _ctx: &EnvCtx<'_>, _run: &RunRecord) -> anyhow::Result<Vec<(String, String)>> {
         Ok(Vec::new())
     }
+    /// Called before the PTY spawns: reset the launch artifacts the adapter referenced in its
+    /// argv (structured transcript/control files live in the run dir).
+    async fn prepare_launch(&self, _run_dir: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// A structured answer for an open question that does not go through the PTY: the file name
+    /// (inside the run dir) to append a JSONL command to, and the command itself. `None`: the
+    /// answer is typed into the terminal like every other engine's.
+    fn control_reply(&self, _pq: &PendingQuestion, _option_indices: &[usize]) -> Option<(&'static str, Value)> {
+        None
+    }
     /// Where a transcript ends now, so a resumed old run only adds what happens from here on.
     async fn transcript_end(&self, cwd: &str, session_id: &str) -> i64;
     /// Reads transcript entries past `ctx.cursor`. `None`: nothing to do yet (no session
@@ -141,10 +160,11 @@ pub trait AgentAdapter: Send + Sync {
 static CLAUDE: claude::ClaudeAdapter = claude::ClaudeAdapter;
 static AGY: agy::AgyAdapter = agy::AgyAdapter;
 static OPENCODE: opencode::OpenCodeAdapter = opencode::OpenCodeAdapter;
+static QWEN: qwen::QwenAdapter = qwen::QwenAdapter;
 
 /// Every adapter, in the order the UI lists them.
-pub fn all() -> [&'static dyn AgentAdapter; 3] {
-    [&CLAUDE, &AGY, &OPENCODE]
+pub fn all() -> [&'static dyn AgentAdapter; 4] {
+    [&CLAUDE, &AGY, &OPENCODE, &QWEN]
 }
 
 pub fn get(id: &str) -> Option<&'static dyn AgentAdapter> {
@@ -179,6 +199,12 @@ pub fn infos() -> Vec<AgentInfo> {
         .collect()
 }
 
+/// `~/.workbench/runs/<run id>`: the run's Workbench-managed directory (inline `skill.md`,
+/// launch artifacts such as a structured transcript or control file).
+pub fn run_dir(run_id: &str) -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".workbench/runs").join(run_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,8 +214,9 @@ mod tests {
         assert_eq!(get("claude").unwrap().label(), "Claude Code");
         assert_eq!(get("agy").unwrap().id(), "agy");
         assert!(get("opencode").is_some());
+        assert!(get("qwen").is_some());
         assert!(get("gpt4").is_none());
-        assert!(require("bogus").err().unwrap().contains("claude, agy, opencode"));
+        assert!(require("bogus").err().unwrap().contains("claude, agy, opencode, qwen"));
     }
 
     #[test]
@@ -197,7 +224,9 @@ mod tests {
         assert_eq!(get("claude").unwrap().skill_delivery(), SkillDelivery::Native);
         assert_eq!(get("agy").unwrap().skill_delivery(), SkillDelivery::Inline);
         assert_eq!(get("opencode").unwrap().skill_delivery(), SkillDelivery::Inline);
+        assert_eq!(get("qwen").unwrap().skill_delivery(), SkillDelivery::Inline);
         assert!(get("claude").unwrap().tool_preamble().is_empty());
         assert!(!get("agy").unwrap().tool_preamble().is_empty());
+        assert!(!get("qwen").unwrap().tool_preamble().is_empty());
     }
 }
