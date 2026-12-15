@@ -904,7 +904,8 @@ private fun WorkbenchNativeApp(
                             },
                             title = {
                                 Text(
-                                    text = currentTab.title,
+                                    // Phones: the short tab name, so the project and route pills keep their room.
+                                    text = if (navLayout == NavLayout.BOTTOM_BAR) currentTab.shortLabel else currentTab.title,
                                     fontSize = WbType.Heading,
                                     fontWeight = WbType.Strong,
                                     maxLines = 1,
@@ -964,7 +965,7 @@ private fun WorkbenchNativeApp(
                                         fontWeight = WbType.Strong,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 112.dp)
+                                        modifier = Modifier.widthIn(max = 96.dp)
                                     )
                                     Icon(
                                         Icons.Default.ExpandMore,
@@ -975,6 +976,8 @@ private fun WorkbenchNativeApp(
                                 }
                                 RouteStatusPill(
                                     route = currentRoute,
+                                    // Phones: route only; latency is in the connection sheet.
+                                    showLatency = navLayout != NavLayout.BOTTOM_BAR,
                                     modifier = Modifier.padding(end = WbSpace.sm),
                                     onClick = { showConnectionSheet = true }
                                 )
@@ -1294,6 +1297,7 @@ private fun WorkbenchNativeApp(
 @Composable
 private fun RouteStatusPill(
     route: RouteProbeResult,
+    showLatency: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -1328,7 +1332,7 @@ private fun RouteStatusPill(
                 .background(dotColor)
         )
         Text(
-            text = if (route.latencyMs != null) "$shortLabel · ${route.latencyMs}ms" else shortLabel,
+            text = if (showLatency && route.latencyMs != null) "$shortLabel · ${route.latencyMs}ms" else shortLabel,
             color = Zinc100,
             fontSize = WbType.Caption,
             fontFamily = FontFamily.Monospace,

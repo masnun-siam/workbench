@@ -165,7 +165,7 @@ class AttentionWidget : GlanceAppWidget() {
                     if (!compact && meta.isNotEmpty()) {
                         Text(
                             meta,
-                            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+                            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
                             maxLines = 1
                         )
                     }

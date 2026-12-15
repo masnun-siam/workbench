@@ -83,7 +83,8 @@ fun StatusPill(
                 .background(color)
         )
         Text(
-            text = text.replace('_', ' '),
+            // Server states arrive as OPEN / CHANGES_REQUESTED; show them like the other pills.
+            text = text.replace('_', ' ').let { t -> if (t.any { it.isLetter() } && t == t.uppercase()) t.lowercase() else t },
             color = color,
             fontSize = WbType.Caption,
             lineHeight = WbType.CaptionLine,

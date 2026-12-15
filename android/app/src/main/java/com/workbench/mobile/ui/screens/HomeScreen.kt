@@ -136,7 +136,9 @@ fun HomeScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 HomeStat("Running", runningCount, Emerald400, Modifier.weight(1f))
                 HomeStat("Needs input", waitingRuns.size, if (waitingRuns.isNotEmpty()) Amber400 else Zinc400, Modifier.weight(1f))
-                HomeStat("Total runs", runs.size, Zinc100, Modifier.weight(1f))
+                // The runs list is a recent window, not a total, so count failures in it instead.
+                val failedCount = runs.count { it.status == "failed" }
+                HomeStat("Failed", failedCount, if (failedCount > 0) Rose400 else Zinc400, Modifier.weight(1f))
             }
         }
 

@@ -1304,7 +1304,7 @@ fun PrReviewScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("#${pr.number} ${pr.title}", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
                         Spacer(modifier = Modifier.width(WbSpace.sm))
-                        StatusPill(if (pr.isDraft) "draft" else pr.reviewDecision ?: pr.state)
+                        StatusPill(if (pr.isDraft) "draft" else pr.reviewDecision?.takeIf { it.isNotBlank() } ?: pr.state)
                     }
                     val failedChecks = failedCheckCount(pr.statusCheckRollup)
                     if (failedChecks > 0 || pr.mergeable == "CONFLICTING") {
