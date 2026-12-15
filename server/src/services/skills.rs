@@ -29,12 +29,14 @@ pub struct SkillRoot {
     pub path: PathBuf,
 }
 
+/// The one skill source: the Claude plugin cache and `~/.claude/skills`. Agents without native
+/// skills (agy, opencode) get them inline from these same files (see `adapters::skill_inline`).
 pub fn skill_roots(home: &Path) -> Vec<SkillRoot> {
     let mut roots = Vec::new();
 
-    // 1. Latest semver blubird plugin in Claude plugin cache, else Gemini blubird plugin
-    let claude_blubird_cache = home.join(".claude/plugins/cache/agentic-workflow/blubird");
-    if let Some(latest_dir) = pick_latest_semver_dir(&claude_blubird_cache) {
+    // 1. Latest semver blubird plugin in the Claude plugin cache
+    let blubird_cache = home.join(".claude/plugins/cache/agentic-workflow/blubird");
+    if let Some(latest_dir) = pick_latest_semver_dir(&blubird_cache) {
         let skills_dir = latest_dir.join("skills");
         if skills_dir.is_dir() {
             roots.push(SkillRoot {
@@ -42,17 +44,9 @@ pub fn skill_roots(home: &Path) -> Vec<SkillRoot> {
                 path: skills_dir,
             });
         }
-    } else {
-        let gemini_blubird = home.join(".gemini/config/plugins/blubird/skills");
-        if gemini_blubird.is_dir() {
-            roots.push(SkillRoot {
-                namespace: "blubird".to_string(),
-                path: gemini_blubird,
-            });
-        }
     }
 
-    // 2. Personal / workflow skills (~/.claude/skills takes priority over ~/.gemini/config/plugins/workflow/skills)
+    // 2. Personal / workflow skills
     let claude_skills = home.join(".claude/skills");
     if claude_skills.is_dir() {
         roots.push(SkillRoot {
@@ -60,17 +54,10 @@ pub fn skill_roots(home: &Path) -> Vec<SkillRoot> {
             path: claude_skills,
         });
     }
-    let gemini_workflow = home.join(".gemini/config/plugins/workflow/skills");
-    if gemini_workflow.is_dir() {
-        roots.push(SkillRoot {
-            namespace: "workflow".to_string(),
-            path: gemini_workflow,
-        });
-    }
 
     // 3. VibeXP skills
-    let claude_vibexp_cache = home.join(".claude/plugins/cache/vibexp/vibexp");
-    if let Some(latest_dir) = pick_latest_semver_dir(&claude_vibexp_cache) {
+    let vibexp_cache = home.join(".claude/plugins/cache/vibexp/vibexp");
+    if let Some(latest_dir) = pick_latest_semver_dir(&vibexp_cache) {
         let skills_dir = latest_dir.join("skills");
         if skills_dir.is_dir() {
             roots.push(SkillRoot {
@@ -78,13 +65,6 @@ pub fn skill_roots(home: &Path) -> Vec<SkillRoot> {
                 path: skills_dir,
             });
         }
-    }
-    let gemini_vibexp = home.join(".gemini/config/plugins/vibexp/skills");
-    if gemini_vibexp.is_dir() {
-        roots.push(SkillRoot {
-            namespace: "vibexp".to_string(),
-            path: gemini_vibexp,
-        });
     }
 
     roots
@@ -352,6 +332,23 @@ Body text here.
     }
 
     #[test]
+    fn roots_come_only_from_claude_locations() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path();
+        // Gemini plugin folders are no longer a source, even when they exist.
+        for ns in ["blubird", "workflow", "vibexp"] {
+            std::fs::create_dir_all(home.join(format!(".gemini/config/plugins/{ns}/skills/x"))).unwrap();
+        }
+        assert!(skill_roots(home).is_empty());
+        std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        std::fs::create_dir_all(home.join(".claude/plugins/cache/vibexp/vibexp/1.0.0/skills")).unwrap();
+        let roots = skill_roots(home);
+        let ns: Vec<&str> = roots.iter().map(|r| r.namespace.as_str()).collect();
+        assert_eq!(ns, ["workflow", "vibexp"]);
+        assert!(roots.iter().all(|r| !r.path.to_string_lossy().contains(".gemini")));
+    }
+
+    #[test]
     fn picks_highest_semver_directory() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join("1.2.0")).unwrap();
@@ -365,10 +362,9 @@ Body text here.
     fn discovers_real_installed_skills_if_present() {
         let skills = discover_skills();
         if let Some(home) = dirs::home_dir() {
-            if home.join(".gemini/config/plugins/blubird/skills").exists()
-                || home
-                    .join(".claude/plugins/cache/agentic-workflow/blubird")
-                    .exists()
+            if home
+                .join(".claude/plugins/cache/agentic-workflow/blubird")
+                .exists()
             {
                 assert!(skills.iter().any(|s| s.id == "blubird:implement-issue"));
                 assert!(skills.iter().any(|s| s.id == "workflow:release-note"));
