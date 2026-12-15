@@ -233,7 +233,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         }
         "schedules_list" => js(schedules::list_schedules(State(state.clone())).await)?,
         "workbench_info" => json!({
-            "health": js(system::get_health(State(state.clone())).await)?,
+            "health": js(system::get_health(State(state.clone()), axum::extract::Query(system::HealthQuery { refresh: None })).await)?,
             "settings": js(system::get_settings(State(state.clone())).await)?,
             "github_viewer": js(prs::github_viewer().await).unwrap_or_else(|e| json!({ "error": e })),
             "pinned_actions": js(projects::list_pinned_actions(State(state.clone())).await)?,

@@ -5,8 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   AlertTriangle,
+  Ban,
   Bot,
+  CheckCircle2,
+  CircleDot,
   Loader2,
+  MessageCircleQuestion,
   Play,
   RefreshCw,
   RotateCw,
@@ -14,6 +18,8 @@ import {
   Square,
   Stethoscope,
   WifiOff,
+  XCircle,
+  type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { StatusBadge } from "../components/StatusBadge";
@@ -24,6 +30,7 @@ import { PermissionModeChip } from "../components/ui/PermissionModeChip";
 import { ListSkeleton } from "../components/ui/Skeleton";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { useConfirm } from "../lib/confirm";
+import { RUN_STATE_LABELS, runDisplayState, type RunDisplayState } from "../lib/runDisplayState";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import {
   STOPS_WORKBENCH,
@@ -226,183 +233,229 @@ export function MakePage() {
   const primaryBtn =
     "control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-surface hover:bg-accent/90";
 
+  // The name column of the target index is as wide as the longest name, so descriptions align.
+  const nameCh = Math.min(16, Math.max(6, ...targets.map((t) => t.name.length)));
+  const jobDur = job ? jobDuration(job) : null;
+
   return (
     <div className="flex h-full flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-      {/* Targets */}
-      <div className="shrink-0 space-y-5 p-4 sm:p-6 lg:min-h-0 lg:max-w-xl lg:flex-1 lg:shrink lg:overflow-y-auto lg:border-r lg:border-line">
-        <div>
-          <div>
-            <PageHeader
-              title="Make"
-              subtitle="Run Makefile targets of Workbench and your projects. Jobs keep running if you close the page."
-              actions={
-                <button
-                  type="button"
-                  onClick={() => {
-                    qc.invalidateQueries({ queryKey: ["make-sources"] });
-                    refetchTargets();
-                  }}
-                  className="control inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${targetsFetching ? "animate-spin" : ""}`} aria-hidden />
-                  Refresh targets
-                </button>
-              }
+      {/* Targets: the Makefile, read like `make help` */}
+      <div className="shrink-0 p-4 sm:p-6 lg:min-h-0 lg:max-w-xl lg:flex-1 lg:shrink lg:overflow-y-auto lg:border-r lg:border-line">
+        <PageHeader
+          title="Make"
+          subtitle="Run Makefile targets of Workbench and your projects. Jobs keep running if you close the page."
+          actions={
+            <button
+              type="button"
+              onClick={() => {
+                qc.invalidateQueries({ queryKey: ["make-sources"] });
+                refetchTargets();
+              }}
+              className="control inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-raised px-3 text-caption font-medium text-fg hover:bg-line"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${targetsFetching ? "animate-spin" : ""}`} aria-hidden />
+              Refresh targets
+            </button>
+          }
+        />
+
+        <div className="mt-6 space-y-5">
+          {sourcesError && (
+            <ErrorState
+              message={sourcesError instanceof Error ? sourcesError.message : "Failed to load"}
+              onRetry={() => void refetchSources()}
             />
-          </div>
-        </div>
+          )}
 
-        {sourcesError && (
-          <ErrorState
-            message={sourcesError instanceof Error ? sourcesError.message : "Failed to load"}
-            onRetry={() => void refetchSources()}
-          />
-        )}
-
-        {sourcesLoading ? (
-          <ListSkeleton rows={2} label="Loading Makefiles…" />
-        ) : sources.length === 0 ? (
-          !sourcesError && (
-            <EmptyState
-              title="No Makefiles found"
-              body="Add a project that has a Makefile in Projects & Issues."
-            />
-          )
-        ) : (
-          <div className="space-y-1.5">
-            <Field label="Makefile">
-              <Select
-                value={sourceId}
-                onChange={(e) => {
-                  setSourceId(e.target.value);
-                  setFilter("");
-                }}
-                className={inputCls}
-              >
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                    {s.is_workbench ? " (this app)" : ""}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            {source && <div className="truncate font-mono text-caption text-fg-muted">{source.dir}</div>}
-          </div>
-        )}
-
-        {targets.length > 8 && (
-          <Field label="Filter targets">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-3 h-3.5 w-3.5 text-fg-muted md:top-2.5" aria-hidden />
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter targets…"
-                className={`${inputCls} pl-9 placeholder:text-fg-muted`}
+          {sourcesLoading ? (
+            <ListSkeleton rows={2} label="Loading Makefiles…" />
+          ) : sources.length === 0 ? (
+            !sourcesError && (
+              <EmptyState
+                title="No Makefiles found"
+                body="Add a project that has a Makefile in Projects & Issues."
               />
-            </div>
-          </Field>
-        )}
-
-        {runError && <ErrorLine text={runError} />}
-        {targetsError && (
-          <ErrorState
-            message={targetsError instanceof Error ? targetsError.message : "Failed to load targets"}
-            onRetry={() => void refetchTargets()}
-          />
-        )}
-
-        {source?.is_workbench && targets.some((t) => STOPS_WORKBENCH.has(t.name)) && (
-          <p className="flex items-center gap-1.5 text-caption text-fg-muted">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
-            Amber targets stop Workbench; this page reconnects when it is back.
-          </p>
-        )}
-
-        {targetsLoading ? (
-          <ListSkeleton rows={4} label="Reading Makefile…" />
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-            {filtered.map((t) => {
-              const risky = Boolean(source?.is_workbench && STOPS_WORKBENCH.has(t.name));
-              const desc = cleanTargetDescription(t.description);
-              return (
-                <button
-                  type="button"
-                  key={t.name}
-                  onClick={() => run(t)}
-                  disabled={starting !== null}
-                  className={`group flex min-h-14 min-w-0 items-start gap-3 rounded-xl border bg-raised/60 p-3 text-left transition-colors hover:bg-raised disabled:opacity-60 ${
-                    risky ? "border-warning/30 hover:border-warning/50" : "border-line hover:border-fg-muted"
-                  }`}
-                >
-                  <span
-                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                      risky ? "bg-warning/15 text-warning" : "bg-accent/15 text-accent"
-                    }`}
-                  >
-                    {starting === t.name ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                    ) : t.name === "restart" ? (
-                      <RotateCw className="h-3.5 w-3.5" aria-hidden />
-                    ) : t.name === "down" ? (
-                      <Square className="h-3.5 w-3.5" aria-hidden />
-                    ) : (
-                      <Play className="h-3.5 w-3.5" aria-hidden />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-caption font-semibold text-fg">
-                      make {t.name}
-                      {LONG_RUNNING.has(t.name) && (
-                        <span className="ml-1.5 rounded bg-line px-1 py-0.5 font-sans text-caption font-medium text-fg-muted">
-                          long-running
-                        </span>
-                      )}
-                    </span>
-                    {risky && (
-                      <span className="mt-0.5 flex items-center gap-1 text-caption font-medium text-warning">
-                        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-                        Stops Workbench
-                      </span>
-                    )}
-                    <span className="mt-0.5 block text-caption leading-snug text-fg-muted [overflow-wrap:anywhere]">
-                      {desc || "No description"}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {!targetsLoading && sourceId && !targetsError && filtered.length === 0 &&
-          (filter.trim() ? (
-            <NoResults query={filter.trim()} onClear={() => setFilter("")} />
+            )
           ) : (
-            <EmptyState title="No targets" body="This Makefile declares no targets." />
-          ))}
-      </div>
-
-      {/* Output + history */}
-      <div className="flex shrink-0 flex-col border-t border-line lg:min-h-0 lg:flex-1 lg:shrink lg:border-t-0">
-        <div className={`${jobId ? "flex" : "hidden lg:flex"} min-h-0 flex-1 flex-col`}>
-          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              {job ? (
-                <>
-                  <span className="truncate font-mono text-caption text-fg">
-                    {job.source_name}: make {job.target}
-                  </span>
-                  <StatusBadge status={job.status} />
-                  {job.exit_code != null && job.status !== "succeeded" && (
-                    <span className="font-mono text-caption text-fg-muted">exit {job.exit_code}</span>
-                  )}
-                </>
-              ) : (
-                <span className="text-caption text-fg-muted">Run a target to see its output here.</span>
+            <div className="space-y-1.5">
+              <Field label="Makefile">
+                <Select
+                  value={sourceId}
+                  onChange={(e) => {
+                    setSourceId(e.target.value);
+                    setFilter("");
+                  }}
+                  className={inputCls}
+                >
+                  {sources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.is_workbench ? " (this app)" : ""}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {source && (
+                <div className="truncate font-mono text-caption text-fg-muted" title={source.dir} dir="rtl" style={{ textAlign: "left" }}>
+                  <bdi>{source.dir}</bdi>
+                </div>
               )}
             </div>
+          )}
+
+          {runError && <ErrorLine text={runError} />}
+          {targetsError && (
+            <ErrorState
+              message={targetsError instanceof Error ? targetsError.message : "Failed to load targets"}
+              onRetry={() => void refetchTargets()}
+            />
+          )}
+
+          {sourceId && !targetsError && (
+            <section aria-labelledby="make-targets-heading">
+              <div className="flex min-h-8 items-center justify-between gap-3 border-b border-line pb-2">
+                <h2 id="make-targets-heading" className="text-heading font-semibold text-fg">
+                  Targets
+                  {!targetsLoading && (
+                    <span className="ml-2 font-normal tabular-nums text-fg-muted">
+                      {filter.trim() ? `${filtered.length} of ${targets.length}` : targets.length}
+                    </span>
+                  )}
+                </h2>
+                {targets.length > 8 && (
+                  <div className="relative w-44 sm:w-52">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted"
+                      aria-hidden
+                    />
+                    <input
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                      placeholder="Filter targets"
+                      aria-label="Filter targets"
+                      className={`${inputCls} pl-8 placeholder:text-fg-muted`}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {source?.is_workbench && targets.some((t) => STOPS_WORKBENCH.has(t.name)) && (
+                <p className="flex items-start gap-1.5 pt-2 pb-1 text-caption text-fg-muted">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+                  Targets marked “stops Workbench” take this page offline; it reconnects when Workbench is back.
+                </p>
+              )}
+
+              {targetsLoading ? (
+                <div className="pt-3">
+                  <ListSkeleton rows={4} label="Reading Makefile…" />
+                </div>
+              ) : (
+                <ul className="divide-y divide-line/70" style={{ ["--name-col" as string]: `${nameCh + 1}ch` }}>
+                  {filtered.map((t) => {
+                    const risky = Boolean(source?.is_workbench && STOPS_WORKBENCH.has(t.name));
+                    const desc = cleanTargetDescription(t.description);
+                    const busy = starting === t.name;
+                    return (
+                      <li key={t.name}>
+                        <button
+                          type="button"
+                          onClick={() => run(t)}
+                          disabled={starting !== null}
+                          aria-label={`Run make ${t.name}`}
+                          className="group relative grid w-full min-w-0 grid-cols-[1fr_auto] items-start gap-x-4 gap-y-0.5 py-2.5 pr-1 pl-3 text-left font-mono text-caption transition-colors hover:bg-raised/70 focus-visible:bg-raised/70 disabled:opacity-60 sm:grid-cols-[var(--name-col)_1fr_auto]"
+                        >
+                          {/* Rail: amber marks a target that stops Workbench; accent shows the hovered row. */}
+                          <span
+                            aria-hidden
+                            className={`absolute inset-y-1.5 left-0 w-0.5 rounded-full ${
+                              risky ? "bg-warning" : "bg-transparent group-hover:bg-accent/60"
+                            }`}
+                          />
+                          <span className="min-w-0 font-mono text-caption font-semibold leading-5 text-fg [overflow-wrap:anywhere]">
+                            {t.name}
+                          </span>
+                          <span className="col-start-1 row-start-2 min-w-0 font-sans text-caption leading-5 sm:col-start-2 sm:row-start-1">
+                            <span className={desc ? "text-fg-muted" : "italic text-fg-muted/70"}>
+                              {desc || "No description"}
+                            </span>
+                            {(risky || LONG_RUNNING.has(t.name)) && (
+                              <span className="mt-1 flex flex-wrap gap-1.5">
+                                {risky && (
+                                  <span className="inline-flex items-center gap-1 rounded border border-warning/30 bg-warning/10 px-1.5 font-medium text-warning">
+                                    <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                                    Stops Workbench
+                                  </span>
+                                )}
+                                {LONG_RUNNING.has(t.name) && (
+                                  <span className="inline-flex items-center rounded border border-line px-1.5 text-fg-muted">
+                                    Runs until stopped
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            aria-hidden
+                            className={`col-start-2 row-span-2 row-start-1 flex h-5 w-5 items-center justify-center sm:col-start-3 ${
+                              busy ? "text-accent" : risky ? "text-warning/70 group-hover:text-warning" : "text-fg-muted/60 group-hover:text-accent"
+                            }`}
+                          >
+                            {busy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : t.name === "restart" ? (
+                              <RotateCw className="h-3.5 w-3.5" />
+                            ) : t.name === "down" ? (
+                              <Square className="h-3 w-3" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {!targetsLoading && filtered.length === 0 && (
+                <div className="pt-3">
+                  {filter.trim() ? (
+                    <NoResults query={filter.trim()} onClear={() => setFilter("")} />
+                  ) : (
+                    <EmptyState title="No targets" body="This Makefile declares no targets." />
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      </div>
+
+      {/* Transcript + history */}
+      <div className="flex shrink-0 flex-col border-t border-line bg-raised/30 lg:min-h-0 lg:flex-1 lg:shrink lg:border-t-0">
+        <div className={`${jobId ? "flex" : "hidden lg:flex"} min-h-0 flex-1 flex-col`}>
+          {/* Prompt header: the command as it was typed, then where it ran. */}
+          <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-2.5 sm:px-5">
+            {job ? (
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="min-w-0 truncate font-mono text-body font-semibold text-fg">
+                    <span className="select-none text-accent">$ </span>make {job.target}
+                  </span>
+                  <StatusBadge status={job.status} />
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-baseline gap-2 text-caption text-fg-muted">
+                  <span className="shrink-0 font-medium">{job.source_name}</span>
+                  <span className="min-w-0 truncate font-mono" title={job.dir}>
+                    {job.dir}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <span className="font-mono text-body text-fg-muted">
+                <span className="select-none text-accent">$ </span>make
+              </span>
+            )}
             <div className="flex items-center gap-2">
               {selfRebuilt && (
                 <button type="button" onClick={() => window.location.reload()} className={primaryBtn}>
@@ -422,19 +475,19 @@ export function MakePage() {
           </div>
 
           {reconnecting && (
-            <div className="flex shrink-0 items-center gap-2 border-b border-warning/20 bg-warning/10 px-4 py-2 text-caption text-warning">
+            <div className="flex shrink-0 items-center gap-2 border-b border-warning/20 bg-warning/10 px-4 py-2 text-caption text-warning sm:px-5">
               <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
               Workbench is unreachable. Waiting for it to come back{failureCount > 1 ? ` (${failureCount})` : ""}…
             </div>
           )}
 
           {diagnosis && job?.status === "failed" && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-raised/50 px-4 py-2 text-caption">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-danger/20 bg-danger/5 px-4 py-2.5 text-caption sm:px-5">
               <span
-                className="inline-flex items-center gap-1 rounded border border-line bg-line px-1.5 py-0.5 text-caption text-fg"
+                className="inline-flex items-center gap-1.5 font-semibold text-fg first-letter:uppercase"
                 title={`jev ${diagnosis.confidence.toFixed(2)}`}
               >
-                <Stethoscope className="h-3 w-3" aria-hidden /> {diagnosis.kind.replace(/_/g, " ")}
+                <Stethoscope className="h-3.5 w-3.5 text-danger" aria-hidden /> {diagnosis.kind.replace(/_/g, " ")}
               </span>
               <span className="min-w-0 flex-1 text-fg-muted">{diagnosis.suggestion}</span>
               {diagnosis.action === "rerun" && (
@@ -443,12 +496,12 @@ export function MakePage() {
                 </button>
               )}
               {diagnosis.action === "fix" && (
-                <>
+                <span className="flex items-center gap-2">
                   <PermissionModeChip mode={agentMode} />
                   <button type="button" onClick={fixWithAgent} className={primaryBtn}>
                     <Bot className="h-3 w-3" aria-hidden /> Fix with agent
                   </button>
-                </>
+                </span>
               )}
               {diagnosis.action === "check_environment" && (
                 <span className="text-caption text-fg-muted">Check the environment, then rerun.</span>
@@ -459,52 +512,107 @@ export function MakePage() {
 
           <pre
             ref={outRef}
-            className="min-h-48 flex-1 overflow-auto whitespace-pre-wrap break-words bg-surface p-4 font-mono text-caption leading-relaxed text-fg"
+            className="min-h-48 flex-1 overflow-auto whitespace-pre-wrap break-words bg-surface px-4 py-4 font-mono text-caption leading-relaxed text-fg sm:px-5"
           >
-            {job?.output_truncated && <span className="text-fg-muted">… earlier output trimmed …{"\n"}</span>}
-            {job?.output ?? ""}
-            {job?.status === "running" && <span className="animate-pulse text-accent">▍</span>}
+            {job ? (
+              <>
+                {job.output_truncated && <span className="text-fg-muted">… earlier output trimmed …{"\n"}</span>}
+                {job.output ?? ""}
+                {job.status === "running" && <span className="text-accent motion-safe:animate-pulse">▍</span>}
+                {job.status !== "running" && <ExitLine job={job} duration={jobDur} />}
+              </>
+            ) : (
+              <span className="font-sans text-body text-fg-muted">
+                Pick a target to run it. Its output streams here, and the job keeps running if you leave.
+              </span>
+            )}
           </pre>
         </div>
 
         {jobs.length > 0 && (
-          <div className="max-h-56 shrink-0 overflow-y-auto border-t border-line">
-            <div className="sticky top-0 flex items-baseline justify-between gap-2 bg-surface px-4 pt-3 pb-1.5 text-caption text-fg-muted">
-              <span className="font-semibold">Recent jobs</span>
-              <span>Showing the last {jobs.length} jobs</span>
+          <section aria-labelledby="make-jobs-heading" className="max-h-60 shrink-0 overflow-y-auto border-t border-line">
+            <div className="sticky top-0 z-10 flex items-baseline justify-between gap-2 bg-surface px-4 pt-3 pb-2 sm:px-5">
+              <h2 id="make-jobs-heading" className="text-caption font-semibold text-fg">
+                Recent jobs
+              </h2>
+              <span className="text-caption tabular-nums text-fg-muted">last {jobs.length}</span>
             </div>
-            {jobs.map((j) => {
-              const dur = jobDuration(j);
-              return (
-                <button
-                  type="button"
-                  key={j.id}
-                  onClick={() => setJobId(j.id)}
-                  className={`flex w-full items-center justify-between gap-3 border-l-2 px-4 py-2 text-left text-caption hover:bg-raised ${
-                    j.status === "failed" ? "border-danger" : "border-transparent"
-                  } ${j.id === jobId ? "bg-raised" : ""}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="text-fg-muted">{j.source_name}</span>{" "}
-                    <span className="font-mono text-fg">make {j.target}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2 text-caption text-fg-muted">
-                    <span className="hidden items-center gap-1.5 sm:inline-flex">
-                      <span title={formatFullTime(j.started_at)}>{formatTime(j.started_at)}</span>
-                      {dur && <span>· {dur}</span>}
-                      {j.exit_code != null && j.status !== "succeeded" && (
-                        <span className="font-mono">· exit {j.exit_code}</span>
-                      )}
-                    </span>
-                    <StatusBadge status={j.status} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+            <ul className="bg-surface pb-1">
+              {jobs.map((j) => {
+                const dur = jobDuration(j);
+                const selected = j.id === jobId;
+                return (
+                  <li key={j.id}>
+                    <button
+                      type="button"
+                      onClick={() => setJobId(j.id)}
+                      aria-current={selected ? "true" : undefined}
+                      className={`relative grid w-full grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-1.5 text-left text-caption hover:bg-raised sm:px-5 ${
+                        selected ? "bg-raised" : ""
+                      }`}
+                    >
+                      {selected && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
+                      <JobGlyph status={j.status} />
+                      <span className="min-w-0 truncate">
+                        <span className="font-mono text-fg">make {j.target}</span>
+                        <span className="ml-2 text-fg-muted">{j.source_name}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-3 tabular-nums text-fg-muted">
+                        {j.exit_code != null && j.status !== "succeeded" && (
+                          <span className="font-mono text-danger">exit {j.exit_code}</span>
+                        )}
+                        {dur && <span className="hidden w-10 text-right sm:inline">{dur}</span>}
+                        <span className="whitespace-nowrap text-right" title={formatFullTime(j.started_at)}>
+                          {formatTime(j.started_at)}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         )}
       </div>
     </div>
+  );
+}
+
+const GLYPHS: Record<RunDisplayState, { Icon: LucideIcon; cls: string }> = {
+  live: { Icon: CircleDot, cls: "text-accent motion-safe:animate-pulse" },
+  needs_you: { Icon: MessageCircleQuestion, cls: "text-warning" },
+  done: { Icon: CheckCircle2, cls: "text-success" },
+  failed: { Icon: XCircle, cls: "text-danger" },
+  cancelled: { Icon: Ban, cls: "text-fg-muted" },
+};
+
+/** A job's state as one coloured icon, labelled for screen readers (the full badge is in the transcript header). */
+function JobGlyph({ status }: { status: string }) {
+  const state = runDisplayState({ status });
+  const { Icon, cls } = GLYPHS[state];
+  return (
+    <span title={RUN_STATE_LABELS[state]} className="flex">
+      <Icon className={`h-3.5 w-3.5 ${cls}`} aria-hidden />
+      <span className="visually-hidden">{RUN_STATE_LABELS[state]}</span>
+    </span>
+  );
+}
+
+/** The transcript's last line: how the job ended, like a shell would report it. */
+function ExitLine({ job, duration }: { job: MakeJob; duration: string | null }) {
+  const after = duration ? ` after ${duration}` : "";
+  const [text, cls] =
+    job.status === "succeeded"
+      ? [`Finished${duration ? ` in ${duration}` : ""}, exit 0`, "text-success border-success/30"]
+      : job.status === "cancelled"
+        ? [`Stopped${after}`, "text-fg-muted border-line"]
+        : job.status === "lost"
+          ? ["Workbench lost track of this job when it restarted", "text-danger border-danger/30"]
+          : [`Failed${job.exit_code != null ? ` with exit ${job.exit_code}` : ""}${after}`, "text-danger border-danger/30"];
+  return (
+    <span className={`mt-4 block border-t border-dashed pt-2 font-semibold ${cls}`}>
+      {text}
+    </span>
   );
 }
 

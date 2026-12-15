@@ -6,6 +6,19 @@ export interface CliToolStatus {
   available: boolean;
   path?: string | null;
   version?: string | null;
+  /** Present when Homebrew installed the binary. */
+  brew?: BrewPackage | null;
+}
+
+export interface BrewPackage {
+  /** Formula name or cask token, as `brew upgrade` takes it. */
+  name: string;
+  cask: boolean;
+  installed_version: string;
+  /** Newer version from `brew outdated`; null when up to date. */
+  latest_version?: string | null;
+  /** Pinned formulae are never upgraded by `brew upgrade`. */
+  pinned: boolean;
 }
 
 export interface HealthResponse {

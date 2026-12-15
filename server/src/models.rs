@@ -441,6 +441,24 @@ pub struct CliToolStatus {
     pub available: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    /// Set when the binary was installed by Homebrew (resolved from its PATH symlink).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brew: Option<BrewPackage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrewPackage {
+    /// Formula name or cask token, as `brew upgrade` takes it.
+    pub name: String,
+    pub cask: bool,
+    pub installed_version: String,
+    /// The newer version `brew outdated` reports; `None` when up to date.
+    pub latest_version: Option<String>,
+    /// A pinned formula is never upgraded by `brew upgrade`.
+    pub pinned: bool,
+    /// The Cellar/Caskroom version folder; an upgrade changes it.
+    #[serde(skip)]
+    pub install_path: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

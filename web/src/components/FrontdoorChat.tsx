@@ -9,6 +9,7 @@ import { MarkdownContent } from "./MarkdownContent";
 import { DictateButton, DictationBanner, useDictationInput } from "./DictationControls";
 import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
 import { humanizeToolName } from "../lib/humanizeToolName";
+import { formatToolOutput, ToolInputView } from "./ToolDetails";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { markFrontdoorActivity } from "../lib/frontdoorSession";
 
@@ -1101,8 +1102,7 @@ function ToolChip({ tool }: { tool: ToolInfo }) {
   const [open, setOpen] = useState(false);
   const name = humanizeToolName(tool.name);
   const errorLine = tool.result?.isError ? (tool.result.text.split("\n").find((l) => l.trim()) ?? "").trim() : "";
-  const inputStr = JSON.stringify(tool.input ?? {}, null, 2);
-  const out = tool.result?.text ?? "";
+  const out = formatToolOutput(tool.result?.text ?? "");
   const images = tool.result?.images ?? [];
   return (
     <details
@@ -1123,9 +1123,9 @@ function ToolChip({ tool }: { tool: ToolInfo }) {
       </summary>
       {open && (
         <div className="space-y-1.5 px-2 pb-2">
-          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-raised/60 p-2 font-mono text-caption text-fg-muted">
-            {inputStr}
-          </pre>
+          <div className="rounded border border-line bg-raised/60 p-2">
+            <ToolInputView input={tool.input} compact />
+          </div>
           {tool.result && (
             <>
               {images.length > 0 && <ToolResultImages images={images} altPrefix={name} />}
@@ -1187,9 +1187,9 @@ function ConfirmationCard({
       <p className="mt-1.5 break-words text-body text-fg md:text-caption">{c.summary}</p>
       <details className="mt-1.5">
         <summary className="cursor-pointer text-caption text-fg-muted">Arguments</summary>
-        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-line bg-surface p-2 font-mono text-caption text-fg-muted">
-          {JSON.stringify(c.args, null, 2)}
-        </pre>
+        <div className="mt-1 max-h-48 overflow-auto rounded border border-line bg-surface p-2">
+          <ToolInputView input={c.args} compact />
+        </div>
       </details>
       <div className="mt-2.5 flex gap-2">
         <button

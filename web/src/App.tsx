@@ -41,6 +41,7 @@ import { frontdoorLastActivity, isFrontdoorIdle, markFrontdoorActivity } from ".
 import { getPageContext } from "./lib/pageContext";
 import { parseDeepLink, type DeepLink } from "./lib/deepLink";
 import { CommandPalette } from "./components/CommandPalette";
+import { cliHealthState } from "./lib/cliUpdate";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { RunSkillModal } from "./components/RunSkillModal";
 import { SendSlackModal } from "./components/SendSlackModal";
@@ -202,7 +203,7 @@ function TabPanel({
 
 /** The sidebar's link to Settings › Diagnostics, where the CLIs are listed (D-60, D15). */
 function LocalClis({ health, onNavigate }: { health: HealthResponse | undefined; onNavigate?: () => void }) {
-  const missing = (health?.tools || []).filter((t) => !t.available).length;
+  const { missing, outdated, tone } = cliHealthState(health?.tools || []);
   return (
     <div className="p-2">
       <AppLink
@@ -211,8 +212,11 @@ function LocalClis({ health, onNavigate }: { health: HealthResponse | undefined;
         onClick={onNavigate}
         className="flex min-h-11 items-center gap-2 rounded-md px-2 text-caption text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 md:min-h-8"
       >
-        <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${missing ? "bg-rose-400" : "bg-emerald-400"}`} />
-        Local CLIs{missing ? ` · ${missing} missing` : ""}
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 rounded-full ${tone === "danger" ? "bg-rose-400" : tone === "warning" ? "bg-amber-400" : "bg-emerald-400"}`}
+        />
+        Local CLIs{missing ? ` · ${missing} missing` : outdated ? ` · ${outdated} outdated` : ""}
       </AppLink>
     </div>
   );
