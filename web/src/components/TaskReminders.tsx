@@ -103,6 +103,7 @@ export function TaskReminders({ taskNumber, disabled }: { taskNumber: number; di
     try {
       await fn();
       await qc.invalidateQueries({ queryKey: REMINDERS_KEY });
+      qc.invalidateQueries({ queryKey: ["attention"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save the reminder");
     } finally {
