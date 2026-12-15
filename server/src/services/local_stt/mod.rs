@@ -48,6 +48,11 @@ pub trait SttEngine: Send {
 pub trait EngineLoader: Send + Sync {
     fn compiled_in(&self) -> bool;
     fn load(&self, spec: &ModelSpec, dir: &Path) -> anyhow::Result<Box<dyn SttEngine>>;
+    /// One-time work after a verified download that makes later loads cheaper. Blocking; a
+    /// failure is non-fatal because `load` redoes it (or falls back to the raw files).
+    fn prepare(&self, _spec: &ModelSpec, _dir: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 /// Used when the `local-stt` feature is off.
@@ -484,6 +489,17 @@ impl LocalStt {
                 progress_inner.st().download.downloaded = n;
             });
             let res = model::download_model(inner.spec, &inner.models_dir, on_progress).await;
+            if res.is_ok() {
+                // Still "downloading" while the graphs are pre-optimized (a few seconds, once).
+                let loader = Arc::clone(&inner.loader);
+                let spec = inner.spec;
+                let dir = spec.dir(&inner.models_dir);
+                match tokio::task::spawn_blocking(move || loader.prepare(spec, &dir)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::warn!(error = %format!("{e:#}"), "local STT model preparation failed; will retry on first load"),
+                    Err(e) => tracing::warn!(error = %e, "local STT model preparation task failed"),
+                }
+            }
             let mut st = inner.st();
             st.download.active = false;
             match res {

@@ -7,7 +7,7 @@ edition = "2021"
 default = ["local-stt"]
 # In-process local speech-to-text (Parakeet TDT v3 via ONNX Runtime). Disable to drop the ONNX
 # runtime from the build; the `local` dictation provider then reports "not compiled in".
-local-stt = ["dep:transcribe-rs"]
+local-stt = ["dep:transcribe-rs", "dep:ort"]
 
 [dependencies]
 anyhow = "1.0"
@@ -36,6 +36,8 @@ tokio = { version = "1.43", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 toml = "0.8"
+# Same ort that transcribe-rs resolves to; used directly to pre-optimize the Parakeet graphs once.
+ort = { version = "=2.0.0-rc.12", optional = true }
 transcribe-rs = { version = "0.3", default-features = false, features = ["onnx"], optional = true }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
 tracing = "0.1"
