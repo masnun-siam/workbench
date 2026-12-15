@@ -64,6 +64,7 @@ import type {
   DictationSettings,
   DictationStatusResponse,
   Engine,
+  LocalModelStatus,
   HealthResponse,
   JevUsage,
   WorkbenchSettings,
@@ -77,7 +78,20 @@ const DEFAULT_DICTATION: DictationSettings = {
   language: "en",
   smart_format: true,
   keyterms: [],
+  local_unload_timeout_secs: 0,
 };
+
+const LOCAL_UNLOAD_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: "Immediately after dictation" },
+  { value: 60, label: "After 1 minute idle" },
+  { value: 300, label: "After 5 minutes idle" },
+  { value: 900, label: "After 15 minutes idle" },
+  { value: -1, label: "Never (keep in memory)" },
+];
+
+function formatMb(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
 
 type SectionId =
   | "general"
@@ -253,7 +267,62 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const [dictationApiKeyInput, setDictationApiKeyInput] = useState("");
   const [savingDictationKey, setSavingDictationKey] = useState(false);
   const [testingDictation, setTestingDictation] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [dictationTestMsg, setDictationTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const localModel = dictationStatus?.local ?? null;
+  const localDownloading = localModel?.state === "downloading";
+  useEffect(() => {
+    if (!localDownloading) return;
+    const t = window.setInterval(() => {
+      api
+        .getDictationStatus()
+        .then((s) => {
+          setDictationStatus(s);
+          if (s.local.state !== "downloading") qc.invalidateQueries({ queryKey: ["dictation-status"] });
+        })
+        .catch(() => {});
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [localDownloading, qc]);
+
+  const patchLocalModel = (local: LocalModelStatus) =>
+    setDictationStatus((s) => (s ? { ...s, local } : s));
+
+  const handleLocalDownload = async () => {
+    setLocalBusy(true);
+    setLocalError(null);
+    try {
+      patchLocalModel(await api.downloadLocalModel());
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : "Failed to start download");
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const handleLocalDelete = async () => {
+    const ok = await confirm({
+      title: "Delete local model",
+      target: localModel?.model_label ?? "Local dictation model",
+      body: "The model files are removed from ~/.workbench/models. You can download them again later.",
+      confirmLabel: "Delete model",
+      danger: true,
+    });
+    if (!ok) return;
+    setLocalBusy(true);
+    setLocalError(null);
+    try {
+      patchLocalModel(await api.deleteLocalModel());
+      qc.invalidateQueries({ queryKey: ["dictation-status"] });
+      api.getDictationStatus().then(setDictationStatus).catch(() => {});
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : "Failed to delete model");
+    } finally {
+      setLocalBusy(false);
+    }
+  };
 
   const [jevUsage, setJevUsage] = useState<JevUsage | null>(null);
   useEffect(() => {
@@ -354,14 +423,14 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           dictationApiKeyInput.trim()
         );
         setDictationStatus(nextStatus);
-        dictationManager.setCachedMode(nextStatus.mode);
+        dictationManager.setCachedMode(nextStatus.mode, nextStatus.provider);
         setDictationApiKeyInput("");
       } else {
         api
           .getDictationStatus()
           .then((nextStatus) => {
             setDictationStatus(nextStatus);
-            dictationManager.setCachedMode(nextStatus.mode);
+            dictationManager.setCachedMode(nextStatus.mode, nextStatus.provider);
           })
           .catch(() => {});
       }
@@ -510,7 +579,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
 
   const current = SECTIONS.find((x) => x.id === section);
   const isOpenAI = dictation.provider === "openai_compatible";
-  const effectiveMode: DictationMode = isOpenAI ? "batch" : (dictation.mode ?? "streaming");
+  const isLocal = dictation.provider === "local";
+  const effectiveMode: DictationMode = isOpenAI || isLocal ? "batch" : (dictation.mode ?? "streaming");
   const providerKey = dictationStatus?.keys?.[dictation.provider];
 
   const steppers = (
@@ -663,7 +733,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   >
                     {dictationStatus.configured
                       ? `Ready · ${dictationStatus.mode === "batch" ? "one request" : "streaming"}`
-                      : "API key required"}
+                      : isLocal
+                        ? "Model not downloaded"
+                        : "API key required"}
                   </span>
                 )
               }
@@ -676,8 +748,14 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                       const nextProv = e.target.value as DictationProviderId;
                       setDictation({
                         provider: nextProv,
-                        model: nextProv === "deepgram" ? "nova-3" : "gpt-4o-transcribe",
-                        base_url: nextProv === "deepgram" ? "" : "https://api.openai.com/v1",
+                        model:
+                          nextProv === "deepgram"
+                            ? "nova-3"
+                            : nextProv === "local"
+                              ? "parakeet-tdt-0.6b-v3-int8"
+                              : "gpt-4o-transcribe",
+                        base_url:
+                          nextProv === "openai_compatible" ? "https://api.openai.com/v1" : "",
                       });
                       setDictationTestMsg(null);
                     }}
@@ -685,8 +763,11 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   >
                     <option value="deepgram">Deepgram</option>
                     <option value="openai_compatible">OpenAI-compatible (OpenAI / Groq / local Whisper)</option>
+                    <option value="local">Local (Parakeet v3, on this machine)</option>
                   </Select>
                 </Field>
+                {!isLocal && (
+                <>
                 <div className="space-y-1">
                   <span className="block text-caption font-medium text-fg">Mode</span>
                   <SegmentedControl
@@ -728,16 +809,91 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                     className={monoInputCls}
                   />
                 </Field>
+                </>
+                )}
               </div>
-              <Switch
-                checked={dictation.smart_format}
-                onChange={(v) => setDictation({ smart_format: v })}
-                label="Smart formatting"
-                description="Punctuation, capitalization and numbers."
-              />
+              {!isLocal && (
+                <Switch
+                  checked={dictation.smart_format}
+                  onChange={(v) => setDictation({ smart_format: v })}
+                  label="Smart formatting"
+                  description="Punctuation, capitalization and numbers."
+                />
+              )}
               <SaveHint mode="bar" />
             </Card>
 
+            {isLocal && (
+              <Card
+                title="Local model"
+                description="Runs on this machine with no cloud calls. Audio is transcribed in one request after you stop; the model loads while you speak."
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-body font-medium text-fg">
+                      {localModel?.model_label ?? "Parakeet TDT 0.6B v3 (int8)"}
+                    </p>
+                    <p className="text-caption text-fg-muted" data-testid="local-model-state">
+                      {localModel?.state === "not_compiled"
+                        ? "Not compiled into this build (rebuild with the local-stt feature)."
+                        : localModel?.state === "downloading"
+                          ? `Downloading ${Math.round((localModel.progress ?? 0) * 100)}% (${formatMb(localModel.downloaded_bytes)} of ${formatMb(localModel.size_bytes)})`
+                          : localModel?.state === "loaded" || localModel?.state === "loading"
+                            ? `Downloaded · ${localModel.state === "loaded" ? "loaded in memory" : "loading"}`
+                            : localModel?.state === "ready"
+                              ? "Downloaded · not loaded"
+                              : localModel
+                                ? `Not downloaded (${formatMb(localModel.size_bytes)})`
+                                : "Checking…"}
+                    </p>
+                  </div>
+                  {localModel && localModel.state === "not_downloaded" && (
+                    <button type="button" onClick={handleLocalDownload} disabled={localBusy} className={primaryBtn}>
+                      Download
+                    </button>
+                  )}
+                  {localModel && (localModel.state === "ready" || localModel.state === "loaded" || localModel.state === "loading") && (
+                    <button type="button" onClick={handleLocalDelete} disabled={localBusy} className={dangerBtn}>
+                      Delete
+                    </button>
+                  )}
+                </div>
+                {localDownloading && (
+                  <div
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised"
+                    role="progressbar"
+                    aria-label="Model download progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round((localModel?.progress ?? 0) * 100)}
+                  >
+                    <div
+                      className="h-full bg-accent transition-[width]"
+                      style={{ width: `${Math.round((localModel?.progress ?? 0) * 100)}%` }}
+                    />
+                  </div>
+                )}
+                {(localError || localModel?.error) && (
+                  <p className="text-caption text-danger">{localError ?? localModel?.error}</p>
+                )}
+                <Field label="Unload model" help="How long the model stays in memory after dictation (about 1 GB).">
+                  <Select
+                    value={String(dictation.local_unload_timeout_secs ?? -1)}
+                    onChange={(e) => setDictation({ local_unload_timeout_secs: Number(e.target.value) })}
+                    className={inputCls}
+                  >
+                    {LOCAL_UNLOAD_OPTIONS.map((o) => (
+                      <option key={o.value} value={String(o.value)}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <SaveHint mode="bar" />
+              </Card>
+            )}
+
+            {!isLocal && (
             <Card
               title={isOpenAI ? "Provider API key" : "Deepgram API key"}
               description={
@@ -785,7 +941,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               )}
               <SaveHint mode="immediate" saved={dictationKeySaved} />
             </Card>
+            )}
 
+            {!isLocal && (
             <Card title="Advanced" description="Endpoint override and vocabulary hints.">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label={`Base URL ${isOpenAI ? "(OpenAI / Groq / local server)" : "(optional)"}`}>
@@ -813,6 +971,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               </div>
               <SaveHint mode="bar" />
             </Card>
+            )}
           </>
         );
 

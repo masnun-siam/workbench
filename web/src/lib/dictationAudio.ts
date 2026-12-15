@@ -268,7 +268,8 @@ async function startPcm16Capture(
 
 export async function uploadDictationWav(
   wav: ArrayBuffer,
-  signal: AbortSignal
+  signal: AbortSignal,
+  localSessionId?: string
 ): Promise<string> {
   const timeoutCtrl = new AbortController();
   let timedOut = false;
@@ -284,7 +285,7 @@ export async function uploadDictationWav(
   }, BATCH_UPLOAD_TIMEOUT_MS);
 
   try {
-    const res = await api.transcribeDictation(wav, timeoutCtrl.signal);
+    const res = await api.transcribeDictation(wav, timeoutCtrl.signal, localSessionId);
     return res.text ?? "";
   } catch (err) {
     if (timedOut) {
@@ -298,7 +299,9 @@ export async function uploadDictationWav(
 }
 
 export async function startDictationBatchSession(
-  callbacks: DictationAudioCallbacks
+  callbacks: DictationAudioCallbacks,
+  /** Local provider: resolves to the warm-up session lease (or null) opened when recording started. */
+  localSession?: Promise<string | null> | null
 ): Promise<ActiveAudioSession> {
   const stream = await acquireMicStream();
 
@@ -348,7 +351,8 @@ export async function startDictationBatchSession(
 
     const ctrl = new AbortController();
     uploadAbort = ctrl;
-    void uploadDictationWav(wav, ctrl.signal)
+    void (localSession ?? Promise.resolve(null))
+      .then((sid) => uploadDictationWav(wav, ctrl.signal, sid ?? undefined))
       .then((text) => {
         if (cancelled || finished) return;
         finished = true;

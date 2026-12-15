@@ -211,6 +211,16 @@ export const dictationStatus: DictationStatusResponse = {
   smart_format: true,
   keyterms: [],
   keys: { deepgram: { configured: false, source: "none", hint: "" } },
+  local: {
+    state: "not_downloaded",
+    compiled_in: true,
+    model_id: "parakeet-tdt-0.6b-v3-int8",
+    model_label: "Parakeet TDT 0.6B v3 (int8)",
+    size_bytes: 670_619_706,
+    progress: null,
+    downloaded_bytes: 0,
+    error: null,
+  },
 };
 
 export const ptySessions: PtySessionInfo[] = [];

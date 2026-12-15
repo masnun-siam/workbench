@@ -84,6 +84,8 @@ import type {
   DictationMode,
   DictationProviderId,
   DictationStatusResponse,
+  LocalModelStatus,
+  LocalWarmResponse,
   QuickNote,
   QuickNoteColor,
   QuickNoteContext,
@@ -254,9 +256,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body ?? {}),
     }),
+  /** Local provider: start loading the model for a session. No-op (null session) for other providers. */
+  warmLocalDictation: () =>
+    req<LocalWarmResponse>("/api/dictate/local/warm", { method: "POST" }),
+  releaseLocalDictation: (session_id: string) =>
+    req<LocalModelStatus>("/api/dictate/local/release", {
+      method: "POST",
+      body: JSON.stringify({ session_id }),
+    }),
+  getLocalModelStatus: () => req<LocalModelStatus>("/api/dictate/local/model"),
+  downloadLocalModel: () =>
+    req<LocalModelStatus>("/api/dictate/local/model/download", { method: "POST" }),
+  deleteLocalModel: () =>
+    req<LocalModelStatus>("/api/dictate/local/model", { method: "DELETE" }),
   transcribeDictation: async (
     wav: ArrayBuffer,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    localSessionId?: string
   ): Promise<{ text: string; provider: string; model: string }> => {
     const token = getStoredToken();
     const headers: Record<string, string> = {
@@ -264,6 +280,9 @@ export const api = {
     };
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
+    }
+    if (localSessionId) {
+      headers["X-Dictation-Session"] = localSessionId;
     }
     const res = await fetch("/api/dictate/transcribe", {
       method: "POST",
