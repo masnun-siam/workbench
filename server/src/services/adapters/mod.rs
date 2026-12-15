@@ -119,6 +119,10 @@ pub trait AgentAdapter: Send + Sync {
     fn assigns_session_id(&self) -> bool {
         false
     }
+    /// A fresh session id in the format this agent accepts on launch.
+    fn new_session_id(&self) -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
     /// Cursor of a fresh run's transcript.
     fn initial_cursor(&self) -> i64;
     fn launch_argv(&self, req: &LaunchReq) -> Vec<String>;

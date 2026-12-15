@@ -28,6 +28,13 @@ You are running a skill written for Claude Code. Some of its tools are named dif
 
 pub struct OpenCodeAdapter;
 
+/// A caller-chosen opencode session id: `ses_` plus 26 alphanumerics (what opencode itself
+/// generates; verified that `opencode --session <id>` creates a session with it).
+pub fn new_session_id() -> String {
+    let hex = uuid::Uuid::new_v4().simple().to_string();
+    format!("ses_{}", &hex[..26])
+}
+
 /// `plan` -> the plan agent; everything else builds. Auto/bypass also auto-approve permissions.
 fn agent_for(mode: &str) -> &'static str {
     if mode == "plan" {
@@ -68,6 +75,12 @@ impl AgentAdapter for OpenCodeAdapter {
          with a very short table with check-mark emojis."
             .to_string()
     }
+    fn assigns_session_id(&self) -> bool {
+        true
+    }
+    fn new_session_id(&self) -> String {
+        new_session_id()
+    }
     fn terminal_argv(&self) -> Vec<String> {
         vec!["opencode".into(), "--standalone".into()]
     }
@@ -77,6 +90,11 @@ impl AgentAdapter for OpenCodeAdapter {
 
     fn launch_argv(&self, req: &LaunchReq) -> Vec<String> {
         let mut v: Vec<String> = vec!["opencode".into(), req.cwd.into(), "--standalone".into()];
+        // `--session <id>` creates the session when it does not exist, so the run owns its id
+        // from the start and nothing has to be discovered afterwards.
+        if let Some(sid) = req.session_id {
+            v.extend(["--session".into(), sid.into()]);
+        }
         v.extend(["--prompt".into(), req.prompt.into()]);
         if auto_approve(req.permission_mode) {
             v.push("--auto".into());
@@ -178,7 +196,7 @@ async fn export_session(cwd: &str, session_id: &str) -> Option<Value> {
     run_json(cwd, &["session", "export", session_id, "--standalone"]).await
 }
 
-/// The session a freshly started run created: the earliest unclaimed session in the run's
+/// Fallback for runs without a pre-assigned id (started before ids were assigned): the earliest unclaimed session in the run's
 /// directory created after the launch.
 pub fn pick_session(list: &Value, cwd: &str, since_ms: i64, claimed: &[String]) -> Option<String> {
     let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.into());
@@ -382,6 +400,8 @@ mod tests {
     fn launch_and_resume_argv_map_permissions() {
         let a = OpenCodeAdapter;
         let l = |mode| a.launch_argv(&LaunchReq { prompt: "do it", permission_mode: mode, cwd: "/w", model: None, session_id: None });
+        let with_id = a.launch_argv(&LaunchReq { prompt: "p", permission_mode: "plan", cwd: "/w", model: None, session_id: Some("ses_x") });
+        assert_eq!(with_id, ["opencode", "/w", "--standalone", "--session", "ses_x", "--prompt", "p"]);
         assert_eq!(l("plan"), ["opencode", "/w", "--standalone", "--prompt", "do it"]);
         assert_eq!(l("accept-edits"), ["opencode", "/w", "--standalone", "--prompt", "do it"]);
         assert_eq!(l("auto"), ["opencode", "/w", "--standalone", "--prompt", "do it", "--auto"]);
@@ -476,6 +496,15 @@ mod tests {
         assert_eq!(out.events[0].0.payload["text"], "follow-up");
         assert_eq!(out.events[2].0.payload["results"][0]["is_error"], true);
         assert_eq!(out.events[2].0.payload["results"][0]["content"], "boom");
+    }
+
+    #[test]
+    fn assigned_session_ids_are_unique_and_well_formed() {
+        let a = new_session_id();
+        assert!(a.starts_with("ses_") && a.len() == 30);
+        assert!(a[4..].chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_ne!(a, new_session_id());
+        assert!(OpenCodeAdapter.assigns_session_id());
     }
 
     #[test]

@@ -144,7 +144,7 @@ impl RunManager {
         let mut skill_path = run.skill_path.clone();
         let (argv, event_kind) = if fresh {
             if adapter.assigns_session_id() && session_id.is_none() {
-                session_id = Some(Uuid::new_v4().to_string());
+                session_id = Some(adapter.new_session_id());
             }
             cursor = Some(adapter.initial_cursor());
             // Agents that cannot expand a slash skill get it as a file to read.
