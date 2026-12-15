@@ -1,6 +1,6 @@
 // @ui-tokens
 import { Tooltip } from "../components/ui/Tooltip";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -23,6 +23,8 @@ import type {
   SlackTemplate,
 } from "../types";
 import { useAgentLaunch } from "../lib/agentLaunch";
+import { mentionedFiles, mentionsFrontdoor, openFrontdoorChat } from "../lib/mentions";
+import { loadEngine, loadModel } from "../components/FrontdoorModel";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import { permissionModeInfo } from "../lib/permissionMode";
 import { runDisplayState } from "../lib/runDisplayState";
@@ -118,6 +120,9 @@ export function CommandCenterPage({
   const [promptSkill, setPromptSkill] = useState<SkillSummary | null>(null);
   const composedPrompt = composeSkillPrompt(promptSkill, prompt);
   const [homeDir, setHomeDir] = useState(false);
+  const toFrontdoor = mentionsFrontdoor(composedPrompt);
+  const mentionProject = homeDir ? null : projectId || null;
+  const mentionScope = useMemo(() => ({ projectId: mentionProject }), [mentionProject]);
   const [engine, setEngine] = useState<Engine>(defaultEngine);
   const [permissionMode, setPermissionMode] =
     useState<PermissionMode>(defaultPermissionMode);
@@ -153,6 +158,26 @@ export function CommandCenterPage({
     if (!composedPrompt || launching) return;
     setLaunching(true);
     setLaunchError("");
+    // @frontdoor opens a front-door chat instead of starting a run.
+    if (toFrontdoor) {
+      try {
+        const { chat } = await api.frontdoorMention({
+          message: composedPrompt,
+          project_id: mentionProject,
+          files: mentionedFiles(composedPrompt),
+          engine: loadEngine(),
+          model: loadModel(),
+        });
+        openFrontdoorChat(chat.id);
+        setPrompt("");
+        setPromptSkill(null);
+      } catch (e) {
+        setLaunchError(e instanceof Error ? e.message : "Failed to reach frontdoor");
+      } finally {
+        setLaunching(false);
+      }
+      return;
+    }
     try {
       const title = promptSkill?.command ?? (composedPrompt.length > 48 ? `${composedPrompt.slice(0, 48)}…` : composedPrompt);
       const run = await launch({
@@ -340,6 +365,7 @@ export function CommandCenterPage({
             onValueChange={setPrompt}
             skill={promptSkill}
             onSkillChange={setPromptSkill}
+            mentionScope={mentionScope}
             rows={1}
             autoGrow
             maxAutoGrowHeight={160}
@@ -351,7 +377,7 @@ export function CommandCenterPage({
                 void handleLaunchPrompt();
               }
             }}
-            placeholder="Ask, or type / for a skill"
+            placeholder="Ask, type / for a skill or @ for files and @frontdoor"
             className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-body text-fg placeholder-fg-muted outline-none focus:border-accent"
           />
           <div className="flex shrink-0 items-center gap-2">
@@ -363,7 +389,7 @@ export function CommandCenterPage({
               className="control-lg inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" aria-hidden />
-              {launching ? "Starting…" : "Launch"}
+              {launching ? (toFrontdoor ? "Sending…" : "Starting…") : toFrontdoor ? "Send to frontdoor" : "Launch"}
             </button>
           </div>
         </div>

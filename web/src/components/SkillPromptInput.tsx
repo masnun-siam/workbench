@@ -11,11 +11,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   BarChart3,
   BookOpen,
   CornerDownLeft,
+  DoorOpen,
+  FileText,
+  Folder,
   Megaphone,
   Rocket,
   ShieldCheck,
@@ -24,7 +27,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
-import type { SkillSummary } from "../types";
+import type { MentionFile, SkillSummary } from "../types";
+import { mentionTokenAt } from "../lib/mentions";
 import { VoiceTextarea, type VoiceTextareaProps } from "./DictationControls";
 
 // ---------------------------------------------------------------------------
@@ -180,9 +184,32 @@ export function SkillChip({
 // Input
 // ---------------------------------------------------------------------------
 
+export interface MentionScope {
+  /** Search this run's working folder. */
+  runId?: string;
+  /** Else this project's folder; with neither, the menu offers only `@frontdoor`. */
+  projectId?: string | null;
+}
+
 export interface SkillPromptInputProps extends VoiceTextareaProps {
   skill: SkillSummary | null;
   onSkillChange: (skill: SkillSummary | null) => void;
+  /** Turns on the `@` menu: `@frontdoor` plus files and folders of this scope. */
+  mentionScope?: MentionScope | null;
+}
+
+type MentionItem = { kind: "frontdoor" } | { kind: "file" | "dir"; path: string };
+
+const FRONTDOOR_ITEM: MentionItem = { kind: "frontdoor" };
+
+function mentionKey(m: MentionItem) {
+  return m.kind === "frontdoor" ? "@frontdoor" : `${m.kind}:${m.path}`;
+}
+
+/** `@frontdoor` stays first; it is hidden only when the query clearly names something else. */
+function showFrontdoor(query: string) {
+  const q = query.toLowerCase();
+  return !q || "frontdoor".startsWith(q) || !q.includes("/");
 }
 
 const MAX_RESULTS = 40;
@@ -196,6 +223,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
     {
       skill,
       onSkillChange,
+      mentionScope,
       value,
       onValueChange,
       onKeyDown,
@@ -229,6 +257,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
     const listRef = useRef<HTMLDivElement | null>(null);
 
     const [token, setToken] = useState<{ start: number; query: string } | null>(null);
+    const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
     const [dismissedAt, setDismissedAt] = useState<number | null>(null);
     const [active, setActive] = useState(0);
     const [placeAbove, setPlaceAbove] = useState(false);
@@ -244,25 +273,56 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
         .map((r) => r.s);
     }, [skills, token]);
 
-    const open = !!token && token.start !== dismissedAt && !disabled && skills.length > 0;
+    const slashOpen = !!token && token.start !== dismissedAt && !disabled && skills.length > 0;
+
+    const mentionsOn = mentionScope != null;
+    const scopeRun = mentionScope?.runId;
+    const scopeProject = mentionScope?.projectId ?? null;
+    const hasFolder = Boolean(scopeRun || scopeProject);
+    const mentionActive = mentionsOn && !!mention && mention.start !== dismissedAt && !disabled;
+    const { data: fileData, isFetching: filesLoading } = useQuery({
+      queryKey: ["mention-files", scopeRun ?? null, scopeProject, mention?.query ?? ""],
+      queryFn: ({ signal }) =>
+        api.mentionFiles({ run_id: scopeRun, project_id: scopeProject }, mention?.query ?? "", signal),
+      enabled: mentionActive && hasFolder,
+      staleTime: 15_000,
+      placeholderData: keepPreviousData,
+    });
+    const mentionResults = useMemo<MentionItem[]>(() => {
+      if (!mentionActive || !mention) return [];
+      const files: MentionItem[] = hasFolder
+        ? (fileData?.files ?? []).map((f: MentionFile) => ({ kind: f.kind, path: f.path }))
+        : [];
+      return showFrontdoor(mention.query) ? [FRONTDOOR_ITEM, ...files] : files;
+    }, [mentionActive, mention, hasFolder, fileData]);
+
+    const open = slashOpen || mentionActive;
+    const itemCount = slashOpen ? results.length : mentionResults.length;
 
     const syncToken = useCallback(() => {
       const el = taRef.current;
       if (!el) return;
-      const t = slashTokenAt(el.value, el.selectionStart ?? el.value.length);
+      const caret = el.selectionStart ?? el.value.length;
+      const t = slashTokenAt(el.value, caret);
       setToken((prev) =>
         prev?.start === t?.start && prev?.query === t?.query ? prev : t
       );
-    }, []);
+      const m = mentionsOn ? mentionTokenAt(el.value, caret) : null;
+      setMention((prev) => (prev?.start === m?.start && prev?.query === m?.query ? prev : m));
+    }, [mentionsOn]);
 
     useEffect(() => {
       syncToken();
     }, [value, syncToken]);
 
-    useEffect(() => setActive(0), [token?.query]);
+    // `@frontdoor` stays pinned first, but a query naming something else highlights the first file.
+    const mentionQuery = mention?.query ?? "";
+    const firstFileActive =
+      !!mentionQuery && !"frontdoor".startsWith(mentionQuery.toLowerCase()) && mentionResults.length > 1;
+    useEffect(() => setActive(firstFileActive ? 1 : 0), [token?.query, mentionQuery, firstFileActive]);
     useEffect(() => {
-      if (!token) setDismissedAt(null);
-    }, [token]);
+      if (!token && !mention) setDismissedAt(null);
+    }, [token, mention]);
 
     // Open the menu on whichever side of the input has more room.
     useLayoutEffect(() => {
@@ -325,38 +385,59 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
       });
     };
 
+    const pickMention = (m: MentionItem) => {
+      if (!mention) return;
+      const el = taRef.current;
+      const caret = el?.selectionStart ?? value.length;
+      const insert = m.kind === "frontdoor" ? "@frontdoor" : m.kind === "dir" ? `@${m.path}/` : `@${m.path}`;
+      const after = value.slice(caret);
+      const sep = after.startsWith(" ") ? "" : " ";
+      const next = value.slice(0, mention.start) + insert + sep + after;
+      const pos = mention.start + insert.length + sep.length;
+      onValueChange(next);
+      setMention(null);
+      requestAnimationFrame(() => {
+        const t = taRef.current;
+        if (!t) return;
+        t.focus();
+        t.setSelectionRange(pos, pos);
+      });
+    };
+
     const removeSkill = () => {
       onSkillChange(null);
       taRef.current?.focus();
     };
 
     const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (open && results.length > 0 && !e.nativeEvent.isComposing) {
+      if (open && itemCount > 0 && !e.nativeEvent.isComposing) {
         if (e.key === "ArrowDown" || (e.key === "n" && e.ctrlKey)) {
           e.preventDefault();
-          setActive((i) => (i + 1) % results.length);
+          setActive((i) => (i + 1) % itemCount);
           return;
         }
         if (e.key === "ArrowUp" || (e.key === "p" && e.ctrlKey)) {
           e.preventDefault();
-          setActive((i) => (i - 1 + results.length) % results.length);
+          setActive((i) => (i - 1 + itemCount) % itemCount);
           return;
         }
         if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
           e.preventDefault();
-          pick(results[active] ?? results[0]);
+          if (slashOpen) pick(results[active] ?? results[0]);
+          else pickMention(mentionResults[active] ?? mentionResults[0]);
           return;
         }
       }
-      // Picker open with no match: Enter does nothing (FR-17); Esc dismisses it, then Enter sends.
-      if (open && results.length === 0 && e.key === "Enter" && !e.nativeEvent.isComposing) {
+      // Skill picker open with no match: Enter does nothing (FR-17); Esc dismisses it, then Enter sends.
+      // An @ menu with no match lets Enter send (an @word need not be a file).
+      if (slashOpen && results.length === 0 && e.key === "Enter" && !e.nativeEvent.isComposing) {
         e.preventDefault();
         return;
       }
       if (open && e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setDismissedAt(token!.start);
+        setDismissedAt(slashOpen ? token!.start : mention!.start);
         return;
       }
       // Backspace at the very start drops the chip.
@@ -379,7 +460,81 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
         : placeholder;
 
     let menu: ReactNode = null;
-    if (open) {
+    if (mentionActive && !slashOpen) {
+      const q = mention?.query ?? "";
+      menu = (
+        <div
+          role="listbox"
+          aria-label="Mentions"
+          style={{ ["--pop-from" as string]: placeAbove ? "4px" : "-4px" }}
+          className={`animate-pop absolute left-0 right-0 z-40 overflow-hidden rounded-xl border border-line bg-raised shadow-2xl shadow-black/60 ring-1 ring-black/40 backdrop-blur-md ${
+            placeAbove ? "bottom-full mb-2" : "top-full mt-2"
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-line px-3 py-2 text-caption font-medium text-fg-muted">
+            <span className="flex items-center gap-1.5">
+              <FileText className="h-3 w-3 text-accent" />
+              Mention
+              {q && <span className="text-fg-muted">matching “{q}”</span>}
+            </span>
+            {filesLoading && hasFolder && <span>Searching…</span>}
+          </div>
+          <div ref={listRef} className="max-h-72 overflow-y-auto overscroll-contain p-1.5">
+            {mentionResults.length === 0 ? (
+              <div className="px-3 py-6 text-center text-caption text-fg-muted">
+                {filesLoading ? "Searching…" : "No file matches — Esc to close"}
+              </div>
+            ) : (
+              mentionResults.map((m, idx) => {
+                const isActive = idx === active;
+                const Icon = m.kind === "frontdoor" ? DoorOpen : m.kind === "dir" ? Folder : FileText;
+                const slash = m.kind === "frontdoor" ? -1 : m.path.lastIndexOf("/");
+                const name = m.kind === "frontdoor" ? "frontdoor" : m.path.slice(slash + 1);
+                const parent = m.kind === "frontdoor" ? "" : m.path.slice(0, slash + 1);
+                return (
+                  <button
+                    key={mentionKey(m)}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    data-idx={idx}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseMove={() => !isActive && setActive(idx)}
+                    onClick={() => pickMention(m)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left font-sans transition-colors ${
+                      isActive ? "bg-line" : "hover:bg-line/50"
+                    }`}
+                  >
+                    <span
+                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ring-1 ${
+                        m.kind === "frontdoor" ? "bg-accent/15 text-accent ring-accent/25" : "bg-surface text-fg-muted ring-line"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className="shrink-0 font-mono text-caption text-fg">
+                          <Highlight text={name + (m.kind === "dir" ? "/" : "")} query={q.toLowerCase().split("/").pop() ?? ""} />
+                        </span>
+                        <span className="truncate font-mono text-caption text-fg-muted">
+                          {m.kind === "frontdoor" ? "Hand this message to the front door (not the agent)" : parent}
+                        </span>
+                      </span>
+                    </span>
+                    {isActive && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-fg-muted" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="hidden items-center gap-3 border-t border-line px-3 py-1.5 text-caption text-fg-muted sm:flex">
+            <Kbd>↑↓</Kbd> navigate <Kbd>↵</Kbd> or <Kbd>Tab</Kbd> insert <Kbd>Esc</Kbd> close
+          </div>
+        </div>
+      );
+    }
+    if (slashOpen) {
       menu = (
         <div
           role="listbox"
@@ -485,6 +640,7 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
           }}
           onBlur={(e) => {
             setToken(null);
+            setMention(null);
             rest.onBlur?.(e);
           }}
           disabled={disabled}

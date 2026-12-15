@@ -428,3 +428,34 @@ pub async fn hermes_list_skills(State(state): State<AppState>) -> AppResult<Json
     Ok(Json(hermes::list_skills(&state)))
 }
 
+
+/// `@frontdoor` from a run's (or the home page's) input: see `services::mentions`.
+pub async fn mention(
+    State(state): State<AppState>,
+    Json(req): Json<crate::services::mentions::FrontdoorMentionReq>,
+) -> AppResult<Json<Value>> {
+    let (chat, created) = crate::services::mentions::send_to_frontdoor(&state, req).await?;
+    Ok(Json(json!({ "chat": chat, "created": created })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MentionFilesQuery {
+    pub run_id: Option<String>,
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub q: String,
+    pub limit: Option<usize>,
+}
+
+/// File and folder suggestions for the `@` menu: the run's folder, else the project's.
+pub async fn mention_files(
+    State(state): State<AppState>,
+    Query(q): Query<MentionFilesQuery>,
+) -> AppResult<Json<Value>> {
+    let root = crate::services::mentions::resolve_root(&state, q.run_id.as_deref(), q.project_id.as_deref()).await?;
+    let files = match &root {
+        Some(r) => crate::services::mentions::suggest(r, &q.q, q.limit).await,
+        None => Vec::new(),
+    };
+    Ok(Json(json!({ "root": root.map(|r| r.to_string_lossy().to_string()), "files": files })))
+}

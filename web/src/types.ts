@@ -1083,6 +1083,12 @@ export type McpCall = {
 export type FrontdoorEngine = "hermes" | "claude";
 export type FrontdoorModel = "auto" | "haiku" | "sonnet" | "opus";
 
+/** One `@` menu suggestion: a path relative to the run's (or project's) folder. */
+export interface MentionFile {
+  path: string;
+  kind: "file" | "dir";
+}
+
 export interface FrontdoorAttachment {
   id: string;
   name?: string | null;

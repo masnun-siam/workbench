@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { RunEventRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
+import { FrontdoorRequestCard } from "./FrontdoorRequestCard";
 import { useDialogLayer } from "./ui/Dialog";
 import { formatToolOutput, ToolInputView, toReadable } from "./ToolDetails";
 
@@ -562,6 +563,8 @@ export function EventRow({
   }
 
   switch (event.event_type) {
+    case "frontdoor_request":
+      return <FrontdoorRequestCard event={event} />;
     case "user_prompt":
     case "user_reply": {
       const raw = String(payload.prompt || payload.text || "");

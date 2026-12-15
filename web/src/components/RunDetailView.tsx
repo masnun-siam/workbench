@@ -26,6 +26,8 @@ import { PtyTerminal } from "./PtyTerminal";
 import { pinToDock } from "../lib/dockStore";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
+import { mentionedFiles, mentionsFrontdoor } from "../lib/mentions";
+import { loadEngine, loadModel } from "./FrontdoorModel";
 import {
   buildDisplayItems,
   EventRow,
@@ -104,6 +106,8 @@ export function RunDetailView({
   const [replyText, setReplyText] = useState("");
   const [replySkill, setReplySkill] = useState<SkillSummary | null>(null);
   const composedReply = composeSkillPrompt(replySkill, replyText);
+  const toFrontdoor = mentionsFrontdoor(composedReply);
+  const mentionScope = useMemo(() => ({ runId }), [runId]);
   const [sendingReply, setSendingReply] = useState(false);
   const [error, setError] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -299,6 +303,29 @@ export function RunDetailView({
 
   const handleReply = async (textToSend: string, optionIndices?: number[]) => {
     if ((!textToSend.trim() && !optionIndices?.length) || sendingReply) return;
+    // @frontdoor goes to the front door, never to the agent (and works while the agent is busy).
+    if (!optionIndices?.length && mentionsFrontdoor(textToSend)) {
+      setSendingReply(true);
+      setError("");
+      try {
+        await api.frontdoorMention({
+          message: textToSend.trim(),
+          run_id: runId,
+          files: mentionedFiles(textToSend),
+          engine: loadEngine(),
+          model: loadModel(),
+        });
+        if (runIdRef.current !== runId) return;
+        setReplyText("");
+        setReplySkill(null);
+      } catch (e) {
+        if (runIdRef.current === runId) setError(e instanceof Error ? e.message : "Failed to reach frontdoor");
+      } finally {
+        setSendingReply(false);
+      }
+      return;
+    }
+    if (!canReply) return;
     setSendingReply(true);
     setError("");
     try {
@@ -752,6 +779,7 @@ export function RunDetailView({
             onValueChange={setReplyText}
             skill={replySkill}
             onSkillChange={setReplySkill}
+            mentionScope={mentionScope}
             rows={1}
             autoGrow
             maxAutoGrowHeight={140}
@@ -763,7 +791,7 @@ export function RunDetailView({
                 void handleReply(composedReply);
               }
             }}
-            disabled={!canReply || sendingReply}
+            disabled={sendingReply}
             aria-label="Message the agent"
             placeholder={
               inTerminal
@@ -781,12 +809,12 @@ export function RunDetailView({
             className="min-h-11 w-full resize-none rounded-lg border border-line bg-surface px-3.5 py-2.5 text-body leading-5 text-fg placeholder-fg-muted focus:border-accent disabled:opacity-50"
           />
           <button
-            disabled={!canReply || !composedReply || sendingReply}
+            disabled={(!canReply && !toFrontdoor) || !composedReply || sendingReply}
             onClick={() => handleReply(composedReply)}
             className="control-lg inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 sm:px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
-            {sendingReply ? "Sending..." : inTerminal ? "Send" : "Resume"}
+            {sendingReply ? "Sending..." : toFrontdoor ? "Frontdoor" : inTerminal ? "Send" : "Resume"}
           </button>
         </div>
       </div>

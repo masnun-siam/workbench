@@ -9,6 +9,7 @@ import type {
   Confirmation,
   McpCall,
   FrontdoorAttachment,
+  MentionFile,
   FrontdoorEngine,
   FrontdoorModel,
   HermesConfigUpdate,
@@ -347,6 +348,26 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  /** `@frontdoor` from an agent input: goes to the run's linked front-door chat (or a new one). */
+  frontdoorMention: (body: {
+    message: string;
+    run_id?: string;
+    project_id?: string | null;
+    files?: string[];
+    engine?: FrontdoorEngine;
+    model?: FrontdoorModel;
+  }) =>
+    req<{ chat: RunRecord; created: boolean }>("/api/frontdoor/mention", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  /** `@` menu file and folder suggestions from a run's folder, else a project's. */
+  mentionFiles: (scope: { run_id?: string; project_id?: string | null }, q: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ q });
+    if (scope.run_id) sp.set("run_id", scope.run_id);
+    if (scope.project_id) sp.set("project_id", scope.project_id);
+    return req<{ root: string | null; files: MentionFile[] }>(`/api/mentions/files?${sp}`, { signal });
+  },
   frontdoorCancel: (id: string) =>
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   frontdoorRetryWithClaude: (

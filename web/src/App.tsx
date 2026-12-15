@@ -53,6 +53,7 @@ import {
   onQuickCapture,
   type OpenQuickCaptureDetail,
 } from "./lib/quickNoteDraft";
+import { onOpenFrontdoorChat } from "./lib/mentions";
 import { useInstallPrompt } from "./lib/pwa";
 import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, HealthResponse, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
 import { ToastProvider, useToast } from "./lib/toast";
@@ -483,9 +484,14 @@ function AppShell() {
     const offFrontdoor = onFrontdoorPrompt(() => {
       setChatOpen(true);
     });
+    const offOpenChat = onOpenFrontdoorChat((id) => {
+      setChatId(id);
+      setChatOpen(true);
+    });
     return () => {
       offCapture();
       offFrontdoor();
+      offOpenChat();
     };
   }, []);
 
