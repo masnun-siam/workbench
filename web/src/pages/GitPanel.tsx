@@ -29,7 +29,6 @@ import { Field } from "../components/ui/Field";
 import { IconButton } from "../components/ui/IconButton";
 import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
 import { Menu, type MenuItem } from "../components/ui/Menu";
-import { PageHeader } from "../components/ui/PageHeader";
 import { useGlobalProject } from "../components/ui/ProjectScope";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { ListSkeleton } from "../components/ui/Skeleton";
@@ -64,14 +63,16 @@ const card = "rounded-xl border border-line bg-raised/50";
 /** Selection in the right pane: a file's diff (staged or not) or a commit. */
 type Selection = { kind: "file"; path: string; staged: boolean } | { kind: "commit"; sha: string } | null;
 
-export function GitPage() {
+/** The Git panel, shown as the Git tab of Projects & Issues for the global project. */
+export function GitPanel() {
   const { project, projectId } = useGlobalProject();
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const activeTab = useTab();
   const [repoParam, setRepoParam] = useUrlParam("repo");
-  const [viewParam, setViewParam] = useUrlParam("view");
+  const [projectView] = useUrlParam("view");
+  const [viewParam, setViewParam] = useUrlParam("gitview");
   const view: View = VIEWS.includes(viewParam as View) ? (viewParam as View) : "changes";
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [last, setLast] = useState<GitOpResult | null>(null);
@@ -97,7 +98,7 @@ export function GitPage() {
     queryKey: ovKey,
     queryFn: () => api.gitOverview(projectId, repoPath),
     enabled: !!projectId && !!repoPath,
-    refetchInterval: activeTab === "git" ? 10000 : false,
+    refetchInterval: activeTab === "projects" && projectView === "git" ? 10000 : false,
   });
   const ov = ovQ.data;
 
@@ -138,42 +139,36 @@ export function GitPage() {
 
   if (!project) {
     return (
-      <div className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:pt-6">
-        <PageHeader title="Git" />
+      <div className="py-4">
         <EmptyState title="No project selected" body="Pick a project to see its git status." />
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-6 md:pt-6 space-y-4">
-      <PageHeader
-        title="Git"
-        subtitle={
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <span>{project.name}</span>
-            {repos.length > 1 && (
-              <Select
-                value={repoPath ?? ""}
-                onChange={(e) => setRepoParam(e.target.value)}
-                aria-label="Repository"
-                className="min-w-40"
-              >
-                {repos.map((r) => (
-                  <option key={r.path} value={r.path}>
-                    {r.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </span>
-        }
-        actions={
-          <IconButton label="Refresh" onClick={() => void ovQ.refetch()} disabled={ovQ.isFetching}>
-            <RefreshCw className={`h-4 w-4 ${ovQ.isFetching ? "animate-spin" : ""}`} aria-hidden />
-          </IconButton>
-        }
-      />
+    <div className="space-y-4 py-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {repos.length > 1 ? (
+          <Select
+            value={repoPath ?? ""}
+            onChange={(e) => setRepoParam(e.target.value)}
+            aria-label="Repository"
+            className="min-w-40"
+          >
+            {repos.map((r) => (
+              <option key={r.path} value={r.path}>
+                {r.name}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <span className="text-caption text-fg-muted">{repoName}</span>
+        )}
+        <span className="flex-1" />
+        <IconButton label="Refresh" onClick={() => void ovQ.refetch()} disabled={ovQ.isFetching}>
+          <RefreshCw className={`h-4 w-4 ${ovQ.isFetching ? "animate-spin" : ""}`} aria-hidden />
+        </IconButton>
+      </div>
 
       {ov && (
         <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Sync with remote">

@@ -29,7 +29,7 @@ export interface ToastItem {
 }
 
 export interface ToastApi {
-  info: (message: string, action?: ToastAction | ToastAction[]) => number;
+  info: (message: string, action?: ToastAction | ToastAction[], opts?: { ms?: number }) => number;
   error: (message: string, retry?: () => unknown) => number;
   undo: (opts: { message: string; onUndo: () => unknown; ms?: number }) => number;
   dismiss: (id: number) => void;
@@ -65,8 +65,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<ToastApi>(
     () => ({
-      info: (message, action) =>
-        add({ kind: "info", message, actions: action ? ([] as ToastAction[]).concat(action) : [], ms: INFO_MS }),
+      info: (message, action, opts) =>
+        add({
+          kind: "info",
+          message,
+          actions: action ? ([] as ToastAction[]).concat(action) : [],
+          ms: opts?.ms ?? INFO_MS,
+        }),
       error: (message, retry) => add({ kind: "error", message, actions: [], retry }),
       undo: ({ message, onUndo, ms = UNDO_MS }) => add({ kind: "undo", message, actions: [], onUndo, ms }),
       dismiss,

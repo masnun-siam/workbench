@@ -38,6 +38,7 @@ interface AttentionDrawerProps {
   onOpenPr: (projectId: string, prNumber: number) => void;
   onOpenTasks: (taskId?: string) => void;
   onOpenRunsTab: () => void;
+  onOpenSlack: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -70,6 +71,8 @@ function kindLabel(kind: AttentionItem["kind"]): string {
       return "Blocked task";
     case "tsk_reminder":
       return "Task reminder";
+    case "slack_sweep":
+      return "Slack emergency";
     case "mcp_confirmation":
       return "Approval needed";
     case "hermes_budget":
@@ -88,6 +91,7 @@ export function AttentionDrawer({
   onOpenPr,
   onOpenTasks,
   onOpenRunsTab,
+  onOpenSlack,
   onToast,
 }: AttentionDrawerProps) {
   const [prefs, setPrefs] = useState<NotificationPrefs>(loadNotificationPrefs);
@@ -223,6 +227,9 @@ export function AttentionDrawer({
     } else if (item.task_id) {
       onOpenTasks(item.task_id);
       onClose();
+    } else if (item.kind === "slack_sweep") {
+      onOpenSlack();
+      onClose();
     }
   };
 
@@ -284,6 +291,12 @@ export function AttentionDrawer({
                 updatePrefs({ soundEnabled: next });
                 if (next) playAlertChime("info");
               }}
+            />
+            <Switch
+              label="Toasts"
+              description={prefs.toastEnabled ? "On" : "Off"}
+              checked={prefs.toastEnabled}
+              onChange={(next) => updatePrefs({ toastEnabled: next })}
             />
           </div>
 

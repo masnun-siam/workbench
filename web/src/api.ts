@@ -1,4 +1,5 @@
 import type {
+  SlackSweepResp,
   AttentionSnapshot,
   GlobalSearchResult,
   PulseSnapshot,
@@ -1187,6 +1188,12 @@ export const api = {
       `/api/schedules/${encodeURIComponent(id)}/run-now`,
       { method: "POST" }
     ),
+
+  // ---- Slack Sweep pane ----
+  slackSweep: () => req<SlackSweepResp>("/api/slack/sweep"),
+  runSlackSweep: () => req<{ ok: boolean; chat_id: string }>("/api/slack/sweep/run", { method: "POST" }),
+  regenerateSlackSweepReply: (id: string) =>
+    req<{ ok: boolean; chat_id: string }>(`/api/slack/sweep/${encodeURIComponent(id)}/regenerate`, { method: "POST" }),
 
   // ---- Global Search ----
   globalSearch: (q: string, limit = 8) =>

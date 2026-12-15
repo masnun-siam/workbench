@@ -1,5 +1,5 @@
 // @ui-tokens
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -55,6 +55,8 @@ import { ListSkeleton } from "../components/ui/Skeleton";
 import { Tabs } from "../components/ui/Tabs";
 import { EngineSelect } from "../components/AgentSelect";
 
+
+const GitPanel = lazy(() => import("./GitPanel").then((m) => ({ default: m.GitPanel })));
 interface ProjectsIssuesPageProps {
   projects: ProjectRecord[];
   skills: SkillSummary[];
@@ -144,7 +146,7 @@ export function ProjectsIssuesPage({
   const launch = useAgentLaunch();
   const [view, setView] = useUrlParam("view");
   const [issueParam, setIssueParam] = useUrlParam("issue");
-  const rightTab: "summary" | "issues" = view === "issues" ? "issues" : "summary";
+  const rightTab: "summary" | "issues" | "git" = view === "issues" || view === "git" ? view : "summary";
 
   const [epicFilter, setEpicFilter] = useState<ProjectEpicSummary | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -963,10 +965,17 @@ export function ProjectsIssuesPage({
                 </span>
               ),
             },
+            { id: "git", label: "Git" },
           ]}
           className="px-3 sm:px-6"
         >
-          {rightTab === "summary" ? (
+          {rightTab === "git" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6">
+              <Suspense fallback={<ListSkeleton rows={6} />}>
+                <GitPanel />
+              </Suspense>
+            </div>
+          ) : rightTab === "summary" ? (
             <ProjectSummaryPanel
               project={selectedProject}
               projects={projects}

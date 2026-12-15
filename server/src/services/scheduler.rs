@@ -261,6 +261,24 @@ pub async fn ensure_seeded(pool: &SqlitePool) -> anyhow::Result<()> {
     .execute(pool)
     .await?;
 
+    // Seed the built-in Slack Sweep (disabled until toggled on); it fills the Slack page's action pane.
+    use crate::services::slack_sweep as sweep;
+    sqlx::query(
+        "INSERT OR IGNORE INTO scheduled_routines
+         (id, name, description, kind, skill_id, prompt, project_id, engine, permission_mode,
+          schedule_preset, cron_expr, enabled, builtin, created_at, updated_at)
+         VALUES (?, ?, ?, 'frontdoor', NULL, ?, NULL, 'hermes', 'accept-edits', 'cron', ?, 0, 1, ?, ?)",
+    )
+    .bind(sweep::SCHEDULE_ID)
+    .bind(sweep::SCHEDULE_NAME)
+    .bind(sweep::SCHEDULE_DESC)
+    .bind(sweep::SCHEDULE_PROMPT)
+    .bind(sweep::SCHEDULE_CRON)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 

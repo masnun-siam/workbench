@@ -4,8 +4,8 @@ export const TAB_ALIASES: Record<string, string> = {
   prs: "pr-review",
   pr: "pr-review",
   "pr-review": "pr-review",
-  git: "git",
-  branches: "git",
+  git: "projects",
+  branches: "projects",
   run: "runs",
   runs: "runs",
   project: "projects",
@@ -42,11 +42,20 @@ export interface DeepLink {
   task?: string;
 }
 
-function build(tab: TabId, q: URLSearchParams, pathId?: string): DeepLink {
+/** Old Git-tab links (`?tab=git`, `/branches`) now open the Git tab of Projects. */
+const GIT_ALIASES = new Set(["git", "branches"]);
+
+function build(tab: TabId, q: URLSearchParams, pathId?: string, alias?: string): DeepLink {
   const params: UrlParams = {};
   for (const k of TAB_KEYS[tab]) {
     const v = q.get(k);
     if (v) params[k] = v;
+  }
+  if (alias && GIT_ALIASES.has(alias)) {
+    const gitView = alias === "branches" ? "branches" : q.get("view");
+    params.view = "git";
+    if (gitView && gitView !== "changes") params.gitview = gitView;
+    else delete params.gitview;
   }
   // The path form's id: `/runs/<id>`, `/pr-review/<n>`, `/quick-notes/<id>`, `/projects/<id>`.
   let project = q.get("project") ?? undefined;
@@ -88,7 +97,7 @@ export function parseDeepLink(href: string | undefined): DeepLink | null {
   const tabParam = q.get("tab");
   if (tabParam !== null) {
     const tab = (TAB_ALIASES[tabParam] ?? "home") as TabId;
-    return build(tab, q);
+    return build(tab, q, undefined, tabParam);
   }
   const path = (url.hash.startsWith("#/") ? url.hash.slice(1) : url.pathname).split("/").filter(Boolean);
   const first = path[0]?.toLowerCase();
@@ -100,7 +109,7 @@ export function parseDeepLink(href: string | undefined): DeepLink | null {
     } catch {
       rest = undefined;
     }
-    return build(tab, q, rest);
+    return build(tab, q, GIT_ALIASES.has(first) ? undefined : rest, first);
   }
   return null;
 }

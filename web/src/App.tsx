@@ -33,6 +33,7 @@ import {
 } from "./lib/dockStore";
 import {
   dispatchAlertNotification,
+  isAppFocused,
   loadNotificationPrefs,
   updateAppBadges,
 } from "./lib/notifications";
@@ -95,7 +96,6 @@ const SlackPage = lazy(() => import("./pages/SlackPage").then((m) => ({ default:
 const TasksPage = lazy(() => import("./pages/TasksPage").then((m) => ({ default: m.TasksPage })));
 const AskPage = lazy(() => import("./pages/AskPage").then((m) => ({ default: m.AskPage })));
 const FlowsPage = lazy(() => import("./pages/FlowsPage").then((m) => ({ default: m.FlowsPage })));
-const GitPage = lazy(() => import("./pages/GitPage").then((m) => ({ default: m.GitPage })));
 const MakePage = lazy(() => import("./pages/MakePage").then((m) => ({ default: m.MakePage })));
 const VibexpPage = lazy(() => import("./pages/VibexpPage").then((m) => ({ default: m.VibexpPage })));
 
@@ -136,6 +136,9 @@ function coldStart(): DeepLink {
   navigate(dl.tab, linkParams(dl, dl.project), { push: false });
   return dl;
 }
+
+/** Attention toasts stay long enough to read and act on. */
+const ATTENTION_TOAST_MS = 8000;
 
 /** App-wide providers (#5): one toast queue and one confirmation dialog. */
 export default function App() {
@@ -531,17 +534,25 @@ function AppShell() {
             updateAppBadges(msg.snapshot.active_count);
           } else if (msg.type === "alert") {
             const prefs = loadNotificationPrefs();
-            dispatchAlertNotification(msg.item, prefs, () => {
+            const openItem = () => {
               if (msg.item.chat_id) {
                 openFrontdoorChat(msg.item.chat_id);
               } else if (msg.item.run_id) {
                 navigate("runs", { run: msg.item.run_id });
               } else if (msg.item.kind === "tsk_reminder" && msg.item.task_id) {
                 navigate("tasks", { task: msg.item.task_id });
+              } else if (msg.item.kind === "slack_sweep") {
+                setTab("slack");
               } else {
                 setAttentionOpen(true);
               }
-            });
+            };
+            // Desktop notifications cover an unfocused tab; a toast covers the one you're looking at.
+            if (prefs.toastEnabled && isAppFocused()) {
+              const text = msg.item.subtitle ? `${msg.item.title} — ${msg.item.subtitle}` : msg.item.title;
+              toast.info(text, { label: "Open", onClick: openItem }, { ms: ATTENTION_TOAST_MS });
+            }
+            dispatchAlertNotification(msg.item, prefs, openItem);
           }
         } catch {
           // ignore malformed event
@@ -1204,10 +1215,6 @@ function AppShell() {
             />
         </TabPanel>
 
-        <TabPanel id="git" active={tab === "git"} visited={visitedTabs.has("git")}>
-            <GitPage />
-        </TabPanel>
-
         <TabPanel id="make" active={tab === "make"} visited={visitedTabs.has("make")}>
             <MakePage />
         </TabPanel>
@@ -1501,6 +1508,7 @@ function AppShell() {
         onOpenPr={openPr}
         onOpenTasks={(taskId) => (taskId ? navigate("tasks", { task: taskId }) : setTab("tasks"))}
         onOpenRunsTab={() => setTab("runs")}
+        onOpenSlack={() => setTab("slack")}
         onToast={showGlobalToast}
       />
 

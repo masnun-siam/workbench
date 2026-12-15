@@ -1,26 +1,48 @@
 // @ui-tokens
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, BellRing, Plus, Trash2 } from "lucide-react";
+import { AlarmClockOff, Bell, BellRing, Check, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { TskReminder } from "../types";
+import Select from "./Select";
 import { Time } from "./ui/Time";
 import { IconButton } from "./ui/IconButton";
 
 const INPUT =
   "control rounded-lg border border-line bg-surface px-2.5 text-caption text-fg outline-none focus:border-accent";
 const CHIP =
-  "control inline-flex items-center rounded-lg border border-line bg-raised px-2.5 text-caption text-fg hover:bg-line disabled:opacity-50";
+  "control inline-flex items-center rounded-lg border border-line bg-surface px-2.5 text-caption text-fg hover:border-accent/50 hover:bg-accent/10 disabled:opacity-50";
+const GHOST =
+  "control inline-flex items-center gap-1 rounded-lg px-2 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50";
 const BTN_PRIMARY =
   "control inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50";
 
 export const REMINDERS_KEY = ["tsk-reminders"] as const;
 
 const pad = (n: number) => String(n).padStart(2, "0");
+const DAY = 24 * 60 * 60 * 1000;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** `Date` → value for `<input type="datetime-local">` in local time. */
-function toLocalInput(d: Date) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dateInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** "Today 18:00", "Tomorrow 09:00", "Mon 21 Dec, 09:00" in local time. */
+export function reminderWhen(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(d) - startOf(now)) / DAY);
+  if (days === 0) return `Today ${clock(d)}`;
+  if (days === 1) return `Tomorrow ${clock(d)}`;
+  if (days === -1) return `Yesterday ${clock(d)}`;
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${clock(d)}`;
+}
+
+/** Now + `ms`, rounded up to the next quarter hour so presets land on clean times. */
+export function inRounded(ms: number, now: number = Date.now()) {
+  const q = 15 * 60 * 1000;
+  return new Date(Math.ceil((now + ms) / q) * q);
 }
 
 function atHour(daysAhead: number, hour: number) {
@@ -33,23 +55,18 @@ function atHour(daysAhead: number, hour: number) {
 /** Quick picks. "This evening" only while it's still ahead. */
 function presets(): { label: string; at: () => Date }[] {
   const out = [
-    { label: "In 1 hour", at: () => new Date(Date.now() + 60 * 60 * 1000) },
-    { label: "In 3 hours", at: () => new Date(Date.now() + 3 * 60 * 60 * 1000) },
+    { label: "In 1 hour", at: () => inRounded(60 * 60 * 1000) },
+    { label: "In 3 hours", at: () => inRounded(3 * 60 * 60 * 1000) },
   ];
   if (new Date().getHours() < 17) out.push({ label: "This evening", at: () => atHour(0, 18) });
-  out.push({ label: "Tomorrow 9:00", at: () => atHour(1, 9) });
-  const monday = new Date();
-  const ahead = ((8 - monday.getDay()) % 7) || 7;
+  out.push({ label: "Tomorrow 09:00", at: () => atHour(1, 9) });
+  const ahead = ((8 - new Date().getDay()) % 7) || 7;
   out.push({ label: "Next Monday", at: () => atHour(ahead, 9) });
   return out;
 }
 
-const STATE_STYLE: Record<TskReminder["state"], string> = {
-  scheduled: "text-fg-muted",
-  due: "text-warning font-semibold",
-  snoozed: "text-fg-muted",
-  done: "text-fg-muted line-through",
-};
+/** 15-minute slots for the custom time picker. */
+const TIMES = Array.from({ length: 96 }, (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`);
 
 /** All live reminders, shared by the list badges and the detail section. */
 export function useTskReminders() {
@@ -63,11 +80,10 @@ export function useTskReminders() {
 /** Soonest pending reminder per task number, for list-row badges. */
 export function nextReminderByTask(reminders: TskReminder[] | undefined) {
   const m = new Map<number, TskReminder>();
+  const rank = (x: TskReminder) => (x.state === "due" ? 0 : 1);
   for (const r of reminders ?? []) {
     if (r.task_number == null || r.state === "done") continue;
     const cur = m.get(r.task_number);
-    // Due beats scheduled; otherwise the soonest.
-    const rank = (x: TskReminder) => (x.state === "due" ? 0 : 1);
     if (!cur || rank(r) < rank(cur) || (rank(r) === rank(cur) && r.remind_at < cur.remind_at)) {
       m.set(r.task_number, r);
     }
@@ -86,24 +102,97 @@ export function ReminderBadge({ r }: { r: TskReminder }) {
   );
 }
 
-/** Reminders section of a task's detail pane: list, quick picks, custom time. */
+function ReminderRow({
+  r,
+  busy,
+  onDelete,
+  onSnooze,
+  onDone,
+}: {
+  r: TskReminder;
+  busy: boolean;
+  onDelete: () => void;
+  onSnooze: () => void;
+  onDone: () => void;
+}) {
+  const due = r.state === "due";
+  return (
+    <li
+      className={`group flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-1.5 text-caption ${
+        due ? "bg-warning/10" : ""
+      }`}
+    >
+      {due ? (
+        <span className="inline-flex items-center gap-1 rounded-md bg-warning/20 px-1.5 py-0.5 font-semibold text-warning">
+          <BellRing className="h-3 w-3" aria-hidden /> Due
+        </span>
+      ) : (
+        <span className="font-medium tabular-nums text-fg" title={new Date(r.remind_at).toString()}>
+          {reminderWhen(r.remind_at)}
+        </span>
+      )}
+      <span className={`min-w-0 flex-1 truncate ${due ? "text-fg" : "text-fg-muted"}`} title={r.note || undefined}>
+        {r.note || (due ? reminderWhen(r.remind_at) : "")}
+        {r.state === "snoozed" && r.snoozed_until && (
+          <span className="text-fg-muted"> (snoozed until {clock(new Date(r.snoozed_until))})</span>
+        )}
+      </span>
+      {due ? (
+        <span className="flex items-center gap-1">
+          <button disabled={busy} onClick={onSnooze} className={GHOST}>
+            <AlarmClockOff className="h-3 w-3" aria-hidden /> Snooze 1h
+          </button>
+          <button disabled={busy} onClick={onDone} className={GHOST}>
+            <Check className="h-3 w-3" aria-hidden /> Done
+          </button>
+        </span>
+      ) : (
+        <IconButton
+          label="Delete reminder"
+          disabled={busy}
+          onClick={onDelete}
+          className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+        </IconButton>
+      )}
+    </li>
+  );
+}
+
+/** Reminders section of a task's detail pane: the list, and a composer behind "Remind me". */
 export function TaskReminders({ taskNumber, disabled }: { taskNumber: number; disabled?: boolean }) {
   const qc = useQueryClient();
   const { data: all } = useTskReminders();
   const reminders = (all ?? []).filter((r) => r.task_number === taskNumber);
-  const [custom, setCustom] = useState("");
+  const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [note, setNote] = useState("");
+  const [day, setDay] = useState(() => dateInput(new Date(Date.now() + DAY)));
+  const [time, setTime] = useState("09:00");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const noteRef = useRef<HTMLInputElement>(null);
 
-  const run = async (fn: () => Promise<unknown>) => {
+  useEffect(() => {
+    if (open) noteRef.current?.focus();
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    setPicking(false);
+    setNote("");
+    setErr("");
+  };
+
+  const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     if (busy) return;
     setBusy(true);
     setErr("");
     try {
       await fn();
       await qc.invalidateQueries({ queryKey: REMINDERS_KEY });
-      qc.invalidateQueries({ queryKey: ["attention"] });
+      after?.();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save the reminder");
     } finally {
@@ -112,85 +201,119 @@ export function TaskReminders({ taskNumber, disabled }: { taskNumber: number; di
   };
 
   const add = (at: Date) =>
-    run(async () => {
-      await api.createTskReminder({ task: taskNumber, remind_at: at.toISOString(), note: note.trim() || undefined });
-      setNote("");
-      setCustom("");
-    });
+    run(() => api.createTskReminder({ task: taskNumber, remind_at: at.toISOString(), note: note.trim() || undefined }), close);
 
-  const customDate = custom ? new Date(custom) : null;
-  const customValid = customDate != null && !Number.isNaN(customDate.getTime()) && customDate.getTime() > Date.now();
+  const custom = new Date(`${day}T${time}`);
+  const customValid = !Number.isNaN(custom.getTime()) && custom.getTime() > Date.now();
 
   return (
-    <div className="rounded-xl border border-line bg-raised/50 p-3 space-y-2.5">
-      <div className="flex items-center gap-1.5 text-caption font-semibold text-fg-muted">
-        <Bell className="h-3.5 w-3.5" aria-hidden /> Reminders
+    <section aria-labelledby={`reminders-${taskNumber}`} className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <h4 id={`reminders-${taskNumber}`} className="text-caption font-semibold text-fg-muted">
+          Reminders
+        </h4>
+        {!open && (
+          <button disabled={disabled} onClick={() => setOpen(true)} className={GHOST}>
+            <Plus className="h-3 w-3" aria-hidden /> Remind me
+          </button>
+        )}
       </div>
 
-      {reminders.length > 0 && (
-        <ul className="space-y-1">
+      {reminders.length > 0 ? (
+        <ul className="space-y-0.5">
           {reminders.map((r) => (
-            <li key={r.id} className="flex items-center gap-2 text-caption">
-              {r.state === "due" ? (
-                <BellRing className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
-              ) : (
-                <Bell className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden />
-              )}
-              <span className={STATE_STYLE[r.state]}>
-                <Time value={r.remind_at} />
-              </span>
-              {r.state !== "scheduled" && <span className="font-mono text-fg-muted">{r.state}</span>}
-              <span className="min-w-0 flex-1 truncate text-fg" title={r.note}>
-                {r.note}
-              </span>
-              <IconButton
-                label="Delete reminder"
-                disabled={busy}
-                onClick={() => run(() => api.deleteTskReminder(r.id))}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              </IconButton>
-            </li>
+            <ReminderRow
+              key={r.id}
+              r={r}
+              busy={busy}
+              onDelete={() => run(() => api.deleteTskReminder(r.id))}
+              onSnooze={() => run(() => api.snoozeAttention(`reminder:${r.id}`, 60))}
+              onDone={() => run(() => api.dismissAttention(`reminder:${r.id}`))}
+            />
           ))}
         </ul>
+      ) : (
+        !open && (
+          <p className="text-caption text-fg-muted">
+            {disabled ? "Done tasks can't get new reminders." : "None set. When one is due you get a desktop and phone alert."}
+          </p>
+        )
       )}
 
-      <input
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        maxLength={300}
-        placeholder="What to remember (optional)"
-        aria-label="Reminder note"
-        className={`${INPUT} w-full`}
-      />
-      <div className="flex flex-wrap gap-1.5">
-        {presets().map((p) => (
-          <button key={p.label} disabled={busy || disabled} onClick={() => add(p.at())} className={CHIP}>
-            {p.label}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <input
-          type="datetime-local"
-          value={custom}
-          min={toLocalInput(new Date())}
-          onChange={(e) => setCustom(e.target.value)}
-          aria-label="Custom reminder time"
-          className={INPUT}
-        />
-        <button
-          disabled={busy || disabled || !customValid}
-          onClick={() => customDate && add(customDate)}
-          className={BTN_PRIMARY}
+      {open && (
+        <div
+          className="space-y-2 rounded-xl border border-line bg-raised/50 p-2.5"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              close();
+            }
+          }}
         >
-          <Plus className="h-3 w-3" aria-hidden /> Add reminder
-        </button>
-      </div>
-      {err && <p className="text-caption text-danger">{err}</p>}
-      <p className="text-caption text-fg-muted">
-        When it's due you get a desktop and phone alert and a Needs Attention item; snooze or dismiss it there.
-      </p>
-    </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={noteRef}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={300}
+              placeholder="What should it say? (optional)"
+              aria-label="Reminder note"
+              className={`${INPUT} min-w-0 flex-1`}
+            />
+            <IconButton label="Cancel" onClick={close}>
+              <X className="h-4 w-4" aria-hidden />
+            </IconButton>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {presets().map((p) => (
+              <button key={p.label} disabled={busy} onClick={() => add(p.at())} className={CHIP}>
+                {p.label}
+              </button>
+            ))}
+            <button
+              disabled={busy}
+              onClick={() => setPicking((v) => !v)}
+              aria-expanded={picking}
+              className={`${CHIP} ${picking ? "border-accent/50 bg-accent/10" : ""}`}
+            >
+              Pick a time…
+            </button>
+          </div>
+          {picking && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="date"
+                value={day}
+                min={dateInput(new Date())}
+                onChange={(e) => setDay(e.target.value)}
+                aria-label="Reminder day"
+                className={INPUT}
+              />
+              <Select
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                aria-label="Reminder time"
+                className="rounded-lg border border-line bg-surface px-2.5 text-caption text-fg"
+              >
+                {TIMES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </Select>
+              <button disabled={busy || !customValid} onClick={() => add(custom)} className={BTN_PRIMARY}>
+                Set reminder
+              </button>
+              {!customValid && <span className="text-caption text-fg-muted">Pick a time in the future.</span>}
+            </div>
+          )}
+        </div>
+      )}
+      {err && (
+        <p role="alert" className="text-caption text-danger">
+          {err}
+        </p>
+      )}
+    </section>
   );
 }

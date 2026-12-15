@@ -1006,6 +1006,19 @@ data class TskSuggestResponse(
     val suggestion: TskSuggestion? = null
 )
 
+/** A timed reminder on a tsk task (Workbench-owned; `/api/tsk/reminders`). */
+@Serializable
+data class TskReminder(
+    val id: String = "",
+    @SerialName("task_id") val taskId: String = "",
+    @SerialName("task_number") val taskNumber: Int? = null,
+    @SerialName("task_title") val taskTitle: String = "",
+    @SerialName("remind_at") val remindAt: String = "",
+    val note: String = "",
+    /** scheduled | due | snoozed | done */
+    val state: String = "scheduled"
+)
+
 @Serializable
 data class TskTask(
     val id: String = "",
@@ -1803,6 +1816,17 @@ class WorkbenchApi(
     suspend fun dispatchTskTask(number: Int) {
         rawRequest("POST", "/api/tsk/tasks/$number/dispatch", "{}")
     }
+    suspend fun listTskReminders(number: Int): List<TskReminder> = get("/api/tsk/reminders?task=$number")
+    /** [remindAt]: RFC 3339 time, or an offset like `1h`. */
+    suspend fun createTskReminder(number: Int, remindAt: String, note: String? = null) {
+        val payload = buildJsonObject {
+            put("task", number.toString())
+            put("remind_at", remindAt)
+            if (!note.isNullOrBlank()) put("note", note)
+        }.toString()
+        rawRequest("POST", "/api/tsk/reminders", payload)
+    }
+    suspend fun deleteTskReminder(id: String) { rawRequest("DELETE", "/api/tsk/reminders/${enc(id)}") }
 
     // ---- Notes & Meetings ----
     suspend fun listNotesTree(source: String, projectId: String? = null, q: String? = null): List<NoteEntry> {

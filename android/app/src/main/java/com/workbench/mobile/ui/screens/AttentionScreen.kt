@@ -115,6 +115,7 @@ private fun kindLabel(kind: String): String = when (kind) {
     "pr_failing_ci" -> "CI failing"
     "pr_needs_review" -> "Needs review"
     "tsk_blocked" -> "Task blocked"
+    "tsk_reminder" -> "Task reminder"
     "mcp_confirmation" -> "Approval needed"
     "notification" -> "Front door needs you"
     else -> kind.replace('_', ' ')

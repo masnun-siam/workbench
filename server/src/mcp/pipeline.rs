@@ -70,7 +70,7 @@ fn split_token(args: Value) -> (Value, Option<String>) {
 pub async fn invoke(state: &AppState, client: &str, name: &str, raw_args: Value) -> Outcome {
     let started = Instant::now();
     let (mut args, token) = split_token(raw_args);
-    if name == "notify" {
+    if name == "notify" || name == "slack_sweep_report" {
         // The chat link comes from the caller's identity only; a model can't point it elsewhere.
         if let Value::Object(m) = &mut args {
             match confirm::chat_of(client).filter(|c| c != "hermes") {

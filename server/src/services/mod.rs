@@ -34,6 +34,7 @@ pub mod scheduler;
 pub mod skills;
 pub mod slack;
 pub mod transcript;
+pub mod slack_sweep;
 pub mod task_reminders;
 pub mod tsk;
 pub mod vault_rag;

@@ -477,3 +477,34 @@ async fn notify_is_local_and_binds_the_chat_from_the_caller_only() {
     let snap = st.attention.refresh(&st.pool, false).await.unwrap();
     assert!(snap.items.iter().any(|i| i.kind == "notification" && i.chat_id.as_deref() == Some("chat-9")));
 }
+
+#[tokio::test]
+async fn slack_sweep_report_is_front_door_only_and_alerts_urgent_items() {
+    let (_tmp, st) = app().await;
+    let args = json!({
+        "complete": true,
+        "chat_id": "spoofed",
+        "items": [
+            { "channel_id": "C1", "ts": "1712345678.000100", "severity": "urgent", "summary": "Prod down", "channel_label": "#ops" },
+            { "channel_id": "D2", "ts": "1712345679.000200", "severity": "action", "summary": "Review ask" }
+        ]
+    });
+    assert_eq!(effective_tier(&st, "slack_sweep_report", &args).await, Some(Tier::Local));
+
+    let ext = pipeline::invoke(&st, "external", "slack_sweep_report", args.clone()).await;
+    assert!(matches!(ext, Outcome::Err(_)), "external callers are refused even with a chat_id arg");
+
+    let out = pipeline::invoke(&st, "frontdoor:chat-7", "slack_sweep_report", args).await;
+    let Outcome::Ok(v) = out else { panic!("front-door report should run without confirmation") };
+    assert_eq!(v["added"], 2);
+    let chat: Option<String> = sqlx::query_scalar("SELECT chat_id FROM slack_sweep_items WHERE channel_id = 'C1'")
+        .fetch_one(&st.pool)
+        .await
+        .unwrap();
+    assert_eq!(chat.as_deref(), Some("chat-7"), "chat comes from the client, not the args");
+
+    let snap = st.attention.refresh(&st.pool, false).await.unwrap();
+    let sweep: Vec<_> = snap.items.iter().filter(|i| i.kind == "slack_sweep").collect();
+    assert_eq!(sweep.len(), 1, "only the urgent item alerts");
+    assert!(sweep[0].notify);
+}

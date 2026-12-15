@@ -4,6 +4,8 @@ export interface NotificationPrefs {
   desktopEnabled: boolean;
   soundEnabled: boolean;
   onlyWhenUnfocused: boolean;
+  /** In-app toast for alerts that arrive while the tab is in focus. */
+  toastEnabled: boolean;
 }
 
 const PREFS_KEY = "wb.attention.prefs";
@@ -12,6 +14,7 @@ const DEFAULT_PREFS: NotificationPrefs = {
   desktopEnabled: true,
   soundEnabled: true,
   onlyWhenUnfocused: true,
+  toastEnabled: true,
 };
 
 export function loadNotificationPrefs(): NotificationPrefs {
@@ -99,14 +102,17 @@ export function updateAppBadges(activeCount: number): void {
   }
 }
 
+export function isAppFocused(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+}
+
 /** Fires browser notification and/or sound chime for an incoming active alert. */
 export function dispatchAlertNotification(
   item: AttentionItem,
   prefs: NotificationPrefs,
   onClick?: () => void
 ): void {
-  const isFocused = typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
-  if (prefs.onlyWhenUnfocused && isFocused) {
+  if (prefs.onlyWhenUnfocused && isAppFocused()) {
     return;
   }
   if (prefs.soundEnabled) {

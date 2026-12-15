@@ -4,7 +4,7 @@
 //! has passed becomes a `tsk_reminder` attention item (`notify: true`, key `reminder:<id>`),
 //! so the existing SSE alerts, dismiss and snooze work unchanged on web and Android.
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -80,6 +80,11 @@ impl ReminderRow {
     }
 }
 
+/// One fixed format (`2026-12-15T09:00:00Z`) so SQL string comparison orders correctly.
+fn ts(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
 fn parse_rfc3339(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
 }
@@ -128,7 +133,13 @@ pub async fn create(pool: &SqlitePool, task: &str, remind_at: &str, note: Option
     if at < now - Duration::seconds(PAST_GRACE_SECS) {
         anyhow::bail!("remind_at is in the past");
     }
-    let t = tsk::get_task(task.trim()).await?;
+    let t = tsk::get_task(task.trim()).await.map_err(|e| {
+        if e.to_string().contains("unknown task") || e.to_string().contains("unknown-task") {
+            anyhow::anyhow!("unknown-task: {}", task.trim())
+        } else {
+            e
+        }
+    })?;
     let task_id = t
         .get("id")
         .and_then(|v| v.as_str())
@@ -148,9 +159,9 @@ pub async fn create(pool: &SqlitePool, task: &str, remind_at: &str, note: Option
     .bind(number)
     .bind(&title)
     .bind(&project)
-    .bind(at.to_rfc3339())
+    .bind(ts(at))
     .bind(&note)
-    .bind(now.to_rfc3339())
+    .bind(ts(now))
     .execute(pool)
     .await?;
     get(pool, &id).await?.ok_or_else(|| anyhow::anyhow!("reminder vanished after insert"))
@@ -205,14 +216,14 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> anyhow::Result<bool> {
 pub async fn attention_items(pool: &SqlitePool) -> Vec<AttentionItem> {
     let now = Utc::now();
     let _ = sqlx::query("DELETE FROM task_reminders WHERE remind_at < ?")
-        .bind((now - Duration::days(RETAIN_DAYS)).to_rfc3339())
+        .bind(ts(now - Duration::days(RETAIN_DAYS)))
         .execute(pool)
         .await;
     let rows: Vec<ReminderRow> = sqlx::query_as(&format!(
         "{SELECT} WHERE r.remind_at <= ? AND r.remind_at > ? ORDER BY r.remind_at DESC LIMIT 50"
     ))
-    .bind(now.to_rfc3339())
-    .bind((now - Duration::days(DUE_WINDOW_DAYS)).to_rfc3339())
+    .bind(ts(now))
+    .bind(ts(now - Duration::days(DUE_WINDOW_DAYS)))
     .fetch_all(pool)
     .await
     .unwrap_or_default();

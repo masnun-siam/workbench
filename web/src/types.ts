@@ -1558,7 +1558,8 @@ export type AttentionKind =
   | "tsk_reminder"
   | "mcp_confirmation"
   | "hermes_budget"
-  | "notification";
+  | "notification"
+  | "slack_sweep";
 
 export interface AttentionItem {
   key: string;
@@ -1790,4 +1791,47 @@ export interface GitOpResult {
 export interface GitDiffResult {
   diff: string;
   truncated: boolean;
+}
+
+/** One Slack conversation the Slack Sweep reported as needing the user. */
+export interface SlackSweepItem {
+  id: string;
+  /** Attention key (`sweep:<id>`): done/snooze go through the attention routes. */
+  key: string;
+  /** urgent = Emergencies, action = Suggested actions. */
+  severity: "urgent" | "action";
+  channel_id: string;
+  channel_label: string;
+  thread_ts: string | null;
+  message_ts: string;
+  /** RFC 3339 time of message_ts. */
+  message_at: string | null;
+  author_name: string;
+  summary: string;
+  why: string;
+  excerpt: string;
+  deadline: string;
+  suggested_action: string;
+  draft_reply: string;
+  permalink: string | null;
+  /** Front-door chat that last reported it. */
+  chat_id: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface SlackSweepStatus {
+  schedule_id: string;
+  exists: boolean;
+  enabled: boolean;
+  last_run_at: string | null;
+  last_chat_id: string | null;
+  last_run_status: string | null;
+  next_run_at: string | null;
+}
+
+export interface SlackSweepResp {
+  items: SlackSweepItem[];
+  snoozed_count: number;
+  status: SlackSweepStatus;
 }

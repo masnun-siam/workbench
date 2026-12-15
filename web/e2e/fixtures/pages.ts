@@ -8,6 +8,7 @@ import type {
   ScheduledRoutine,
   SlackDirectory,
   SlackSendLog,
+  SlackSweepResp,
   TskTask,
   VibexpStatus,
 } from "../../src/types";
@@ -29,6 +30,61 @@ export const slackDirectory: SlackDirectory = {
 };
 
 export const slackHistory: SlackSendLog[] = [];
+
+const sweepItem = {
+  channel_label: "#team",
+  thread_ts: null,
+  message_at: FIXED_TIME,
+  why: "Asked you directly about the release window.",
+  excerpt: "Can we still ship the webhook retry today? The client is asking.",
+  deadline: "",
+  permalink: "https://example.slack.com/archives/C0000000001/p1712345678000100",
+  chat_id: "chat-1",
+  first_seen_at: FIXED_TIME,
+  last_seen_at: FIXED_TIME,
+};
+
+export const slackSweep: SlackSweepResp = {
+  items: [
+    {
+      ...sweepItem,
+      id: "s1",
+      key: "sweep:s1",
+      severity: "urgent",
+      channel_id: "C0000000001",
+      message_ts: "1712345678.000100",
+      author_name: "Dev One",
+      summary: "Checkout webhooks failing in production for a long-named enterprise client",
+      deadline: "today 17:00",
+      suggested_action: "Confirm the hotfix ETA in the thread.",
+      draft_reply: "Looking now. Hotfix ETA within the hour.",
+    },
+    {
+      ...sweepItem,
+      id: "s2",
+      key: "sweep:s2",
+      severity: "action",
+      channel_id: "U0000000001",
+      channel_label: "DM",
+      message_ts: "1712345679.000200",
+      author_name: "Dev One",
+      summary: "Review request on the retry PR",
+      suggested_action: "Reply with a review time.",
+      draft_reply: "I'll review it after lunch.",
+      permalink: null,
+    },
+  ],
+  snoozed_count: 1,
+  status: {
+    schedule_id: "builtin:slack-sweep",
+    exists: true,
+    enabled: true,
+    last_run_at: FIXED_TIME,
+    last_chat_id: "chat-1",
+    last_run_status: "completed",
+    next_run_at: FIXED_TIME,
+  },
+};
 
 export const notesTree: NoteEntry[] = [
   {
@@ -103,6 +159,7 @@ export const pagesFixtures = {
   "GET /api/schedules": schedules,
   "GET /api/slack/directory": slackDirectory,
   "GET /api/slack/history": slackHistory,
+  "GET /api/slack/sweep": slackSweep,
   "GET /api/notes/tree": notesTree,
   "GET /api/tsk/tasks": tskTasks,
   "GET /api/vibexp/status": vibexpStatus,

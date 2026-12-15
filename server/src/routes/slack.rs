@@ -352,3 +352,72 @@ pub async fn draft_template(
         .map_err(|e| AppError::BadGateway(e.to_string()))?;
     Ok(Json(serde_json::json!({ "body": text, "skill": command })))
 }
+
+/// Slack page action pane: open sweep items (emergencies first), the snoozed count and
+/// the built-in sweep schedule's status. Done/snooze go through the attention routes
+/// with each item's `key`.
+pub async fn sweep_list(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    let (items, snoozed) = crate::services::slack_sweep::list_open(&state.pool).await?;
+    let status = crate::services::slack_sweep::status(&state.pool).await?;
+    Ok(Json(serde_json::json!({ "items": items, "snoozed_count": snoozed, "status": status })))
+}
+
+/// Runs the built-in Slack Sweep schedule now; returns the new front-door chat id.
+pub async fn sweep_run(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    use crate::services::{scheduler, slack_sweep};
+    let sched: crate::services::scheduler::ScheduledRoutine =
+        sqlx::query_as("SELECT * FROM scheduled_routines WHERE id = ?")
+            .bind(slack_sweep::SCHEDULE_ID)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Slack Sweep schedule not found".to_string()))?;
+    let id = scheduler::execute_schedule(&state, &sched, true)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    if id == "skipped_overlap" {
+        return Err(AppError::BadRequest("A Slack sweep is already running".to_string()));
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "chat_id": id })))
+}
+
+/// Opens a front-door chat that drafts a fresh reply for one sweep item from the live thread.
+pub async fn sweep_regenerate(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    let it = crate::services::slack_sweep::get(&state.pool, &id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Sweep item not found".to_string()))?;
+    let place = if it.channel_label.is_empty() { it.channel_id.clone() } else { format!("{} ({})", it.channel_label, it.channel_id) };
+    let thread = it.thread_ts.clone().unwrap_or_else(|| it.message_ts.clone());
+    let mut prompt = format!(
+        "Draft a fresh Slack reply for me. Conversation: {place}, thread_ts {thread}, latest message ts {}. \
+         Read it with slack_read first. What it is about: {}.",
+        it.message_ts, it.summary
+    );
+    if !it.why.is_empty() {
+        prompt.push_str(&format!(" Why it needs me: {}.", it.why));
+    }
+    if !it.draft_reply.is_empty() {
+        prompt.push_str(&format!("\nEarlier suggested draft (may be stale):\n> {}", it.draft_reply.replace('\n', "\n> ")));
+    }
+    prompt.push_str(&format!(
+        "\nShow me the new draft, then offer to send it as a reply in that thread with slack_send \
+         (recipient_id {}, thread_ts {thread}); it needs my approval.",
+        it.channel_id
+    ));
+    let title = format!("Slack reply · {}", if it.channel_label.is_empty() { &it.channel_id } else { &it.channel_label });
+    let chat = crate::services::frontdoor::create_chat_with(
+        &state,
+        &prompt,
+        None,
+        None,
+        Some(title),
+        Some("hermes"),
+        None,
+        None,
+        Vec::new(),
+    )
+    .await?;
+    Ok(Json(serde_json::json!({ "ok": true, "chat_id": chat.id })))
+}

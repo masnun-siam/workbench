@@ -1,7 +1,7 @@
 // @ui-tokens
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, Send, Sparkles } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, MessagesSquare, RefreshCw, Send, Sparkles } from "lucide-react";
 import { api } from "../api";
 import type { SlackPrecheckFlag, SlackTemplate } from "../types";
 import { SlackRecipientPicker } from "./SlackRecipientPicker";
@@ -13,11 +13,24 @@ import { Field } from "./ui/Field";
 import { parseBlockKit } from "../lib/blockKit";
 import { fillDate, placeholdersIn } from "../lib/slackText";
 
+/** Prefill for replying in a Slack thread (e.g. from the Slack Sweep pane). */
+export interface SlackReplyPrefill {
+  recipientId: string;
+  recipientLabel: string;
+  body: string;
+  /** Thread to reply in; dropped if the recipient is changed. */
+  threadTs: string;
+}
+
 interface SendSlackModalProps {
   open: boolean;
   template: SlackTemplate | null;
   onClose: () => void;
   onSent: () => void;
+  reply?: SlackReplyPrefill | null;
+  /** Shown with `reply`: asks the front door for a fresh draft. */
+  onRegenerate?: () => void;
+  regenerating?: boolean;
 }
 
 export function SendSlackModal({
@@ -25,6 +38,9 @@ export function SendSlackModal({
   template,
   onClose,
   onSent,
+  reply = null,
+  onRegenerate,
+  regenerating = false,
 }: SendSlackModalProps) {
   const [recipientId, setRecipientId] = useState("");
   const [recipientLabel, setRecipientLabel] = useState("");
@@ -54,9 +70,9 @@ export function SendSlackModal({
   useEffect(() => {
     if (open) {
       setRequestId(crypto.randomUUID());
-      setRecipientId(template?.recipient_id || "");
-      setRecipientLabel(template?.recipient_label || "");
-      setBody(fillDate(template?.body_template || ""));
+      setRecipientId(reply?.recipientId || template?.recipient_id || "");
+      setRecipientLabel(reply?.recipientLabel || template?.recipient_label || "");
+      setBody(reply ? reply.body : fillDate(template?.body_template || ""));
       setAllowPlaceholders(false);
       setSentResult(null);
       setSending(false);
@@ -67,7 +83,8 @@ export function SendSlackModal({
       setAiError("");
       setAiDrafting(false);
     }
-  }, [open, template]);
+  }, [open, template, reply]);
+  const threadTs = reply && recipientId.trim() === reply.recipientId ? reply.threadTs : null;
 
   const handleAiDraft = async () => {
     if (!template || aiDrafting) return;
@@ -121,6 +138,7 @@ export function SendSlackModal({
         recipient_id: recipientId.trim(),
         recipient_label: recipientLabel.trim() || recipientId.trim(),
         body,
+        thread_ts: threadTs,
       });
       setSentResult({ status: res.status, error: res.error_text });
       onSent();
@@ -152,7 +170,7 @@ export function SendSlackModal({
     <Dialog
       open={open}
       onClose={onClose}
-      label={template ? `Preview and send — ${template.name}` : "Compose Slack message"}
+      label={reply ? "Reply in Slack thread" : template ? `Preview and send — ${template.name}` : "Compose Slack message"}
       footer={
         <>
           {blockedReason && sentResult?.status !== "sent" && (
@@ -191,6 +209,25 @@ export function SendSlackModal({
         <p className="text-caption text-fg-muted">
           Sent once via <code className="text-fg">slackcli</code> (no auto-retry).
         </p>
+        {reply && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent/5 px-3 py-2 text-caption">
+            <span className="flex min-w-0 items-center gap-1.5 text-fg">
+              <MessagesSquare aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent" />
+              {threadTs ? "Replies in the original thread." : "Recipient changed: posts as a new message."}
+            </span>
+            {onRegenerate && (
+              <button
+                onClick={onRegenerate}
+                disabled={regenerating}
+                className="control inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-caption text-fg hover:bg-line/60 disabled:opacity-50"
+                title="Open a front-door chat that reads the live thread and drafts a fresh reply"
+              >
+                {regenerating ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw aria-hidden className="h-3.5 w-3.5" />}
+                Regenerate in chat
+              </button>
+            )}
+          </div>
+        )}
         <div className="rounded-lg border border-line bg-surface p-3">
           <div className="flex flex-wrap items-center justify-between gap-1 text-caption text-fg-muted">
             <span>Recipient</span>

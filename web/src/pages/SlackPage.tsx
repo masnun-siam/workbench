@@ -9,6 +9,7 @@ import SearchableSelect from "../components/SearchableSelect";
 import { BlockKitPreview } from "../components/BlockKitPreview";
 import { SlackChannelBrowser } from "../components/SlackChannelBrowser";
 import { SlackSchedulesSection } from "../components/SlackSchedulesSection";
+import { SlackSweepPane } from "../components/SlackSweepPane";
 import { Dialog } from "../components/ui/Dialog";
 import { Field } from "../components/ui/Field";
 import { EmptyState, ErrorState } from "../components/ui/ListState";
@@ -252,6 +253,8 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
           </button>
         </div>
       )}
+
+      <SlackSweepPane />
 
       {/* Release note helper */}
       <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">

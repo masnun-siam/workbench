@@ -273,6 +273,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             a => return Err(format!("unknown action '{a}'")),
         },
         "notify" => notify(state, args).await?,
+        "slack_sweep_report" => slack_sweep_report(state, args).await?,
         "slack_templates_write" => slack_templates_write(state, args).await?,
         "pinned_actions_update" => match req_str(args, "action")?.as_str() {
             "create" => {
@@ -616,6 +617,22 @@ async fn notify(state: &AppState, args: &Value) -> R {
         "key": format!("notify:{id}"),
         "status": if created { "sent" } else { "already_pending" },
     }))
+}
+
+/// `slack_sweep_report`: upserts the pane's items. `chat_id` is set by the pipeline from the
+/// calling front-door client; other callers are refused.
+async fn slack_sweep_report(state: &AppState, args: &Value) -> R {
+    use crate::services::slack_sweep;
+    let Some(chat_id) = str_arg(args, "chat_id") else {
+        return Err("slack_sweep_report is only available to front-door chats".into());
+    };
+    let items = slack_sweep::parse_items(args.get("items"))?;
+    let complete = args.get("complete").and_then(Value::as_bool).unwrap_or(false);
+    let out = slack_sweep::report(&state.pool, items, complete, Some(&chat_id)).await?;
+    if let Err(e) = state.attention.refresh(&state.pool, false).await {
+        tracing::debug!("attention refresh after slack_sweep_report failed: {e}");
+    }
+    Ok(json!({ "ok": true, "added": out.added, "updated": out.updated, "reopened": out.reopened, "resolved": out.resolved, "link": "/?tab=slack" }))
 }
 
 async fn prepare_run_start(state: &AppState, args: Value) -> Result<Value, String> {

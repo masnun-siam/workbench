@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.workbench.mobile.api.ProjectRecord
+import com.workbench.mobile.api.TskReminder
 import com.workbench.mobile.api.TskTask
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.ui.Amber400
@@ -692,12 +695,16 @@ private fun TaskDetailView(
     var newStep by remember { mutableStateOf("") }
     var reply by remember { mutableStateOf("") }
     var sendToAgent by remember { mutableStateOf(true) }
+    var reminders by remember { mutableStateOf<List<TskReminder>>(emptyList()) }
+    var reminderNote by remember { mutableStateOf("") }
+    var composerOpen by remember { mutableStateOf(false) }
 
     fun load() {
         scope.launch {
             runCatching { api.getTskTask(number) }
                 .onSuccess { task = it; error = null }
                 .onFailure { error = it.message ?: "Failed to load task" }
+            runCatching { api.listTskReminders(number) }.onSuccess { reminders = it }
         }
     }
 
@@ -930,6 +937,115 @@ private fun TaskDetailView(
                 }
             }
 
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) { SectionLabel("Reminders") }
+                    if (!composerOpen) {
+                        TextButton(enabled = t.status != "done", onClick = { composerOpen = true }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Remind me", fontSize = 12.sp)
+                        }
+                    }
+                }
+                reminders.forEach { r ->
+                    val due = r.state == "due"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (due) Amber400.copy(alpha = 0.10f) else Color.Transparent)
+                            .padding(start = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (due) {
+                            Text(
+                                "Due",
+                                color = Amber400,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Amber400.copy(alpha = 0.2f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        } else {
+                            Text(reminderTimeLabel(r.remindAt), color = Zinc100, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = r.note.ifBlank { if (due) reminderTimeLabel(r.remindAt) else "" } +
+                                if (r.state == "snoozed") " (snoozed)" else "",
+                            color = if (due) Zinc100 else Zinc400,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (due) {
+                            TextButton(enabled = !busy, onClick = { act("Snoozed 1h") { api.snoozeAttention("reminder:${r.id}", 60) } }) {
+                                Text("Snooze", fontSize = 11.sp, color = Zinc400)
+                            }
+                            TextButton(enabled = !busy, onClick = { act("Reminder done") { api.dismissAttention("reminder:${r.id}") } }) {
+                                Text("Done", fontSize = 11.sp, color = Zinc400)
+                            }
+                        } else {
+                            IconButton(enabled = !busy, onClick = { act("Reminder deleted") { api.deleteTskReminder(r.id) } }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete reminder", tint = Zinc500, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+                if (reminders.isEmpty() && !composerOpen) {
+                    Text(
+                        if (t.status == "done") "Done tasks can't get new reminders."
+                        else "None set. When one is due you get a desktop and phone alert.",
+                        color = Zinc500,
+                        fontSize = 12.sp
+                    )
+                }
+                if (composerOpen) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    WbCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = reminderNote,
+                                onValueChange = { reminderNote = it.take(300) },
+                                placeholder = { Text("What should it say? (optional)", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { composerOpen = false; reminderNote = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Zinc400)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            reminderPresets().forEach { (label, at) ->
+                                OutlinedButton(
+                                    enabled = !busy,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = {
+                                        val note = reminderNote.trim()
+                                        act("Reminder set") {
+                                            api.createTskReminder(number, at(), note)
+                                            reminderNote = ""
+                                            composerOpen = false
+                                        }
+                                    }
+                                ) { Text(label, fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!t.notes.isNullOrBlank()) {
                 item {
                     WbCard {
@@ -1063,3 +1179,40 @@ private fun TaskDetailView(
         }
     }
 }
+
+/** Quick reminder picks as (label, RFC 3339 time). "This evening" only before 17:00. */
+private fun reminderPresets(): List<Pair<String, () -> String>> {
+    val zone = java.time.ZoneId.systemDefault()
+    // OffsetDateTime.toString() drops ":00" seconds, which RFC 3339 needs.
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")
+    fun at(days: Long, hour: Int): () -> String = {
+        java.time.LocalDate.now(zone).plusDays(days).atTime(hour, 0).atZone(zone).format(fmt)
+    }
+    return buildList {
+        fun inRounded(h: Long): () -> String = {
+            val t = java.time.ZonedDateTime.now(zone).plusHours(h).withSecond(0).withNano(0)
+            val up = (15 - t.minute % 15) % 15
+            t.plusMinutes(up.toLong()).format(fmt)
+        }
+        add("In 1 hour" to inRounded(1))
+        add("In 3 hours" to inRounded(3))
+        if (java.time.LocalTime.now(zone).hour < 17) add("This evening" to at(0, 18))
+        add("Tomorrow 09:00" to at(1, 9))
+        val dow = java.time.LocalDate.now(zone).dayOfWeek.value // Mon=1
+        add("Next Monday" to at((8 - dow).toLong(), 9))
+    }
+}
+
+/** "Today 18:00", "Tomorrow 09:00" or "Mon 21 Dec 09:00" in local time. */
+private fun reminderTimeLabel(iso: String): String = runCatching {
+    val zone = java.time.ZoneId.systemDefault()
+    val t = java.time.OffsetDateTime.parse(iso).atZoneSameInstant(zone)
+    val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(zone), t.toLocalDate())
+    val clock = t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+    when (days) {
+        0L -> "Today $clock"
+        1L -> "Tomorrow $clock"
+        -1L -> "Yesterday $clock"
+        else -> t.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM HH:mm"))
+    }
+}.getOrDefault(iso)
