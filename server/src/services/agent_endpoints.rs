@@ -138,6 +138,27 @@ pub async fn validate_model(pool: &SqlitePool, engine: &str, model: Option<&str>
     Ok(Some(model.to_string()))
 }
 
+/// The settings' default opencode model if it still names an existing endpoint and model.
+pub fn resolve_default<'a>(endpoints: &[ResolvedEndpoint], default: &'a str) -> Option<&'a str> {
+    let default = default.trim();
+    let (ep, m) = split_model(default)?;
+    endpoints.iter().any(|e| e.id == ep && e.models.iter().any(|x| x == m)).then_some(default)
+}
+
+/// Clears `opencode_default_model` when its endpoint or model no longer exists.
+pub async fn clear_dangling_default(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut settings = crate::db::get_settings(pool).await?;
+    if settings.opencode_default_model.trim().is_empty() {
+        return Ok(());
+    }
+    let eps = resolved(pool, &BTreeMap::new()).await?;
+    if resolve_default(&eps, &settings.opencode_default_model).is_none() {
+        settings.opencode_default_model = String::new();
+        crate::db::save_settings(pool, &settings).await?;
+    }
+    Ok(())
+}
+
 /// The opencode (v2) config for the endpoints: one OpenAI-compatible provider each.
 /// Carries no secret: a provider names the env var its key is read from.
 pub fn opencode_providers(endpoints: &[ResolvedEndpoint]) -> Value {

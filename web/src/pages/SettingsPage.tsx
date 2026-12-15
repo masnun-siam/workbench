@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
 import { AgentEndpointsCard } from "../components/AgentEndpointsCard";
+import { DefaultOpencodeModelCard } from "../components/DefaultOpencodeModelCard";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
 import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
@@ -131,7 +132,7 @@ const SECTIONS: SectionDef[] = [
     label: "Agents",
     icon: Bot,
     description: "OpenAI-compatible endpoints and models for the opencode agent.",
-    keys: [],
+    keys: ["opencode_default_model"],
   },
   {
     id: "dictation",
@@ -768,7 +769,12 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
         );
 
       case "agents":
-        return <AgentEndpointsCard />;
+        return (
+          <>
+            <AgentEndpointsCard />
+            <DefaultOpencodeModelCard form={form} setForm={setForm} />
+          </>
+        );
       case "dictation":
         return (
           <>

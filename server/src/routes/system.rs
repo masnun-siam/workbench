@@ -313,6 +313,13 @@ pub async fn update_settings(
     if payload.idle_nudge_enabled && payload.idle_nudge_prompt.trim().is_empty() {
         return Err(AppError::BadRequest("idle_nudge_prompt cannot be empty".to_string()));
     }
+    let mut payload = payload;
+    payload.opencode_default_model = payload.opencode_default_model.trim().to_string();
+    if !payload.opencode_default_model.is_empty() {
+        crate::services::agent_endpoints::validate_model(&state.pool, "opencode", Some(&payload.opencode_default_model))
+            .await
+            .map_err(|e| AppError::BadRequest(format!("Invalid opencode_default_model: {e}")))?;
+    }
     if !matches!(
         payload.dictation.provider.as_str(),
         "deepgram" | "openai_compatible" | "local"

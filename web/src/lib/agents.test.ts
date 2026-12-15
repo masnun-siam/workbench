@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLabel, agentOptions, choiceValue, FALLBACK_AGENTS, parseChoiceValue } from "./agents";
+import { agentLabel, agentOptions, choiceValue, FALLBACK_AGENTS, parseChoiceValue, resolveDefaultModel } from "./agents";
 import type { AgentEndpoint, AgentInfo } from "../types";
 
 const agents: AgentInfo[] = [
@@ -26,6 +26,19 @@ describe("agent choices", () => {
       "opencode · local/gemma:7b",
       "opencode · local/qwen",
     ]);
+  });
+
+  it("names the default model on the plain model-engine option", () => {
+    const opts = agentOptions(agents, endpoints, { withModels: true, defaultModel: "local/qwen" });
+    expect(opts[2].label).toBe("opencode · default (local/qwen)");
+    expect(opts[2].model).toBeUndefined();
+  });
+
+  it("treats a dangling default as unset", () => {
+    expect(resolveDefaultModel(endpoints, "local/qwen")).toBe("local/qwen");
+    expect(resolveDefaultModel(endpoints, "gone/x")).toBe("");
+    expect(resolveDefaultModel(endpoints, "local/missing")).toBe("");
+    expect(resolveDefaultModel(endpoints, undefined)).toBe("");
   });
 
   it("is one option per engine without models", () => {

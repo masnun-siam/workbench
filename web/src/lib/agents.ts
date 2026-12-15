@@ -19,6 +19,22 @@ export function useAgentEndpoints() {
   return useQuery({ queryKey: ["agent-endpoints"], queryFn: api.listAgentEndpoints });
 }
 
+/** The `opencode_default_model` setting when it still names an existing endpoint/model, else "". */
+export function resolveDefaultModel(endpoints: AgentEndpoint[], value: string | undefined): string {
+  const v = (value ?? "").trim();
+  const i = v.indexOf("/");
+  if (i <= 0) return "";
+  const ep = endpoints.find((e) => e.id === v.slice(0, i));
+  return ep && ep.models.includes(v.slice(i + 1)) ? v : "";
+}
+
+/** The workbench-wide default opencode model, "" when unset or dangling. */
+export function useDefaultOpencodeModel(): string {
+  const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+  const { data: endpoints = [] } = useAgentEndpoints();
+  return resolveDefaultModel(endpoints, settings?.opencode_default_model);
+}
+
 /** One run target: an engine and, for engines that pick a model, "<endpoint>/<model>". */
 export interface AgentChoice {
   engine: Engine;
@@ -54,11 +70,11 @@ export function agentLabel(agents: AgentInfo[], id: string): string {
 export function agentOptions(
   agents: AgentInfo[],
   endpoints: AgentEndpoint[],
-  opts: { withModels?: boolean; current?: AgentChoice } = {}
+  opts: { withModels?: boolean; current?: AgentChoice; defaultModel?: string } = {}
 ): AgentOption[] {
   const out: AgentOption[] = [];
   for (const a of agents) {
-    out.push({ engine: a.id, value: a.id, label: a.capabilities.models && opts.withModels ? `${a.label} · default model` : a.label });
+    out.push({ engine: a.id, value: a.id, label: a.capabilities.models && opts.withModels ? `${a.label} · ${opts.defaultModel ? `default (${opts.defaultModel})` : "default model"}` : a.label });
     if (a.capabilities.models && opts.withModels) {
       for (const ep of endpoints) {
         for (const m of ep.models) {

@@ -126,6 +126,7 @@ pub async fn update_endpoint(
     if let Some(key) = req.api_key.as_deref() {
         state.config.write_agent_endpoint_api_key(&id, Some(key)).map_err(AppError::Internal)?;
     }
+    agent_endpoints::clear_dangling_default(&state.pool).await?;
     Ok(Json(view(&state, &id).await?))
 }
 
@@ -138,5 +139,6 @@ pub async fn delete_endpoint(State(state): State<AppState>, Path(id): Path<Strin
         return Err(AppError::NotFound("Endpoint not found".to_string()));
     }
     state.config.write_agent_endpoint_api_key(&id, None).map_err(AppError::Internal)?;
+    agent_endpoints::clear_dangling_default(&state.pool).await?;
     Ok(Json(json!({ "deleted": true })))
 }

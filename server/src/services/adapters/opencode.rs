@@ -117,7 +117,8 @@ impl AgentAdapter for OpenCodeAdapter {
     async fn extra_env(&self, ctx: &EnvCtx<'_>, run: &RunRecord) -> anyhow::Result<Vec<(String, String)>> {
         let keys = ctx.config.map(|c| c.agent_endpoint_api_keys()).unwrap_or_default();
         let endpoints = agent_endpoints::resolved(ctx.pool, &keys).await?;
-        let (config, key_env) = build_env(&endpoints, run.model.as_deref(), &run.permission_mode);
+        let default_model = crate::db::get_settings(ctx.pool).await.map(|s| s.opencode_default_model).unwrap_or_default();
+        let (config, key_env) = build_env(&endpoints, run.model.as_deref(), &default_model, &run.permission_mode);
         let mut env = vec![
             ("OPENCODE_DISABLE_CLAUDE_CODE".to_string(), "1".to_string()),
             ("OPENCODE_CONFIG_CONTENT".to_string(), config.to_string()),
@@ -162,18 +163,23 @@ impl AgentAdapter for OpenCodeAdapter {
 }
 
 /// The inline config JSON and the API-key environment for a launch. Only the selected
-/// endpoint's key is passed when a model is chosen.
+/// endpoint's key is passed when a model is chosen. A run without a model uses
+/// `default_model` (the setting) when it still resolves to an existing endpoint and model.
 pub fn build_env(
     endpoints: &[agent_endpoints::ResolvedEndpoint],
     model: Option<&str>,
+    default_model: &str,
     permission_mode: &str,
 ) -> (Value, Vec<(String, String)>) {
     let mut config = json!({
         "providers": agent_endpoints::opencode_providers(endpoints),
         "default_agent": agent_for(permission_mode),
     });
+    let model = model
+        .filter(|m| agent_endpoints::split_model(m).is_some())
+        .or_else(|| agent_endpoints::resolve_default(endpoints, default_model));
     let chosen = model.and_then(agent_endpoints::split_model).map(|(ep, _)| ep);
-    if let Some(m) = model.filter(|m| agent_endpoints::split_model(m).is_some()) {
+    if let Some(m) = model {
         config["model"] = json!(m);
     }
     let key_env = endpoints
@@ -418,16 +424,46 @@ mod tests {
             ResolvedEndpoint { id: "a".into(), name: "A".into(), base_url: "http://a/v1".into(), models: vec!["m".into()], api_key: Some("sk-key-a".into()) },
             ResolvedEndpoint { id: "b".into(), name: "B".into(), base_url: "http://b/v1".into(), models: vec!["n".into()], api_key: Some("sk-key-b".into()) },
         ];
-        let (cfg, keys) = build_env(&eps, Some("a/m"), "plan");
+        let (cfg, keys) = build_env(&eps, Some("a/m"), "", "plan");
         assert_eq!(cfg["model"], "a/m");
         assert_eq!(cfg["default_agent"], "plan");
         assert!(cfg["providers"]["a"].is_object() && cfg["providers"]["b"].is_object());
         assert!(!cfg.to_string().contains("sk-key"));
         assert_eq!(keys, vec![("WORKBENCH_ENDPOINT_A_API_KEY".to_string(), "sk-key-a".to_string())]);
-        let (cfg, keys) = build_env(&eps, None, "auto");
+        let (cfg, keys) = build_env(&eps, None, "", "auto");
         assert!(cfg.get("model").is_none());
         assert_eq!(cfg["default_agent"], "build");
         assert_eq!(keys.len(), 2);
+    }
+
+    fn two_eps() -> Vec<ResolvedEndpoint> {
+        vec![
+            ResolvedEndpoint { id: "a".into(), name: "A".into(), base_url: "http://a/v1".into(), models: vec!["m".into()], api_key: Some("ka".into()) },
+            ResolvedEndpoint { id: "b".into(), name: "B".into(), base_url: "http://b/v1".into(), models: vec!["n".into()], api_key: Some("kb".into()) },
+        ]
+    }
+
+    #[test]
+    fn default_model_used_when_run_has_none() {
+        let (cfg, keys) = build_env(&two_eps(), None, "b/n", "auto");
+        assert_eq!(cfg["model"], "b/n");
+        assert_eq!(keys, vec![("WORKBENCH_ENDPOINT_B_API_KEY".to_string(), "kb".to_string())]);
+    }
+
+    #[test]
+    fn run_model_overrides_default() {
+        let (cfg, keys) = build_env(&two_eps(), Some("a/m"), "b/n", "auto");
+        assert_eq!(cfg["model"], "a/m");
+        assert_eq!(keys, vec![("WORKBENCH_ENDPOINT_A_API_KEY".to_string(), "ka".to_string())]);
+    }
+
+    #[test]
+    fn dangling_default_is_ignored() {
+        for d in ["gone/n", "b/missing", "garbage", ""] {
+            let (cfg, keys) = build_env(&two_eps(), None, d, "auto");
+            assert!(cfg.get("model").is_none(), "{d}");
+            assert_eq!(keys.len(), 2);
+        }
     }
 
     #[test]

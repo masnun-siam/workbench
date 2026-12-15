@@ -1,5 +1,5 @@
 // @ui-tokens
-import { agentOptions, choiceValue, parseChoiceValue, useAgentEndpoints, useAgents, type AgentChoice } from "../lib/agents";
+import { agentOptions, choiceValue, parseChoiceValue, useAgentEndpoints, useAgents, useDefaultOpencodeModel, type AgentChoice } from "../lib/agents";
 import Select from "./Select";
 
 /**
@@ -23,7 +23,8 @@ export function AgentSelect({
 }) {
   const agents = useAgents();
   const { data: endpoints = [] } = useAgentEndpoints();
-  const options = agentOptions(agents, withModels ? endpoints : [], { withModels, current: value });
+  const defaultModel = useDefaultOpencodeModel();
+  const options = agentOptions(agents, withModels ? endpoints : [], { withModels, current: value, defaultModel });
   return (
     <Select
       id={id}
