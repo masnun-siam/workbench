@@ -142,7 +142,7 @@ flowchart LR
 | **Runs & Coordinator** | Multi-engine runs, live transcripts, `Coordinator-Plus` multi-pane monitor with proxy-owner Q&A, run-health detection (`jev`), idle nudges, and auto-end cleanup. |
 | **Projects & PR Review** | Auto-scanned local git repos (branch + dirty delta), GitHub issues & readiness scoring, PR review queue with Shiki syntax-highlighted diffs, CI status, inline review popovers, and merge dialog. |
 | **Vault RAG & Notes** | Incremental `notify`-watched Markdown chunking, local Ollama vector embeddings + FTS5 BM25 hybrid search (RRF), privacy-gated per engine, plus inline note review comments. |
-| **Voice Dictation** | Real-time streaming (**Deepgram**) and batch (**OpenAI-compatible / local Whisper**) 16 kHz PCM dictation across web and Android. |
+| **Voice Dictation** | Real-time streaming (**Deepgram**) and batch (**OpenAI-compatible / local Whisper**) 16 kHz PCM dictation across web and Android, plus an on-device **Local** provider (NVIDIA Parakeet TDT 0.6B v3, int8 ONNX via `transcribe-rs`; download it once in Settings → Voice dictation, loaded when you start recording and unloaded per your idle timeout; cargo feature `local-stt`, on by default). |
 | **Needs Attention Hub** | Unified SSE alert stream: 5s fast tick for waiting/failed/stalled runs + 90s slow tick for failing CI PRs, review requests, and blocked `tsk` tasks, with snooze/dismiss and OS notifications. |
 | **Team & Workflow Ops** | **Flows** launcher, **Skills Catalog**, **Slack** channel browser/search/Block Kit preview/scheduled sends, **`tsk`** task board, and **VibeXP** shared knowledge integration. |
 
