@@ -11,6 +11,21 @@ export function upgradeCommand(t: CliToolStatus): string | null {
   return `brew upgrade ${t.brew.cask ? "--cask " : ""}${t.brew.name}`;
 }
 
+/**
+ * One command that upgrades every outdated tool: formulae and casks in separate `brew upgrade` calls,
+ * joined with `;` so a failing formula doesn't stop the casks. Null when nothing is outdated.
+ */
+export function upgradeAllCommand(tools: CliToolStatus[]): string | null {
+  const outdated = tools.filter(isOutdated);
+  const formulae = outdated.filter((t) => !t.brew!.cask).map((t) => t.brew!.name);
+  const casks = outdated.filter((t) => t.brew!.cask).map((t) => t.brew!.name);
+  const parts = [
+    formulae.length ? `brew upgrade ${formulae.join(" ")}` : null,
+    casks.length ? `brew upgrade --cask ${casks.join(" ")}` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join("; ") : null;
+}
+
 /** Sidebar dot: red when anything is missing, amber when anything is outdated, green otherwise. */
 export function cliHealthState(tools: CliToolStatus[]): { missing: number; outdated: number; tone: "danger" | "warning" | "ok" } {
   const missing = tools.filter((t) => !t.available).length;

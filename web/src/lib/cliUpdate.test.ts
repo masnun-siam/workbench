@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CliToolStatus } from "../types";
-import { cliHealthState, isOutdated, upgradeCommand } from "./cliUpdate";
+import { cliHealthState, isOutdated, upgradeAllCommand, upgradeCommand } from "./cliUpdate";
 
 const brew = (over: Partial<NonNullable<CliToolStatus["brew"]>> = {}) => ({
   name: "gh",
@@ -26,6 +26,21 @@ describe("cliUpdate", () => {
     expect(isOutdated({ name: "gh", available: true, brew: brew({ pinned: true }) })).toBe(false);
     expect(isOutdated({ name: "hc", available: true })).toBe(false);
     expect(upgradeCommand({ name: "hc", available: true })).toBeNull();
+  });
+
+  it("builds one upgrade-all command, formulae then casks", () => {
+    const gh = { name: "gh", available: true, brew: brew() };
+    const jq = { name: "jq", available: true, brew: brew({ name: "jq" }) };
+    const agy = { name: "agy", available: true, brew: brew({ name: "antigravity-cli", cask: true }) };
+    const pinned = { name: "rg", available: true, brew: brew({ name: "ripgrep", pinned: true }) };
+    const current = { name: "fd", available: true, brew: brew({ name: "fd", latest_version: null }) };
+    const hc = { name: "hc", available: true };
+    expect(upgradeAllCommand([gh, jq])).toBe("brew upgrade gh jq");
+    expect(upgradeAllCommand([agy])).toBe("brew upgrade --cask antigravity-cli");
+    expect(upgradeAllCommand([gh, agy, jq, pinned, current, hc])).toBe(
+      "brew upgrade gh jq; brew upgrade --cask antigravity-cli",
+    );
+    expect(upgradeAllCommand([pinned, current, hc])).toBeNull();
   });
 
   it("ranks missing over outdated for the sidebar dot", () => {

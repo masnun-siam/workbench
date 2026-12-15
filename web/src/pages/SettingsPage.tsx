@@ -34,7 +34,7 @@ import {
 import { api, getStoredToken, setStoredToken } from "../api";
 import { dictationManager } from "../lib/dictationManager";
 import { cliVersion } from "../lib/cliVersion";
-import { isOutdated, upgradeCommand } from "../lib/cliUpdate";
+import { isOutdated, upgradeAllCommand, upgradeCommand } from "../lib/cliUpdate";
 import { pinToDock } from "../lib/dockStore";
 import type { CliToolStatus } from "../types";
 import { formatNumber } from "../lib/format";
@@ -625,6 +625,22 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
       await api.sendPtyText(session.id, command);
       pinToDock({ kind: "pty", targetId: session.id, title: `Update ${t.name}` });
       setUpgrading((u) => ({ ...u, [t.name]: Date.now() }));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : `Could not start ${command}`);
+    }
+  };
+
+  const outdatedTools = (health?.tools ?? []).filter(isOutdated);
+  const upgradingAll = outdatedTools.some((t) => t.name in upgrading);
+  const startUpgradeAll = async () => {
+    const command = upgradeAllCommand(outdatedTools);
+    if (!command) return;
+    try {
+      const session = await api.createPtySession({ command: "shell", name: "Update CLIs" });
+      await api.sendPtyText(session.id, command);
+      pinToDock({ kind: "pty", targetId: session.id, title: "Update CLIs" });
+      const now = Date.now();
+      setUpgrading((u) => ({ ...u, ...Object.fromEntries(outdatedTools.map((t) => [t.name, now])) }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : `Could not start ${command}`);
     }
@@ -1277,14 +1293,32 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
             title="Local CLI tools"
             description="Command-line tools Workbench shells out to."
             actions={
-              <button type="button" onClick={() => void recheck()} disabled={rechecking} className={secondaryBtn}>
-                {rechecking ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              <div className="flex flex-wrap items-center gap-2">
+                {outdatedTools.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => void startUpgradeAll()}
+                    disabled={upgradingAll}
+                    title={`Run ${upgradeAllCommand(outdatedTools)} in a dock terminal`}
+                    className={`${secondaryBtn} whitespace-nowrap`}
+                  >
+                    {upgradingAll ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <ArrowUpCircle className="h-3.5 w-3.5" aria-hidden />
+                    )}
+                    {upgradingAll ? "Updating…" : `Update all (${outdatedTools.length})`}
+                  </button>
                 )}
-                Re-check
-              </button>
+                <button type="button" onClick={() => void recheck()} disabled={rechecking} className={secondaryBtn}>
+                  {rechecking ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                  Re-check
+                </button>
+              </div>
             }
           >
             {health?.tools ? (
