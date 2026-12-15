@@ -29,6 +29,8 @@ import { useAgentLaunch } from "../lib/agentLaunch";
 import { useConfirm } from "../lib/confirm";
 import { formatTime } from "../lib/format";
 import { useToast } from "../lib/toast";
+import { AgentSelect } from "./AgentSelect";
+import { agentLabel, useAgents } from "../lib/agents";
 import type {
   Engine,
   PermissionMode,
@@ -178,6 +180,7 @@ export function ScheduledRoutinesSection({
   onNavigate,
 }: ScheduledRoutinesSectionProps) {
   const qc = useQueryClient();
+  const agents = useAgents();
   const toast = useToast();
   const confirm = useConfirm();
   const launch = useAgentLaunch();
@@ -210,6 +213,7 @@ export function ScheduledRoutinesSection({
   const [makeTarget, setMakeTarget] = useState("");
   const [projectId, setProjectId] = useState("");
   const [engine, setEngine] = useState<Engine | "hermes">(defaultEngine);
+  const [model, setModel] = useState("");
   const [perm, setPerm] = useState<PermissionMode>(defaultPermissionMode);
   const [preset, setPreset] = useState<Preset>("weekdays");
   const [time, setTime] = useState("18:30");
@@ -306,6 +310,7 @@ export function ScheduledRoutinesSection({
     setMakeTarget(s.make_target || "");
     setProjectId(s.project_id || "");
     setEngine(s.engine);
+    setModel(s.model || "");
     setPerm(s.permission_mode);
     setPreset(s.schedule_preset);
     const parsed = parseTimeFromCron(s.cron_expr);
@@ -448,6 +453,7 @@ export function ScheduledRoutinesSection({
           make_target: kind === "make" ? makeTarget.trim() : "",
           project_id: projectId || null,
           engine,
+          model: engine === "hermes" ? "" : model,
           permission_mode: perm,
           schedule_preset: preset,
           cron_expr,
@@ -464,6 +470,7 @@ export function ScheduledRoutinesSection({
           make_target: kind === "make" ? makeTarget.trim() : null,
           project_id: projectId || null,
           engine,
+          model: engine === "hermes" || !model ? null : model,
           permission_mode: perm,
           schedule_preset: preset,
           cron_expr,
@@ -601,7 +608,7 @@ export function ScheduledRoutinesSection({
                     )}
                     {s.kind !== "make" && (
                       <span>
-                        {s.engine === "hermes" ? "Hermes" : s.engine === "agy" ? "Antigravity" : "Claude"}
+                        {s.engine === "hermes" ? "Hermes" : s.model ? `${agentLabel(agents, s.engine)} · ${s.model}` : agentLabel(agents, s.engine)}
                       </span>
                     )}
                   </div>
@@ -725,7 +732,10 @@ export function ScheduledRoutinesSection({
                       onClick={() => {
                         setKind(k);
                         if (k === "frontdoor") setEngine("hermes");
-                        else if (engine === "hermes") setEngine(defaultEngine);
+                        else if (engine === "hermes") {
+                          setEngine(defaultEngine);
+                          setModel("");
+                        }
                       }}
                       className={`hit-target inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-caption font-medium transition ${
                         active ? "bg-accent text-surface" : "text-fg-muted hover:bg-raised hover:text-fg"
@@ -829,23 +839,26 @@ export function ScheduledRoutinesSection({
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <span className="block text-caption text-fg-muted">Engine</span>
-                    <Select
-                      value={engine}
-                      onChange={(e) => setEngine(e.target.value as Engine | "hermes")}
-                      className={SELECT_CLS}
-                    >
-                      {kind === "frontdoor" ? (
-                        <>
-                          <option value="hermes">Hermes (Free)</option>
-                          <option value="claude">Claude</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="claude">Claude</option>
-                          <option value="agy">Antigravity</option>
-                        </>
-                      )}
-                    </Select>
+                    {kind === "frontdoor" ? (
+                      <Select
+                        value={engine}
+                        onChange={(e) => setEngine(e.target.value as Engine | "hermes")}
+                        className={SELECT_CLS}
+                      >
+                        <option value="hermes">Hermes (Free)</option>
+                        <option value="claude">Claude</option>
+                      </Select>
+                    ) : (
+                      <AgentSelect
+                        value={{ engine, model: model || undefined }}
+                        onChange={(c) => {
+                          setEngine(c.engine);
+                          setModel(c.model ?? "");
+                        }}
+                        withModels
+                        className={SELECT_CLS}
+                      />
+                    )}
                   </div>
                   <div className="space-y-1">
                     <span className="block text-caption text-fg-muted">Permissions</span>

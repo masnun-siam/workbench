@@ -2,7 +2,6 @@
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import Select from "../components/Select";
 import {
   AlertCircle,
   ArrowRight,
@@ -45,6 +44,7 @@ import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
 import { ProjectLabel, useGlobalProject } from "../components/ui/ProjectScope";
 import { Switch } from "../components/ui/Switch";
 import { ErrorState } from "../components/ui/ListState";
+import { EngineSelect } from "../components/AgentSelect";
 
 interface CommandCenterPageProps {
   projects: ProjectRecord[];
@@ -312,17 +312,14 @@ export function CommandCenterPage({
           </div>
           <div className="flex w-full flex-wrap items-end gap-2 sm:w-auto">
             <Field label="Engine" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
-              <Select
+              <EngineSelect
                 value={engine}
-                onChange={(e) => {
+                onChange={(v) => {
                   userTouchedEngineRef.current = true;
-                  setEngine(e.target.value as Engine);
+                  setEngine(v);
                 }}
                 className="w-full min-w-0 rounded-md border border-line bg-surface px-2 text-caption text-fg outline-none"
-              >
-                <option value="claude">Claude</option>
-                <option value="agy">Antigravity</option>
-              </Select>
+              />
             </Field>
             <Field label="Permission mode" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
               <PermissionModeSelect

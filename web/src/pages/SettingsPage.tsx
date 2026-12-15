@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
+import { AgentEndpointsCard } from "../components/AgentEndpointsCard";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
 import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
@@ -52,6 +53,7 @@ import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
 import { PERMISSION_MODES } from "../lib/permissionMode";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Switch } from "../components/ui/Switch";
+import { EngineSelect } from "../components/AgentSelect";
 import {
   Callout,
   SaveHint,
@@ -67,7 +69,6 @@ import type {
   DictationProviderId,
   DictationSettings,
   DictationStatusResponse,
-  Engine,
   LocalModelStatus,
   HealthResponse,
   JevUsage,
@@ -99,6 +100,7 @@ function formatMb(bytes: number): string {
 
 type SectionId =
   | "general"
+  | "agents"
   | "notes"
   | "assistant"
   | "automation"
@@ -123,6 +125,13 @@ const SECTIONS: SectionDef[] = [
     icon: SlidersHorizontal,
     description: "Agent defaults and the folders Workbench scans for projects.",
     keys: ["default_engine", "default_permission_mode", "max_parallel", "workspace_roots"],
+  },
+  {
+    id: "agents",
+    label: "Agents",
+    icon: Bot,
+    description: "OpenAI-compatible endpoints and models for the opencode agent.",
+    keys: [],
   },
   {
     id: "dictation",
@@ -207,6 +216,7 @@ function loadStoredSection(): SectionId | null {
 const CLI_INFO: Record<string, string> = {
   claude: "Claude Code, the default agent engine.",
   agy: "Antigravity, the alternative agent engine.",
+  opencode: "opencode, the agent engine for OpenAI-compatible endpoints.",
   hc: "Runs and tracks agent sessions.",
   gh: "GitHub CLI for issues and pull requests.",
   slackcli: "Reads and posts Slack messages.",
@@ -670,14 +680,11 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
             <Card title="Agent defaults" description="Used when starting a run without picking these explicitly.">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Default engine">
-                  <Select
+                  <EngineSelect
                     value={form.default_engine}
-                    onChange={(e) => setForm({ ...form, default_engine: e.target.value as Engine })}
+                    onChange={(v) => setForm({ ...form, default_engine: v })}
                     className={inputCls}
-                  >
-                    <option value="claude">Claude Code</option>
-                    <option value="agy">Antigravity (agy)</option>
-                  </Select>
+                  />
                 </Field>
                 <Field label="Default permission mode">
                   <PermissionModeSelect
@@ -760,6 +767,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           </>
         );
 
+      case "agents":
+        return <AgentEndpointsCard />;
       case "dictation":
         return (
           <>

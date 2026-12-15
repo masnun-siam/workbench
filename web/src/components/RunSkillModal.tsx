@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, Pin, Play } from "lucide-react";
 import { api } from "../api";
-import Select from "./Select";
+import { AgentSelect } from "./AgentSelect";
 import { VoiceTextarea } from "./DictationControls";
 import { Dialog } from "./ui/Dialog";
 import { Field } from "./ui/Field";
@@ -12,6 +12,7 @@ import { PermissionModeSelect } from "./ui/PermissionModeSelect";
 import { Switch } from "./ui/Switch";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { ProjectLabel } from "./ui/ProjectScope";
+import type { AgentChoice } from "../lib/agents";
 import type { Engine, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 
 interface RunSkillModalProps {
@@ -28,6 +29,7 @@ interface RunSkillModalProps {
     skill_id: string;
     prompt: string;
     engine: Engine;
+    model?: string;
     permission_mode: PermissionMode;
     title: string;
   }) => Promise<void>;
@@ -35,6 +37,7 @@ interface RunSkillModalProps {
     title: string;
     skill_id: string;
     engine: Engine;
+    model?: string;
     project_id?: string | null;
     permission_mode: PermissionMode;
     default_args: string;
@@ -61,7 +64,7 @@ export function RunSkillModal({
   const launch = useAgentLaunch();
   const qc = useQueryClient();
   const [home, setHome] = useState(false);
-  const [engine, setEngine] = useState<Engine>(defaultEngine);
+  const [agent, setAgent] = useState<AgentChoice>({ engine: defaultEngine });
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaultPermissionMode);
   const [argsText, setArgsText] = useState("");
   const [pinning, setPinning] = useState(false);
@@ -71,7 +74,7 @@ export function RunSkillModal({
 
   useEffect(() => {
     if (skill) {
-      setEngine(defaultEngine);
+      setAgent({ engine: defaultEngine });
       setPermissionMode(defaultPermissionMode);
       setArgsText("");
       setPinTitle(skill.name.replace(/-/g, " "));
@@ -96,13 +99,14 @@ export function RunSkillModal({
         skillOrPrompt: skill.command,
         args: argsText.trim() || undefined,
         repo,
-        engine,
+        engine: agent.engine,
         start: async () => {
           const created = await api.createRun({
             project_id: projectId,
             skill_id: skill.id,
             prompt: argsText,
-            engine,
+            engine: agent.engine,
+            model: agent.model,
             permission_mode: permissionMode,
             title: argsText.trim() ? `${skill.command} ${argsText.trim()}` : skill.command,
           });
@@ -124,7 +128,8 @@ export function RunSkillModal({
       await onPin({
         title: pinTitle.trim() || skill.name,
         skill_id: skill.id,
-        engine,
+        engine: agent.engine,
+        model: agent.model,
         project_id: projectId,
         permission_mode: permissionMode,
         default_args: argsText,
@@ -183,10 +188,7 @@ export function RunSkillModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Agent engine">
-              <Select value={engine} onChange={(e) => setEngine(e.target.value as Engine)} className={fieldCls}>
-                <option value="claude">Claude Code</option>
-                <option value="agy">Antigravity (agy)</option>
-              </Select>
+              <AgentSelect value={agent} onChange={setAgent} withModels className={fieldCls} />
             </Field>
             <Field label="Permission mode">
               <PermissionModeSelect value={permissionMode} onChange={setPermissionMode} className={fieldCls} />

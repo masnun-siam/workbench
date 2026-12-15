@@ -12,6 +12,7 @@ import { humanizeToolName } from "../lib/humanizeToolName";
 import { formatToolOutput, ToolInputView } from "./ToolDetails";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { markFrontdoorActivity } from "../lib/frontdoorSession";
+import { EngineSelect } from "./AgentSelect";
 
 const NOISE = new Set(["stream_event", "rate_limit_event", "tool_progress", "system", "thinking", "step_update", "init"]);
 
@@ -306,7 +307,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   const [escalating, setEscalating] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [handoffProjectId, setHandoffProjectId] = useState("");
-  const [handoffEngine, setHandoffEngine] = useState<"claude" | "agy">("claude");
+  const [handoffEngine, setHandoffEngine] = useState<string>("claude");
   const [handoffExtra, setHandoffExtra] = useState("");
   const [handoffLaunching, setHandoffLaunching] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -913,14 +914,11 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
-              <select
+              <EngineSelect
                 value={handoffEngine}
-                onChange={(e) => setHandoffEngine(e.target.value as "claude" | "agy")}
+                onChange={setHandoffEngine}
                 className="control rounded-lg border border-line bg-surface px-2 text-caption text-fg"
-              >
-                <option value="claude">Claude</option>
-                <option value="agy">Antigravity</option>
-              </select>
+              />
             </div>
             <input
               type="text"

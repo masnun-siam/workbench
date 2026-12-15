@@ -54,6 +54,7 @@ import { ListSkeleton, Skeleton } from "./ui/Skeleton";
 import { PermissionModeChip } from "./ui/PermissionModeChip";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { ProjectMaintenanceModal, SyncOutcomeBadge } from "./ProjectMaintenanceModal";
+import { EngineSelect } from "./AgentSelect";
 
 interface ProjectSummaryPanelProps {
   project: ProjectRecord;
@@ -1163,14 +1164,11 @@ function StartReleaseModal({
           </label>
 
           <Field label="Engine">
-            <Select
+            <EngineSelect
               value={engine}
-              onChange={(e) => setEngine(e.target.value as Engine)}
+              onChange={setEngine}
               className="rounded-lg border border-line bg-raised px-2 text-caption text-fg"
-            >
-              <option value="claude">Claude</option>
-              <option value="agy">Agy</option>
-            </Select>
+            />
           </Field>
         </div>
       </div>

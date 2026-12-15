@@ -51,6 +51,8 @@ import { ListSkeleton } from "../components/ui/Skeleton";
 import { ProjectLabel } from "../components/ui/ProjectScope";
 import { Dialog } from "../components/ui/Dialog";
 import { PermissionModeChip } from "../components/ui/PermissionModeChip";
+import { EngineSelect } from "../components/AgentSelect";
+import { agentLabel, useAgents } from "../lib/agents";
 import type {
   Engine,
   NoteEntry,
@@ -219,6 +221,7 @@ export function NotesMeetingsPage({
   const toast = useToast();
   const confirm = useConfirm();
   const launch = useAgentLaunch();
+  const agents = useAgents();
   const isWide = useMediaQuery("(min-width: 1024px)");
   const isXl = useMediaQuery("(min-width: 1280px)");
 
@@ -704,7 +707,7 @@ export function NotesMeetingsPage({
       target: noteTitle,
       body: (
         <span className="inline-flex flex-wrap items-center gap-1.5">
-          Starts a new {dispatchEngine === "agy" ? "Antigravity" : "Claude Code"} run in
+          Starts a new {agentLabel(agents, dispatchEngine)} run in
           <PermissionModeChip mode="auto" />
           mode to apply these comments to the note.
         </span>
@@ -1223,18 +1226,15 @@ export function NotesMeetingsPage({
           ) : (
             <>
               <div className="flex gap-2">
-                <Select
+                <EngineSelect
                   aria-label="Agent engine"
                   value={dispatchEngine}
-                  onChange={(e) => {
+                  onChange={(v) => {
                     touchedEngineRef.current = true;
-                    setDispatchEngine(e.target.value as Engine);
+                    setDispatchEngine(v);
                   }}
                   className={`${inputCls} flex-1`}
-                >
-                  <option value="claude">Claude Code</option>
-                  <option value="agy">Antigravity</option>
-                </Select>
+                />
                 <button
                   disabled={copyableComments.length === 0}
                   onClick={handleCopyFeedback}

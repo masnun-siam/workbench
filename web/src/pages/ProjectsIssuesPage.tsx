@@ -53,6 +53,7 @@ import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
 import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
 import { ListSkeleton } from "../components/ui/Skeleton";
 import { Tabs } from "../components/ui/Tabs";
+import { EngineSelect } from "../components/AgentSelect";
 
 interface ProjectsIssuesPageProps {
   projects: ProjectRecord[];
@@ -1140,17 +1141,14 @@ export function ProjectsIssuesPage({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Engine">
-              <Select
+              <EngineSelect
                 value={dispatchEngine}
-                onChange={(e) => {
+                onChange={(v) => {
                   touchedEngineRef.current = true;
-                  setDispatchEngine(e.target.value as Engine);
+                  setDispatchEngine(v);
                 }}
                 className="w-full rounded-lg border border-line bg-surface px-2.5 text-body text-fg"
-              >
-                <option value="claude">Claude Code</option>
-                <option value="agy">Antigravity</option>
-              </Select>
+              />
             </Field>
             <Field label="Permissions">
               <PermissionModeSelect

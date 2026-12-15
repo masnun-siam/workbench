@@ -1,4 +1,22 @@
-export type Engine = "claude" | "agy";
+/** An agent adapter id from `GET /api/agents` ("claude", "agy", "opencode", ...). */
+export type Engine = string;
+
+export interface AgentInfo {
+  id: string;
+  label: string;
+  /** "native": the agent expands slash skills itself; "inline": Workbench hands it a skill.md. */
+  skill_delivery: "native" | "inline";
+  capabilities: { usage: boolean; models: boolean };
+}
+
+/** An OpenAI-compatible endpoint opencode runs against. The API key is never returned. */
+export interface AgentEndpoint {
+  id: string;
+  name: string;
+  base_url: string;
+  models: string[];
+  api_key_set: boolean;
+}
 export type PermissionMode = "accept-edits" | "auto" | "plan" | "bypass";
 
 export interface CliToolStatus {
@@ -209,7 +227,7 @@ export interface AgentUsageGroup {
 }
 
 export interface AgentUsage {
-  agent: "claude" | "agy";
+  agent: Engine;
   label: string;
   groups: AgentUsageGroup[];
   fetched_at: string | null;
@@ -281,6 +299,8 @@ export interface PinnedAction {
   title: string;
   skill_id: string;
   engine: Engine;
+  /** "<endpoint>/<model>" for engines with model choice (opencode). */
+  model?: string | null;
   project_id?: string | null;
   permission_mode: PermissionMode;
   prompt_template?: string | null;
@@ -414,6 +434,10 @@ export interface RunRecord {
   title: string;
   prompt: string;
   engine: Engine;
+  /** "<endpoint>/<model>" for engines with model choice (opencode). */
+  model?: string | null;
+  /** The skill.md Workbench wrote for an inline-skill engine. */
+  skill_path?: string | null;
   mode: string;
   permission_mode: string;
   status: RunStatus;
@@ -1567,6 +1591,7 @@ export interface ScheduledRoutine {
   make_target?: string | null;
   project_id?: string | null;
   engine: Engine | "hermes";
+  model?: string | null;
   permission_mode: PermissionMode;
   schedule_preset: "daily" | "weekdays" | "weekly" | "monthly" | "cron";
   cron_expr: string;
