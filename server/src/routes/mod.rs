@@ -264,6 +264,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/frontdoor/chats/{id}/cancel", post(frontdoor::cancel_chat))
         .route("/api/frontdoor/chats/{id}/retry-claude", post(frontdoor::retry_with_claude))
         .route("/api/frontdoor/chats/{id}/handoff", post(frontdoor::handoff_to_run))
+        .route("/api/frontdoor/mention", post(frontdoor::mention))
+        .route("/api/mentions/files", get(frontdoor::mention_files))
         .route(
             "/api/frontdoor/assets",
             post(frontdoor::upload_asset)

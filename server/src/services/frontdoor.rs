@@ -360,6 +360,23 @@ pub async fn create_chat(
     context: Option<Value>,
     attachments: Vec<Attachment>,
 ) -> AppResult<RunRecord> {
+    create_chat_with(state, message, None, None, None, engine, model, context, attachments).await
+}
+
+/// `create_chat` with hidden prompt text (`extra`, sent to the model but not shown as the
+/// user's message), a `mention` record for the UI and an optional title.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_chat_with(
+    state: &AppState,
+    message: &str,
+    extra: Option<&str>,
+    mention: Option<Value>,
+    title: Option<String>,
+    engine: Option<&str>,
+    model: Option<&str>,
+    context: Option<Value>,
+    attachments: Vec<Attachment>,
+) -> AppResult<RunRecord> {
     if message.trim().is_empty() && attachments.is_empty() {
         return Err(AppError::BadRequest("Message cannot be empty".into()));
     }
@@ -369,15 +386,17 @@ pub async fn create_chat(
     }
     let dir = frontdoor_dir(state);
     std::fs::create_dir_all(&dir).map_err(|e| AppError::Internal(e.into()))?;
-    let title: String = message
-        .trim()
-        .lines()
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Image attachment")
-        .chars()
-        .take(80)
-        .collect();
+    let title: String = title.unwrap_or_else(|| {
+        message
+            .trim()
+            .lines()
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Image attachment")
+            .chars()
+            .take(80)
+            .collect()
+    });
     let mut rec = make_run_record(
         None,
         dir.to_string_lossy().to_string(),
@@ -393,7 +412,7 @@ pub async fn create_chat(
     );
     rec.mode = "frontdoor".into();
     let saved = state.runner.create_and_maybe_start(rec, false).await?;
-    start_turn(state, &saved.id, message, Some(eng), model, context, attachments).await?;
+    start_turn_with(state, &saved.id, message, extra, mention, Some(eng), model, context, attachments).await?;
     Ok(sqlx::query_as("SELECT * FROM runs WHERE id = ?").bind(&saved.id).fetch_one(&state.pool).await?)
 }
 
@@ -402,6 +421,24 @@ pub async fn start_turn(
     state: &AppState,
     chat_id: &str,
     message: &str,
+    engine: Option<&str>,
+    model: Option<&str>,
+    context: Option<Value>,
+    attachments: Vec<Attachment>,
+) -> AppResult<()> {
+    start_turn_with(state, chat_id, message, None, None, engine, model, context, attachments).await
+}
+
+/// `start_turn` plus `extra`: text appended to the prompt but kept out of the shown message
+/// (an `@frontdoor` hand-off's run context and file contents), and a `mention` record
+/// (`{run_id, files}`) stored on the user_message event for the UI.
+#[allow(clippy::too_many_arguments)]
+pub async fn start_turn_with(
+    state: &AppState,
+    chat_id: &str,
+    message: &str,
+    extra: Option<&str>,
+    mention: Option<Value>,
     engine: Option<&str>,
     model: Option<&str>,
     context: Option<Value>,
@@ -455,7 +492,8 @@ pub async fn start_turn(
                 "tier": if chat_engine == "hermes" { Some(hermes_tier.as_str()) } else { None },
                 "reasoning_effort": if chat_engine == "hermes" { Some(reasoning_effort) } else { None },
                 "tools": tools,
-                "tools_reason": tools_reason
+                "tools_reason": tools_reason,
+                "mention": mention
             }),
             None,
         )
@@ -483,6 +521,9 @@ pub async fn start_turn(
         } else {
             body = format!("{body}\n\n{}", lines.join("\n"));
         }
+    }
+    if let Some(x) = extra.map(str::trim).filter(|x| !x.is_empty()) {
+        body = format!("{body}\n\n{x}");
     }
     let prompt = match ctx_block {
         Some(c) => format!("{c}\n\n{body}"),

@@ -183,6 +183,8 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("POST /api/frontdoor/chats/{id}/cancel", "front-door chat REST (UI only)"),
     ("POST /api/frontdoor/chats/{id}/retry-claude", "front-door chat REST (UI only): escalate chat to Claude"),
     ("POST /api/frontdoor/chats/{id}/handoff", "front-door chat REST (UI only): promote chat to an agent run"),
+    ("POST /api/frontdoor/mention", "UI only: @frontdoor hand-off from an agent input"),
+    ("GET /api/mentions/files", "UI only: @ file suggestions for agent inputs"),
     ("POST /api/frontdoor/assets", "front-door chat REST (UI only): binary image upload"),
     ("GET /api/frontdoor/assets/{id}", "front-door chat REST (UI only): binary image download"),
     ("GET /api/frontdoor/hermes/status", "UI-only Hermes front-door status & free-model chain"),
