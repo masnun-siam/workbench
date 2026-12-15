@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod android;
 pub mod attention;
 pub mod dictation;
@@ -82,6 +83,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ws/dictate", get(dictation::ws_dictate))
         .route("/api/jev/usage", get(system::jev_usage))
         .route("/api/agents/usage", get(system::agents_usage))
+        .route("/api/agents", get(agents::list_agents))
+        .route(
+            "/api/agent-endpoints",
+            get(agents::list_endpoints).post(agents::create_endpoint),
+        )
+        .route(
+            "/api/agent-endpoints/{id}",
+            patch(agents::update_endpoint).delete(agents::delete_endpoint),
+        )
         .route("/api/jev/route", post(jev::route))
         .route("/api/skills/suggest", post(skills::suggest_skills))
         .route("/api/vibexp/dupe-check", post(ops::vibexp_dupe_check))

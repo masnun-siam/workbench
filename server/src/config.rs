@@ -68,6 +68,9 @@ pub struct FileConfig {
     pub dictation_api_keys: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub frontdoor_api_keys: BTreeMap<String, String>,
+    /// API keys of the OpenAI-compatible endpoints opencode runs against, by endpoint id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_endpoint_api_keys: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hermes_bin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,6 +298,25 @@ impl AppConfig {
             }
         }
         self.write_file_config(&cfg)
+    }
+
+    /// Stores (or, with an empty/None key, removes) the API key of an agent endpoint.
+    pub fn write_agent_endpoint_api_key(&self, endpoint_id: &str, api_key: Option<&str>) -> anyhow::Result<()> {
+        let mut cfg = self.read_file_config();
+        match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(key) => {
+                cfg.agent_endpoint_api_keys.insert(endpoint_id.to_string(), key.to_string());
+            }
+            None => {
+                cfg.agent_endpoint_api_keys.remove(endpoint_id);
+            }
+        }
+        self.write_file_config(&cfg)
+    }
+
+    /// All agent endpoint API keys by endpoint id (never sent to the web).
+    pub fn agent_endpoint_api_keys(&self) -> BTreeMap<String, String> {
+        self.read_file_config().agent_endpoint_api_keys
     }
 
     pub fn write_hermes_bin(&self, bin: Option<&str>) -> anyhow::Result<()> {

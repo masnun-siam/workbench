@@ -58,6 +58,8 @@ pub struct CreatePinnedActionReq {
     pub title: String,
     pub skill_id: String,
     pub engine: String,
+    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    pub model: Option<String>,
     pub project_id: Option<String>,
     pub permission_mode: Option<String>,
     pub prompt_template: Option<String>,
@@ -500,12 +502,10 @@ pub async fn create_pinned_action(
     if req.skill_id.trim().is_empty() {
         return Err(AppError::BadRequest("skill_id cannot be empty".to_string()));
     }
-    if !matches!(req.engine.as_str(), "claude" | "agy") {
-        return Err(AppError::BadRequest(format!(
-            "Invalid engine '{}': must be 'claude' or 'agy'",
-            req.engine
-        )));
-    }
+    crate::services::adapters::require(&req.engine).map_err(AppError::BadRequest)?;
+    let model = crate::services::agent_endpoints::validate_model(&state.pool, &req.engine, req.model.as_deref())
+        .await
+        .map_err(AppError::BadRequest)?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let perm = req.permission_mode.unwrap_or_else(|| "auto".to_string());
@@ -516,8 +516,8 @@ pub async fn create_pinned_action(
     }
 
     sqlx::query(
-        "INSERT INTO pinned_actions (id, title, skill_id, engine, project_id, permission_mode, prompt_template, default_args, sort_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+        "INSERT INTO pinned_actions (id, title, skill_id, engine, project_id, permission_mode, prompt_template, default_args, sort_order, created_at, model)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
     )
     .bind(&id)
     .bind(&req.title)
@@ -528,6 +528,7 @@ pub async fn create_pinned_action(
     .bind(&req.prompt_template)
     .bind(&req.default_args)
     .bind(&now)
+    .bind(&model)
     .execute(&state.pool)
     .await?;
 

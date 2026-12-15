@@ -33,6 +33,9 @@ pub struct PinnedActionRecord {
     pub default_args: Option<String>,
     pub sort_order: i64,
     pub created_at: String,
+    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    #[sqlx(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -45,6 +48,8 @@ pub struct DispatchBatchRecord {
     pub max_parallel: i64,
     pub status: String,
     pub created_at: String,
+    #[sqlx(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -88,6 +93,15 @@ pub struct RunRecord {
     /// Nudges typed into this idle session since the user last wrote to it; see idle_nudge.rs.
     #[sqlx(default)]
     pub idle_nudges: i64,
+    /// `<endpoint>/<model>` for engines with model choice (opencode); reused on resume.
+    #[sqlx(default)]
+    pub model: Option<String>,
+    /// `skill.md` Workbench wrote for an engine with inline skill delivery (audit).
+    #[sqlx(default)]
+    pub skill_path: Option<String>,
+    /// The prompt actually typed into the agent, when it differs from `prompt` (inline skills).
+    #[sqlx(default)]
+    pub sent_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -153,7 +167,7 @@ pub struct WorkbenchSettings {
     pub workspace_roots: Vec<String>,
     pub obsidian_vault_path: String,
     pub meeting_manager_folder: String,
-    pub default_engine: String,          // "claude" | "agy"
+    pub default_engine: String,          // an adapter id: see services/adapters
     pub default_permission_mode: String, // "accept-edits" | "auto" | "plan" | "bypass"
     pub max_parallel: i64,
     /// Make targets the MCP `make_run` tool may start without a confirmation.

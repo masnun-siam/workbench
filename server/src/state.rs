@@ -31,6 +31,7 @@ impl AppState {
         let runner = RunManager::new(pool.clone());
         let pty = PtyManager::new();
         runner.set_pty(Arc::clone(&pty));
+        runner.set_config(config.clone());
         let slack = SlackService::new();
         let local_stt = Arc::new(LocalStt::new(config.models_dir()));
         let initial_skills = skills::discover_skills();

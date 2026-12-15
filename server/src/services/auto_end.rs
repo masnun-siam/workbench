@@ -386,6 +386,9 @@ mod tests {
             idle_since: idle.map(str::to_string),
             auto_end_checked_at: checked.map(str::to_string),
             idle_nudges: 0,
+            model: None,
+            skill_path: None,
+            sent_prompt: None,
         }
     }
 

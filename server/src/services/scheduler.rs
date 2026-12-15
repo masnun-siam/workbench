@@ -47,6 +47,9 @@ pub struct ScheduledRoutine {
     /// kind=slack: recipient override (default: the template's recipient).
     pub slack_recipient_id: Option<String>,
     pub slack_recipient_label: Option<String>,
+    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    #[sqlx(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -379,7 +382,7 @@ pub async fn execute_schedule(
         sched.prompt.clone()
     };
 
-    let record = make_run_record(
+    let mut record = make_run_record(
         sched.project_id.clone(),
         repo_path,
         sched.skill_id.clone(),
@@ -392,6 +395,7 @@ pub async fn execute_schedule(
         None,
         false,
     );
+    record.model = sched.model.clone().filter(|m| !m.trim().is_empty());
 
     let saved = state.runner.create_and_maybe_start(record, true).await?;
     sqlx::query(
@@ -628,6 +632,7 @@ mod tests {
             slack_template_id: None,
             slack_recipient_id: None,
             slack_recipient_label: None,
+            model: None,
         };
 
         let err = execute_schedule(&state, &sched, false)

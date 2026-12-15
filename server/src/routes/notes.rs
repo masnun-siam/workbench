@@ -637,9 +637,7 @@ pub async fn dispatch_comments(
     };
 
     let engine = req.engine.unwrap_or(settings.default_engine);
-    if !matches!(engine.as_str(), "claude" | "agy") {
-        return Err(AppError::BadRequest(format!("Invalid engine: {engine}")));
-    }
+    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
     let perm = req
         .permission_mode
         .unwrap_or_else(|| "auto".to_string());

@@ -38,6 +38,8 @@ pub struct CreateScheduleReq {
     pub slack_template_id: Option<String>,
     pub slack_recipient_id: Option<String>,
     pub slack_recipient_label: Option<String>,
+    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +60,8 @@ pub struct UpdateScheduleReq {
     pub slack_template_id: Option<String>,
     pub slack_recipient_id: Option<String>,
     pub slack_recipient_label: Option<String>,
+    /// `<endpoint>/<model>`; an empty string clears it.
+    pub model: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -115,8 +119,8 @@ pub async fn create_schedule(
         "INSERT INTO scheduled_routines
          (id, name, description, kind, skill_id, prompt, make_source, make_target, project_id,
           engine, permission_mode, schedule_preset, cron_expr, enabled, builtin, created_at, updated_at,
-          slack_template_id, slack_recipient_id, slack_recipient_label)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
+          slack_template_id, slack_recipient_id, slack_recipient_label, model)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(req.name.trim())
@@ -137,6 +141,7 @@ pub async fn create_schedule(
     .bind(opt(&req.slack_template_id))
     .bind(opt(&req.slack_recipient_id))
     .bind(opt(&req.slack_recipient_label))
+    .bind(opt(&req.model))
     .execute(&state.pool)
     .await?;
 
@@ -208,6 +213,9 @@ pub async fn update_schedule(
     if let Some(v) = req.slack_recipient_label {
         existing.slack_recipient_label = opt(v);
     }
+    if let Some(v) = req.model {
+        existing.model = opt(v);
+    }
     if let Some(enabled) = req.enabled {
         existing.enabled = if enabled { 1 } else { 0 };
     }
@@ -220,7 +228,7 @@ pub async fn update_schedule(
              make_source = ?, make_target = ?, project_id = ?, engine = ?,
              permission_mode = ?, schedule_preset = ?, cron_expr = ?,
              enabled = ?, updated_at = ?,
-             slack_template_id = ?, slack_recipient_id = ?, slack_recipient_label = ?
+             slack_template_id = ?, slack_recipient_id = ?, slack_recipient_label = ?, model = ?
          WHERE id = ?",
     )
     .bind(&existing.name)
@@ -240,6 +248,7 @@ pub async fn update_schedule(
     .bind(&existing.slack_template_id)
     .bind(&existing.slack_recipient_id)
     .bind(&existing.slack_recipient_label)
+    .bind(&existing.model)
     .bind(&id)
     .execute(&state.pool)
     .await?;

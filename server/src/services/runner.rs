@@ -47,6 +47,8 @@ pub struct RunManager {
     pty: std::sync::OnceLock<Arc<crate::services::pty::PtyManager>>,
     /// Serialises transcript ingestion per run (watcher tick vs. reconcile).
     ingest_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    /// App config (set once at startup): adapters read endpoint API keys from it.
+    config: std::sync::OnceLock<crate::config::AppConfig>,
 }
 
 impl RunManager {
@@ -57,7 +59,12 @@ impl RunManager {
             queue_notify: Arc::new(Notify::new()),
             pty: std::sync::OnceLock::new(),
             ingest_locks: DashMap::new(),
+            config: std::sync::OnceLock::new(),
         })
+    }
+
+    pub fn set_config(&self, config: crate::config::AppConfig) {
+        let _ = self.config.set(config);
     }
 
     pub fn set_pty(&self, pty: Arc<crate::services::pty::PtyManager>) {
@@ -117,7 +124,8 @@ impl RunManager {
     }
 
     async fn open_terminal_with(self: &Arc<Self>, run_id: &str, prompt: Option<&str>) -> anyhow::Result<RunRecord> {
-        use crate::services::pty::{interactive_argv, resume_argv, PtyLaunch};
+        use crate::services::adapters::{self, EnvCtx, LaunchReq, ResumeReq, SkillDelivery};
+        use crate::services::pty::PtyLaunch;
         let run = self.load(run_id).await?;
 
         if self.terminal_alive(&run).await {
@@ -128,16 +136,41 @@ impl RunManager {
             return Ok(run);
         }
 
+        let adapter = adapters::require(&run.engine).map_err(|e| anyhow::anyhow!(e))?;
         let fresh = run.started_at.is_none();
         let mut session_id = run.provider_session_id.clone().filter(|s| !s.is_empty());
         let mut cursor = run.transcript_cursor;
+        let mut sent_prompt = run.sent_prompt.clone();
+        let mut skill_path = run.skill_path.clone();
         let (argv, event_kind) = if fresh {
-            if run.engine == "claude" && session_id.is_none() {
+            if adapter.assigns_session_id() && session_id.is_none() {
                 session_id = Some(Uuid::new_v4().to_string());
             }
-            cursor = Some(if run.engine == "agy" { -1 } else { 0 });
+            cursor = Some(adapter.initial_cursor());
+            // Agents that cannot expand a slash skill get it as a file to read.
+            let mut typed = run.prompt.clone();
+            if adapter.skill_delivery() == SkillDelivery::Inline {
+                if let Some(path) = adapters::skill_inline::run_skill_path(&run.id) {
+                    let skills = super::skills::discover_skills();
+                    match adapters::skill_inline::deliver(&run.prompt, &skills, adapter.tool_preamble(), &path) {
+                        Ok(Some(d)) => {
+                            typed = d.prompt.clone();
+                            sent_prompt = Some(d.prompt);
+                            skill_path = Some(d.skill_md.to_string_lossy().to_string());
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::warn!(run = %run.id, error = ?e, "could not write skill.md; sending the prompt as is"),
+                    }
+                }
+            }
             (
-                interactive_argv(&run.engine, &run.prompt, &run.permission_mode, session_id.as_deref()),
+                adapter.launch_argv(&LaunchReq {
+                    prompt: &typed,
+                    permission_mode: &run.permission_mode,
+                    cwd: &run.repo_path,
+                    model: run.model.as_deref(),
+                    session_id: session_id.as_deref(),
+                }),
                 "terminal_started",
             )
         } else {
@@ -146,16 +179,29 @@ impl RunManager {
             };
             if cursor.is_none() {
                 // An old headless run: its history is already in the timeline.
-                cursor = Some(transcript_end(&run.engine, &run.repo_path, &sid).await);
+                cursor = Some(adapter.transcript_end(&run.repo_path, &sid).await);
             }
-            (resume_argv(&run.engine, &sid, &run.permission_mode, prompt), "terminal_resumed")
+            (
+                adapter.resume_argv(&ResumeReq {
+                    session_id: &sid,
+                    permission_mode: &run.permission_mode,
+                    cwd: &run.repo_path,
+                    model: run.model.as_deref(),
+                    prompt,
+                }),
+                "terminal_resumed",
+            )
         };
 
+        let env = adapter
+            .extra_env(&EnvCtx { pool: &self.pool, config: self.config.get() }, &run)
+            .await?;
         let pty = self.pty()?;
         let launch = PtyLaunch {
             argv,
             command_label: run.engine.clone(),
             labels: vec![("workbench_run".to_string(), run.id.clone())],
+            env,
         };
         let name = format!("wb-{}", &run.id[..8.min(run.id.len())]);
         let info = pty.launch(&run.repo_path, launch, Some(&name), 120, 32).await?;
@@ -165,19 +211,24 @@ impl RunManager {
             "UPDATE runs SET status = 'interactive',
              mode = CASE WHEN mode IN ('coordinator', 'proxy') THEN mode ELSE 'interactive' END, pty_session_id = ?, provider_session_id = ?,
              transcript_cursor = ?, activity = 'working', started_at = COALESCE(started_at, ?), finished_at = NULL,
-             pending_question_json = NULL, idle_since = NULL, auto_end_checked_at = NULL WHERE id = ?",
+             pending_question_json = NULL, idle_since = NULL, auto_end_checked_at = NULL,
+             sent_prompt = ?, skill_path = ? WHERE id = ?",
         )
         .bind(&info.id)
         .bind(&session_id)
         .bind(cursor)
         .bind(&now)
+        .bind(&sent_prompt)
+        .bind(&skill_path)
         .bind(run_id)
         .execute(&self.pool)
         .await?;
         let seq = self.next_seq(run_id).await;
-        let _ = self
-            .record_event(run_id, seq, event_kind, json!({ "terminal": info.id, "backend": info.backend }), None)
-            .await;
+        let mut payload = json!({ "terminal": info.id, "backend": info.backend });
+        if let Some(p) = &skill_path {
+            payload["skill_md"] = json!(p);
+        }
+        let _ = self.record_event(run_id, seq, event_kind, payload, None).await;
         self.emit(RunStreamItem::status(run_id, "interactive", None));
         self.load(run_id).await
     }
@@ -300,110 +351,36 @@ impl RunManager {
         // Re-read: the cursor may have moved while we waited for the lock.
         let run = self.load(&run.id).await?;
         let Some(cursor) = run.transcript_cursor else { return Ok(()) };
-        if run.engine == "agy" {
-            self.ingest_agy(&run, cursor).await
+        let Some(adapter) = super::adapters::get(&run.engine) else { return Ok(()) };
+        let claimed: Vec<String> = if run.provider_session_id.as_deref().is_none_or(str::is_empty) {
+            sqlx::query_as::<_, (String,)>(
+                "SELECT provider_session_id FROM runs WHERE engine = ? AND provider_session_id IS NOT NULL",
+            )
+            .bind(&run.engine)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|r| r.0)
+            .collect()
         } else {
-            self.ingest_claude(&run, cursor).await
-        }
-    }
-
-    async fn ingest_claude(&self, run: &RunRecord, cursor: i64) -> anyhow::Result<()> {
-        let Some(sid) = run.provider_session_id.as_deref() else { return Ok(()) };
-        let Some(path) = transcript::claude_transcript_path(&run.repo_path, sid) else { return Ok(()) };
-        let len = tokio::fs::metadata(&path).await?.len() as i64;
-        if len <= cursor {
-            return Ok(());
-        }
-        use tokio::io::{AsyncReadExt, AsyncSeekExt};
-        let mut f = tokio::fs::File::open(&path).await?;
-        f.seek(std::io::SeekFrom::Start(cursor as u64)).await?;
-        let mut buf = Vec::with_capacity((len - cursor) as usize);
-        f.take((len - cursor) as u64).read_to_end(&mut buf).await?;
-        // Only whole lines; a partial last line is read on the next tick.
-        let Some(last_nl) = buf.iter().rposition(|b| *b == b'\n') else { return Ok(()) };
-        let complete = &buf[..=last_nl];
-        let mut events = Vec::new();
-        for line in complete.split(|b| *b == b'\n') {
-            let Ok(line) = std::str::from_utf8(line) else { continue };
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(ev) = transcript::map_claude_line(line, &run.prompt) {
-                events.push((ev, Some(line.to_string())));
-            }
-        }
-        self.apply_transcript_events(run, events, cursor + complete.len() as i64).await
-    }
-
-    async fn ingest_agy(&self, run: &RunRecord, cursor: i64) -> anyhow::Result<()> {
-        let Some(dir) = transcript::agy_conversations_dir() else { return Ok(()) };
-        let conv_id = match run.provider_session_id.clone().filter(|s| !s.is_empty()) {
-            Some(id) => id,
-            None => {
-                let since = run
-                    .started_at
-                    .as_deref()
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                    .map(|t| std::time::SystemTime::from(t) - std::time::Duration::from_secs(10))
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                let claimed: Vec<String> = sqlx::query_as::<_, (String,)>(
-                    "SELECT provider_session_id FROM runs WHERE engine = 'agy' AND provider_session_id IS NOT NULL",
-                )
-                .fetch_all(&self.pool)
-                .await?
-                .into_iter()
-                .map(|r| r.0)
-                .collect();
-                let Some(id) =
-                    transcript::discover_agy_conversation(&run.repo_path, &run.prompt, since, &claimed).await
-                else {
-                    return Ok(());
-                };
-                sqlx::query("UPDATE runs SET provider_session_id = ? WHERE id = ?")
-                    .bind(&id)
-                    .bind(&run.id)
-                    .execute(&self.pool)
-                    .await?;
-                let pending = run
-                    .pending_question_json
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str(s).ok());
-                self.emit(RunStreamItem::status(&run.id, &run.status, pending));
-                id
-            }
+            Vec::new()
         };
-        let path = dir.join(format!("{conv_id}.db"));
-        self.ingest_agy_from_path(run, &path, cursor).await
-    }
-
-    async fn ingest_agy_from_path(
-        &self,
-        run: &RunRecord,
-        path: &std::path::Path,
-        cursor: i64,
-    ) -> anyhow::Result<()> {
-        if !path.is_file() {
-            return Ok(());
+        let sent_prompt = run.sent_prompt.clone().unwrap_or_else(|| run.prompt.clone());
+        let ctx = super::adapters::PollCtx { run: &run, cursor, claimed: &claimed, sent_prompt: &sent_prompt };
+        let Some(outcome) = adapter.poll(&ctx).await? else { return Ok(()) };
+        if let Some(id) = &outcome.session_id {
+            sqlx::query("UPDATE runs SET provider_session_id = ? WHERE id = ?")
+                .bind(id)
+                .bind(&run.id)
+                .execute(&self.pool)
+                .await?;
+            let pending = run
+                .pending_question_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+            self.emit(RunStreamItem::status(&run.id, &run.status, pending));
         }
-        let steps = transcript::agy_steps_after(path, cursor).await?;
-        let mut events = Vec::new();
-        let mut new_cursor = cursor;
-        for (i, step) in steps.iter().enumerate() {
-            // Stop at the first non-terminal step (pending=1, running=2, generating=8, waiting=9)
-            // so we never advance the cursor past a half-written step or lose tool calls/output.
-            // A non-terminal step that agy has already moved past (a later step is terminal) is
-            // settled though: otherwise one odd status (e.g. 6) stalls ingestion for good.
-            if !transcript::agy_step_is_terminal(step.status)
-                && !transcript::agy_step_superseded(&steps[i + 1..])
-            {
-                break;
-            }
-            new_cursor = step.idx;
-            if let Some(ev) = transcript::map_agy_step(step, &run.prompt) {
-                events.push((ev, None));
-            }
-        }
-        self.apply_transcript_events(run, events, new_cursor).await
+        self.apply_transcript_events(&run, outcome.events, outcome.cursor).await
     }
 
     /// Stores mapped events, tracks an open question (cleared once answered), saves the cursor.
@@ -509,8 +486,8 @@ impl RunManager {
         start_immediately: bool,
     ) -> anyhow::Result<RunRecord> {
         sqlx::query(
-            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&run.id)
         .bind(&run.project_id)
@@ -532,6 +509,7 @@ impl RunManager {
         .bind(&run.started_at)
         .bind(&run.finished_at)
         .bind(run.pr_number)
+        .bind(&run.model)
         .execute(&self.pool)
         .await?;
 
@@ -774,22 +752,6 @@ impl RunManager {
     }
 }
 
-/// Where a transcript ends now (Claude: file length; agy: last step index), so a resumed old
-/// run only adds what happens from here on.
-async fn transcript_end(engine: &str, cwd: &str, session_id: &str) -> i64 {
-    if engine == "agy" {
-        match transcript::agy_conversations_dir() {
-            Some(dir) => transcript::agy_max_idx(&dir.join(format!("{session_id}.db"))).await,
-            None => -1,
-        }
-    } else {
-        transcript::claude_transcript_path(cwd, session_id)
-            .and_then(|p| std::fs::metadata(p).ok())
-            .map(|m| m.len() as i64)
-            .unwrap_or(0)
-    }
-}
-
 fn first_tool_id(payload: &Value) -> Option<String> {
     payload
         .get("tool_uses")
@@ -849,6 +811,9 @@ pub fn make_run_record(
         idle_since: None,
         auto_end_checked_at: None,
         idle_nudges: 0,
+        model: None,
+        skill_path: None,
+        sent_prompt: None,
     }
 }
 
@@ -957,7 +922,13 @@ mod tests {
             .unwrap();
 
         let run = mgr.load(run_id).await.unwrap();
-        mgr.ingest_agy_from_path(&run, &agy_db_path, -1).await.unwrap();
+        {
+            let out = crate::services::adapters::agy::poll_from_path(&run.prompt, &agy_db_path, -1)
+                .await
+                .unwrap()
+                .unwrap();
+            mgr.apply_transcript_events(&run, out.events, out.cursor).await.unwrap();
+        }
 
         // Cursor must stop at 0 (not advance past status=8 step 1)
         let run = mgr.load(run_id).await.unwrap();
@@ -980,7 +951,13 @@ mod tests {
             .await
             .unwrap();
 
-        mgr.ingest_agy_from_path(&run, &agy_db_path, 0).await.unwrap();
+        {
+            let out = crate::services::adapters::agy::poll_from_path(&run.prompt, &agy_db_path, 0)
+                .await
+                .unwrap()
+                .unwrap();
+            mgr.apply_transcript_events(&run, out.events, out.cursor).await.unwrap();
+        }
 
         // Step 1 tool_use must be recorded; cursor must stop at 1 (not advance past status=9 step 2)
         let run = mgr.load(run_id).await.unwrap();
@@ -1003,7 +980,13 @@ mod tests {
             .await
             .unwrap();
 
-        mgr.ingest_agy_from_path(&run, &agy_db_path, 1).await.unwrap();
+        {
+            let out = crate::services::adapters::agy::poll_from_path(&run.prompt, &agy_db_path, 1)
+                .await
+                .unwrap()
+                .unwrap();
+            mgr.apply_transcript_events(&run, out.events, out.cursor).await.unwrap();
+        }
 
         let run = mgr.load(run_id).await.unwrap();
         assert_eq!(run.transcript_cursor, Some(2));

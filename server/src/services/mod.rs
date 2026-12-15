@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod agent_endpoints;
 pub mod agent_usage;
 pub mod attention;
 pub mod auto_end;

@@ -39,72 +39,35 @@ pub struct PtySessionInfo {
 #[derive(Debug, Clone, Default)]
 pub struct PtyLaunch {
     pub argv: Vec<String>,
-    /// Short label shown in the pool ("shell", "claude", "agy").
+    /// Short label shown in the pool ("shell", or an adapter id such as "claude").
     pub command_label: String,
     pub labels: Vec<(String, String)>,
+    /// Extra environment of the launched process (an adapter's keys and config).
+    pub env: Vec<(String, String)>,
 }
 
 impl PtyLaunch {
     pub fn for_command(command: &str) -> Self {
-        let argv = match command {
-            "claude" => vec!["claude", "--permission-mode", "auto"],
-            "agy" => vec!["agy", "--mode", "auto"],
-            _ => vec![],
-        };
-        Self {
-            argv: argv.into_iter().map(String::from).collect(),
-            command_label: if matches!(command, "claude" | "agy") { command.to_string() } else { "shell".to_string() },
-            labels: vec![],
+        match crate::services::adapters::get(command) {
+            Some(a) => Self {
+                argv: a.terminal_argv(),
+                command_label: a.id().to_string(),
+                labels: vec![],
+                env: vec![],
+            },
+            None => Self { argv: vec![], command_label: "shell".to_string(), labels: vec![], env: vec![] },
         }
     }
-}
 
-/// argv that resumes a run's conversation in a terminal, optionally submitting `prompt` first.
-pub fn resume_argv(engine: &str, session_id: &str, permission_mode: &str, prompt: Option<&str>) -> Vec<String> {
-    use crate::services::adapters::{agy, claude};
-    let mut argv: Vec<String> = if engine == "agy" {
-        let mut v: Vec<String> = vec!["agy".into(), "--conversation".into(), session_id.into()];
-        v.extend(agy::mode_args(permission_mode));
-        v
-    } else {
-        vec![
-            "claude".into(),
-            "--resume".into(),
-            session_id.into(),
-            "--permission-mode".into(),
-            claude::map_permission_mode(permission_mode).into(),
-        ]
-    };
-    if let Some(p) = prompt.filter(|p| !p.trim().is_empty()) {
-        if engine == "agy" {
-            argv.push("-i".into());
+    /// argv for backends that cannot set the environment themselves (hc): `env K=V ... argv`.
+    fn argv_with_env(&self) -> Vec<String> {
+        if self.env.is_empty() || self.argv.is_empty() {
+            return self.argv.clone();
         }
-        argv.push(p.into());
-    }
-    argv
-}
-
-/// argv that starts an interactive session with an initial prompt. Claude gets a fixed
-/// `--session-id` so Workbench knows which transcript file to follow.
-pub fn interactive_argv(engine: &str, prompt: &str, permission_mode: &str, session_id: Option<&str>) -> Vec<String> {
-    use crate::services::adapters::{agy, claude};
-    if engine == "agy" {
-        let mut v: Vec<String> = vec!["agy".into()];
-        v.extend(agy::mode_args(permission_mode));
-        v.extend(["-i".into(), prompt.into()]);
+        let mut v = vec!["env".to_string()];
+        v.extend(self.env.iter().map(|(k, val)| format!("{k}={val}")));
+        v.extend(self.argv.iter().cloned());
         v
-    } else {
-        let mut argv: Vec<String> = vec![
-            "claude".into(),
-            "--permission-mode".into(),
-            claude::map_permission_mode(permission_mode).into(),
-        ];
-        if let Some(sid) = session_id {
-            argv.push("--session-id".into());
-            argv.push(sid.into());
-        }
-        argv.push(prompt.into());
-        argv
     }
 }
 
@@ -234,7 +197,7 @@ impl PtyManager {
             if !launch.argv.is_empty() {
                 // `--` so flags in the agent's argv are not read as hc flags.
                 args.push("--".to_string());
-                args.extend(launch.argv.iter().cloned());
+                args.extend(launch.argv_with_env());
             }
 
             let out = Command::new(&hc).args(&args).output().await?;
@@ -476,6 +439,9 @@ impl PtyManager {
         };
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
+        for (k, v) in &launch.env {
+            cmd.env(k, v);
+        }
 
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
@@ -700,45 +666,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_resume_and_interactive_argv() {
-        assert_eq!(
-            resume_argv("claude", "sid-1", "accept-edits", None),
-            vec!["claude", "--resume", "sid-1", "--permission-mode", "acceptEdits"]
-        );
-        assert_eq!(
-            resume_argv("claude", "sid-1", "auto", Some("go on")),
-            vec!["claude", "--resume", "sid-1", "--permission-mode", "auto", "go on"]
-        );
-        assert_eq!(
-            resume_argv("agy", "c-9", "auto", None),
-            vec!["agy", "--conversation", "c-9", "--mode", "auto"]
-        );
-        assert_eq!(
-            resume_argv("agy", "c-9", "auto", Some("next")),
-            vec!["agy", "--conversation", "c-9", "--mode", "auto", "-i", "next"]
-        );
-        assert_eq!(
-            resume_argv("agy", "c-9", "bypass", None),
-            vec!["agy", "--conversation", "c-9", "--mode", "auto", "--dangerously-skip-permissions"]
-        );
-        assert_eq!(
-            interactive_argv("agy", "go", "bypass", None),
-            vec!["agy", "--mode", "auto", "--dangerously-skip-permissions", "-i", "go"]
-        );
-        assert_eq!(
-            interactive_argv("claude", "go", "bypass", None),
-            vec!["claude", "--permission-mode", "bypassPermissions", "go"]
-        );
-        assert_eq!(
-            interactive_argv("claude", "/blubird:implement-issue 12", "auto", Some("u-1")),
-            vec!["claude", "--permission-mode", "auto", "--session-id", "u-1", "/blubird:implement-issue 12"]
-        );
-        assert_eq!(
-            interactive_argv("agy", "hi", "plan", None),
-            vec!["agy", "--mode", "plan", "-i", "hi"]
-        );
+    fn launches_resolve_through_the_registry() {
         assert!(PtyLaunch::for_command("shell").argv.is_empty());
         assert_eq!(PtyLaunch::for_command("bogus").command_label, "shell");
+        assert_eq!(PtyLaunch::for_command("agy").argv, vec!["agy", "--mode", "auto"]);
+        assert_eq!(PtyLaunch::for_command("claude").command_label, "claude");
+    }
+
+    #[test]
+    fn env_is_prefixed_for_hc() {
+        let l = PtyLaunch {
+            argv: vec!["opencode".into(), "--auto".into()],
+            command_label: "opencode".into(),
+            labels: vec![],
+            env: vec![("A".into(), "1".into()), ("B".into(), "x y".into())],
+        };
+        assert_eq!(l.argv_with_env(), vec!["env", "A=1", "B=x y", "opencode", "--auto"]);
+        let plain = PtyLaunch { env: vec![], ..l };
+        assert_eq!(plain.argv_with_env(), vec!["opencode", "--auto"]);
     }
 
     #[test]
