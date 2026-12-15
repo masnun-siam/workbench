@@ -30,7 +30,7 @@ const PASSIVE_TTL: Duration = Duration::from_secs(90);
 pub struct AttentionItem {
     pub key: String,
     /// `run_waiting` | `run_failed` | `run_unhealthy` | `coordinator_stall` | `hermes_budget`
-    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked` | `mcp_confirmation`
+    /// | `pr_failing_ci` | `pr_needs_review` | `tsk_blocked` | `mcp_confirmation` | `notification`
     pub kind: String,
     /// `urgent` | `warning` | `info`
     pub severity: String,
@@ -54,6 +54,9 @@ pub struct AttentionItem {
     /// MCP confirmation token (`mcp_confirmation` only); used to approve or deny.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// Front-door chat that raised it (`notification` only); clients open that chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<String>,
     pub dismissed: bool,
@@ -469,6 +472,7 @@ async fn collect_fast_items(
                 pr_url: None,
                 task_id: None,
                 token: None,
+                chat_id: None,
                 snoozed_until: None,
                 dismissed: false,
             });
@@ -495,6 +499,7 @@ async fn collect_fast_items(
                 pr_url: None,
                 task_id: None,
                 token: None,
+                chat_id: None,
                 snoozed_until: None,
                 dismissed: false,
             });
@@ -521,6 +526,7 @@ async fn collect_fast_items(
                             pr_url: None,
                             task_id: None,
                             token: None,
+                            chat_id: None,
                 snoozed_until: None,
                             dismissed: false,
                         });
@@ -571,6 +577,7 @@ async fn collect_fast_items(
                     pr_url: None,
                     task_id: None,
                     token: None,
+                    chat_id: None,
                 snoozed_until: None,
                     dismissed: false,
                 });
@@ -579,8 +586,124 @@ async fn collect_fast_items(
     }
 
     items.extend(collect_mcp_confirmation_items(pool).await);
+    items.extend(collect_notification_items(pool, proj_names).await);
 
     items
+}
+
+/// How long a `notify` notification stays in the inbox unless dismissed first.
+pub const NOTIFICATION_TTL_HOURS: i64 = 24;
+const NOTIFICATION_SEVERITIES: [&str; 3] = ["urgent", "warning", "info"];
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct NewNotification {
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub severity: Option<String>,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<i64>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct NotificationRow {
+    id: String,
+    title: String,
+    body: String,
+    severity: String,
+    chat_id: Option<String>,
+    run_id: Option<String>,
+    project_id: Option<String>,
+    pr_number: Option<i64>,
+    created_at: String,
+}
+
+/// Stores a "needs you" notification raised by an agent (front door `notify` tool). It shows in
+/// the Needs Attention inbox and fires an active alert (desktop, Android) on the next refresh.
+/// A live notification with the same title and body is reused instead of duplicated.
+pub async fn create_notification(pool: &SqlitePool, n: NewNotification) -> anyhow::Result<(String, bool)> {
+    let title = clip(&n.title, 120);
+    if title.is_empty() {
+        anyhow::bail!("'title' is required");
+    }
+    let body = n.body.as_deref().map(|b| clip(b, 300)).unwrap_or_default();
+    let severity = n.severity.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("urgent");
+    if !NOTIFICATION_SEVERITIES.contains(&severity) {
+        anyhow::bail!("severity must be one of urgent, warning, info");
+    }
+    let opt = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let now = Utc::now();
+    let existing: Option<(String,)> = sqlx::query_as(
+        "SELECT n.id FROM notifications n
+         LEFT JOIN attention_state s ON s.item_key = 'notify:' || n.id
+         WHERE n.title = ? AND n.body = ? AND n.expires_at > ? AND s.dismissed_at IS NULL
+         LIMIT 1",
+    )
+    .bind(&title)
+    .bind(&body)
+    .bind(now.to_rfc3339())
+    .fetch_optional(pool)
+    .await?;
+    if let Some((id,)) = existing {
+        return Ok((id, false));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO notifications (id, title, body, severity, chat_id, run_id, project_id, pr_number, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&title)
+    .bind(&body)
+    .bind(severity)
+    .bind(opt(n.chat_id))
+    .bind(opt(n.run_id))
+    .bind(opt(n.project_id))
+    .bind(n.pr_number)
+    .bind(now.to_rfc3339())
+    .bind((now + chrono::Duration::hours(NOTIFICATION_TTL_HOURS)).to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok((id, true))
+}
+
+async fn collect_notification_items(pool: &SqlitePool, proj_names: &HashMap<String, String>) -> Vec<AttentionItem> {
+    let rows: Vec<NotificationRow> = sqlx::query_as(
+        "SELECT id, title, body, severity, chat_id, run_id, project_id, pr_number, created_at
+         FROM notifications WHERE expires_at > ? ORDER BY created_at DESC LIMIT 20",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.into_iter()
+        .map(|n| AttentionItem {
+            key: format!("notify:{}", n.id),
+            kind: "notification".to_string(),
+            notify: true,
+            subtitle: if n.body.is_empty() { "Front door needs you".to_string() } else { n.body },
+            title: n.title,
+            severity: n.severity,
+            timestamp: n.created_at,
+            project_name: n.project_id.as_ref().and_then(|id| proj_names.get(id)).cloned(),
+            project_id: n.project_id,
+            run_id: n.run_id,
+            pr_number: n.pr_number,
+            pr_url: None,
+            task_id: None,
+            token: None,
+            chat_id: n.chat_id,
+            snoozed_until: None,
+            dismissed: false,
+        })
+        .collect()
 }
 
 /// Pending MCP confirmation cards as notifying attention items. The token is
@@ -609,6 +732,7 @@ fn mcp_confirmation_item(c: crate::mcp::confirm::Confirmation) -> AttentionItem 
         pr_url: None,
         task_id: None,
         token: Some(c.token),
+        chat_id: None,
         snoozed_until: None,
         dismissed: false,
     }
@@ -700,6 +824,7 @@ async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem>
                 pr_url: None,
                 task_id: Some(id),
                 token: None,
+                chat_id: None,
                 snoozed_until: None,
                 dismissed: false,
             });
@@ -754,6 +879,7 @@ async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem>
                     pr_url: Some(pr.url.clone()),
                     task_id: None,
                     token: None,
+                    chat_id: None,
                 snoozed_until: None,
                     dismissed: false,
                 });
@@ -781,6 +907,7 @@ async fn collect_passive_items(projects: &[ProjectRecord]) -> Vec<AttentionItem>
                     pr_url: Some(pr.url.clone()),
                     task_id: None,
                     token: None,
+                    chat_id: None,
                 snoozed_until: None,
                     dismissed: false,
                 });
@@ -881,5 +1008,35 @@ mod tests {
         assert_eq!(it.token.as_deref(), Some("tok-pending"));
         assert_eq!(it.key, "mcp:confirm:tok-pending");
         assert_eq!(it.subtitle, "Send Slack message to #ops");
+    }
+
+    #[tokio::test]
+    async fn notify_notification_alerts_dedupes_and_respects_dismiss() {
+        let tmp = TempDir::new().unwrap();
+        let pool = crate::db::init_pool(&tmp.path().join("att.db")).await.unwrap();
+        let n = || NewNotification {
+            title: "PR #42 is ready to merge".into(),
+            body: Some("CI green, one approval.".into()),
+            chat_id: Some("chat-1".into()),
+            ..Default::default()
+        };
+        let (id, created) = create_notification(&pool, n()).await.unwrap();
+        assert!(created);
+        let (again, created) = create_notification(&pool, n()).await.unwrap();
+        assert_eq!((again.as_str(), created), (id.as_str(), false), "live duplicate must be reused");
+        assert!(create_notification(&pool, NewNotification { title: " ".into(), ..Default::default() }).await.is_err());
+        assert!(create_notification(&pool, NewNotification { severity: Some("loud".into()), ..n() }).await.is_err());
+
+        let items = collect_fast_items(&pool, &HashMap::new()).await;
+        let it = items.iter().find(|i| i.kind == "notification").expect("notification item");
+        assert!(it.notify);
+        assert_eq!(it.key, format!("notify:{id}"));
+        assert_eq!(it.severity, "urgent");
+        assert_eq!(it.chat_id.as_deref(), Some("chat-1"));
+        assert_eq!(it.subtitle, "CI green, one approval.");
+
+        dismiss_item(&pool, &it.key).await.unwrap();
+        let (fresh, created) = create_notification(&pool, n()).await.unwrap();
+        assert!(created && fresh != id, "a dismissed notification must not swallow a new one");
     }
 }

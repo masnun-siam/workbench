@@ -49,6 +49,7 @@ Link items to Workbench pages with deep links of the form /?tab=<page>&run=<id>&
 Some tools are outward (they act on GitHub, Slack, settings, coordinators or make targets). Calling one returns needs_confirmation with a summary: \
 stop, state that summary to the user and tell them to press Approve in the chat. Never retry the call with a token yourself and never try to approve it. \
 For code-level work (editing code, running tests in a repo) use run_start instead of doing it yourself. \
+When something needs the user's own action or decision and they may not be watching this chat (a long task finished, a scheduled brief found something, a blocker), call `notify` once with a short title and what they need to do; never for routine answers. \
 For questions about the user's own decisions, ideas, people or past work, call notes_search (when it is available) before answering and cite the notes you used as deep links (each result has a `link`). \
 When a matching Hermes skill exists (e.g. morning-brief, pr-triage, task-capture, slack-catchup), follow its recipe instead of improvising; use session_search when recalling earlier front-door chats. \
 When the user asks if anyone is waiting on them in Slack (or if they need to reply/do anything on Slack), call `slack_waiting` (24h default). For each item that needs a reply, draft a concise reply (never auto-send), and when a message mentions a PR, PRD/markdown note, or actionable follow-up, append a fenced code block using the exact info string ```workbench-actions (NOT ```json) containing a JSON array so the UI renders clickable buttons. Each entry is `{ \"label\": \"...\", \"kind\": \"navigate\" | \"prompt\" | \"prefill\", \"href\": \"/?tab=...\" (for navigate), \"prompt\": \"...\" (for prompt/prefill) }` (e.g. open PR in `/?tab=pr-review&project=<id>&pr=<n>`, open PRD in `/?tab=notes&path=<abs>`, `prompt` to send the drafted reply via confirmation or create a `tsk` task / Quick Note, `prefill` to edit a reply or draft a Slack message to someone else). \
@@ -153,7 +154,7 @@ fn pick_model(answer: Option<(String, f64)>) -> (&'static str, String) {
 }
 
 /// Workbench MCP tools offered every turn, whatever jev picks.
-pub const CORE_TOOLS: &[&str] = &["projects_list", "workbench_info", "run_start", "web_search", "web_fetch"];
+pub const CORE_TOOLS: &[&str] = &["projects_list", "workbench_info", "run_start", "web_search", "web_fetch", "notify"];
 
 /// Tool groups jev chooses from per turn: (id, what it covers, tools). Every catalog tool not in
 /// [`CORE_TOOLS`] sits in exactly one group (checked by a test).

@@ -453,3 +453,27 @@ fn call_status_filter_accepts_stored_values_and_pending_alias() {
     assert_eq!(confirm::call_status_filter("OK"), None);
     assert_eq!(confirm::call_status_filter("running"), None);
 }
+
+#[tokio::test]
+async fn notify_is_local_and_binds_the_chat_from_the_caller_only() {
+    let (_tmp, st) = app().await;
+    let args = json!({ "title": "Deploy needs a decision", "body": "Pick blue or green.", "chat_id": "spoofed" });
+    assert_eq!(effective_tier(&st, "notify", &args).await, Some(Tier::Local));
+
+    let out = pipeline::invoke(&st, "frontdoor:chat-9", "notify", args.clone()).await;
+    let Outcome::Ok(v) = out else { panic!("notify should run without confirmation") };
+    assert_eq!(v["status"], "sent");
+    let chat: Option<String> = sqlx::query_scalar("SELECT chat_id FROM notifications").fetch_one(&st.pool).await.unwrap();
+    assert_eq!(chat.as_deref(), Some("chat-9"), "chat comes from the client header, not the args");
+
+    let ext = pipeline::invoke(&st, "external", "notify", json!({ "title": "Other", "chat_id": "spoofed" })).await;
+    assert!(matches!(ext, Outcome::Ok(_)));
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE chat_id IS NULL AND title = 'Other'")
+        .fetch_one(&st.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "non-front-door callers get no chat link");
+
+    let snap = st.attention.refresh(&st.pool, false).await.unwrap();
+    assert!(snap.items.iter().any(|i| i.kind == "notification" && i.chat_id.as_deref() == Some("chat-9")));
+}

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -20,7 +20,9 @@ pub fn discover_skills() -> Vec<SkillInfo> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
-    discover_skills_from_roots(&skill_roots(&home))
+    let skills = discover_skills_from_roots(&skill_roots(&home));
+    let commands = discover_commands_from_roots(&command_roots(&home));
+    merge_skills_and_commands(skills, commands)
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +67,79 @@ pub fn skill_roots(home: &Path) -> Vec<SkillRoot> {
                 path: skills_dir,
             });
         }
+    }
+
+    roots
+}
+
+/// Slash-command sources: `~/.claude/commands` plus the `commands` dir of every enabled plugin
+/// that declares an install path. Missing or unparseable files are silently skipped.
+pub fn command_roots(home: &Path) -> Vec<SkillRoot> {
+    let mut roots = Vec::new();
+
+    let claude_commands = home.join(".claude/commands");
+    if claude_commands.is_dir() {
+        roots.push(SkillRoot {
+            namespace: "claude".to_string(),
+            path: claude_commands,
+        });
+    }
+
+    let settings_raw = match std::fs::read_to_string(home.join(".claude/settings.json")) {
+        Ok(raw) => raw,
+        Err(_) => return roots,
+    };
+    let settings: serde_json::Value = match serde_json::from_str(&settings_raw) {
+        Ok(value) => value,
+        Err(_) => return roots,
+    };
+    let Some(enabled) = settings.get("enabledPlugins").and_then(|v| v.as_object()) else {
+        return roots;
+    };
+
+    let mut enabled_keys: Vec<&str> = enabled
+        .iter()
+        .filter(|(_, v)| v.as_bool() == Some(true))
+        .map(|(k, _)| k.as_str())
+        .collect();
+    enabled_keys.sort_unstable();
+
+    let installed_raw =
+        match std::fs::read_to_string(home.join(".claude/plugins/installed_plugins.json")) {
+            Ok(raw) => raw,
+            Err(_) => return roots,
+        };
+    let installed: serde_json::Value = match serde_json::from_str(&installed_raw) {
+        Ok(value) => value,
+        Err(_) => return roots,
+    };
+    let Some(plugins) = installed.get("plugins").and_then(|v| v.as_object()) else {
+        return roots;
+    };
+
+    for key in enabled_keys {
+        let Some(arr) = plugins.get(key).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let Some(install_path) = arr
+            .first()
+            .and_then(|entry| entry.get("installPath"))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        let commands_dir = PathBuf::from(install_path).join("commands");
+        if !commands_dir.is_dir() {
+            continue;
+        }
+        let namespace = match key.split_once('@') {
+            Some((plugin, _)) => plugin.to_string(),
+            None => key.to_string(),
+        };
+        roots.push(SkillRoot {
+            namespace,
+            path: commands_dir,
+        });
     }
 
     roots
@@ -116,7 +191,8 @@ pub fn discover_skills_from_roots(roots: &[SkillRoot]) -> Vec<SkillInfo> {
             let Ok(content) = std::fs::read_to_string(&skill_md) else {
                 continue;
             };
-            let Some(skill) = parse_skill_md(&root.namespace, &dir_name, &skill_md, &content) else {
+            let Some(skill) = parse_skill_md(&root.namespace, &dir_name, &skill_md, &content)
+            else {
                 continue;
             };
             by_id.entry(skill.id.clone()).or_insert(skill);
@@ -124,13 +200,118 @@ pub fn discover_skills_from_roots(roots: &[SkillRoot]) -> Vec<SkillInfo> {
     }
 
     let mut list: Vec<SkillInfo> = by_id.into_values().collect();
+    sort_skill_list(&mut list);
+    list
+}
+
+/// Claude Code custom slash commands. `*.md` files directly in a root become `/<stem>`; files one
+/// subdirectory deep (`<sub>/<file>.md`) become `/<sub>:<stem>`. The name always comes from the
+/// file path, never from frontmatter.
+pub fn discover_commands_from_roots(roots: &[SkillRoot]) -> Vec<SkillInfo> {
+    let mut by_id: HashMap<String, SkillInfo> = HashMap::new();
+
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(&root.path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if file_name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                let Ok(sub_entries) = std::fs::read_dir(&path) else {
+                    continue;
+                };
+                for sub_entry in sub_entries.flatten() {
+                    let sub_path = sub_entry.path();
+                    if sub_path.extension().and_then(|e| e.to_str()) != Some("md") {
+                        continue;
+                    }
+                    let stem = sub_entry
+                        .path()
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if stem.is_empty() || stem.starts_with('.') {
+                        continue;
+                    }
+                    let name = format!("{file_name}:{stem}");
+                    if let Some(cmd) = parse_command_md(&root.namespace, &name, &sub_path) {
+                        by_id.entry(cmd.id.clone()).or_insert(cmd);
+                    }
+                }
+            } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                let stem = entry
+                    .path()
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if stem.is_empty() || stem.starts_with('.') {
+                    continue;
+                }
+                if let Some(cmd) = parse_command_md(&root.namespace, &stem, &path) {
+                    by_id.entry(cmd.id.clone()).or_insert(cmd);
+                }
+            }
+        }
+    }
+
+    let mut list: Vec<SkillInfo> = by_id.into_values().collect();
+    sort_skill_list(&mut list);
+    list
+}
+
+fn parse_command_md(namespace: &str, name: &str, source_path: &Path) -> Option<SkillInfo> {
+    let content = std::fs::read_to_string(source_path).ok()?;
+    let (fm, body) = split_frontmatter(&content);
+    let parsed = parse_frontmatter_resilient(&fm);
+
+    let command = if namespace == "claude" {
+        format!("/{name}")
+    } else {
+        format!("/{namespace}:{name}")
+    };
+
+    Some(SkillInfo {
+        id: format!("cmd:{namespace}:{name}"),
+        name: name.to_string(),
+        namespace: namespace.to_string(),
+        command,
+        description: parsed.description.unwrap_or_default().trim().to_string(),
+        argument_hint: parsed.argument_hint.unwrap_or_default().trim().to_string(),
+        category: "Claude Commands".to_string(),
+        source_path: source_path.to_string_lossy().to_string(),
+        body: body.trim().to_string(),
+    })
+}
+
+/// Merge skill and command catalogs; skills win when a command's command string collides.
+pub fn merge_skills_and_commands(
+    skills: Vec<SkillInfo>,
+    commands: Vec<SkillInfo>,
+) -> Vec<SkillInfo> {
+    let skill_commands: HashSet<String> = skills.iter().map(|s| s.command.clone()).collect();
+    let mut merged: Vec<SkillInfo> = skills
+        .into_iter()
+        .chain(
+            commands
+                .into_iter()
+                .filter(|c| !skill_commands.contains(&c.command)),
+        )
+        .collect();
+    sort_skill_list(&mut merged);
+    merged
+}
+
+fn sort_skill_list(list: &mut [SkillInfo]) {
     list.sort_by(|a, b| {
         a.category
             .cmp(&b.category)
             .then_with(|| a.namespace.cmp(&b.namespace))
             .then_with(|| a.name.cmp(&b.name))
     });
-    list
 }
 
 pub fn parse_skill_md(
@@ -285,13 +466,25 @@ fn categorize_skill(namespace: &str, name: &str) -> String {
         return "Knowledge & Tasks".to_string();
     }
     match name {
-        "collect-docs" | "refine-docs" | "create-prd" | "create-tasks" | "refine-issues"
-        | "implement-issue" | "project-coordinator" | "coordinator-plus" | "agentic-onboard"
+        "collect-docs"
+        | "refine-docs"
+        | "create-prd"
+        | "create-tasks"
+        | "refine-issues"
+        | "implement-issue"
+        | "project-coordinator"
+        | "coordinator-plus"
+        | "agentic-onboard"
         | "docs-updater" => "Lifecycle".to_string(),
-        "pr-review" | "qa-review" | "verifier-locally" | "reproduce-bug" | "pr-grind"
-        | "business-code-validator" | "security-sweep" | "ci-optimize" | "diagnosing-bugs" => {
-            "Review & QA".to_string()
-        }
+        "pr-review"
+        | "qa-review"
+        | "verifier-locally"
+        | "reproduce-bug"
+        | "pr-grind"
+        | "business-code-validator"
+        | "security-sweep"
+        | "ci-optimize"
+        | "diagnosing-bugs" => "Review & QA".to_string(),
         "release-pr" | "release-note" | "monthly-update" => "Release & Comms".to_string(),
         "day-end-reconcile" | "weekly-review" | "skill-feedback" => {
             "Reporting & Reconcile".to_string()
@@ -337,15 +530,19 @@ Body text here.
         let home = tmp.path();
         // Gemini plugin folders are no longer a source, even when they exist.
         for ns in ["blubird", "workflow", "vibexp"] {
-            std::fs::create_dir_all(home.join(format!(".gemini/config/plugins/{ns}/skills/x"))).unwrap();
+            std::fs::create_dir_all(home.join(format!(".gemini/config/plugins/{ns}/skills/x")))
+                .unwrap();
         }
         assert!(skill_roots(home).is_empty());
         std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
-        std::fs::create_dir_all(home.join(".claude/plugins/cache/vibexp/vibexp/1.0.0/skills")).unwrap();
+        std::fs::create_dir_all(home.join(".claude/plugins/cache/vibexp/vibexp/1.0.0/skills"))
+            .unwrap();
         let roots = skill_roots(home);
         let ns: Vec<&str> = roots.iter().map(|r| r.namespace.as_str()).collect();
         assert_eq!(ns, ["workflow", "vibexp"]);
-        assert!(roots.iter().all(|r| !r.path.to_string_lossy().contains(".gemini")));
+        assert!(roots
+            .iter()
+            .all(|r| !r.path.to_string_lossy().contains(".gemini")));
     }
 
     #[test]
@@ -356,6 +553,172 @@ Body text here.
         std::fs::create_dir_all(tmp.path().join("0.28.0")).unwrap();
         let latest = pick_latest_semver_dir(tmp.path()).unwrap();
         assert_eq!(latest.file_name().unwrap().to_str().unwrap(), "1.10.0");
+    }
+
+    #[test]
+    fn command_roots_include_claude_commands_and_only_enabled_plugins_with_commands_dir() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path();
+        std::fs::create_dir_all(home.join(".claude/commands")).unwrap();
+
+        std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        let enabled_plugin = home.join("plugins/myplug");
+        std::fs::create_dir_all(enabled_plugin.join("commands")).unwrap();
+        let disabled_plugin = home.join("plugins/otherplug");
+        std::fs::create_dir_all(disabled_plugin.join("commands")).unwrap();
+        let enabled_without_commands = home.join("plugins/nocmds");
+        std::fs::create_dir_all(&enabled_without_commands).unwrap();
+
+        std::fs::write(
+            home.join(".claude/settings.json"),
+            serde_json::json!({
+                "enabledPlugins": {
+                    "myplug@mymarket": true,
+                    "otherplug@othermarket": false,
+                    "nocmds@mymarket": true,
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            serde_json::json!({
+                "plugins": {
+                    "myplug@mymarket": [{ "installPath": enabled_plugin }],
+                    "otherplug@othermarket": [{ "installPath": disabled_plugin }],
+                    "nocmds@mymarket": [{ "installPath": enabled_without_commands }],
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let roots = command_roots(home);
+        let claude_root = roots
+            .iter()
+            .find(|r| r.namespace == "claude")
+            .expect("claude commands root");
+        assert_eq!(claude_root.path, home.join(".claude/commands"));
+
+        let myplug_root = roots
+            .iter()
+            .find(|r| r.namespace == "myplug")
+            .expect("enabled plugin with commands dir");
+        assert_eq!(myplug_root.path, enabled_plugin.join("commands"));
+
+        assert!(roots.iter().all(|r| r.namespace != "otherplug"));
+        assert!(roots.iter().all(|r| r.namespace != "nocmds"));
+    }
+
+    #[test]
+    fn discovers_commands_from_roots() {
+        let tmp = TempDir::new().unwrap();
+        let claude_dir = tmp.path().join("claude");
+        std::fs::create_dir_all(claude_dir.join("frontend")).unwrap();
+        std::fs::write(
+            claude_dir.join("qwen-swarm.md"),
+            "---\ndescription: Orchestrate swarms\n---\n\nSwarm body.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            claude_dir.join("frontend/review.md"),
+            "---\ndescription: Review the frontend\n---\n\nReview body.\n",
+        )
+        .unwrap();
+        std::fs::write(claude_dir.join(".hidden.md"), "ignored\n").unwrap();
+
+        let plug_dir = tmp.path().join("myplug");
+        std::fs::create_dir_all(&plug_dir).unwrap();
+        std::fs::write(plug_dir.join("go.md"), "Go body.\n").unwrap();
+
+        let roots = vec![
+            SkillRoot {
+                namespace: "claude".to_string(),
+                path: claude_dir.clone(),
+            },
+            SkillRoot {
+                namespace: "myplug".to_string(),
+                path: plug_dir,
+            },
+        ];
+        let commands = discover_commands_from_roots(&roots);
+
+        let by_command: HashMap<&str, &SkillInfo> =
+            commands.iter().map(|c| (c.command.as_str(), c)).collect();
+
+        let swarm = by_command
+            .get("/qwen-swarm")
+            .copied()
+            .expect("claude command from top-level md");
+        assert_eq!(swarm.id, "cmd:claude:qwen-swarm");
+        assert_eq!(swarm.name, "qwen-swarm");
+        assert_eq!(swarm.category, "Claude Commands");
+        assert_eq!(swarm.description, "Orchestrate swarms");
+        assert_eq!(swarm.body, "Swarm body.");
+        assert_eq!(
+            swarm.source_path,
+            claude_dir.join("qwen-swarm.md").to_string_lossy()
+        );
+
+        let review = by_command
+            .get("/frontend:review")
+            .copied()
+            .expect("command one subdir deep");
+        assert_eq!(review.name, "frontend:review");
+        assert_eq!(review.id, "cmd:claude:frontend:review");
+
+        let go = by_command
+            .get("/myplug:go")
+            .copied()
+            .expect("plugin-namespaced command");
+        assert_eq!(go.namespace, "myplug");
+        assert_eq!(go.id, "cmd:myplug:go");
+
+        assert!(commands.iter().all(|c| c.command != "/.hidden"));
+    }
+
+    #[test]
+    fn merge_drops_command_colliding_with_skill_command() {
+        let skill = SkillInfo {
+            id: "workflow:release-note".to_string(),
+            name: "release-note".to_string(),
+            namespace: "workflow".to_string(),
+            command: "/release-note".to_string(),
+            description: "Skill version".to_string(),
+            argument_hint: String::new(),
+            category: "Release & Comms".to_string(),
+            source_path: "/tmp/SKILL.md".to_string(),
+            body: String::new(),
+        };
+        let colliding = SkillInfo {
+            id: "cmd:claude:release-note".to_string(),
+            name: "release-note".to_string(),
+            namespace: "claude".to_string(),
+            command: "/release-note".to_string(),
+            description: "Command version".to_string(),
+            argument_hint: String::new(),
+            category: "Claude Commands".to_string(),
+            source_path: "/tmp/release-note.md".to_string(),
+            body: String::new(),
+        };
+        let distinct = SkillInfo {
+            id: "cmd:claude:standup".to_string(),
+            name: "standup".to_string(),
+            namespace: "claude".to_string(),
+            command: "/standup".to_string(),
+            description: String::new(),
+            argument_hint: String::new(),
+            category: "Claude Commands".to_string(),
+            source_path: "/tmp/standup.md".to_string(),
+            body: String::new(),
+        };
+
+        let merged = merge_skills_and_commands(vec![skill], vec![colliding, distinct]);
+        assert_eq!(merged.len(), 2);
+        assert!(merged.iter().any(|s| s.id == "workflow:release-note"));
+        assert!(merged.iter().any(|s| s.id == "cmd:claude:standup"));
+        assert!(merged.iter().all(|s| s.id != "cmd:claude:release-note"));
     }
 
     #[test]

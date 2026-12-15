@@ -272,6 +272,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "restore" => js(attention::restore_attention(State(state.clone()), Json(de(args)?)).await)?,
             a => return Err(format!("unknown action '{a}'")),
         },
+        "notify" => notify(state, args).await?,
         "slack_templates_write" => slack_templates_write(state, args).await?,
         "pinned_actions_update" => match req_str(args, "action")?.as_str() {
             "create" => {
@@ -578,6 +579,31 @@ async fn tasks_update(args: &Value) -> R {
 
 /// Fills an omitted `permission_mode` with the Settings default, so the run starts in
 /// that mode and the confirmation check (auto/bypass need one) sees the real mode.
+/// `notify`: stores the notification, then refreshes the inbox so the alert goes out now.
+/// `chat_id` is set by the pipeline from the calling front-door client, never by the model.
+async fn notify(state: &AppState, args: &Value) -> R {
+    let n = crate::services::attention::NewNotification {
+        title: req_str(args, "title")?,
+        body: str_arg(args, "body"),
+        severity: str_arg(args, "severity"),
+        chat_id: str_arg(args, "chat_id"),
+        run_id: str_arg(args, "run_id"),
+        project_id: str_arg(args, "project_id"),
+        pr_number: args.get("number").and_then(Value::as_i64),
+    };
+    let (id, created) = crate::services::attention::create_notification(&state.pool, n)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = state.attention.refresh(&state.pool, false).await {
+        tracing::debug!("attention refresh after notify failed: {e}");
+    }
+    Ok(json!({
+        "ok": true,
+        "key": format!("notify:{id}"),
+        "status": if created { "sent" } else { "already_pending" },
+    }))
+}
+
 async fn prepare_run_start(state: &AppState, args: Value) -> Result<Value, String> {
     let mut a = if args.is_object() { args } else { json!({}) };
     if str_arg(&a, "permission_mode").is_none() {

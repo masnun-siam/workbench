@@ -69,7 +69,16 @@ fn split_token(args: Value) -> (Value, Option<String>) {
 /// Runs one tool call as `client` (via MCP).
 pub async fn invoke(state: &AppState, client: &str, name: &str, raw_args: Value) -> Outcome {
     let started = Instant::now();
-    let (args, token) = split_token(raw_args);
+    let (mut args, token) = split_token(raw_args);
+    if name == "notify" {
+        // The chat link comes from the caller's identity only; a model can't point it elsewhere.
+        if let Value::Object(m) = &mut args {
+            match confirm::chat_of(client).filter(|c| c != "hermes") {
+                Some(chat) => m.insert("chat_id".into(), json!(chat)),
+                None => m.remove("chat_id"),
+            };
+        }
+    }
     let ms = || started.elapsed().as_millis() as i64;
     let args = match exec::prepare(state, name, args.clone()).await {
         Ok(a) => a,

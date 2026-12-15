@@ -2166,6 +2166,7 @@ pub fn budget_alert_items(
             pr_url: None,
             task_id: None,
             token: None,
+            chat_id: None,
             snoozed_until: None,
             dismissed: false,
         })
