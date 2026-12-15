@@ -145,7 +145,7 @@ fun WorkbenchTheme(
     val palette = if (dynamicScheme != null) dynamicWbColors(dynamicScheme, dark) else if (dark) DarkWbColors else LightWbColors
     if (WbPalette.current !== palette) WbPalette.current = palette
     if (WbPalette.isDark != dark) WbPalette.isDark = dark
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme, typography = WorkbenchTypography, content = content)
 }
 
 fun statusColor(status: String): Color = when (status.lowercase()) {
