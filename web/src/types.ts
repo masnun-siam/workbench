@@ -60,6 +60,8 @@ export interface WorkbenchSettings {
   /** End interactive sessions that sat done/idle for `auto_end_idle_minutes` when jev judges them finished. */
   auto_end_idle_sessions?: boolean;
   auto_end_idle_minutes?: number;
+  /** `<endpoint>/<model>` opencode runs use when the run picks no model; empty = opencode's own default. */
+  opencode_default_model?: string;
   /** Type `idle_nudge_prompt` (Antigravity: `idle_nudge_prompt_agy`) into interactive sessions idle for `idle_nudge_minutes` that are not finished or waiting on the user. */
   idle_nudge_enabled?: boolean;
   idle_nudge_minutes?: number;

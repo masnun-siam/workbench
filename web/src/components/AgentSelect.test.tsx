@@ -6,7 +6,7 @@ import { AgentSelect } from "./AgentSelect";
 import type { AgentEndpoint, AgentInfo } from "../types";
 
 vi.mock("../api", () => ({
-  api: { listAgents: vi.fn(), listAgentEndpoints: vi.fn() },
+  api: { listAgents: vi.fn(), listAgentEndpoints: vi.fn(), getSettings: vi.fn() },
 }));
 
 const agents: AgentInfo[] = [
@@ -31,6 +31,13 @@ describe("AgentSelect", () => {
   beforeEach(() => {
     vi.mocked(api.listAgents).mockResolvedValue(agents);
     vi.mocked(api.listAgentEndpoints).mockResolvedValue(endpoints);
+    vi.mocked(api.getSettings).mockResolvedValue({ opencode_default_model: "local/gemma:7b" } as never);
+  });
+
+  it("names the default model on the plain opencode option", async () => {
+    renderSelect();
+    fireEvent.click(screen.getByRole("button", { name: /agent/i }));
+    expect(await screen.findByRole("option", { name: "opencode · default (local/gemma:7b)" })).toBeTruthy();
   });
 
   it("offers the daemon's agents and one option per endpoint/model, and reports the choice", async () => {

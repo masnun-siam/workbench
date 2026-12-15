@@ -194,6 +194,10 @@ pub struct WorkbenchSettings {
     /// Empty falls back to `default_idle_nudge_prompt_agy`.
     #[serde(default = "default_idle_nudge_prompt_agy")]
     pub idle_nudge_prompt_agy: String,
+    /// `<endpoint>/<model>` opencode runs use when the run picks no model. Empty: opencode's own
+    /// default. A dangling value (endpoint or model deleted) is ignored at launch.
+    #[serde(default)]
+    pub opencode_default_model: String,
     /// Relative folder inside the Obsidian vault where Quick Notes are exported (default "Inbox").
     #[serde(default = "default_quick_notes_obsidian_inbox")]
     pub quick_notes_obsidian_inbox: String,
@@ -425,6 +429,7 @@ impl Default for WorkbenchSettings {
             idle_nudge_minutes: default_idle_nudge_minutes(),
             idle_nudge_prompt: default_idle_nudge_prompt(),
             idle_nudge_prompt_agy: default_idle_nudge_prompt_agy(),
+            opencode_default_model: String::new(),
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
             dictation: DictationSettings::default(),
             vault_rag_enabled: true,
