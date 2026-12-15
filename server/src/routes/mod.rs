@@ -432,6 +432,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_dictation_provider_is_selectable_and_reports_missing_model() {
+        let (_tmp, _state, app) = test_app(None).await;
+        let get = |uri: &str| {
+            Request::builder().method("GET").uri(uri.to_string()).body(Body::empty()).unwrap()
+        };
+
+        let res = app.clone().oneshot(get("/api/settings")).await.unwrap();
+        let mut settings = json_body(res).await;
+        settings["dictation"]["provider"] = json!("local");
+        settings["dictation"]["local_unload_timeout_secs"] = json!(300);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/settings")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(settings.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let saved = json_body(res).await;
+        assert_eq!(saved["dictation"]["local_unload_timeout_secs"], 300);
+
+        settings["dictation"]["local_unload_timeout_secs"] = json!(-5);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/settings")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(settings.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // No model on disk: not configured, no silent fallback, clear message.
+        let res = app.clone().oneshot(get("/api/dictate/status")).await.unwrap();
+        let status = json_body(res).await;
+        assert_eq!(status["provider"], "local");
+        assert_eq!(status["configured"], false);
+        assert!(matches!(
+            status["local"]["state"].as_str(),
+            Some("not_downloaded" | "not_compiled")
+        ));
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/dictate/transcribe")
+                    .header(header::CONTENT_TYPE, "audio/wav")
+                    .body(Body::from(vec![0u8; 4000]))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let err = json_body(res).await["error"].as_str().unwrap().to_string();
+        assert!(
+            err.contains("download it in Settings or switch to Deepgram")
+                || err.contains("not compiled"),
+            "{err}"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/dictate/local/warm")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn bearer_auth_middleware_enforces_header_and_url_decoded_query_token() {
         let (_tmp, _state, app) = test_app(Some("wb_tok+a/b=1%2")).await;
 

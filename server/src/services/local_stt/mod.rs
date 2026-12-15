@@ -35,6 +35,8 @@ pub enum LocalSttError {
     NotDownloaded,
     #[error("{0}")]
     Busy(String),
+    #[error("Unsupported audio: {0}")]
+    BadAudio(String),
 }
 
 /// A loaded speech model. Implementations are driven from the blocking pool, one at a time.
@@ -328,6 +330,11 @@ impl LocalStt {
     /// Model files are on disk and the engine is compiled in.
     pub fn is_usable(&self) -> bool {
         self.inner.precheck().is_ok()
+    }
+
+    /// Like [`is_usable`](Self::is_usable) but with the user-facing reason.
+    pub fn ensure_usable(&self) -> Result<(), LocalSttError> {
+        self.inner.precheck()
     }
 
     pub fn status(&self) -> LocalModelStatus {

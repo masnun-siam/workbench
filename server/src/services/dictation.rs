@@ -684,7 +684,9 @@ impl DictationProvider for LocalProvider {
         cfg: &DictationSettings,
         _api_key: &str,
     ) -> anyhow::Result<String> {
-        let samples = wav_to_f32_16k(wav_bytes)?;
+        self.stt.ensure_usable()?;
+        let samples = wav_to_f32_16k(wav_bytes)
+            .map_err(|e| crate::services::local_stt::LocalSttError::BadAudio(e.to_string()))?;
         self.stt
             .transcribe(samples, self.session.as_deref(), Self::unload_policy(cfg))
             .await
