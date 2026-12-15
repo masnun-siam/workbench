@@ -320,6 +320,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // A confirm prompt held while the app was in the background is shown once the user opens the app.
+        com.workbench.mobile.update.UpdateManager.launchStoredConfirm(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -972,11 +978,13 @@ private fun WorkbenchNativeApp(
                         }
                     }
                 ) { innerPadding ->
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
+                    com.workbench.mobile.ui.UpdateBanner()
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         when (currentTab) {
                             WbTab.HOME -> HomeScreen(
                                 api = api,
@@ -1090,6 +1098,7 @@ private fun WorkbenchNativeApp(
                             WbTab.SETTINGS -> SettingsScreen(api = api, onToast = ::showToast)
                         }
                     }
+                    }
                 }
             }
 
@@ -1139,6 +1148,8 @@ private fun WorkbenchNativeApp(
                     }
                 ) { mainScaffold() }
             }
+
+            com.workbench.mobile.ui.UpdateRestartDialog()
 
             if (showProjectSwitcher) {
                 GlobalProjectSwitcherDialog(

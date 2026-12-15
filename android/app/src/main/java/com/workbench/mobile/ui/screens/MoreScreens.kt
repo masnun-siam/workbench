@@ -1702,11 +1702,28 @@ private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
         if (st.status.isNotBlank()) {
             Text(
                 st.status,
-                color = if (st.status.startsWith("Failed")) Rose400 else Zinc200,
+                color = if (st.status.startsWith("Failed") || st.status.startsWith("Update failed")) Rose400 else Zinc200,
                 fontSize = 12.sp
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
+        if (st.readyToInstall) {
+            Button(
+                onClick = { com.workbench.mobile.ui.restartNowAction(ctx, scope) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+            ) { Text("Restart now to install v${st.pendingVersionName.orEmpty()}") }
+            Spacer(modifier = Modifier.height(6.dp))
+        } else if (st.exhausted) {
+            Button(
+                onClick = { scope.launch { com.workbench.mobile.update.UpdateManager.retry(ctx, api.baseUrl, api.token) } },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+            ) { Text("Retry") }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         if (!canInstall) {
             OutlinedButton(
                 onClick = {
@@ -1727,13 +1744,17 @@ private fun AppUpdatesSection(api: WorkbenchApi, onToast: (String) -> Unit) {
                     com.workbench.mobile.update.UpdateManager.check(
                         ctx, manual = true, baseUrl = api.baseUrl, token = api.token
                     )
-                    onToast(com.workbench.mobile.update.UpdateManager.state.value.status)
+                    val after = com.workbench.mobile.update.UpdateManager.state.value
+                    onToast(
+                        if (after.readyToInstall) "Update v${after.pendingVersionName.orEmpty()} ready. Tap Restart now."
+                        else after.status
+                    )
                 }
             },
             enabled = !st.working,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+            colors = ButtonDefaults.buttonColors(containerColor = if (st.readyToInstall || st.exhausted) com.workbench.mobile.ui.Zinc700 else Indigo500)
         ) { Text(if (st.working) "Working…" else "Check for updates") }
     }
 }

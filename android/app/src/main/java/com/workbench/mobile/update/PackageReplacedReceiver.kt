@@ -14,7 +14,10 @@ class PackageReplacedReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val ctx = context.applicationContext
         UpdateManager.clearStalePending(ctx)
-        InstallReceiver.notifyUpdated(ctx)
+        UpdateNotifier.cancelReady(ctx)
+        UpdateNotifier.cancelFinish(ctx)
+        UpdateNotifier.cancelFailed(ctx)
+        UpdateNotifier.updated(ctx)
         AttentionNotificationService.startIfEnabled(ctx)
     }
 }
