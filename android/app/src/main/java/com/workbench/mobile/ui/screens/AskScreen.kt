@@ -76,6 +76,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import com.workbench.mobile.FrontdoorSession
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -193,7 +195,10 @@ fun AskScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val dictationSession = remember { UUID.randomUUID().toString() }
-    var startFresh by remember { mutableStateOf(autoVoice) }
+    // Opening Ask after 15 minutes of inactivity starts a new chat (same rule as web).
+    var startFresh by remember {
+        mutableStateOf(autoVoice || FrontdoorSession.isIdle(FrontdoorSession.lastActivity(context)))
+    }
     var attachments by remember { mutableStateOf<List<FrontdoorAttachment>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -274,13 +279,43 @@ fun AskScreen(
 
     LaunchedEffect(api.baseUrl) { loadChats() }
 
+    // Leaving Ask or backgrounding the app counts as activity; returning after the idle
+    // window starts a new chat.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> FrontdoorSession.markActivity(context)
+                androidx.lifecycle.Lifecycle.Event.ON_START ->
+                    if (FrontdoorSession.isIdle(FrontdoorSession.lastActivity(context)) && !sending) {
+                        startFresh = true
+                        activeChatId = null
+                        activeChatStatus = ""
+                        events = emptyList()
+                        confirmations = emptyList()
+                    }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            FrontdoorSession.markActivity(context)
+        }
+    }
+
     LaunchedEffect(api.baseUrl, activeChatId) {
         val cid = activeChatId ?: return@LaunchedEffect
+        var lastSeq: Long? = null
         while (true) {
             runCatching {
                 val run = api.getRun(cid)
                 activeChatStatus = run.status
-                events = api.getRunEvents(cid)
+                val fetched = api.getRunEvents(cid)
+                val maxSeq = fetched.maxOfOrNull { it.seq }
+                if (lastSeq != null && maxSeq != null && maxSeq > lastSeq!!) FrontdoorSession.markActivity(context)
+                if (maxSeq != null) lastSeq = maxSeq
+                events = fetched
                 confirmations = api.mcpConfirmations(cid)
                 error = null
             }.onFailure { error = it.message }
@@ -574,6 +609,7 @@ fun AskScreen(
                     sending = true
                     input = ""
                     attachments = emptyList()
+                    FrontdoorSession.markActivity(context)
                     scope.launch {
                         runCatching {
                             val cid = activeChatId

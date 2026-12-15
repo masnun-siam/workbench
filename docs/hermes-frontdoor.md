@@ -95,7 +95,7 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - Live resolved fallback chain table + last sync timestamp + **Sync free models now** button.
   - **Hermes Memory** viewer + **Clear memory** button.
 
-- **Idle sessions** (2026-12-14): opening the panel (bubble, ⌘K, palette) after 15 minutes of inactivity starts a new chat, like common chat widgets. Activity = a message sent, a chat event received, or the panel being hidden. While the panel stays open, messages keep going to the current chat. Logic: `web/src/lib/frontdoorSession.ts`, applied in `App.tsx` `setChatOpen`.
+- **Idle sessions** (2026-12-14): opening the panel (bubble, ⌘K, palette) after 15 minutes of inactivity starts a new chat, like common chat widgets. Activity = a message sent, a chat event received, or the panel being hidden. While the panel stays open, messages keep going to the current chat. Logic: `web/src/lib/frontdoorSession.ts`, applied in `App.tsx` `setChatOpen`. Android (2026-12-15) applies the same rule to the Ask tab: entering Ask or returning to the app after 15 min idle starts a new chat; leaving Ask or backgrounding counts as activity (`FrontdoorSession.kt`, `AskScreen.kt`).
 
 ## 8. Verification
 

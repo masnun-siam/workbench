@@ -108,6 +108,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.webkit:webkit:1.12.1")
 
     // Pure-Android QR code scanner (no Play Services required)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
