@@ -213,7 +213,7 @@ pub fn default_vault_rag_ollama_url() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DictationSettings {
-    /// Active dictation provider: "deepgram" | "openai_compatible"
+    /// Active dictation provider: "deepgram" | "openai_compatible" | "local"
     #[serde(default = "default_dictation_provider")]
     pub provider: String,
     /// Dictation mode: "streaming" (live WebSocket) | "batch" (single request after stop).
@@ -235,6 +235,14 @@ pub struct DictationSettings {
     /// Optional domain-specific keyterms / vocabulary hints.
     #[serde(default)]
     pub keyterms: Vec<String>,
+    /// Local provider only: how long to keep the speech model in memory after the last dictation.
+    /// `0` unloads immediately, a positive value is seconds, `-1` or `null` never unloads.
+    #[serde(default = "default_local_unload_timeout_secs")]
+    pub local_unload_timeout_secs: Option<i64>,
+}
+
+pub fn default_local_unload_timeout_secs() -> Option<i64> {
+    Some(0)
 }
 
 pub fn default_dictation_provider() -> String {
@@ -263,6 +271,7 @@ impl Default for DictationSettings {
             language: default_dictation_language(),
             smart_format: true,
             keyterms: Vec::new(),
+            local_unload_timeout_secs: default_local_unload_timeout_secs(),
         }
     }
 }

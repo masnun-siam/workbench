@@ -15,6 +15,7 @@ pub mod hermes;
 pub mod idle_nudge;
 pub mod issue_readiness;
 pub mod jev;
+pub mod local_stt;
 pub mod make;
 pub mod notes;
 pub mod pr_jev;

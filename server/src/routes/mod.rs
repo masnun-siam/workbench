@@ -69,6 +69,16 @@ pub fn build_router(state: AppState) -> Router {
             post(dictation::transcribe)
                 .layer(DefaultBodyLimit::max(crate::services::dictation::MAX_BATCH_WAV_BYTES)),
         )
+        .route("/api/dictate/local/warm", post(dictation::warm_local))
+        .route("/api/dictate/local/release", post(dictation::release_local))
+        .route(
+            "/api/dictate/local/model",
+            get(dictation::local_model_status).delete(dictation::local_model_delete),
+        )
+        .route(
+            "/api/dictate/local/model/download",
+            post(dictation::local_model_download),
+        )
         .route("/ws/dictate", get(dictation::ws_dictate))
         .route("/api/jev/usage", get(system::jev_usage))
         .route("/api/agents/usage", get(system::agents_usage))
