@@ -105,6 +105,7 @@ import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.api.buildDisplayEvents
 import com.workbench.mobile.api.stripAnsi
 import com.workbench.mobile.ui.Amber400
+import com.workbench.mobile.ui.Cyan400
 import com.workbench.mobile.ui.Emerald400
 import com.workbench.mobile.ui.EmptyBox
 import com.workbench.mobile.ui.ErrorBanner
@@ -588,7 +589,11 @@ private fun SessionListCard(
                 ) {
                     MetaTag(
                         text = run.engine,
-                        color = if (run.engine == "claude") Indigo400 else Sky400
+                        color = when (run.engine) {
+                            "claude" -> Indigo400
+                            "qwen" -> Cyan400
+                            else -> Sky400
+                        }
                     )
                     if (repoName.isNotBlank()) {
                         MetaTag(text = repoName, color = Zinc400)
@@ -770,7 +775,7 @@ private fun RunDetailNativeView(
                         ) {
                             StatusPill(r.status)
                             if (live) MetaTag("live", Emerald400)
-                            MetaTag(r.engine, if (r.engine == "claude") Indigo400 else Sky400)
+                            MetaTag(r.engine, when (r.engine) { "claude" -> Indigo400; "qwen" -> Cyan400; else -> Sky400 })
                             val repo = r.githubRepo?.substringAfterLast('/') ?: r.repoPath.substringAfterLast('/')
                             if (repo.isNotBlank()) MetaTag(repo, Zinc400)
                         }
@@ -1489,7 +1494,7 @@ private fun NativeTerminalTab(
             .fillMaxSize()
             .padding(horizontal = 12.dp)
     ) {
-        // Session chips + Quick launch (Shell / Claude / Agy)
+        // Session chips + Quick launch (Shell / Claude / Agy / Qwen)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1497,7 +1502,7 @@ private fun NativeTerminalTab(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("shell" to "+ Shell", "claude" to "+ Claude", "agy" to "+ Agy").forEach { (cmd, label) ->
+            listOf("shell" to "+ Shell", "claude" to "+ Claude", "agy" to "+ Agy", "qwen" to "+ Qwen").forEach { (cmd, label) ->
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -1541,7 +1546,7 @@ private fun NativeTerminalTab(
         if (loading) {
             LoadingBox("Loading terminal sessions…")
         } else if (activeSession == null) {
-            EmptyBox("No active terminal sessions", "Tap + Shell, + Claude, or + Agy above.")
+            EmptyBox("No active terminal sessions", "Tap + Shell, + Claude, + Agy or + Qwen above.")
         } else {
             val scrollState = rememberScrollState()
             LaunchedEffect(renderSeq) {

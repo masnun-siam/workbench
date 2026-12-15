@@ -1349,6 +1349,7 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChipPill("claude", s.defaultEngine == "claude") { settings = s.copy(defaultEngine = "claude") }
                     FilterChipPill("agy", s.defaultEngine == "agy") { settings = s.copy(defaultEngine = "agy") }
+                    FilterChipPill("qwen", s.defaultEngine == "qwen") { settings = s.copy(defaultEngine = "qwen") }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("Permission Mode", color = Zinc400, fontSize = 11.sp)

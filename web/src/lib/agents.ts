@@ -6,6 +6,7 @@ import type { AgentEndpoint, AgentInfo, Engine } from "../types";
 export const FALLBACK_AGENTS: AgentInfo[] = [
   { id: "claude", label: "Claude Code", skill_delivery: "native", capabilities: { usage: true, models: false } },
   { id: "agy", label: "Antigravity", skill_delivery: "inline", capabilities: { usage: true, models: false } },
+  { id: "qwen", label: "Qwen Code", skill_delivery: "inline", capabilities: { usage: false, models: false } },
 ];
 
 /** The agent adapters the daemon offers (`GET /api/agents`). */

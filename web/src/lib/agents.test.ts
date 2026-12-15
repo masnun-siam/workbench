@@ -22,6 +22,7 @@ describe("agent choices", () => {
     expect(opts.map((o) => o.label)).toEqual([
       "Claude Code",
       "Antigravity",
+      "Qwen Code",
       "opencode · default model",
       "opencode · local/gemma:7b",
       "opencode · local/qwen",
@@ -30,8 +31,8 @@ describe("agent choices", () => {
 
   it("names the default model on the plain model-engine option", () => {
     const opts = agentOptions(agents, endpoints, { withModels: true, defaultModel: "local/qwen" });
-    expect(opts[2].label).toBe("opencode · default (local/qwen)");
-    expect(opts[2].model).toBeUndefined();
+    expect(opts[3].label).toBe("opencode · default (local/qwen)");
+    expect(opts[3].model).toBeUndefined();
   });
 
   it("treats a dangling default as unset", () => {
@@ -42,7 +43,7 @@ describe("agent choices", () => {
   });
 
   it("is one option per engine without models", () => {
-    expect(agentOptions(agents, endpoints).map((o) => o.value)).toEqual(["claude", "agy", "opencode"]);
+    expect(agentOptions(agents, endpoints).map((o) => o.value)).toEqual(["claude", "agy", "qwen", "opencode"]);
   });
 
   it("keeps a current value the daemon no longer offers", () => {
