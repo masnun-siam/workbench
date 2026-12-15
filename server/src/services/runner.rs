@@ -646,6 +646,24 @@ impl RunManager {
                             pty.send_keys(term, &["1"]).await?;
                         }
                     }
+                } else if run.engine == "qwen" && option_indices.iter().all(|&i| i < 9) {
+                    // qwen's picker selects by number too, but one key per read: a batched "1 "
+                    // would arrive as one sequence, so each key goes on its own after a render.
+                    let multi = pending.as_ref().is_some_and(|pq| pq.multi_select);
+                    for key in qwen_picker_keys(&option_indices, multi) {
+                        pty.send_keys(term, &[key.as_str()]).await?;
+                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    }
+                    if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
+                        if pq.advance() {
+                            still_open = Some(pq);
+                        } else {
+                            // Last question answered: the picker moves to its Submit tab, with
+                            // "Submit answers" highlighted.
+                            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                            pty.send_keys(term, &["enter"]).await?;
+                        }
+                    }
                 } else {
                     pty.send_text(term, &message, true).await?;
                     if run.engine == "opencode" {
@@ -806,6 +824,22 @@ fn first_tool_id(payload: &Value) -> Option<String> {
         .map(String::from)
 }
 
+/// Keys that answer qwen's question picker. A number selects an option (and, single-select,
+/// confirms it); in a multi-select a number only moves the cursor, so each pick is toggled with
+/// space and Enter confirms the set.
+fn qwen_picker_keys(option_indices: &[usize], multi_select: bool) -> Vec<String> {
+    if !multi_select {
+        return option_indices.first().map(|i| vec![(i + 1).to_string()]).unwrap_or_default();
+    }
+    let mut keys = Vec::new();
+    for i in option_indices {
+        keys.push((i + 1).to_string());
+        keys.push(" ".to_string());
+    }
+    keys.push("enter".to_string());
+    keys
+}
+
 fn question_tool_id(pq: &PendingQuestion) -> Option<String> {
     pq.raw
         .as_ref()
@@ -866,6 +900,13 @@ mod tests {
     use super::*;
     use crate::db::init_pool;
     use tempfile::TempDir;
+
+    #[test]
+    fn qwen_picker_keys_select_by_number() {
+        assert_eq!(qwen_picker_keys(&[1], false), vec!["2"]);
+        assert_eq!(qwen_picker_keys(&[0, 2], true), vec!["1", " ", "3", " ", "enter"]);
+        assert!(qwen_picker_keys(&[], false).is_empty());
+    }
 
     #[tokio::test]
     async fn marks_run_failed_if_start_run_errors_after_inserting_running_row() {
