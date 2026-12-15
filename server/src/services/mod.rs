@@ -8,6 +8,7 @@ pub mod coordinator_monitor;
 pub mod coordinator_proxy;
 pub mod dictation;
 pub mod frontdoor;
+pub mod keyterm_fix;
 pub mod git_maintenance;
 pub mod git_ops;
 pub mod github;
