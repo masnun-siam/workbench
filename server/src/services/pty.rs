@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -59,16 +59,55 @@ impl PtyLaunch {
         }
     }
 
-    /// argv for backends that cannot set the environment themselves (hc): `env K=V ... argv`.
-    fn argv_with_env(&self) -> Vec<String> {
+    /// argv for backends that cannot set the environment themselves (hc). With extra env, the
+    /// variables go into a 0700 launcher script (`~/.workbench/runs/<run_id>/launch.sh`) so
+    /// secrets never appear in argv (`ps`, hc state).
+    fn argv_with_env(&self) -> anyhow::Result<Vec<String>> {
         if self.env.is_empty() || self.argv.is_empty() {
-            return self.argv.clone();
+            return Ok(self.argv.clone());
         }
-        let mut v = vec!["env".to_string()];
-        v.extend(self.env.iter().map(|(k, val)| format!("{k}={val}")));
-        v.extend(self.argv.iter().cloned());
-        v
+        let run_id = self
+            .labels
+            .iter()
+            .find(|(k, _)| k == "workbench_run")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home directory for launcher script"))?;
+        let path = write_launch_script(&home.join(".workbench/runs").join(&run_id), &self.env, &self.argv)?;
+        Ok(vec![path.to_string_lossy().into_owned()])
     }
+}
+
+/// POSIX single-quote `s` so a shell reads it back verbatim.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Writes `<dir>/launch.sh` (dir 0700, file 0700) that exports `env` and `exec`s `argv`.
+fn write_launch_script(dir: &Path, env: &[(String, String)], argv: &[String]) -> anyhow::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let mut body = String::from("#!/bin/sh\n");
+    for (k, v) in env {
+        anyhow::ensure!(
+            !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()),
+            "invalid environment variable name: {k}"
+        );
+        body.push_str(&format!("export {k}={}\n", sh_quote(v)));
+    }
+    body.push_str("exec");
+    for a in argv {
+        body.push(' ');
+        body.push_str(&sh_quote(a));
+    }
+    body.push('\n');
+    let path = dir.join("launch.sh");
+    let _ = std::fs::remove_file(&path);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&path)?;
+    f.write_all(body.as_bytes())?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+    Ok(path)
 }
 
 pub struct HcAttachHandle {
@@ -197,7 +236,7 @@ impl PtyManager {
             if !launch.argv.is_empty() {
                 // `--` so flags in the agent's argv are not read as hc flags.
                 args.push("--".to_string());
-                args.extend(launch.argv_with_env());
+                args.extend(launch.argv_with_env()?);
             }
 
             let out = Command::new(&hc).args(&args).output().await?;
@@ -674,16 +713,48 @@ mod tests {
     }
 
     #[test]
-    fn env_is_prefixed_for_hc() {
+    fn launch_script_quotes_and_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("runs/r1");
+        let env = vec![
+            ("A".to_string(), "1".to_string()),
+            ("B".to_string(), "x y \"q\" it's $HOME `id`".to_string()),
+        ];
+        let argv = vec!["opencode".to_string(), "--auto".to_string(), "a b".to_string()];
+        let p = write_launch_script(&dir, &env, &argv).unwrap();
+        assert_eq!(p, dir.join("launch.sh"));
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        let body = std::fs::read_to_string(&p).unwrap();
+        assert!(body.contains("export A='1'\n"));
+        assert!(body.contains("export B='x y \"q\" it'\\''s $HOME `id`'\n"));
+        assert!(body.ends_with("exec 'opencode' '--auto' 'a b'\n"));
+        // The shell reads the values back verbatim.
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{}\nprintf %s \"$B\"", body.replace("exec 'opencode' '--auto' 'a b'", ":")))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "x y \"q\" it's $HOME `id`");
+        assert!(write_launch_script(&dir, &[("BAD=1".into(), "x".into())], &argv).is_err());
+    }
+
+    #[test]
+    fn hc_argv_hides_env_in_script() {
         let l = PtyLaunch {
             argv: vec!["opencode".into(), "--auto".into()],
             command_label: "opencode".into(),
-            labels: vec![],
-            env: vec![("A".into(), "1".into()), ("B".into(), "x y".into())],
+            labels: vec![("workbench_run".into(), format!("test-{}", Uuid::new_v4()))],
+            env: vec![("SECRET".into(), "sk-topsecret".into())],
         };
-        assert_eq!(l.argv_with_env(), vec!["env", "A=1", "B=x y", "opencode", "--auto"]);
+        let argv = l.argv_with_env().unwrap();
+        assert_eq!(argv.len(), 1);
+        assert!(argv[0].ends_with("/launch.sh"));
+        assert!(!argv.join(" ").contains("sk-topsecret"));
         let plain = PtyLaunch { env: vec![], ..l };
-        assert_eq!(plain.argv_with_env(), vec!["opencode", "--auto"]);
+        assert_eq!(plain.argv_with_env().unwrap(), vec!["opencode", "--auto"]);
+        let _ = std::fs::remove_dir_all(std::path::Path::new(&argv[0]).parent().unwrap());
     }
 
     #[test]
