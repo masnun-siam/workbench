@@ -82,6 +82,7 @@ fun HomeScreen(
     var engine by remember { mutableStateOf("claude") }
     var launching by remember { mutableStateOf(false) }
 
+    val widgetContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     fun refresh() {
         scope.launch {
             loading = true
@@ -95,6 +96,7 @@ fun HomeScreen(
                 projects = p.await()
                 pinned = a.await()
                 runs = r.await()
+                com.workbench.mobile.WorkbenchWidgetProvider.pushRuns(widgetContext, runs)
                 if (selectedProjectId == null && projects.isNotEmpty()) {
                     onSelectProject(projects.first().id)
                 }

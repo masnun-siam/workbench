@@ -4,4 +4,8 @@
     <string name="shortcut_ask_frontdoor">Ask frontdoor</string>
     <string name="shortcut_voice_note">Voice note</string>
     <string name="widget_item_icon">Attention item type</string>
+    <string name="widget_attention_desc">What needs you now, with Voice note and Ask</string>
+    <string name="widget_count_desc">How many things need you, at a glance</string>
+    <string name="widget_actions_desc">One-tap Voice note, Ask, Inbox, Runs and Tasks</string>
+    <string name="widget_runs_desc">Live agent runs and the ones waiting on you</string>
 </resources>

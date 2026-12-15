@@ -88,6 +88,16 @@ export function useDialogLayer(
   return { isTop: open && layer.current !== null && stack[stack.length - 1] === layer.current };
 }
 
+/** True while any layer (dialog, popover, menu, tooltip) wants Escape. */
+export function isAnyLayerOpen(): boolean {
+  return stack.length > 0;
+}
+
+/** Non-hook form of `useAnyModalOpen`, for event handlers (lib/shortcuts). */
+export function isAnyModalOpen(): boolean {
+  return stack.some((l) => l.modal);
+}
+
 /** True while any modal layer (a `Dialog`) is open. Non-modal popovers don't count. */
 export function useAnyModalOpen(): boolean {
   return useSyncExternalStore(subscribeStack, () => stack.some((l) => l.modal));

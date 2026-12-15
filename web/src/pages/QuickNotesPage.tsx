@@ -31,6 +31,7 @@ import { openTaskDraft } from "../lib/taskDraft";
 import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
 import { closeView, useUrlParam } from "../lib/urlState";
+import { useListNav, useShortcut } from "../lib/shortcuts";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { QuickNoteEditor, type EditorMode } from "../components/quick-notes/QuickNoteEditor";
 import { QuickNoteMarkdown } from "../components/quick-notes/QuickNoteMarkdown";
@@ -62,17 +63,6 @@ function loadEditorMode(): EditorMode {
     // ignore
   }
   return "split";
-}
-
-function isEditableTarget(t: EventTarget | null): boolean {
-  const el = t as HTMLElement | null;
-  if (!el) return false;
-  return (
-    el.tagName === "INPUT" ||
-    el.tagName === "TEXTAREA" ||
-    el.tagName === "SELECT" ||
-    el.isContentEditable
-  );
 }
 
 /** The search input with its `/` shortcut chip; Field binds the label and ids to the input. */
@@ -600,34 +590,17 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
     toast.info(`Merged ${ids.length} notes into "${merged.title}" (originals moved to Trash)`);
   };
 
-  // Keyboard navigation when page is active and not typing in an input
-  useEffect(() => {
-    if (!isActive) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "/") {
-        e.preventDefault();
-        searchRef.current?.focus();
-      } else if (e.key === "n") {
-        e.preventDefault();
-        void handleCreateBlank();
-      } else if (e.key === "j" || e.key === "ArrowDown") {
-        if (notes.length === 0) return;
-        e.preventDefault();
-        const idx = notes.findIndex((n) => n.id === activeId);
-        const next = notes[Math.min(notes.length - 1, idx + 1)] ?? notes[0];
-        setNoteParam(next.id);
-      } else if (e.key === "k" || e.key === "ArrowUp") {
-        if (notes.length === 0) return;
-        e.preventDefault();
-        const idx = notes.findIndex((n) => n.id === activeId);
-        const prev = notes[Math.max(0, idx - 1)] ?? notes[0];
-        setNoteParam(prev.id);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isActive, notes, activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keyboard navigation: j/k/arrows/g g/G/enter via the shared list nav, plus "n" for a new note.
+  const { rowProps } = useListNav({
+    listKey: "quick-notes",
+    items: notes,
+    getId: (n) => n.id,
+    enabled: isActive,
+    activeId,
+    onSelect: setNoteParam,
+    searchRef,
+  });
+  useShortcut("quicknotes.new", () => void handleCreateBlank(), { enabled: isActive });
 
   const addManualTag = () => {
     if (!activeNote) return;
@@ -880,6 +853,7 @@ export function QuickNotesPage({ onDeepLink, onOpenTasks, isActive }: QuickNotes
               return (
                 <li
                   key={n.id}
+                  {...rowProps(n.id)}
                   className={`flex items-start gap-1 border-l-2 py-1 pr-3 pl-1 transition-colors ${colorStyle.border} ${
                     isSelected ? "bg-raised" : "hover:bg-raised/50"
                   }`}

@@ -192,6 +192,13 @@
   }
 }
 
+/* Keyboard list cursor (lib/shortcuts/useListNav): the row j/k is on. An inset ring, so it
+ * never shifts layout or clips in overflow-hidden lists. */
+[data-kbd-active="true"] {
+  box-shadow: inset 2px 0 0 var(--color-accent), inset 0 0 0 1px var(--color-focus-quiet);
+  background-color: color-mix(in oklab, var(--color-accent) 8%, transparent);
+}
+
 /* Dark: accent is the light indigo-400, so white text on a solid accent fill is 3.1:1.
  * Existing `bg-accent text-white` buttons take the on-accent colour instead. */
 :root:not([data-theme="light"]) .bg-accent.text-white {

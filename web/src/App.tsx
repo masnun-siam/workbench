@@ -82,6 +82,8 @@ import { Tooltip } from "./components/ui/Tooltip";
 import { composeDocumentTitle, usePageTitleFor } from "./components/ui/PageHeader";
 import { ProjectScopeProvider, useProjectScopeValue } from "./components/ui/ProjectScope";
 // Keeps the theme in step with the OS and other tabs while the app runs (FR-5).
+import { ChordIndicator } from "./components/ChordIndicator";
+import { ariaKeyshortcuts, formatBinding, keysFor, useShortcut, useShortcutsVersion } from "./lib/shortcuts";
 import "./lib/theme";
 
 const CommandCenterPage = lazy(() => import("./pages/CommandCenterPage").then((m) => ({ default: m.CommandCenterPage })));
@@ -226,8 +228,22 @@ function LocalClis({ health, onNavigate }: { health: HealthResponse | undefined;
   );
 }
 
+/** "g h", "g r"…: one go-to chord per section (lib/navItems.ts), rebindable in Settings. */
+function NavShortcut({ id, onGo }: { id: TabId; onGo: (t: TabId) => void }) {
+  useShortcut(`nav.${id}`, () => onGo(id));
+  return null;
+}
+
+/** The live first key of a shortcut, formatted, or "" when it has none. */
+function kbdFor(id: string): string {
+  const k = keysFor(id)[0];
+  return k ? formatBinding(k) : "";
+}
+
 function AppShell() {
   bootstrapTokenFromUrl();
+  // Re-render hints (tooltips, kbd) when a shortcut is rebound in Settings.
+  useShortcutsVersion();
   const [coldLink] = useState(coldStart);
   const qc = useQueryClient();
   const tab = useTab();
@@ -427,38 +443,63 @@ function AppShell() {
     return () => window.removeEventListener(OPEN_RUN_EVENT, handler);
   }, [qc]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      // ⌘K / Ctrl+K: front-door chat panel. ⇧⌘K: command palette.
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSwitcherOpen(false);
-        if (e.shiftKey) {
-          setChatOpen(false);
-          setPaletteOpen((v) => !v);
-        } else {
-          setPaletteOpen(false);
-          setChatOpen((v) => !v);
-        }
-      }
-      // ⌘P / Ctrl+P: global project switcher (overrides the browser's print dialog).
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        setPaletteOpen(false);
-        setSwitcherOpen((v) => !v);
-      }
-      // ⌘J / Ctrl+J: global Quick Note capture, on every page, also over the ⌘K drawer (A-54).
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        setPaletteOpen(false);
-        setSwitcherOpen(false);
-        setQuickCaptureDetail(undefined);
-        setQuickCaptureOpen((v) => !v);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  // Global keys (lib/shortcuts/registry.ts; rebindable in Settings → Keyboard).
+  useShortcut("frontdoor.toggle", () => {
+    setSwitcherOpen(false);
+    setPaletteOpen(false);
+    setChatOpen((v) => !v);
+  });
+  useShortcut("palette.toggle", () => {
+    setSwitcherOpen(false);
+    setChatOpen(false);
+    setPaletteOpen((v) => !v);
+  });
+  // Overrides the browser's print dialog.
+  useShortcut("project.switch", () => {
+    setPaletteOpen(false);
+    setSwitcherOpen((v) => !v);
+  });
+  // Quick Note on every page, also over the ⌘K drawer (A-54).
+  useShortcut("quicknote.capture", () => {
+    setPaletteOpen(false);
+    setSwitcherOpen(false);
+    setQuickCaptureDetail(undefined);
+    setQuickCaptureOpen((v) => !v);
+  });
+
+  // Bottom dock.
+  const toggleDock = () =>
+    setDockCollapsed((v) => {
+      saveDockCollapsed(!v);
+      return !v;
+    });
+  const showDockTab = (id: string) => {
+    setActiveDockTabId(id);
+    if (dockCollapsed) toggleDock();
+  };
+  const closeDockTab = (id: string) => {
+    setDockTabs((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      saveDockTabs(next);
+      if (activeDockTabId === id) setActiveDockTabId(next[0]?.id ?? null);
+      return next;
+    });
+  };
+  const dockIdx = dockTabs.findIndex((t) => t.id === activeDockTabId);
+  const hasDockTabs = dockTabs.length > 0;
+  useShortcut("dock.toggle", toggleDock, { enabled: hasDockTabs });
+  useShortcut("dock.prevTab", () => showDockTab(dockTabs[(dockIdx - 1 + dockTabs.length) % dockTabs.length].id), { enabled: hasDockTabs });
+  useShortcut("dock.nextTab", () => showDockTab(dockTabs[(dockIdx + 1) % dockTabs.length].id), { enabled: hasDockTabs });
+  useShortcut(
+    "dock.tabByNumber",
+    (_e, binding) => {
+      const t = dockTabs[Number(binding.slice(-1)) - 1];
+      if (!t) return false;
+      showDockTab(t.id);
+    },
+    { enabled: hasDockTabs },
+  );
+  useShortcut("dock.close", () => (activeDockTabId ? closeDockTab(activeDockTabId) : false), { enabled: hasDockTabs });
 
   // Listen for dock pin events from Runs / PTY / Attention
   useEffect(() => {
@@ -720,7 +761,7 @@ function AppShell() {
   const quickActions = (vertical: boolean) => {
     const btn =
      "control relative inline-flex shrink-0 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100";
-    const items: { label: string; kbd?: string; icon: ReactNode; onClick: () => void; extra?: ReactNode }[] = [
+    const items: { label: string; id?: string; kbd?: string; icon: ReactNode; onClick: () => void; extra?: ReactNode }[] = [
       {
         label: attentionLabel,
         icon: <Bell className="h-4 w-4" aria-hidden />,
@@ -732,15 +773,15 @@ function AppShell() {
           </>
         ),
       },
-      { label: "Command Palette", kbd: "⇧⌘K", icon: <Command className="h-4 w-4" aria-hidden />, onClick: () => setPaletteOpen(true) },
-      { label: "Quick Note", kbd: "⌘J", icon: <StickyNote className="h-4 w-4 text-amber-300" aria-hidden />, onClick: openQuickCaptureModal },
-      { label: "Ask Workbench", kbd: "⌘K", icon: <Bot className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setChatOpen(true) },
+      { label: "Command Palette", id: "palette.toggle", kbd: kbdFor("palette.toggle"), icon: <Command className="h-4 w-4" aria-hidden />, onClick: () => setPaletteOpen(true) },
+      { label: "Quick Note", id: "quicknote.capture", kbd: kbdFor("quicknote.capture"), icon: <StickyNote className="h-4 w-4 text-amber-300" aria-hidden />, onClick: openQuickCaptureModal },
+      { label: "Ask Workbench", id: "frontdoor.toggle", kbd: kbdFor("frontdoor.toggle"), icon: <Bot className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setChatOpen(true) },
     ];
     return (
       <div className={`flex gap-1.5 ${vertical ? "flex-col items-center" : "items-center"}`}>
         {items.map((it) => (
           <Tooltip key={it.label} content={it.kbd ? `${it.label} (${it.kbd})` : it.label} describe={false}>
-            <button type="button" aria-label={it.extra ? undefined : it.label} aria-keyshortcuts={it.kbd ? it.kbd.replace("⇧", "Shift+").replace("⌘", "Meta+") : undefined} onClick={it.onClick} className={btn}>
+            <button type="button" aria-label={it.extra ? undefined : it.label} aria-keyshortcuts={it.id ? ariaKeyshortcuts(keysFor(it.id)[0]) : undefined} onClick={it.onClick} className={btn}>
               {it.icon}
               {it.extra}
             </button>
@@ -758,7 +799,7 @@ function AppShell() {
       const badge = badgeFor(item.id);
       if (mode === "rail") {
         return (
-          <Tooltip key={item.id} content={item.label} describe={false}>
+          <Tooltip key={item.id} content={kbdFor(`nav.${item.id}`) ? `${item.label} (${kbdFor(`nav.${item.id}`)})` : item.label} describe={false}>
             <AppLink
               tab={item.id}
               aria-label={badgeLabel(item.id) ? `${item.label}, ${badgeLabel(item.id)}` : item.label}
@@ -789,6 +830,7 @@ function AppShell() {
           tab={item.id}
           aria-current={active ? "page" : undefined}
           onClick={onNavigate}
+          title={kbdFor(`nav.${item.id}`) ? `${item.label} (${kbdFor(`nav.${item.id}`)})` : undefined}
           className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-body font-medium transition-colors ${
             active ? "bg-zinc-800/90 text-zinc-100" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
           }`}
@@ -812,7 +854,7 @@ function AppShell() {
       type="button"
       onClick={onClick}
       className="flex min-h-10 w-full items-center gap-2.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-left hover:border-zinc-700"
-      title="Switch project (⌘P)"
+      title={`Switch project (${kbdFor("project.switch")})`}
     >
       <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />
       <span className="min-w-0 flex-1">
@@ -821,7 +863,7 @@ function AppShell() {
           {selectedProject?.name ?? "None selected"}
         </span>
       </span>
-      <kbd className="shrink-0 rounded bg-zinc-800 px-1 text-hint text-zinc-400">⌘P</kbd>
+      <kbd className="shrink-0 rounded bg-zinc-800 px-1 text-hint text-zinc-400">{kbdFor("project.switch")}</kbd>
       <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
     </button>
   );
@@ -1042,6 +1084,7 @@ function AppShell() {
 
         <TabPanel id="projects" active={tab === "projects"} visited={visitedTabs.has("projects")}>
             <ProjectsIssuesPage
+              isActive={tab === "projects"}
               projects={projects}
               skills={skills}
               selectedProjectId={selectedProjectId}
@@ -1092,6 +1135,7 @@ function AppShell() {
 
         <TabPanel id="skills" active={tab === "skills"} visited={visitedTabs.has("skills")}>
             <SkillsPage
+              isActive={tab === "skills"}
               skills={skills}
               onRefreshSkills={async () => {
                 await api.refreshSkills();
@@ -1146,6 +1190,7 @@ function AppShell() {
 
         <TabPanel id="notes" active={tab === "notes"} visited={visitedTabs.has("notes")}>
             <NotesMeetingsPage
+              isActive={tab === "notes"}
               projects={projects}
               selectedProjectId={selectedProjectId}
               defaultEngine={defaultEngine}
@@ -1206,6 +1251,7 @@ function AppShell() {
 
         <TabPanel id="vibexp" active={tab === "vibexp"} visited={visitedTabs.has("vibexp")}>
             <VibexpPage
+              isActive={tab === "vibexp"}
               projects={projects}
               selectedProjectId={selectedProjectId}
               onSelectProjectId={onPageSelectProject}
@@ -1288,22 +1334,8 @@ function AppShell() {
         height={dockHeight}
         runs={runs}
         onSelectTab={setActiveDockTabId}
-        onCloseTab={(id) => {
-          setDockTabs((prev) => {
-            const next = prev.filter((t) => t.id !== id);
-            saveDockTabs(next);
-            if (activeDockTabId === id) {
-              setActiveDockTabId(next[0]?.id ?? null);
-            }
-            return next;
-          });
-        }}
-        onToggleCollapsed={() => {
-          setDockCollapsed((v) => {
-            saveDockCollapsed(!v);
-            return !v;
-          });
-        }}
+        onCloseTab={closeDockTab}
+        onToggleCollapsed={toggleDock}
         onResizeHeight={(h) => {
           setDockHeight(h);
           saveDockHeight(h);
@@ -1316,6 +1348,11 @@ function AppShell() {
         onToast={showGlobalToast}
       />
       </div>
+
+      {NAV_ITEMS.map((n) => (
+        <NavShortcut key={n.id} id={n.id} onGo={setTab} />
+      ))}
+      <ChordIndicator />
 
       {/* Phone bottom nav: four sections and "More" (the one control for the rest). */}
       <nav

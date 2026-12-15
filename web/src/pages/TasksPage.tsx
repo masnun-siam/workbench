@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { VoiceTextarea } from "../components/DictationControls";
 import { useFollow } from "../lib/useFollow";
-import { useUrlParam } from "../lib/urlState";
+import { useTab, useUrlParam } from "../lib/urlState";
+import { useListNav } from "../lib/shortcuts/useListNav";
 import { onTaskDraft, takeTaskDraft } from "../lib/taskDraft";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -163,7 +164,7 @@ function projectLabel(p?: string | null) {
   return p.split("/").pop() || p;
 }
 
-function TaskRow({ t, active, onClick, reminder }: { t: TskTask; active: boolean; onClick: () => void; reminder?: TskReminder }) {
+function TaskRow({ t, active, onClick, reminder, rowProps }: { t: TskTask; active: boolean; onClick: () => void; reminder?: TskReminder; rowProps?: Record<string, string | undefined> }) {
   const summary =
     t.status === "blocked"
       ? t.block?.why || t.block?.needs
@@ -174,6 +175,7 @@ function TaskRow({ t, active, onClick, reminder }: { t: TskTask; active: boolean
   const overdue = Boolean(t.due) && t.status !== "done" && /^\d{4}-\d{2}-\d{2}/.test(t.due!) && t.due!.slice(0, 10) < localToday();
   return (
     <button
+      {...rowProps}
       onClick={onClick}
       className={`hit-target w-full rounded-lg border px-3 py-2 text-left transition-colors ${
         active ? "border-accent/40 bg-accent/10" : "border-line bg-raised/50 hover:bg-raised"
@@ -755,6 +757,26 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
 
   const sortByNumber = (list: TskTask[]) => [...list].sort((a, b) => a.number - b.number);
   const emptyBoard = !live.isLoading && !live.isError && tasks.filter((t) => t.status !== "done").length === 0;
+  // Visual order: each shown group by task number, then the Done list when expanded.
+  // Uncontrolled: j/k only move the cursor; Enter / o opens the detail pane like a click.
+  const isActive = useTab() === "tasks";
+  const navTasks = useMemo(() => {
+    const out: TskTask[] = [];
+    if (!emptyBoard && !live.isLoading && !live.isError) for (const { key } of GROUPS) out.push(...sortByNumber(grouped[key]));
+    if (showDone) out.push(...sortByNumber(done.data ?? []).slice(0, 50));
+    return out;
+  }, [emptyBoard, live.isLoading, live.isError, grouped, showDone, done.data]);
+  const { rowProps } = useListNav({
+    listKey: "tasks",
+    items: navTasks,
+    getId: (t) => String(t.number),
+    enabled: isActive,
+    onOpen: (id) => setSelected(Number(id)),
+    onBack: () => {
+      if (selected === null) return false;
+      setSelected(null);
+    },
+  });
   const listCls = (n: number) => `grid gap-1.5 ${n > 1 ? "xl:grid-cols-2" : ""}`;
 
   return (
@@ -934,7 +956,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
                   ) : (
                     <div className={listCls(grouped[key].length)}>
                       {sortByNumber(grouped[key]).map((t) => (
-                        <TaskRow key={t.id} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} reminder={reminderByTask.get(t.number)} />
+                        <TaskRow key={t.id} rowProps={rowProps(String(t.number))} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} reminder={reminderByTask.get(t.number)} />
                       ))}
                     </div>
                   )}
@@ -956,7 +978,7 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
             {showDone && (
               <div className={listCls((done.data ?? []).length)}>
                 {sortByNumber(done.data ?? []).slice(0, 50).map((t) => (
-                  <TaskRow key={t.id} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} reminder={reminderByTask.get(t.number)} />
+                  <TaskRow key={t.id} rowProps={rowProps(String(t.number))} t={t} active={selected === t.number} onClick={() => setSelected(t.number)} reminder={reminderByTask.get(t.number)} />
                 ))}
               </div>
             )}

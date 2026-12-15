@@ -19,6 +19,8 @@ import {
 import { api } from "../api";
 import { PtyTerminal } from "../components/PtyTerminal";
 import { pinToDock } from "../lib/dockStore";
+import { useListNav } from "../lib/shortcuts/useListNav";
+import { useShortcut } from "../lib/shortcuts/dispatcher";
 import { RunDetailView } from "../components/RunDetailView";
 import { CoordinatorRunView, CoordinatorStatusBadge } from "../components/CoordinatorRunView";
 import { CoordinatorRunControls, NewCoordinatorModal } from "../components/CoordinatorControls";
@@ -252,6 +254,61 @@ export function RunsPage({
   }, [active, wide, view, selectedRunId, visibleRuns[0]?.id]);
 
   const selectRun = (id: string) => setRunParam(id);
+  // Controlled: moving the cursor selects, because selecting only shows the run in the side pane.
+  const listNavOn = active && view === "runs";
+  const { rowProps } = useListNav({
+    listKey: "runs",
+    items: visibleRuns,
+    getId: (r) => r.id,
+    enabled: listNavOn,
+    activeId: selectedRunId,
+    onSelect: selectRun,
+  });
+  const selectedRun = visibleRuns.find((r) => r.id === selectedRunId);
+  // Same confirm and API call as the Stop / End session button in RunDetailView.
+  useShortcut(
+    "runs.stop",
+    () => {
+      const r = selectedRun;
+      if (!r) return false;
+      const inSession = Boolean(r.pty_session_id) && (r.status === "interactive" || r.status === "handed_off");
+      if (!(r.status === "running" || r.status === "queued" || inSession)) return false;
+      void confirm({
+        title: inSession ? "End this session" : "Stop this run",
+        target: r.title,
+        body: inSession ? "Its terminal will be closed." : "The run is cancelled and cannot be resumed from here.",
+        confirmLabel: inSession ? "End session" : "Stop run",
+        danger: true,
+        onConfirm: async () => {
+          await api.cancelRun(r.id);
+          onRunsChanged();
+        },
+      });
+    },
+    { enabled: listNavOn && !!selectedRun },
+  );
+  // Same targets as the header's "Terminal tab" / "Open in terminal" actions.
+  useShortcut(
+    "runs.terminal",
+    () => {
+      const r = selectedRun;
+      if (!r) return false;
+      const inSession = Boolean(r.pty_session_id) && (r.status === "interactive" || r.status === "handed_off");
+      if (inSession) {
+        refetchPty();
+        setActivePtyId(r.pty_session_id!);
+        setViewParam("terminal");
+        return;
+      }
+      const canOpen = r.status !== "running" && r.status !== "queued" && (Boolean(r.provider_session_id) || r.mode === "interactive");
+      if (!canOpen) return false;
+      void api
+        .openRunTerminal(r.id)
+        .then(() => onRunsChanged())
+        .catch(() => {});
+    },
+    { enabled: listNavOn && !!selectedRun },
+  );
   const activePty = ptySessions.find((s) => s.id === activePtyId);
 
   const runsList = (
@@ -281,7 +338,7 @@ export function RunsPage({
           const end = r.finished_at ? Date.parse(r.finished_at) : Date.now();
           const start = Date.parse(r.started_at ?? r.created_at);
           return (
-            <li key={r.id}>
+            <li key={r.id} {...rowProps(r.id)}>
               <button
                 type="button"
                 onClick={() => selectRun(r.id)}

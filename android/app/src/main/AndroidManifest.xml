@@ -90,13 +90,50 @@
 
         <receiver
             android:name=".WorkbenchWidgetProvider"
-            android:exported="true">
+            android:exported="true"
+            android:label="Workbench inbox">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/workbench_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.AttentionCountWidgetReceiver"
+            android:exported="true"
+            android:label="Workbench count">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_count_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickActionsWidgetReceiver"
+            android:exported="true"
+            android:label="Workbench actions">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_actions_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.RunsWidgetReceiver"
+            android:exported="true"
+            android:label="Workbench runs">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_runs_info" />
         </receiver>
 
         <receiver

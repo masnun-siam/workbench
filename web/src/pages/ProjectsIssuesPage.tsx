@@ -39,6 +39,7 @@ import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { useUrlParam, closeView } from "../lib/urlState";
+import { useListNav } from "../lib/shortcuts/useListNav";
 import { IssueDetailDrawer } from "../components/IssueDetailDrawer";
 import { ProjectSummaryPanel } from "../components/ProjectSummaryPanel";
 import { Dialog } from "../components/ui/Dialog";
@@ -71,6 +72,7 @@ interface ProjectsIssuesPageProps {
   onOpenPrReview?: () => void;
   onOpenPty?: (ptyId: string) => void;
   onOpenRun?: (runId: string) => void;
+  isActive?: boolean;
 }
 
 function extractProductRepoSlugs(reposJson?: string | null): string[] {
@@ -140,6 +142,7 @@ export function ProjectsIssuesPage({
   onOpenCoordinator,
   onOpenPty,
   onOpenRun,
+  isActive = true,
 }: ProjectsIssuesPageProps) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -281,6 +284,20 @@ export function ProjectsIssuesPage({
     setIssueParam(formatIssueParam(repo, number), { push });
   const closeIssue = () => closeView("issue");
   const parsedIssue = issueParam ? parseIssueParam(issueParam, selectedProject?.github_repo) : null;
+
+  const issueSearchRef = useRef<HTMLInputElement>(null);
+  const issueKey = (i: { github_repo: string; number: number }) => `${i.github_repo}#${i.number}`;
+  const { rowProps: issueRowProps } = useListNav({
+    listKey: "projects-issues",
+    items: rightTab === "issues" ? filteredIssues : [],
+    getId: issueKey,
+    enabled: isActive && !issueParam,
+    onOpen: (id) => {
+      const i = filteredIssues.find((x) => issueKey(x) === id);
+      if (i) openIssue(i.github_repo, i.number);
+    },
+    searchRef: issueSearchRef,
+  });
 
   const handleScan = async () => {
     setScanning(true);
@@ -631,6 +648,7 @@ export function ProjectsIssuesPage({
         )}
         <Field label="Filter issues" className="min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-sm">
           <input
+            ref={issueSearchRef}
             value={issueSearch}
             onChange={(e) => setIssueSearch(e.target.value)}
             placeholder="Filter issues"
@@ -717,6 +735,7 @@ export function ProjectsIssuesPage({
                 return (
                   <li
                     key={key}
+                    {...issueRowProps(key)}
                     className={`flex flex-col gap-2 px-3 py-3 hover:bg-line/40 sm:flex-row sm:items-start sm:justify-between sm:gap-3 sm:px-4 ${
                       checked ? "bg-accent/10" : ""
                     }`}

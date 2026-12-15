@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static picker preview (Android 12+). The live widget is rendered by Glance. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_bg" android:orientation="horizontal" android:padding="8dp" android:gravity="center_vertical">
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+        <ImageView android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/widget_preview_pill" android:padding="11dp" android:src="@drawable/ic_widget_mic" android:tint="@color/wb_widget_btn_primary_text" android:contentDescription="Voice" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+        <ImageView android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/widget_preview_pill_tonal" android:padding="11dp" android:src="@drawable/ic_widget_ask" android:tint="@color/wb_widget_row_text" android:contentDescription="Ask" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+        <ImageView android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/widget_preview_pill_tonal" android:padding="11dp" android:src="@drawable/ic_widget_alert" android:tint="@color/wb_widget_row_text" android:contentDescription="Inbox" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+        <ImageView android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/widget_preview_pill_tonal" android:padding="11dp" android:src="@drawable/ic_widget_runs" android:tint="@color/wb_widget_row_text" android:contentDescription="Runs" />
+    </LinearLayout>
+</LinearLayout>

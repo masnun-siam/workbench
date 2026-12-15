@@ -1,5 +1,5 @@
 // @ui-tokens
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -18,6 +18,7 @@ import { api, ApiError } from "../api";
 import type { GitHubIssue } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { Dialog } from "./ui/Dialog";
+import { useShortcut } from "../lib/shortcuts/dispatcher";
 import { IconButton } from "./ui/IconButton";
 import { Skeleton } from "./ui/Skeleton";
 import { EmptyState, ErrorState } from "./ui/ListState";
@@ -54,11 +55,6 @@ function isNotFound(error: unknown): boolean {
   return error instanceof Error && /not found|could not resolve/i.test(error.message);
 }
 
-function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
-}
-
 export function IssueDetailDrawer({
   projectId,
   repo,
@@ -88,15 +84,8 @@ export function IssueDetailDrawer({
   const prev = index > 0 ? issues![index - 1] : null;
   const next = index >= 0 && issues && index < issues.length - 1 ? issues[index + 1] : null;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
-      if (e.key === "j" && next) onNavigate?.(next);
-      else if (e.key === "k" && prev) onNavigate?.(prev);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [next, prev, onNavigate]);
+  useShortcut("issue.next", () => { if (next) onNavigate?.(next); }, { enabled: !!next });
+  useShortcut("issue.prev", () => { if (prev) onNavigate?.(prev); }, { enabled: !!prev });
 
   const notFound = !valid || (isError && isNotFound(error));
   const label = `Issue ${repo ? `${repo}#${number}` : "details"}`;

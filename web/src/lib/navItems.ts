@@ -26,24 +26,26 @@ export interface NavItem {
   icon: LucideIcon;
   /** One line for the command palette. */
   description: string;
+  /** Default "g x" chord that jumps here (lib/shortcuts/registry.ts; rebindable in Settings). */
+  chord: string;
 }
 
 /** Every section, in sidebar order: one source for the sidebar, rail, sheet and palette (G-11). */
 export const NAV_ITEMS: readonly NavItem[] = [
-  { id: "home", label: "Home", icon: Home, description: "Pinned actions & active overview" },
-  { id: "ask", label: "Ask", icon: Bot, description: "Chat with Workbench about your projects" },
-  { id: "flows", label: "Flows", icon: Route, description: "Blubird playbook flows, step by step" },
-  { id: "projects", label: "Projects & Issues", shortLabel: "Projects", icon: FolderGit2, description: "Browse issues, batch dispatch & git (status, branches, commit, stash)" },
-  { id: "runs", label: "Runs & Terminal", shortLabel: "Runs", icon: Activity, description: "Live runs, coordinator monitor & PTY" },
-  { id: "skills", label: "Skills Catalog", icon: Sparkles, description: "All blubird, workflow & vibexp skills" },
-  { id: "slack", label: "Slack", icon: MessageSquare, description: "Send Good Morning, Leaving, Release Note" },
-  { id: "pr-review", label: "PR Review", icon: GitPullRequest, description: "Manual diff review, inline comments & approve" },
-  { id: "quick-notes", label: "Quick Notes", icon: StickyNote, description: "Scratchpad inbox, search, pin & promote" },
-  { id: "notes", label: "Notes & Meetings", icon: FileText, description: "Obsidian inline review & Meeting Manager" },
-  { id: "tasks", label: "Tasks", icon: CheckSquare, description: "tsk board: blocks, reviews, dispatch" },
-  { id: "vibexp", label: "VibeXP", icon: Brain, description: "Team knowledge: memories, artifacts, blueprints, feed" },
-  { id: "make", label: "Make", icon: Hammer, description: "Run Makefile targets: make restart, build, test…" },
-  { id: "settings", label: "Settings", icon: Settings, description: "Scan roots, Obsidian vault & CLI health" },
+  { id: "home", label: "Home", icon: Home, description: "Pinned actions & active overview", chord: "g h" },
+  { id: "ask", label: "Ask", icon: Bot, description: "Chat with Workbench about your projects", chord: "g a" },
+  { id: "flows", label: "Flows", icon: Route, description: "Blubird playbook flows, step by step", chord: "g f" },
+  { id: "projects", label: "Projects & Issues", shortLabel: "Projects", icon: FolderGit2, description: "Browse issues, batch dispatch & git (status, branches, commit, stash)", chord: "g i" },
+  { id: "runs", label: "Runs & Terminal", shortLabel: "Runs", icon: Activity, description: "Live runs, coordinator monitor & PTY", chord: "g r" },
+  { id: "skills", label: "Skills Catalog", icon: Sparkles, description: "All blubird, workflow & vibexp skills", chord: "g k" },
+  { id: "slack", label: "Slack", icon: MessageSquare, description: "Send Good Morning, Leaving, Release Note", chord: "g s" },
+  { id: "pr-review", label: "PR Review", icon: GitPullRequest, description: "Manual diff review, inline comments & approve", chord: "g p" },
+  { id: "quick-notes", label: "Quick Notes", icon: StickyNote, description: "Scratchpad inbox, search, pin & promote", chord: "g q" },
+  { id: "notes", label: "Notes & Meetings", icon: FileText, description: "Obsidian inline review & Meeting Manager", chord: "g n" },
+  { id: "tasks", label: "Tasks", icon: CheckSquare, description: "tsk board: blocks, reviews, dispatch", chord: "g t" },
+  { id: "vibexp", label: "VibeXP", icon: Brain, description: "Team knowledge: memories, artifacts, blueprints, feed", chord: "g v" },
+  { id: "make", label: "Make", icon: Hammer, description: "Run Makefile targets: make restart, build, test…", chord: "g m" },
+  { id: "settings", label: "Settings", icon: Settings, description: "Scan roots, Obsidian vault & CLI health", chord: "g ," },
 ];
 
 /** Sections in the phone bottom nav; the rest are in the More sheet. */

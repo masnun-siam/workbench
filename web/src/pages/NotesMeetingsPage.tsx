@@ -1,6 +1,7 @@
 // @ui-tokens
 import { tidyNoteName } from "../components/notes/noteName";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useListNav } from "../lib/shortcuts/useListNav";
 import Select from "../components/Select";
 import { VoiceTextarea } from "../components/DictationControls";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +77,7 @@ interface NotesMeetingsPageProps {
   openTarget?: OpenMarkdownTarget | null;
   /** Jump back to the originating run session. */
   onReturnToRun?: (runId: string) => void;
+  isActive?: boolean;
 }
 
 type Source = "meetings" | "obsidian" | "project";
@@ -216,6 +218,7 @@ export function NotesMeetingsPage({
   onOpenTasks,
   openTarget,
   onReturnToRun,
+  isActive = true,
 }: NotesMeetingsPageProps) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -386,6 +389,19 @@ export function NotesMeetingsPage({
       ),
     [listQuery.data, source, meetingRoot],
   );
+  const searchRef = useRef<HTMLInputElement>(null);
+  const { rowProps } = useListNav({
+    listKey: "notes",
+    items: entries,
+    getId: (f) => f.path,
+    enabled: isActive,
+    onOpen: (id) => {
+      setMoveMessage("");
+      setActionError("");
+      setPath(id);
+    },
+    searchRef,
+  });
   const folderOptions = useMemo(() => {
     const fs = (listQuery.data?.folders ?? []).filter((f) => !isDotPath(f));
     return folder && !fs.includes(folder) ? [folder, ...fs] : fs;
@@ -938,7 +954,7 @@ export function NotesMeetingsPage({
   const renderRow = (f: NoteEntry) => {
     const active = path === f.path;
     return (
-      <li key={f.path}>
+      <li key={f.path} {...rowProps(f.path)}>
         <AppLink
           tab="notes"
           params={{ source, path: f.path, ...(folder ? { folder } : {}), ...(q ? { q } : {}) }}
@@ -1040,6 +1056,7 @@ export function NotesMeetingsPage({
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" aria-hidden />
             <input
               id="notes-search"
+              ref={searchRef}
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               onKeyDown={(e) => {

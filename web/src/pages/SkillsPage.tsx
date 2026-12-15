@@ -1,5 +1,5 @@
 // @ui-tokens
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Copy, Play, RefreshCw } from "lucide-react";
 import { api } from "../api";
@@ -15,12 +15,14 @@ import { Tooltip } from "../components/ui/Tooltip";
 import { cleanSkillDoc } from "../lib/skillDoc";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useToast } from "../lib/toast";
+import { useListNav } from "../lib/shortcuts/useListNav";
 import type { SkillSuggestion, SkillSummary } from "../types";
 
 interface SkillsPageProps {
   skills: SkillSummary[];
   onRefreshSkills: () => Promise<void>;
   onSelectToRun: (skill: SkillSummary) => void;
+  isActive?: boolean;
 }
 
 const NAMESPACES = [
@@ -41,7 +43,7 @@ const NAMESPACE_LABEL: Record<string, string> = {
 const inputCls =
   "control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg placeholder:text-fg-muted focus:border-accent";
 
-export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPageProps) {
+export function SkillsPage({ skills, onRefreshSkills, onSelectToRun, isActive = true }: SkillsPageProps) {
   const toast = useToast();
   const compactHeader = useMediaQuery("(max-width: 1023px)");
   const [query, setQuery] = useState("");
@@ -104,6 +106,21 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
     }
     return Array.from(map.entries());
   }, [filtered]);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const navItems = useMemo(() => grouped.flatMap(([, items]) => items), [grouped]);
+  const { rowProps } = useListNav({
+    listKey: "skills",
+    items: navItems,
+    getId: (s) => s.id,
+    enabled: isActive && !inspectSkillId,
+    // Same as the Run… button: opens the run modal, never launches directly.
+    onOpen: (id) => {
+      const sk = navItems.find((s) => s.id === id);
+      if (sk) onSelectToRun(sk);
+    },
+    searchRef,
+  });
 
   const handleSuggest = async () => {
     const text = goal.trim();
@@ -237,6 +254,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Search skills" className="min-w-0 flex-1 basis-full sm:max-w-md sm:basis-auto">
           <input
+            ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Name, command or description"
@@ -293,6 +311,7 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun }: SkillsPag
               {items.map((skill) => (
                 <div
                   key={skill.id}
+                  {...rowProps(skill.id)}
                   className="flex min-w-0 flex-col justify-between rounded-xl border border-line bg-raised p-4"
                 >
                   <div className="min-w-0">

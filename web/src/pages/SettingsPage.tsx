@@ -31,6 +31,9 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
+import { Keyboard as KeyboardIcon } from "lucide-react";
+import { KeyboardSettings } from "../components/settings/KeyboardSettings";
+import { useShortcut } from "../lib/shortcuts";
 import { api, getStoredToken, setStoredToken } from "../api";
 import { dictationManager } from "../lib/dictationManager";
 import { cliVersion } from "../lib/cliVersion";
@@ -108,6 +111,7 @@ type SectionId =
   | "dictation"
   | "remote"
   | "app-updates"
+  | "keyboard"
   | "diagnostics";
 
 interface SectionDef {
@@ -191,6 +195,13 @@ const SECTIONS: SectionDef[] = [
     label: "App updates",
     icon: Smartphone,
     description: "The Android app: what is published and what the phone is running.",
+    keys: [],
+  },
+  {
+    id: "keyboard",
+    label: "Keyboard",
+    icon: KeyboardIcon,
+    description: "Every keyboard shortcut, rebindable. Saved in this browser.",
     keys: [],
   },
   {
@@ -475,16 +486,13 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   }, [savedFlash]);
 
   // Cmd/Ctrl+S saves while the settings page is visible.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") return;
-      if (!rootRef.current || rootRef.current.offsetParent === null) return;
-      e.preventDefault();
+  useShortcut(
+    "settings.save",
+    () => {
       if (dirty && !saving) void handleSave();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [dirty, saving, handleSave]);
+    },
+    { when: () => !!rootRef.current && rootRef.current.offsetParent !== null },
+  );
 
   const handleSaveDictationKey = async (apiKey: string | null) => {
     if (apiKey === null) {
@@ -1287,6 +1295,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
       case "app-updates":
         return <AndroidUpdatesCard />;
 
+      case "keyboard":
+        return <KeyboardSettings />;
       case "diagnostics":
         return (
           <Card

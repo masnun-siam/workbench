@@ -1,5 +1,5 @@
 // @ui-tokens
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { VoiceTextarea } from "../components/DictationControls";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +20,7 @@ import { api } from "../api";
 import type { Engine, PermissionMode, ProjectRecord, VibexpKind } from "../types";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { Dialog } from "../components/ui/Dialog";
+import { useListNav } from "../lib/shortcuts/useListNav";
 import { Field } from "../components/ui/Field";
 import { IconButton } from "../components/ui/IconButton";
 import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
@@ -38,6 +39,7 @@ interface VibexpPageProps {
   selectedProjectId: string;
   defaultEngine: Engine;
   defaultPermissionMode: PermissionMode;
+  isActive?: boolean;
   onLaunchRun: (params: {
     project_id?: string | null;
     skill_id?: string;
@@ -153,7 +155,7 @@ function Detail({ kind, id, team, project, onClose }: { kind: VibexpKind; id: st
   );
 }
 
-export function VibexpPage({ projects, selectedProjectId, defaultEngine, defaultPermissionMode }: VibexpPageProps) {
+export function VibexpPage({ projects, selectedProjectId, defaultEngine, defaultPermissionMode, isActive = true }: VibexpPageProps) {
   // Follows the global project; the Workbench project is changed from the shell, not here.
   const wbProjectId = selectedProjectId;
   const [team, setTeam] = useState<string>("");
@@ -285,6 +287,26 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
 
   const notMapped = scope.data && !scope.data.team_id;
   const rows: Item[] = activeQuery ? (search.data?.items ?? []) : (list.data?.items ?? []);
+  const navRows = useMemo(
+    () =>
+      rows.map((it, i) => {
+        const k = activeQuery ? ((str(it.type) || "memory") as VibexpKind) : kind;
+        const id = activeQuery ? (k === "memory" ? str(it.id) : str(it.slug) || str(it.id)) : itemKey(kind, it);
+        return { navId: `${id}-${i}`, k, id };
+      }),
+    [rows, activeQuery, kind],
+  );
+  const { rowProps } = useListNav({
+    listKey: "vibexp",
+    items: navRows,
+    getId: (r) => r.navId,
+    enabled: isActive,
+    onOpen: (navId) => {
+      const r = navRows.find((x) => x.navId === navId);
+      if (r && team) setOpen({ kind: r.k, id: r.id });
+    },
+    searchRef,
+  });
   const loading = activeQuery ? search.isLoading : list.isLoading;
   const err = (activeQuery ? search.error : list.error) as Error | null;
   const refetchList = () => (activeQuery ? search.refetch() : list.refetch());
@@ -532,6 +554,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
             return (
               <button
                 key={`${id}-${i}`}
+                {...rowProps(`${id}-${i}`)}
                 type="button"
                 aria-label={`${k}: ${title}`}
                 onClick={() => setOpen({ kind: k, id })}

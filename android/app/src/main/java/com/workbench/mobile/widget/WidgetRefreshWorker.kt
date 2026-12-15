@@ -13,7 +13,7 @@ import com.workbench.mobile.WorkbenchWidgetProvider
 import com.workbench.mobile.api.WorkbenchApi
 import java.util.concurrent.TimeUnit
 
-/** Periodic fallback that keeps the widget fresh when the SSE listener is not running. */
+/** Periodic fallback that keeps the widgets (attention + runs) fresh when the SSE listener is not running. */
 class WidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val store = ProfileStore(applicationContext)
@@ -23,11 +23,13 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
         }
         val urls = listOfNotNull(store.getLastActiveRouteUrl()) + profile.routes.map { it.url }
         for (url in urls.distinct()) {
-            val ok = runCatching {
-                WorkbenchApi(url, profile.token, profile.id).getAttention()
-            }.getOrNull()
+            val api = WorkbenchApi(url, profile.token, profile.id)
+            val ok = runCatching { api.getAttention() }.getOrNull()
             if (ok != null) {
                 WorkbenchWidgetProvider.pushSnapshot(applicationContext, ok)
+                runCatching { api.listRuns() }.getOrNull()?.let {
+                    WorkbenchWidgetProvider.pushRuns(applicationContext, it)
+                }
                 return Result.success()
             }
         }

@@ -368,9 +368,13 @@ private fun RunsListTab(
     var loading by remember(api.baseUrl) { mutableStateOf(runs.isEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val appContext = LocalContext.current.applicationContext
     suspend fun fetchRuns() {
         runCatching { api.listRuns() }
-            .onSuccess { runs = it; error = null }
+            .onSuccess {
+                runs = it; error = null
+                com.workbench.mobile.WorkbenchWidgetProvider.pushRuns(appContext, it)
+            }
             .onFailure { error = it.message }
         loading = false
     }

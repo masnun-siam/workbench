@@ -5,7 +5,8 @@ import { Bot, ChevronDown, History, Maximize2, MessageSquarePlus, X } from "luci
 import { api } from "../api";
 import type { FrontdoorEngine, FrontdoorModel, RunRecord } from "../types";
 import { EngineBadge, EngineToggle, ModelToggle } from "./FrontdoorModel";
-import { useAnyModalOpen } from "./ui/Dialog";
+import { isAnyModalOpen, useAnyModalOpen } from "./ui/Dialog";
+import { formatBinding, keysFor, useShortcut, useShortcutsVersion } from "../lib/shortcuts";
 import { IconButton } from "./ui/IconButton";
 import { Tooltip } from "./ui/Tooltip";
 import { ShortcutsHelp } from "./ShortcutsHelp";
@@ -33,14 +34,11 @@ interface Props {
   onOpenSettings?: () => void;
 }
 
-function isEditable(t: EventTarget | null) {
-  const el = t as HTMLElement | null;
-  if (!el) return false;
-  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
+/** Panel-only shortcuts (while focus is in the panel), listed for hints; follows rebinding. */
+function panelHint(): string {
+  const k = (id: string) => formatBinding(keysFor(id)[0] ?? "");
+  return `${k("ask.newChat")} new chat · ${k("ask.history")} history · ${k("ask.older")} ${k("ask.newer")} switch · ${k("help.toggle")} all shortcuts`;
 }
-
-/** Panel-only shortcuts (while focus is in the panel), listed for hints. */
-const HINT = "⇧⌘O new chat · ⇧⌘J history · ⌘[ ⌘] switch · ? all shortcuts";
 
 /** Phone widths: the panel goes full screen and the bubble hides while it is open. */
 const PHONE = "(max-width: 639px)";
@@ -77,6 +75,7 @@ export function FrontdoorBubble({
   const [focusTick, setFocusTick] = useState(0);
   const [tab] = useUrlParam("tab");
   const phone = useMediaQuery(PHONE);
+  useShortcutsVersion();
   const modalOpen = useAnyModalOpen();
   const panelRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLButtonElement>(null);
@@ -153,68 +152,51 @@ export function FrontdoorBubble({
   const goRef = useRef(go);
   goRef.current = go;
 
-  // "?" toggles the shortcuts help anywhere outside text fields and modal dialogs.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey || isEditable(e.target)) return;
+  // "?" toggles the shortcuts help anywhere outside text fields; inside another modal only to close it.
+  useShortcut("help.toggle", () => setHelpOpen((v) => !v), {
+    when: () => state.current.helpOpen || !isAnyModalOpen(),
+  });
+
+  // Panel keys only while focus is in the panel: it is non-modal, so the page underneath keeps
+  // its own shortcuts (e.g. the PR review page's plain "/" and "[" "]"). The "panel" scope wins
+  // over page keys. ⌘J is Quick Note, handled by the app.
+  const inPanel = (e: KeyboardEvent) =>
+    !state.current.helpOpen && e.target instanceof Node && !!panelRef.current?.contains(e.target);
+  const panelOpts = { enabled: open, when: inPanel };
+  // ⇧⌘O: new chat (⌘N is reserved by the browser for a new window).
+  useShortcut("ask.newChat", () => goRef.current(null), panelOpts);
+  useShortcut(
+    "ask.history",
+    () => {
       const s = state.current;
-      const inDialog = e.target instanceof Element && e.target.closest("[data-dialog-layer]");
-      if (inDialog && !s.helpOpen) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setHelpOpen((v) => !v);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    // Only while focus is in the panel: it is non-modal, so the page underneath keeps
-    // its own shortcuts (e.g. the PR review page's plain "/" and "[" "]"). Capture phase
-    // so these win over page handlers. ⌘J is Quick Note, handled by the app.
-    const onKey = (e: KeyboardEvent) => {
-      const s = state.current;
-      if (s.helpOpen) return;
-      if (!(e.target instanceof Node) || !panelRef.current?.contains(e.target)) return;
-      const mod = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
-      let handled = true;
-
-      if (mod && e.shiftKey && !e.altKey && key === "o") {
-        // ⇧⌘O: new chat (⌘N is reserved by the browser for a new window).
-        goRef.current(null);
-      } else if (mod && e.shiftKey && !e.altKey && key === "j") {
-        // ⇧⌘J: chat history switcher.
-        if (s.switcherOpen) setFocusTick((n) => n + 1);
-        setSwitcherOpen(!s.switcherOpen);
-      } else if (mod && !e.shiftKey && !e.altKey && (e.key === "[" || e.key === "]") && !s.switcherOpen) {
-        // ⌘[ older chat, ⌘] newer chat; newer than the newest is a new chat.
-        const ids = s.chats.map((c: RunRecord) => c.id);
-        const i = s.chatId ? ids.indexOf(s.chatId) : -1;
-        if (e.key === "[") {
-          const next = ids[i + 1];
-          if (next) goRef.current(next);
-        } else if (i > 0) {
-          goRef.current(ids[i - 1]);
-        } else if (i === 0) {
-          goRef.current(null);
-        }
-      } else if (e.key === "/" && !mod && !e.altKey && !s.switcherOpen && !isEditable(e.target)) {
-        // "/": focus the chat input when focus has wandered off it.
-        setFocusTick((n) => n + 1);
-      } else {
-        handled = false;
-      }
-
-      if (handled) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
+      if (s.switcherOpen) setFocusTick((n) => n + 1);
+      setSwitcherOpen(!s.switcherOpen);
+    },
+    panelOpts,
+  );
+  const chatIds = () => state.current.chats.map((c: RunRecord) => c.id);
+  const chatIndex = () => (state.current.chatId ? chatIds().indexOf(state.current.chatId) : -1);
+  const notSwitching = { enabled: open, when: (e: KeyboardEvent) => inPanel(e) && !state.current.switcherOpen };
+  useShortcut(
+    "ask.older",
+    () => {
+      const next = chatIds()[chatIndex() + 1];
+      if (next) goRef.current(next);
+    },
+    notSwitching,
+  );
+  // Newer than the newest is a new chat.
+  useShortcut(
+    "ask.newer",
+    () => {
+      const i = chatIndex();
+      if (i > 0) goRef.current(chatIds()[i - 1]);
+      else if (i === 0) goRef.current(null);
+    },
+    notSwitching,
+  );
+  // "/": focus the chat input when focus has wandered off it.
+  useShortcut("ask.focusInput", () => setFocusTick((n) => n + 1), notSwitching);
 
   const current = chatId ? chats.find((c) => c.id === chatId) : undefined;
   const effectiveEngine: FrontdoorEngine | null = chatId ? (current ? (current.engine === "claude" ? "claude" : "hermes") : null) : engine;
@@ -295,7 +277,7 @@ export function FrontdoorBubble({
                 onSwitchEngine={chatId ? undefined : onEngine}
                 autoFocus
                 focusTick={focusTick}
-                hint={HINT}
+                hint={panelHint()}
                 onBusyChange={onBusyChange}
               />
             </Suspense>

@@ -5,6 +5,7 @@ import { CheckCircle2, ExternalLink, GitPullRequest, Keyboard, RefreshCw, X, Ale
 import { api, ApiError } from "../api";
 import { setPageContext } from "../lib/pageContext";
 import { useAgentLaunch } from "../lib/agentLaunch";
+import { useShortcut } from "../lib/shortcuts";
 import { closeView, setParams, useUrlParam } from "../lib/urlState";
 import type { Engine, PermissionMode, ProjectRecord } from "../types";
 import { AgentMenu, type LaunchOptions, type PrAgent } from "../components/pr/AgentMenu";
@@ -63,12 +64,6 @@ interface PrReviewPageProps {
 const SPLIT_KEY = "wb.pr.split";
 const PRIO_SORT_KEY = "wb.pr.sortPriority";
 const WS_KEY = "wb.pr.ignoreWs";
-
-function isTyping(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null;
-  if (!t) return false;
-  return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
-}
 
 export function PrReviewPage({
   projects,
@@ -415,88 +410,47 @@ export function PrReviewPage({
       .sort((a, b) => fileOrder.indexOf(a.fi) - fileOrder.indexOf(b.fi) || (a.t.line ?? 0) - (b.t.line ?? 0));
   }, [threads, files, fileOrder]);
 
-  useEffect(() => {
-    if (!isActive) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e)) return;
-      if (document.querySelector('[role="dialog"]') && e.key !== "?") return;
-      const k = e.key;
-      const file = files[activeFileIdx];
-      const pos = fileOrder.indexOf(activeFileIdx);
-      const moveThread = (delta: number) => {
-        if (!orderedThreads.length) return;
-        const cur = orderedThreads.findIndex((x) => x.t.rootId === focusThread);
-        const nextIdx = cur < 0 ? (delta > 0 ? 0 : orderedThreads.length - 1) : (cur + delta + orderedThreads.length) % orderedThreads.length;
-        const next = orderedThreads[nextIdx];
-        showFile(next.fi);
-        setFocusThread(next.t.rootId);
-      };
-      const movePr = (delta: number) => {
-        if (!visiblePrs.length) return;
-        const cur = visiblePrs.findIndex((p) => p.number === selectedPr?.number && p.github_repo === selectedPr?.github_repo);
-        const next = visiblePrs[Math.min(visiblePrs.length - 1, Math.max(0, cur + delta))];
-        if (next && (next.number !== selectedPr?.number || next.github_repo !== selectedPr?.github_repo)) selectPr(next);
-      };
-      let handled = true;
-      switch (k) {
-        case "?":
-          setShowHelp((v) => !v);
-          break;
-        case "1":
-          setTab("overview");
-          break;
-        case "2":
-          setTab("files");
-          break;
-        case "3":
-          setTab("agents");
-          break;
-        case "[":
-          movePr(-1);
-          break;
-        case "]":
-          movePr(1);
-          break;
-        case "/":
-          (document.querySelector("[data-pr-search]") as HTMLInputElement | null)?.focus();
-          break;
-        case "j":
-          if (fileOrder[pos + 1] !== undefined) showFile(fileOrder[pos + 1]);
-          break;
-        case "k":
-          if (pos > 0) showFile(fileOrder[pos - 1]);
-          break;
-        case "n":
-          moveThread(1);
-          break;
-        case "p":
-          moveThread(-1);
-          break;
-        case "v":
-          if (tab === "files" && file) toggleViewed(file.new_path);
-          else handled = false;
-          break;
-        case "s":
-          setSplitPersist(!split);
-          break;
-        case "w":
-          setWsPersist(!ignoreWs);
-          break;
-        case "r":
-          if (prDetail?.detail.state === "OPEN") setReviewSignal((x) => x + 1);
-          break;
-        case "g":
-          if (selectedPr) setAgentSignal((x) => x + 1);
-          break;
-        default:
-          handled = false;
-      }
-      if (handled) e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isActive, files, activeFileIdx, fileOrder, orderedThreads, focusThread, visiblePrs, selectedPr, prDetail, tab, split, ignoreWs, toggleViewed]);
+  // Non-modal popovers (review, agent menu) are role="dialog" too; plain keys must not fire behind them.
+  const noPopover = () => !document.querySelector('[role="dialog"]');
+  const on = { enabled: isActive, when: noPopover };
+  const curFile = files[activeFileIdx];
+  const filePos = fileOrder.indexOf(activeFileIdx);
+  const moveThread = (delta: number) => {
+    if (!orderedThreads.length) return;
+    const cur = orderedThreads.findIndex((x) => x.t.rootId === focusThread);
+    const nextIdx = cur < 0 ? (delta > 0 ? 0 : orderedThreads.length - 1) : (cur + delta + orderedThreads.length) % orderedThreads.length;
+    const next = orderedThreads[nextIdx];
+    showFile(next.fi);
+    setFocusThread(next.t.rootId);
+  };
+  const movePr = (delta: number) => {
+    if (!visiblePrs.length) return;
+    const cur = visiblePrs.findIndex((p) => p.number === selectedPr?.number && p.github_repo === selectedPr?.github_repo);
+    const next = visiblePrs[Math.min(visiblePrs.length - 1, Math.max(0, cur + delta))];
+    if (next && (next.number !== selectedPr?.number || next.github_repo !== selectedPr?.github_repo)) selectPr(next);
+  };
+  useShortcut("pr.help", () => setShowHelp((v) => !v), { enabled: isActive });
+  useShortcut("pr.tabOverview", () => setTab("overview"), on);
+  useShortcut("pr.tabFiles", () => setTab("files"), on);
+  useShortcut("pr.tabAgents", () => setTab("agents"), on);
+  useShortcut("pr.prevPr", () => movePr(-1), on);
+  useShortcut("pr.nextPr", () => movePr(1), on);
+  useShortcut("pr.search", () => (document.querySelector("[data-pr-search]") as HTMLInputElement | null)?.focus(), on);
+  useShortcut("pr.nextFile", () => { if (fileOrder[filePos + 1] !== undefined) showFile(fileOrder[filePos + 1]); }, on);
+  useShortcut("pr.prevFile", () => { if (filePos > 0) showFile(fileOrder[filePos - 1]); }, on);
+  useShortcut("pr.nextThread", () => moveThread(1), on);
+  useShortcut("pr.prevThread", () => moveThread(-1), on);
+  useShortcut("pr.toggleViewed", () => {
+    if (tab === "files" && curFile) toggleViewed(curFile.new_path);
+    else return false;
+  }, on);
+  useShortcut("pr.toggleSplit", () => setSplitPersist(!split), on);
+  useShortcut("pr.toggleWhitespace", () => setWsPersist(!ignoreWs), on);
+  useShortcut("pr.review", () => { if (prDetail?.detail.state === "OPEN") setReviewSignal((x) => x + 1); }, on);
+  useShortcut("pr.agentMenu", () => {
+    if (selectedPr) setAgentSignal((x) => x + 1);
+    else return false;
+  }, on);
 
   /* ---------- render ---------- */
 

@@ -23,6 +23,7 @@ import {
 import { StatusBadge } from "./StatusBadge";
 import { IconButton } from "./ui/IconButton";
 import type { DockTab } from "../lib/dockStore";
+import { formatBinding, keysFor, useShortcut } from "../lib/shortcuts";
 import type { PendingQuestion, RunEventRecord, RunRecord } from "../types";
 
 type DockRunView = "pretty" | "raw";
@@ -369,6 +370,35 @@ export function MiniDock({
 }: MiniDockProps) {
   const dragRef = useRef<{ startY: number; startH: number } | null>(null);
   const [runViews, setRunViews] = useState<Record<string, DockRunView>>({});
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // Focus the dock's terminal (expanding the dock first); without one, the dock itself.
+  useShortcut(
+    "dock.focus",
+    () => {
+      if (collapsed) onToggleCollapsed();
+      requestAnimationFrame(() => {
+        const root = rootRef.current;
+        if (!root) return;
+        const term = root.querySelector<HTMLElement>(".xterm-helper-textarea");
+        (term ?? root).focus();
+      });
+    },
+    { enabled: tabs.length > 0 },
+  );
+  // Leave the terminal: plain Esc stays with it (vim and TUIs need it).
+  useShortcut(
+    "dock.leave",
+    () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      const page = document.querySelector<HTMLElement>("main");
+      if (page) {
+        if (!page.hasAttribute("tabindex")) page.setAttribute("tabindex", "-1");
+        page.focus({ preventScroll: true });
+      }
+    },
+    { enabled: tabs.length > 0, when: (e) => e.target instanceof Node && !!rootRef.current?.contains(e.target) },
+  );
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -400,7 +430,10 @@ export function MiniDock({
 
   return (
     <div
-      className="flex shrink-0 flex-col border-t border-zinc-800 bg-zinc-950 shadow-[0_-8px_24px_rgba(0,0,0,0.4)]"
+      ref={rootRef}
+      tabIndex={-1}
+      aria-label="Bottom dock"
+      className="flex shrink-0 flex-col border-t border-zinc-800 bg-zinc-950 shadow-[0_-8px_24px_rgba(0,0,0,0.4)] outline-none"
       style={collapsed ? undefined : { height }}
     >
       {/* Drag handle */}
@@ -508,7 +541,7 @@ export function MiniDock({
           >
             <ExternalLink className="h-3 w-3" aria-hidden />
           </IconButton>
-          <IconButton label={collapsed ? "Expand dock" : "Collapse dock"} onClick={onToggleCollapsed}>
+          <IconButton label={`${collapsed ? "Expand dock" : "Collapse dock"} (${formatBinding(keysFor("dock.toggle")[0] ?? "")})`} onClick={onToggleCollapsed}>
             {collapsed ? (
               <ChevronUp className="h-3.5 w-3.5" aria-hidden />
             ) : (

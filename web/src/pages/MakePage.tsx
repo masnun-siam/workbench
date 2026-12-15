@@ -30,6 +30,8 @@ import { PermissionModeChip } from "../components/ui/PermissionModeChip";
 import { ListSkeleton } from "../components/ui/Skeleton";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { useConfirm } from "../lib/confirm";
+import { useTab } from "../lib/urlState";
+import { useListNav } from "../lib/shortcuts/useListNav";
 import { RUN_STATE_LABELS, runDisplayState, type RunDisplayState } from "../lib/runDisplayState";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import {
@@ -58,6 +60,8 @@ export function MakePage() {
   const launchAgent = useAgentLaunch();
   const [sourceId, setSourceId] = useState("");
   const [filter, setFilter] = useState("");
+  const isActive = useTab() === "make";
+  const filterRef = useRef<HTMLInputElement>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [runError, setRunError] = useState("");
   const [starting, setStarting] = useState<string | null>(null);
@@ -175,6 +179,19 @@ export function MakePage() {
       setRunError(e instanceof Error ? e.message : "Failed to start make");
     }
   };
+
+  // Enter / o goes through run(), the same path (and confirm) as clicking the row.
+  const { rowProps } = useListNav({
+    listKey: "make",
+    items: filtered,
+    getId: (t) => t.name,
+    enabled: isActive,
+    onOpen: (name) => {
+      const t = filtered.find((x) => x.name === name);
+      if (t && starting === null) void run(t);
+    },
+    searchRef: filterRef,
+  });
 
   // jev diagnosis of a failed job: advisory, shown only when jev has a confident opinion.
   const { data: diag } = useQuery({
@@ -329,6 +346,7 @@ export function MakePage() {
                       aria-hidden
                     />
                     <input
+                      ref={filterRef}
                       value={filter}
                       onChange={(e) => setFilter(e.target.value)}
                       placeholder="Filter targets"
@@ -357,7 +375,7 @@ export function MakePage() {
                     const desc = cleanTargetDescription(t.description);
                     const busy = starting === t.name;
                     return (
-                      <li key={t.name}>
+                      <li key={t.name} {...rowProps(t.name)}>
                         <button
                           type="button"
                           onClick={() => run(t)}

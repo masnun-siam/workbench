@@ -17,6 +17,8 @@ import {
 import { api } from "../api";
 import { openQuickCapture } from "../lib/quickNoteDraft";
 import { NAV_ITEMS } from "../lib/navItems";
+import { ShortcutKbd } from "./ui/Kbd";
+import { formatBinding, keysFor } from "../lib/shortcuts";
 import { Dialog } from "./ui/Dialog";
 import type {
   GlobalSearchResult,
@@ -62,6 +64,8 @@ interface PaletteItem {
   /** The sidebar icon of the section a navigation result opens (G-11). */
   navIcon?: LucideIcon;
   badge?: string | null;
+  /** Registry shortcut that does the same thing, shown as a hint on the row. */
+  shortcutId?: string;
   run: () => void;
 }
 
@@ -173,6 +177,7 @@ export function CommandPalette({
         sub: n.description,
         icon: "nav" as const,
         navIcon: n.icon,
+        shortcutId: `nav.${n.id}`,
         run: () => {
           saveRecent({ id, label: n.label, sub: n.description, kind: "nav", action: { type: "nav", tab: n.id } });
           onNavigate(n.id);
@@ -182,7 +187,8 @@ export function CommandPalette({
     list.push({
       id: "act-quick-note",
       group: "Quick Action",
-      label: "New quick note (⌘J)",
+      label: "New quick note",
+      shortcutId: "quicknote.capture",
       sub: "Capture a thought, checklist, or screenshot from anywhere",
       icon: "quick_note",
       run: () => openQuickCapture(),
@@ -303,6 +309,7 @@ export function CommandPalette({
       sub: r.sub,
       icon: r.kind,
       navIcon: r.action.type === "nav" ? NAV_ITEMS.find((n) => n.id === (r.action as { tab: string }).tab)?.icon : undefined,
+      shortcutId: r.action.type === "nav" ? `nav.${(r.action as { tab: string }).tab}` : undefined,
       run: () => {
         const a = r.action;
         if (a.type === "nav") onNavigate(a.tab);
@@ -501,7 +508,7 @@ export function CommandPalette({
                   }`}
                 >
                   {renderIcon(item)}
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="truncate text-body font-medium text-zinc-100">
                       <Highlight text={item.label} query={q} />
                       {suggested && item.id === suggested.id && (
@@ -514,6 +521,7 @@ export function CommandPalette({
                       <Highlight text={item.sub} query={q} />
                     </div>
                   </div>
+                  {item.shortcutId && <ShortcutKbd id={item.shortcutId} className="hidden shrink-0 sm:inline" />}
                 </div>
               ))}
             </div>
@@ -527,7 +535,7 @@ export function CommandPalette({
       </div>
       <div className="hidden items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-4 py-2 text-caption text-zinc-400 sm:flex">
         <span>↑↓ navigate · Enter to open</span>
-        <span>⇧⌘K to toggle</span>
+        <span>{formatBinding(keysFor("palette.toggle")[0] ?? "")} to toggle</span>
       </div>
     </Dialog>
   );
