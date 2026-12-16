@@ -191,8 +191,14 @@ fn area_question() -> Value {
     )
 }
 
+/// Number of recent user turns whose tool use keeps its group offered (see [`recent_tools`]).
+const STICKY_TURNS: i64 = 3;
+
 /// Workbench tool names to offer, or `None` for all of them (jev failed, unsure or `other`).
-fn pick_tools(answers: Option<&jev::Answers>) -> (Option<Vec<&'static str>>, String) {
+/// `recent` are tools this chat called in its last [`STICKY_TURNS`] turns: their groups stay
+/// offered, so a follow-up jev misroutes ("send it", "change the tone… cc …" → mail) cannot
+/// strip the tools the conversation is in the middle of using.
+fn pick_tools(answers: Option<&jev::Answers>, recent: &[String]) -> (Option<Vec<&'static str>>, String) {
     let Some(probs) = answers.and_then(|a| a.probabilities("area")) else {
         return (None, "tools: all (default)".into());
     };
@@ -200,18 +206,43 @@ fn pick_tools(answers: Option<&jev::Answers>) -> (Option<Vec<&'static str>>, Str
     if p("other") >= TOOL_MIN_PROB {
         return (None, format!("tools: all (jev other {:.2})", p("other")));
     }
-    let groups: Vec<&str> = TOOL_GROUPS.iter().map(|(id, _, _)| *id).filter(|id| p(id) >= TOOL_MIN_PROB).collect();
+    let mut groups: Vec<&str> = TOOL_GROUPS.iter().map(|(id, _, _)| *id).filter(|id| p(id) >= TOOL_MIN_PROB).collect();
     if groups.is_empty() && p("general") < TOOL_MIN_PROB {
         return (None, "tools: all (jev unsure)".into());
     }
+    let kept: Vec<&str> = TOOL_GROUPS
+        .iter()
+        .filter(|(id, _, ts)| !groups.contains(id) && ts.iter().any(|t| recent.iter().any(|r| r == t)))
+        .map(|(id, _, _)| *id)
+        .collect();
+    groups.extend(&kept);
     let mut tools: Vec<&'static str> = CORE_TOOLS.to_vec();
     for (id, _, ts) in TOOL_GROUPS {
         if groups.contains(id) {
             tools.extend_from_slice(ts);
         }
     }
-    let why = if groups.is_empty() { "core".to_string() } else { groups.join(", ") };
+    let chosen: Vec<&str> = groups.iter().copied().filter(|g| !kept.contains(g)).collect();
+    let mut why = if chosen.is_empty() { "core".to_string() } else { chosen.join(", ") };
+    if !kept.is_empty() {
+        why = format!("{why} + {} (used in recent turns)", kept.join(", "));
+    }
     (Some(tools), format!("tools: {why}"))
+}
+
+/// Workbench tools this chat called (audited in `mcp_calls`) since its [`STICKY_TURNS`]th most
+/// recent user message. Runs before the current turn's `user_message` is recorded.
+async fn recent_tools(state: &AppState, chat_id: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT tool FROM mcp_calls WHERE chat_id = ?1 AND julianday(created_at) >= julianday(COALESCE(
+           (SELECT created_at FROM run_events WHERE run_id = ?1 AND event_type = 'user_message'
+            ORDER BY seq DESC LIMIT 1 OFFSET ?2), '1970-01-01T00:00:00Z'))",
+    )
+    .bind(chat_id)
+    .bind(STICKY_TURNS - 1)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default()
 }
 
 fn hermes_tier_question() -> Value {
@@ -298,7 +329,7 @@ async fn route_turn(
         questions.insert("needs_reasoning".into(), needs_reasoning_question());
     }
     let answers = jev::eval(&state.pool, "frontdoor.route", st, Value::Object(questions), 3600).await.ok();
-    let (tools, tools_reason) = pick_tools(answers.as_ref());
+    let (tools, tools_reason) = pick_tools(answers.as_ref(), &recent_tools(state, chat_id).await);
     let mut hermes_tier = hermes::ModelTier::Balanced;
     let mut reasoning_effort = "none";
     let (model, model_reason) = if engine == "hermes" {
@@ -1493,6 +1524,38 @@ mod tests {
         &a[i + 1]
     }
 
+    /// Tools from the last [`STICKY_TURNS`] turns count; older turns and other chats don't.
+    /// Mixes chrono's `…Z` / `…+00:00` and fractional-second lengths, as the real tables do.
+    #[tokio::test]
+    async fn recent_tools_covers_the_last_turns_of_this_chat_only() {
+        let (_t, st) = app().await;
+        let ev = |seq: i64, at: &'static str| {
+            sqlx::query("INSERT INTO run_events (run_id, seq, event_type, payload_json, created_at) VALUES ('c1', ?, 'user_message', '{}', ?)")
+                .bind(seq)
+                .bind(at)
+        };
+        let call = |chat: &'static str, tool: &'static str, at: &'static str| {
+            sqlx::query("INSERT INTO mcp_calls (id, client, chat_id, tool, args_json, tier, status, created_at) VALUES (?, ?, ?, ?, '{}', 'read', 'ok', ?)")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(format!("frontdoor:{chat}"))
+                .bind(chat)
+                .bind(tool)
+                .bind(at)
+        };
+        ev(1, "2026-12-16T11:00:00Z").execute(&st.pool).await.unwrap();
+        call("c1", "pr_get", "2026-12-16T11:00:01.5+00:00").execute(&st.pool).await.unwrap();
+        ev(2, "2026-12-16T11:10:00.123456+00:00").execute(&st.pool).await.unwrap();
+        call("c1", "slack_draft", "2026-12-16T11:10:05.9+00:00").execute(&st.pool).await.unwrap();
+        ev(3, "2026-12-16T11:20:00Z").execute(&st.pool).await.unwrap();
+        ev(4, "2026-12-16T11:30:00Z").execute(&st.pool).await.unwrap();
+        call("other", "tasks_list", "2026-12-16T11:30:01Z").execute(&st.pool).await.unwrap();
+        // Window starts at turn 2 (3rd most recent of 4): slack_draft in, pr_get and other chats out.
+        assert_eq!(recent_tools(&st, "c1").await, vec!["slack_draft".to_string()]);
+        // A chat with fewer turns than the window looks at all of its calls.
+        call("new", "slack_read", "2026-12-16T09:00:00Z").execute(&st.pool).await.unwrap();
+        assert_eq!(recent_tools(&st, "new").await, vec!["slack_read".to_string()]);
+    }
+
     #[tokio::test]
     async fn build_args_without_jev() {
         let (_t, st) = app().await;
@@ -1555,20 +1618,43 @@ mod tests {
     #[test]
     fn pick_tools_thresholds() {
         let ans = |probs: Value| jev::Answers(json!({ "area": { "type": "choice", "choice": "x", "probabilities": probs } }));
-        let (tools, why) = pick_tools(Some(&ans(json!({"slack": 0.56, "notes": 0.40, "tasks": 0.04}))));
+        let (tools, why) = pick_tools(Some(&ans(json!({"slack": 0.56, "notes": 0.40, "tasks": 0.04}))), &[]);
         let tools = tools.unwrap();
         assert!(tools.contains(&"slack_send") && tools.contains(&"notes_find") && tools.contains(&"run_start"));
         assert!(!tools.contains(&"tasks_list") && !tools.contains(&"pr_act"));
         assert_eq!(why, "tools: notes, slack");
 
-        let (tools, why) = pick_tools(Some(&ans(json!({"general": 0.99}))));
+        let (tools, why) = pick_tools(Some(&ans(json!({"general": 0.99}))), &[]);
         assert_eq!(tools.unwrap(), CORE_TOOLS);
         assert_eq!(why, "tools: core");
 
-        assert!(pick_tools(Some(&ans(json!({"github": 0.7, "other": 0.3})))).0.is_none());
-        assert!(pick_tools(Some(&ans(json!({"github": 0.05, "make": 0.05})))).0.is_none());
-        assert!(pick_tools(Some(&jev::Answers(json!({})))).0.is_none());
-        assert!(pick_tools(None).0.is_none());
+        assert!(pick_tools(Some(&ans(json!({"github": 0.7, "other": 0.3}))), &[]).0.is_none());
+        assert!(pick_tools(Some(&ans(json!({"github": 0.05, "make": 0.05}))), &[]).0.is_none());
+        assert!(pick_tools(Some(&jev::Answers(json!({}))), &[]).0.is_none());
+        assert!(pick_tools(None, &[]).0.is_none());
+    }
+
+    /// Regression (2026-12-16): after `slack_draft` succeeded, "change the tone … cc …" and
+    /// "send it" were routed to `mail` only, so `slack_draft`/`slack_send` were refused.
+    #[test]
+    fn pick_tools_keeps_groups_used_in_recent_turns() {
+        let ans = |probs: Value| jev::Answers(json!({ "area": { "type": "choice", "choice": "x", "probabilities": probs } }));
+        let recent = vec!["slack_read".to_string(), "slack_draft".to_string(), "workbench_info".to_string()];
+        let (tools, why) = pick_tools(Some(&ans(json!({"mail": 0.9}))), &recent);
+        let tools = tools.unwrap();
+        assert!(tools.contains(&"slack_draft") && tools.contains(&"slack_send") && tools.contains(&"mail_send"));
+        assert!(!tools.contains(&"pr_act"));
+        assert_eq!(why, "tools: mail + slack (used in recent turns)");
+
+        let (tools, why) = pick_tools(Some(&ans(json!({"general": 0.99}))), &recent);
+        assert!(tools.unwrap().contains(&"slack_send"));
+        assert_eq!(why, "tools: core + slack (used in recent turns)");
+
+        // Already chosen → no duplicate tools, no "kept" note.
+        let (tools, why) = pick_tools(Some(&ans(json!({"slack": 0.9}))), &recent);
+        let tools = tools.unwrap();
+        assert_eq!(tools.iter().filter(|t| **t == "slack_send").count(), 1);
+        assert_eq!(why, "tools: slack");
     }
 
     #[test]

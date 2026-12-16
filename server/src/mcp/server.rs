@@ -118,16 +118,12 @@ impl ServerHandler for WorkbenchMcp {
     ) -> Result<CallToolResponse, McpError> {
         let raw_header = client_header(&context).map(str::trim);
         let is_hermes = raw_header == Some("frontdoor:hermes");
-        if is_hermes {
-            if let Some(allowed) = self.state.frontdoor.active_hermes_tools() {
-                if !allowed.iter().any(|t| *t == request.name.as_ref()) {
-                    let block = ContentBlock::text(
-                        serde_json::json!({ "error": format!("tool '{}' is not enabled for this turn", request.name) }).to_string(),
-                    );
-                    return Ok(CallToolResult::error(vec![block]).into());
-                }
-            }
-        }
+        // No per-turn refusal here. Hermes keeps one warm MCP session and lists tools once at
+        // connect (outside any turn), so its model always sees every tool; jev's per-turn
+        // selection only narrows `list_tools`. Refusing calls outside that selection made
+        // `slack_draft`/`slack_send` fail instantly whenever a follow-up was routed elsewhere
+        // (2026-12-16: "send it" → mail). Safety comes from `hidden_for_client` and the
+        // outward-tier confirmation in `pipeline`, both still applied below.
         if hidden_for_client(&request.name, is_hermes, self.hermes_opt_ins().await) {
             let block = ContentBlock::text(
                 serde_json::json!({ "error": format!("tool '{}' is not available to this client", request.name) }).to_string(),
