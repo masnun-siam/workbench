@@ -117,6 +117,8 @@ export interface WorkbenchSettings {
   vault_rag_exclude?: string[];
   /** Let the Hermes front door see `notes_search` (its models run in the cloud). */
   vault_rag_hermes?: boolean;
+  /** Let the Hermes front door use the Apple Mail tools (its models run in the cloud). */
+  mail_hermes?: boolean;
 }
 
 export interface VaultRagLastRun {

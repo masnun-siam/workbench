@@ -167,7 +167,7 @@ const SECTIONS: SectionDef[] = [
     label: "Front door",
     icon: Bot,
     description: "The Ask chat: Hermes free-model routing and MCP permissions.",
-    keys: ["mcp_make_allowlist"],
+    keys: ["mcp_make_allowlist", "mail_hermes"],
   },
   {
     id: "automation",
@@ -1125,6 +1125,21 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   className={monoInputCls}
                 />
               </Field>
+              <SaveHint mode="bar" />
+            </Card>
+            <Card
+              title="Email in the front door"
+              description="The Claude engine can always read, organise and send Apple Mail. Hermes needs this switch."
+            >
+              <Switch
+                label="Let the Hermes front door use Apple Mail"
+                checked={form.mail_hermes ?? false}
+                onChange={(v) => setForm({ ...form, mail_hermes: v })}
+              />
+              <Callout tone="warning">
+                Hermes models run in the cloud, so the emails it reads leave this machine when this is on.
+                Sending still needs your confirmation.
+              </Callout>
               <SaveHint mode="bar" />
             </Card>
             <HermesSettingsCard />
