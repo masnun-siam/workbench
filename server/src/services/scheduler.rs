@@ -569,6 +569,9 @@ pub fn spawn_scheduler_loop(state: AppState) {
                     }
                 }
             }
+            if let Err(e) = crate::services::slack_ops::deliver_due(&state).await {
+                tracing::warn!("Slack send-later delivery failed: {e}");
+            }
             tokio::time::sleep(Duration::from_secs(20)).await;
         }
     });

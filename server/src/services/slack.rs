@@ -264,6 +264,8 @@ impl SlackService {
             channel_id,
             ts,
             thread_ts,
+            edited_at: None,
+            deleted_at: None,
         })
     }
 
@@ -275,7 +277,11 @@ impl SlackService {
         limit: u32,
     ) -> anyhow::Result<SlackConversation> {
         let limit = limit.clamp(1, 200).to_string();
-        let mut args = vec!["conversations", "read", channel, "--limit", &limit, "--json"];
+        // Only the message fields parse_conversation reads (users is a top-level key and is kept).
+        let mut args = vec![
+            "conversations", "read", channel, "--limit", &limit, "--json",
+            "--fields", "ts,thread_ts,user,username,user_name,text,reply_count,reactions,bot_id",
+        ];
         if let Some(t) = thread_ts.filter(|t| !t.trim().is_empty()) {
             args.push("--thread-ts");
             args.push(t);
@@ -818,12 +824,9 @@ async fn execute_slackcli_send(recipient_id: &str, body: &str, thread_ts: Option
             }
         }
         Ok(out) => {
-            let err = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stderr),
-                String::from_utf8_lossy(&out.stdout)
-            );
-            SendOutcome::failed(err.trim())
+            let err = slackcli_error_text(&String::from_utf8_lossy(&out.stderr));
+            let err = if err.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_string() } else { err };
+            SendOutcome::failed(err)
         }
         Err(err) => SendOutcome::failed(err),
     }
@@ -1007,17 +1010,37 @@ pub fn extract_json_block(stdout: &str) -> Option<Value> {
         .ok()
 }
 
-async fn run_slackcli_json(args: &[&str]) -> anyhow::Result<Value> {
-    let out = Command::new("slackcli").args(args).output().await?;
+pub(crate) async fn run_slackcli_json(args: &[&str]) -> anyhow::Result<Value> {
+    let out = Command::new("slackcli").args(args).stdin(std::process::Stdio::null()).output().await?;
     if !out.status.success() {
         anyhow::bail!(
             "slackcli {} failed: {}",
             args.iter().take(2).copied().collect::<Vec<_>>().join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
+            slackcli_error_text(&String::from_utf8_lossy(&out.stderr))
         );
     }
     extract_json_block(&String::from_utf8_lossy(&out.stdout))
         .ok_or_else(|| anyhow::anyhow!("slackcli did not return JSON output"))
+}
+
+/// With `--json`, slackcli's last stderr line on failure is
+/// `{"error":{code,message,hint?,retryable}}`; turn it into "message (hint)".
+/// Anything else is returned trimmed as it is.
+pub fn slackcli_error_text(stderr: &str) -> String {
+    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    if let Ok(v) = serde_json::from_str::<Value>(last) {
+        if let Some(e) = v.get("error") {
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("").trim();
+            let hint = e.get("hint").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty());
+            if !msg.is_empty() {
+                return match hint {
+                    Some(h) => format!("{msg} ({h})"),
+                    None => msg.to_string(),
+                };
+            }
+        }
+    }
+    stderr.trim().to_string()
 }
 
 /// (sort_key, item): channels you are a member of sort first.
