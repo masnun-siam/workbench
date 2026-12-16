@@ -42,6 +42,9 @@ async fn main() -> anyhow::Result<()> {
 
     let pool = db::init_pool(&cfg.db_path).await?;
     let state = AppState::new(cfg.clone(), pool.clone());
+    if let Ok(settings) = db::get_settings(&pool).await {
+        services::slack::set_slack_workspace(&settings.slack_workspace);
+    }
 
     // FR-18: scrub the auth token from Make job logs left from before masking.
     if let Some(token) = cfg.bearer_token.clone() {

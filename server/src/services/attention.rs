@@ -590,6 +590,7 @@ async fn collect_fast_items(
     items.extend(crate::services::task_reminders::attention_items(pool).await);
     items.extend(crate::services::slack_sweep::attention_items(pool).await);
     items.extend(crate::services::slack_ops::saved_attention_items(pool).await);
+    items.extend(crate::services::health::slack_auth_attention_items().await);
 
     items
 }

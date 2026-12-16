@@ -40,6 +40,7 @@ import { cliVersion } from "../lib/cliVersion";
 import { isOutdated, upgradeAllCommand, upgradeCommand } from "../lib/cliUpdate";
 import { pinToDock } from "../lib/dockStore";
 import type { CliToolStatus } from "../types";
+import { slackcliSummary } from "../lib/slackcliHealth";
 import { formatNumber } from "../lib/format";
 import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
@@ -182,6 +183,7 @@ const SECTIONS: SectionDef[] = [
       "idle_nudge_prompt",
       "idle_nudge_prompt_agy",
       "slack_mark_read_on_done",
+      "slack_workspace",
     ],
   },
   {
@@ -371,6 +373,12 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   // The URL is the source of truth; the stored section only fills in when it has none.
   const section: string = urlSection ?? storedSection ?? "general";
   // The daemon token is only fetched while Remote access is open (FR-18).
+  const slackWorkspaces = useQuery({
+    queryKey: ["slack-workspaces"],
+    queryFn: () => api.slackWorkspaces(),
+    retry: false,
+    staleTime: 60_000,
+  });
   const { data: connection } = useQuery({
     queryKey: ["connection-info"],
     queryFn: api.connectionInfo,
@@ -1244,6 +1252,34 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               />
               <SaveHint mode="bar" />
             </Card>
+
+            <Card
+              title="Slack workspace"
+              description="Which stored slackcli workspace Workbench uses. Switching refreshes the channel directory."
+            >
+              <Field label="Workspace">
+                <select
+                  value={form.slack_workspace ?? ""}
+                  onChange={(e) => setForm({ ...form, slack_workspace: e.target.value })}
+                  className={inputCls}
+                >
+                  <option value="">slackcli default</option>
+                  {(slackWorkspaces.data ?? []).map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name || w.id}
+                      {w.is_default ? " (default)" : ""} · {w.auth_type}
+                    </option>
+                  ))}
+                  {form.slack_workspace && !(slackWorkspaces.data ?? []).some((w) => w.id === form.slack_workspace) && (
+                    <option value={form.slack_workspace}>{form.slack_workspace}</option>
+                  )}
+                </select>
+              </Field>
+              {slackWorkspaces.isError && (
+                <p className="text-caption text-fg-muted">Couldn't list workspaces. Check that slackcli is installed and signed in.</p>
+              )}
+              <SaveHint mode="bar" />
+            </Card>
           </>
         );
 
@@ -1409,6 +1445,19 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               </ul>
             ) : (
               <p className="text-caption text-fg-muted">Health data unavailable.</p>
+            )}
+            {health?.slackcli && (
+              <p
+                className={`text-caption ${
+                  slackcliSummary(health.slackcli).tone === "danger"
+                    ? "text-danger"
+                    : slackcliSummary(health.slackcli).tone === "warning"
+                      ? "text-warning"
+                      : "text-fg-muted"
+                }`}
+              >
+                <span className="font-mono font-semibold">slackcli</span> · {slackcliSummary(health.slackcli).text}
+              </p>
             )}
           </Card>
         );

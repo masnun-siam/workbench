@@ -166,6 +166,8 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "transcript" => js(slack::get_transcript(Query(de(args)?)).await)?,
             "history" => js(slack::list_history(State(state.clone())).await)?,
             "scheduled" => js(slack::list_scheduled(State(state.clone())).await)?,
+            "canvases" => js(slack::list_canvases(Query(de(args)?)).await)?,
+            "canvas" => js(slack::get_canvas(axum::extract::Path(req_str(args, "id")?)).await)?,
             "channel" => js(slack::read_conversation(State(state.clone()), Query(de(args)?)).await)?,
             m => return Err(format!("unknown mode '{m}'")),
         },

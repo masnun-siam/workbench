@@ -496,6 +496,105 @@ pub fn saved_attention_item(i: &SavedItem, origin: Option<&str>) -> crate::servi
     }
 }
 
+// ---------- Canvases (read only) ----------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SlackCanvas {
+    pub id: String,
+    pub title: String,
+    pub edited_at: Option<i64>,
+    pub permalink: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SlackCanvasContent {
+    pub id: String,
+    pub title: String,
+    pub markdown: String,
+}
+
+/// `canvas list --json` (`{canvas_count, canvases:[{id,title,created,edit_timestamp,user,editors,size,permalink}]}`).
+pub fn parse_canvas_list(v: &Value) -> Vec<SlackCanvas> {
+    v.get("canvases")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    let id = c.get("id").and_then(Value::as_str)?.to_string();
+                    Some(SlackCanvas {
+                        title: c.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Untitled canvas").to_string(),
+                        edited_at: c.get("edit_timestamp").and_then(Value::as_i64),
+                        permalink: c.get("permalink").and_then(Value::as_str).map(str::to_string),
+                        id,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `canvas read --json` (`{id,title,...,markdown}`).
+pub fn parse_canvas_read(requested: &str, v: &Value) -> SlackCanvasContent {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    SlackCanvasContent {
+        id: v.get("id").and_then(Value::as_str).unwrap_or(requested).to_string(),
+        title: s("title"),
+        markdown: s("markdown"),
+    }
+}
+
+pub async fn canvas_list(channel: Option<&str>) -> anyhow::Result<Vec<SlackCanvas>> {
+    let mut args = vec!["canvas", "list", "--limit", "50", "--json"];
+    if let Some(c) = channel.map(str::trim).filter(|c| !c.is_empty()) {
+        args.extend(["--channel", c]);
+    }
+    Ok(crate::services::slack::run_slackcli_json_opt(&args).await?.map(|v| parse_canvas_list(&v)).unwrap_or_default())
+}
+
+pub async fn canvas_read(id: &str) -> anyhow::Result<SlackCanvasContent> {
+    let v = run_slackcli_json(&["canvas", "read", id, "--json"]).await?;
+    Ok(parse_canvas_read(id, &v))
+}
+
+// ---------- Workspaces ----------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SlackWorkspace {
+    pub id: String,
+    pub name: String,
+    pub auth_type: String,
+    pub is_default: bool,
+}
+
+/// `auth list --json` (`{default, workspaces:[{profile, workspace_id, workspace_name, auth_type,
+/// is_default, ...}]}`). Whitelists four keys: stored profiles can carry token fields that must
+/// never reach the UI.
+pub fn parse_workspaces(v: &Value) -> Vec<SlackWorkspace> {
+    v.get("workspaces")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|w| {
+                    let id = w.get("workspace_id").and_then(Value::as_str)?.to_string();
+                    let st = |k: &str| w.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                    Some(SlackWorkspace {
+                        name: st("workspace_name"),
+                        auth_type: st("auth_type"),
+                        is_default: w.get("is_default").and_then(Value::as_bool).unwrap_or(false),
+                        id,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Lists stored workspaces. Runs without the workspace override: this is the picker's source.
+pub async fn list_workspaces() -> anyhow::Result<Vec<SlackWorkspace>> {
+    let v = run_slackcli_json(&["auth", "list", "--json"]).await?;
+    Ok(parse_workspaces(&v))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,5 +671,40 @@ mod tests {
         assert_eq!(a.title, "Slack Later · #dev: ship it");
         assert_eq!(a.pr_url.as_deref(), Some("https://x.slack.com/archives/C1/p1700000000000100"));
         assert!(saved_attention_item(&it, None).pr_url.is_none());
+    }
+
+    #[test]
+    fn canvas_list_parses_and_defaults_titles() {
+        let v = serde_json::json!({"canvas_count":2,"canvases":[
+            {"id":"F1","title":" Plan ","created":1,"edit_timestamp":5,"user":"U1","editors":[],"size":3,"permalink":"https://x/F1"},
+            {"id":"F2","title":""},{"title":"no id"}]});
+        let c = parse_canvas_list(&v);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0], SlackCanvas { id: "F1".into(), title: "Plan".into(), edited_at: Some(5), permalink: Some("https://x/F1".into()) });
+        assert_eq!(c[1].title, "Untitled canvas");
+        assert!(parse_canvas_list(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn canvas_read_parses() {
+        let v = serde_json::json!({"id":"F1","title":"Plan","markdown":"# Hi\n","size":1});
+        let c = parse_canvas_read("Fx", &v);
+        assert_eq!((c.id.as_str(), c.title.as_str(), c.markdown.as_str()), ("F1", "Plan", "# Hi\n"));
+        assert_eq!(parse_canvas_read("Fx", &serde_json::json!({})).id, "Fx");
+    }
+
+    #[test]
+    fn workspaces_whitelist_keys_and_drop_tokens() {
+        let v = serde_json::json!({"default":"acme","workspaces":[
+            {"profile":"acme","workspace_id":"T1","workspace_name":"Acme","auth_type":"browser","is_default":true,
+             "secret_backend":"keychain","token":"xoxc-SECRET","cookie":"xoxd-SECRET","email":"a@b.c"},
+            {"workspace_id":"T2","workspace_name":"Beta","auth_type":"standard","is_default":false}]});
+        let w = parse_workspaces(&v);
+        assert_eq!(w.len(), 2);
+        assert!(w[0].is_default && w[0].id == "T1" && w[0].name == "Acme" && w[0].auth_type == "browser");
+        let out = serde_json::to_string(&w).unwrap();
+        assert!(!out.contains("SECRET") && !out.contains("token") && !out.contains("a@b.c"));
+        let keys: Vec<_> = serde_json::to_value(&w[0]).unwrap().as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys.len(), 4);
     }
 }

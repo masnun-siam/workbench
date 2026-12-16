@@ -219,6 +219,159 @@ async fn probe_tool(name: &str) -> CliToolStatus {
     }
 }
 
+// ---------- slackcli health ----------
+
+const SLACKCLI_TTL: Duration = Duration::from_secs(10 * 60);
+const SLACKCLI_TIMEOUT: Duration = Duration::from_secs(8);
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct SlackcliHealth {
+    pub installed: bool,
+    pub version: Option<String>,
+    /// None while unknown (not installed, timed out).
+    pub auth_ok: Option<bool>,
+    pub workspace_name: Option<String>,
+    pub user_id: Option<String>,
+    pub auth_type: Option<String>,
+    /// None: could not check (offline).
+    pub update_available: Option<bool>,
+    pub latest_version: Option<String>,
+}
+
+static SLACKCLI_CACHE: OnceLock<Mutex<Option<(Instant, SlackcliHealth)>>> = OnceLock::new();
+
+fn slackcli_cache() -> &'static Mutex<Option<(Instant, SlackcliHealth)>> {
+    SLACKCLI_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Drops the cached answer (the workspace changed).
+pub async fn reset_slackcli_cache() {
+    *slackcli_cache().lock().await = None;
+}
+
+/// Cached (10 min) slackcli status; spawns slackcli only when the cache is cold.
+pub async fn slackcli_health() -> SlackcliHealth {
+    let mut guard = slackcli_cache().lock().await;
+    if let Some((at, h)) = guard.as_ref() {
+        if at.elapsed() < SLACKCLI_TTL {
+            return h.clone();
+        }
+    }
+    let h = probe_slackcli("slackcli", SLACKCLI_TIMEOUT).await;
+    *guard = Some((Instant::now(), h.clone()));
+    h
+}
+
+async fn run_slackcli_text(program: &str, args: &[&str], limit: Duration) -> Option<(bool, String)> {
+    let run = super::slack::slackcli_command(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(limit, run).await.ok()?.ok()?;
+    Some((out.status.success(), String::from_utf8_lossy(&out.stdout).to_string()))
+}
+
+pub async fn probe_slackcli(program: &str, limit: Duration) -> SlackcliHealth {
+    let Some((true, ver)) = run_slackcli_text(program, &["--version"], limit).await else {
+        return SlackcliHealth::default();
+    };
+    let mut h = SlackcliHealth { installed: true, version: ver.lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()), ..Default::default() };
+    let (who, upd) = tokio::join!(
+        run_slackcli_text(program, &["auth", "whoami", "--json"], limit),
+        run_slackcli_text(program, &["update", "check"], limit)
+    );
+    // whoami prints its JSON even when it exits 1, so parse stdout regardless of the exit code.
+    if let Some((_, out)) = who {
+        parse_whoami(&out, &mut h);
+    }
+    if let Some((_, out)) = upd {
+        let (avail, latest) = parse_update_check(&out);
+        h.update_available = avail;
+        h.latest_version = latest;
+    }
+    h
+}
+
+/// `auth whoami --json` (`{status, workspace_name, user_id, auth_type, ...}`): keeps no email.
+pub fn parse_whoami(stdout: &str, h: &mut SlackcliHealth) {
+    let Some(v) = super::slack::extract_json_block(stdout) else { return };
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string).filter(|x| !x.is_empty());
+    h.auth_ok = Some(v.get("status").and_then(|x| x.as_str()) == Some("ok"));
+    h.workspace_name = s("workspace_name");
+    h.user_id = s("user_id");
+    h.auth_type = s("auth_type");
+}
+
+fn version_tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter(|t| t.matches('.').count() == 2 && t.split('.').all(|p| !p.is_empty()))
+        .map(str::to_string)
+        .collect()
+}
+
+/// `slackcli update check` text. Returns (update_available, latest_version); `None` availability
+/// when GitHub could not be reached ("Unable to check for updates").
+pub fn parse_update_check(text: &str) -> (Option<bool>, Option<String>) {
+    let lower = text.to_lowercase();
+    if lower.contains("unable to check") {
+        return (None, None);
+    }
+    if lower.contains("latest version") && (lower.contains("you are on") || lower.contains("up to date")) {
+        return (Some(false), None);
+    }
+    let current = text
+        .lines()
+        .find(|l| l.to_lowercase().contains("current version"))
+        .and_then(|l| version_tokens(l).into_iter().next());
+    let latest = text
+        .lines()
+        .filter(|l| !l.to_lowercase().contains("current version"))
+        .flat_map(version_tokens)
+        .next();
+    match (&current, &latest) {
+        (Some(c), Some(l)) if c != l => (Some(true), latest),
+        (_, Some(_)) if lower.contains("update available") || lower.contains("new version") => (Some(true), latest),
+        _ => (None, None),
+    }
+}
+
+/// Attention item when the stored Slack login no longer works. Uses the cached probe; fail soft.
+pub async fn slack_auth_attention_items() -> Vec<crate::services::attention::AttentionItem> {
+    // Unit tests must not talk to the real slackcli.
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let h = slackcli_health().await;
+    if h.installed && h.auth_ok == Some(false) {
+        vec![slack_auth_item()]
+    } else {
+        Vec::new()
+    }
+}
+
+fn slack_auth_item() -> crate::services::attention::AttentionItem {
+    crate::services::attention::AttentionItem {
+        key: "slack_auth".to_string(),
+        kind: "slack_auth".to_string(),
+        severity: "warning".to_string(),
+        notify: false,
+        title: "Slack login expired: run slackcli auth login-auto".to_string(),
+        subtitle: "Slack features in Workbench are failing until you sign in again".to_string(),
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        project_id: None,
+        project_name: None,
+        run_id: None,
+        pr_number: None,
+        pr_url: None,
+        task_id: None,
+        token: None,
+        chat_id: None,
+        snoozed_until: None,
+        dismissed: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +417,37 @@ mod tests {
     #[test]
     fn parse_outdated_rejects_garbage() {
         assert!(parse_outdated("Error: not json").is_none());
+    }
+
+    #[test]
+    fn whoami_parses_ok_and_drops_email() {
+        let mut h = SlackcliHealth::default();
+        parse_whoami("status line\n{\"status\":\"ok\",\"workspace_name\":\"Acme\",\"user_id\":\"U1\",\"user\":\"me\",\"email\":\"a@b.c\",\"auth_type\":\"browser\"}", &mut h);
+        assert_eq!((h.auth_ok, h.workspace_name.as_deref(), h.user_id.as_deref(), h.auth_type.as_deref()), (Some(true), Some("Acme"), Some("U1"), Some("browser")));
+        assert!(!format!("{h:?}").contains("a@b.c"));
+        let mut bad = SlackcliHealth::default();
+        parse_whoami("{\"status\":\"invalid_auth\",\"workspace_name\":\"Acme\"}", &mut bad);
+        assert_eq!(bad.auth_ok, Some(false));
+        let mut none = SlackcliHealth::default();
+        parse_whoami("garbage", &mut none);
+        assert_eq!(none.auth_ok, None);
+    }
+
+    #[test]
+    fn update_check_text() {
+        assert_eq!(parse_update_check("Current version: v0.21.0\nYou are on the latest version!"), (Some(false), None));
+        assert_eq!(parse_update_check("Unable to check for updates\nYou are on the latest version!"), (None, None));
+        assert_eq!(
+            parse_update_check("Current version: v0.21.0\nLatest version: v0.22.1\nRun slackcli update"),
+            (Some(true), Some("0.22.1".to_string()))
+        );
+        assert_eq!(parse_update_check(""), (None, None));
+    }
+
+    #[test]
+    fn slack_auth_item_shape() {
+        let i = slack_auth_item();
+        assert_eq!((i.kind.as_str(), i.severity.as_str()), ("slack_auth", "warning"));
+        assert_eq!(i.title, "Slack login expired: run slackcli auth login-auto");
     }
 }

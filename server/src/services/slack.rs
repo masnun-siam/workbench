@@ -62,6 +62,16 @@ impl SlackService {
         self.msg_cache.clear();
     }
 
+    /// The workspace changed: drop search caches and the stored directory (empty = stale, so the
+    /// next read refreshes it for the new workspace).
+    pub async fn on_workspace_changed(&self, pool: &SqlitePool) {
+        self.cache.clear();
+        self.msg_cache.clear();
+        if let Err(e) = sqlx::query("DELETE FROM slack_directory").execute(pool).await {
+            tracing::warn!("could not clear slack directory: {e}");
+        }
+    }
+
     pub fn is_refreshing(&self) -> bool {
         self.dir_lock.try_lock().is_err()
     }
@@ -829,7 +839,7 @@ async fn execute_slackcli_send(recipient_id: &str, body: &str, thread_ts: Option
         args.push(t.trim().into());
     }
 
-    let output = Command::new("slackcli").args(&args).output().await;
+    let output = slackcli_command("slackcli").args(&args).output().await;
 
     match output {
         Ok(out) if out.status.success() => {
@@ -1078,6 +1088,41 @@ pub fn extract_json_block(stdout: &str) -> Option<Value> {
         .ok()
 }
 
+static WORKSPACE: std::sync::OnceLock<std::sync::RwLock<String>> = std::sync::OnceLock::new();
+
+fn workspace_cell() -> &'static std::sync::RwLock<String> {
+    WORKSPACE.get_or_init(|| std::sync::RwLock::new(String::new()))
+}
+
+/// Sets the Slack workspace every spawned slackcli uses (`slack_workspace` setting; empty =
+/// slackcli's stored default). Returns true when the value changed.
+pub fn set_slack_workspace(ws: &str) -> bool {
+    let ws = ws.trim();
+    let Ok(mut g) = workspace_cell().write() else { return false };
+    if *g == ws {
+        return false;
+    }
+    *g = ws.to_string();
+    true
+}
+
+pub fn slack_workspace() -> String {
+    workspace_cell().read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Every slackcli process Workbench spawns goes through this so it honours the chosen workspace.
+pub fn slackcli_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    apply_workspace(&mut cmd, &slack_workspace());
+    cmd
+}
+
+pub(crate) fn apply_workspace(cmd: &mut Command, ws: &str) {
+    if !ws.trim().is_empty() {
+        cmd.env("SLACKCLI_WORKSPACE", ws.trim());
+    }
+}
+
 pub(crate) async fn run_slackcli_json(args: &[&str]) -> anyhow::Result<Value> {
     run_slackcli_json_opt(args)
         .await?
@@ -1087,7 +1132,7 @@ pub(crate) async fn run_slackcli_json(args: &[&str]) -> anyhow::Result<Value> {
 /// Like [`run_slackcli_json`], but a successful run with no JSON on stdout (slackcli prints
 /// nothing for an empty result) is `Ok(None)` instead of an error.
 pub(crate) async fn run_slackcli_json_opt(args: &[&str]) -> anyhow::Result<Option<Value>> {
-    let out = Command::new("slackcli").args(args).stdin(std::process::Stdio::null()).output().await?;
+    let out = slackcli_command("slackcli").args(args).stdin(std::process::Stdio::null()).output().await?;
     if !out.status.success() {
         anyhow::bail!(
             "slackcli {} failed: {}",
@@ -1287,7 +1332,7 @@ pub async fn run_slackcli_search(
         "people" | "person" => "people",
         _ => "channels",
     };
-    let run = Command::new(program)
+    let run = slackcli_command(program)
         .args(["search", sub, q, "--json"])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
@@ -1318,7 +1363,7 @@ pub struct SlackMessageHit {
 
 /// Runs `slackcli search messages <q> --json --limit 20` with a time limit.
 pub async fn run_slackcli_message_search(program: &str, q: &str, limit: Duration) -> anyhow::Result<Vec<SlackMessageHit>> {
-    let run = Command::new(program)
+    let run = slackcli_command(program)
         .args([
             "search", "messages", q, "--json", "--limit", "20", "--fields",
             "ts,user,username,text,channel.id,channel.name,permalink",
@@ -1491,6 +1536,26 @@ pub fn parse_slackcli_search_json(sub: &str, stdout: &str) -> anyhow::Result<Vec
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn workspace_env_follows_the_setting() {
+        let env_of = |ws: &str| {
+            let mut cmd = Command::new("true");
+            apply_workspace(&mut cmd, ws);
+            cmd.as_std().get_envs().find(|(k, _)| *k == "SLACKCLI_WORKSPACE").and_then(|(_, v)| v.map(|v| v.to_string_lossy().to_string()))
+        };
+        assert_eq!(env_of("T123"), Some("T123".to_string()));
+        assert_eq!(env_of("  "), None);
+        assert_eq!(env_of(""), None);
+        // the process-global feeds slackcli_command
+        set_slack_workspace("Acme");
+        let cmd = slackcli_command("true");
+        assert!(cmd.as_std().get_envs().any(|(k, v)| k == "SLACKCLI_WORKSPACE" && v.is_some_and(|v| v == "Acme")));
+        assert!(!set_slack_workspace("Acme"));
+        set_slack_workspace("");
+        assert!(!slackcli_command("true").as_std().get_envs().any(|(k, _)| k == "SLACKCLI_WORKSPACE"));
+    }
+
     use super::*;
 
     #[test]
