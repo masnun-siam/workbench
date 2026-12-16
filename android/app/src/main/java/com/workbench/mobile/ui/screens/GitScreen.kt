@@ -263,20 +263,20 @@ fun GitScreen(
             }
             item {
                 val groups = GitUsageLogic.groupFiles(o.files)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
-                ) {
-                    GitSection.entries.forEach { s ->
-                        val count = when (s) {
-                            GitSection.CHANGES -> o.files.size
-                            GitSection.BRANCHES -> o.branches.count { !it.isRemote }
-                            GitSection.COMMITS -> o.commits.size
-                            GitSection.STASHES -> o.stashes.size
-                        }
-                        FilterChipPill(if (count > 0) "${s.label} $count" else s.label, section == s) { section = s }
+                val labels = GitSection.entries.map { s ->
+                    val count = when (s) {
+                        GitSection.CHANGES -> o.files.size
+                        GitSection.BRANCHES -> o.branches.count { !it.isRemote }
+                        GitSection.COMMITS -> o.commits.size
+                        GitSection.STASHES -> o.stashes.size
                     }
+                    if (count > 0) "${s.label} ($count)" else s.label
                 }
+                com.workbench.mobile.ui.WbSegmentedControl(
+                    options = labels,
+                    selectedIndex = GitSection.entries.indexOf(section).coerceAtLeast(0),
+                    onSelect = { idx -> section = GitSection.entries[idx] }
+                )
                 if (groups.conflicts.isNotEmpty() && section != GitSection.CHANGES) {
                     Spacer(Modifier.height(WbSpace.xs))
                     Text("${groups.conflicts.size} conflicted file(s) — see Changes", color = Rose400, fontSize = WbType.Caption)

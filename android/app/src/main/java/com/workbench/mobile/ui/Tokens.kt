@@ -25,6 +25,7 @@ object WbType {
     val Body = 14.sp
     val Heading = 16.sp
     val Title = 20.sp
+    val Kpi = 22.sp
 
     val Regular = FontWeight.Normal
     val Strong = FontWeight.SemiBold
@@ -34,6 +35,7 @@ object WbType {
     val BodyLine = 20.sp
     val HeadingLine = 24.sp
     val TitleLine = 28.sp
+    val KpiLine = 28.sp
 }
 
 object WbSpace {
@@ -48,9 +50,12 @@ object WbSpace {
 }
 
 object WbRadius {
-    val sm = 8.dp
-    val md = 12.dp
-    val lg = 16.dp
+    /** Control radius (buttons, inputs, terminal wells): 10dp. */
+    val sm = 10.dp
+    /** Card & elevated container radius: 14dp. */
+    val md = 14.dp
+    /** Bottom sheet & modal dialog radius: 20dp. */
+    val lg = 20.dp
     val Small = RoundedCornerShape(sm)
     val Medium = RoundedCornerShape(md)
     val Large = RoundedCornerShape(lg)

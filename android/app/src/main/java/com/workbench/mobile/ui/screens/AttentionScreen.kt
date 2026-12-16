@@ -52,6 +52,7 @@ import com.workbench.mobile.ui.EmptyBox
 import com.workbench.mobile.ui.ErrorBanner
 import com.workbench.mobile.ui.FilterChipPill
 import com.workbench.mobile.ui.Indigo400
+import com.workbench.mobile.ui.Indigo500
 import com.workbench.mobile.ui.LoadingBox
 import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.Sky400
@@ -62,7 +63,9 @@ import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc500
+import com.workbench.mobile.ui.Zinc700
 import com.workbench.mobile.ui.Zinc800
+import com.workbench.mobile.ui.Zinc850
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.delay
@@ -360,6 +363,7 @@ private fun AttentionCard(
         item.kind == "mcp_confirmation"
     WbCard(
         borderColor = accent.copy(alpha = 0.35f),
+        accentBarColor = accent,
         onClick = if (canOpen) onOpen else null
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
@@ -454,7 +458,7 @@ private fun AttentionCard(
                 }
                 if (item.kind == "mcp_confirmation" && !item.token.isNullOrBlank()) {
                     ActionChip("Approve", enabled = !busy, highlight = true, onClick = onApprove)
-                    ActionChip("Deny", enabled = !busy, onClick = onDeny)
+                    ActionChip("Deny", enabled = !busy, danger = true, onClick = onDeny)
                 }
                 if (item.kind == "pr_failing_ci" && !item.projectId.isNullOrBlank() && item.prNumber != null) {
                     ActionChip("Rerun CI", enabled = !busy, highlight = true, onClick = onRerunCi)
@@ -472,22 +476,42 @@ internal fun ActionChip(
     label: String,
     enabled: Boolean = true,
     highlight: Boolean = false,
+    danger: Boolean = false,
     onClick: () -> Unit
 ) {
+    val bg = when {
+        !enabled -> Zinc850
+        highlight -> Indigo500
+        danger -> Rose400.copy(alpha = 0.12f)
+        else -> Zinc850
+    }
+    val border = when {
+        !enabled -> Zinc800
+        highlight -> Indigo500
+        danger -> Rose400.copy(alpha = 0.45f)
+        else -> Zinc700
+    }
     val fg = when {
         !enabled -> Zinc500
-        highlight -> Indigo400
+        highlight -> com.workbench.mobile.ui.OnAccent
+        danger -> Rose400
         else -> Zinc100
     }
     Box(
         modifier = Modifier
             .clip(WbRadius.Small)
-            .background(if (highlight) Indigo400.copy(alpha = 0.12f) else Zinc900)
-            .border(1.dp, if (highlight) Indigo400.copy(alpha = 0.4f) else Zinc800, WbRadius.Small)
+            .background(bg)
+            .border(1.dp, border, WbRadius.Small)
             .minimumInteractiveComponentSize()
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
+        contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = fg, fontSize = WbType.Caption, fontWeight = if (highlight) WbType.Strong else WbType.Regular)
+        Text(
+            text = label,
+            color = fg,
+            fontSize = WbType.Caption,
+            fontWeight = if (highlight || danger) WbType.Strong else WbType.Regular
+        )
     }
 }

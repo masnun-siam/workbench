@@ -152,6 +152,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.toggleable
 import com.workbench.mobile.ui.EmptyBox
+import com.workbench.mobile.ui.WbMono
 import com.workbench.mobile.ui.WbRadius
 import com.workbench.mobile.ui.WbSpace
 import com.workbench.mobile.ui.WbType
@@ -179,7 +180,9 @@ import com.workbench.mobile.ui.LocalOpenSettings
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc500
+import com.workbench.mobile.ui.Zinc700
 import com.workbench.mobile.ui.Zinc800
+import com.workbench.mobile.ui.Zinc850
 import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.Zinc950
 import com.workbench.mobile.ui.wbTextFieldColors
@@ -809,14 +812,14 @@ private fun WorkbenchNativeApp(
                                 .padding(horizontal = WbSpace.md, vertical = WbSpace.lg)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
+                                modifier = Modifier.padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(36.dp)
                                         .clip(WbRadius.Small)
-                                        .background(Indigo600),
+                                        .background(Indigo500),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Image(
@@ -825,10 +828,29 @@ private fun WorkbenchNativeApp(
                                         modifier = Modifier.size(34.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(WbSpace.sm))
+                                Spacer(modifier = Modifier.width(WbSpace.md))
                                 Column {
                                     Text("Workbench", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong)
-                                    Text(currentProfile.name, color = Zinc400, fontSize = WbType.Caption)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
+                                    ) {
+                                        val isLive = currentRoute != null
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isLive) Emerald400 else Amber400)
+                                        )
+                                        Text(
+                                            text = if (isLive) "${currentProfile.name} · ${currentRoute!!.latencyMs}ms" else currentProfile.name,
+                                            color = if (isLive) Emerald400 else Zinc400,
+                                            fontSize = WbType.Caption,
+                                            fontFamily = WbMono,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 
@@ -836,16 +858,16 @@ private fun WorkbenchNativeApp(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs)
+                                    .padding(horizontal = WbSpace.xs, vertical = WbSpace.xs)
                                     .clip(WbRadius.Small)
-                                    .background(Zinc950)
-                                    .border(1.dp, Zinc800, WbRadius.Small)
+                                    .background(Zinc850)
+                                    .border(1.dp, Zinc700, WbRadius.Small)
                                     .wbTapTarget()
                                     .clickable(role = Role.Button, onClickLabel = "Switch project") {
                                         scope.launch { drawerState.close() }
                                         showProjectSwitcher = true
                                     }
-                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
+                                    .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -871,25 +893,64 @@ private fun WorkbenchNativeApp(
 
                             HorizontalDivider(color = Zinc800, modifier = Modifier.padding(vertical = WbSpace.sm))
 
-                            WbTab.entries.forEach { tab ->
-                                NavigationDrawerItem(
-                                    label = { Text(tab.title, fontSize = WbType.Body) },
-                                    icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    selected = currentTab == tab,
-                                    onClick = {
-                                        currentTab = tab
-                                        scope.launch { drawerState.close() }
-                                    },
-                                    colors = NavigationDrawerItemDefaults.colors(
-                                        selectedContainerColor = Indigo500.copy(alpha = 0.2f),
-                                        selectedIconColor = Indigo400,
-                                        selectedTextColor = Zinc100,
-                                        unselectedContainerColor = Color.Transparent,
-                                        unselectedIconColor = Zinc400,
-                                        unselectedTextColor = Zinc400
-                                    ),
-                                    modifier = Modifier.padding(vertical = WbSpace.xxs)
+                            val drawerGroups = listOf(
+                                "Workspace" to listOf(WbTab.HOME, WbTab.ATTENTION, WbTab.RUNS, WbTab.ASK, WbTab.QUICK_NOTES, WbTab.TASKS),
+                                "Code & delivery" to listOf(WbTab.PROJECTS, WbTab.PR_REVIEW, WbTab.GIT, WbTab.FLOWS),
+                                "Knowledge & comms" to listOf(WbTab.NOTES, WbTab.SLACK, WbTab.SKILLS, WbTab.VIBEXP),
+                                "Operations" to listOf(WbTab.MAKE, WbTab.SCHEDULES, WbTab.USAGE, WbTab.SETTINGS)
+                            )
+                            drawerGroups.forEachIndexed { groupIdx, (groupTitle, tabs) ->
+                                if (groupIdx > 0) {
+                                    HorizontalDivider(color = Zinc800.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = WbSpace.sm))
+                                }
+                                Text(
+                                    text = groupTitle,
+                                    color = Zinc500,
+                                    fontSize = WbType.Caption,
+                                    fontWeight = WbType.Strong,
+                                    modifier = Modifier
+                                        .padding(horizontal = WbSpace.md, vertical = WbSpace.xs)
+                                        .semantics { heading() }
                                 )
+                                tabs.forEach { tab ->
+                                    NavigationDrawerItem(
+                                        label = {
+                                            Text(
+                                                text = tab.title,
+                                                fontSize = WbType.Body,
+                                                fontWeight = if (currentTab == tab) WbType.Strong else WbType.Regular
+                                            )
+                                        },
+                                        icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        badge = if (tab == WbTab.ATTENTION && attentionCount > 0) {
+                                            {
+                                                Badge(containerColor = Rose400, contentColor = Zinc950) {
+                                                    Text(
+                                                        if (attentionCount > 99) "99+" else attentionCount.toString(),
+                                                        fontSize = WbType.Caption,
+                                                        fontWeight = WbType.Strong,
+                                                        fontFamily = WbMono
+                                                    )
+                                                }
+                                            }
+                                        } else null,
+                                        selected = currentTab == tab,
+                                        onClick = {
+                                            currentTab = tab
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        shape = WbRadius.Small,
+                                        colors = NavigationDrawerItemDefaults.colors(
+                                            selectedContainerColor = Indigo500.copy(alpha = 0.16f),
+                                            selectedIconColor = Indigo400,
+                                            selectedTextColor = Zinc100,
+                                            unselectedContainerColor = Color.Transparent,
+                                            unselectedIconColor = Zinc400,
+                                            unselectedTextColor = Zinc400
+                                        ),
+                                        modifier = Modifier.padding(vertical = WbSpace.xxs)
+                                    )
+                                }
                             }
                         }
             }
@@ -901,6 +962,7 @@ private fun WorkbenchNativeApp(
                     containerColor = Zinc950,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
+                        Column {
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = Zinc950,
@@ -955,8 +1017,8 @@ private fun WorkbenchNativeApp(
                                     modifier = Modifier
                                         .padding(end = WbSpace.xs)
                                         .clip(CircleShape)
-                                        .background(Zinc900)
-                                        .border(1.dp, Zinc800, CircleShape)
+                                        .background(Zinc850)
+                                        .border(1.dp, Zinc700, CircleShape)
                                         .minimumInteractiveComponentSize()
                                         .clickable(role = Role.Button, onClickLabel = "Switch project") { showProjectSwitcher = true }
                                         .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs),
@@ -994,27 +1056,39 @@ private fun WorkbenchNativeApp(
                                 )
                             }
                         )
+                        HorizontalDivider(color = Zinc800, thickness = 1.dp)
+                        }
                     },
                     bottomBar = {
-                        if (navLayout == NavLayout.BOTTOM_BAR) NavigationBar(
+                        if (navLayout == NavLayout.BOTTOM_BAR) Column {
+                        HorizontalDivider(color = Zinc800, thickness = 1.dp)
+                        NavigationBar(
                             containerColor = Zinc900,
-                            contentColor = Zinc100
+                            contentColor = Zinc100,
+                            tonalElevation = 0.dp
                         ) {
                             bottomTabs.forEach { tab ->
                                 NavigationBarItem(
                                     selected = currentTab == tab,
                                     onClick = { currentTab = tab },
                                     icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                                    label = { Text(tab.shortLabel, fontSize = WbType.Caption) },
+                                    label = {
+                                        Text(
+                                            text = tab.shortLabel,
+                                            fontSize = WbType.Caption,
+                                            fontWeight = if (currentTab == tab) WbType.Strong else WbType.Regular
+                                        )
+                                    },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = Indigo400,
                                         selectedTextColor = Indigo400,
                                         indicatorColor = Indigo500.copy(alpha = 0.16f),
-                                        unselectedIconColor = Zinc400,
-                                        unselectedTextColor = Zinc400
+                                        unselectedIconColor = Zinc500,
+                                        unselectedTextColor = Zinc500
                                     )
                                 )
                             }
+                        }
                         }
                     }
                 ) { innerPadding ->

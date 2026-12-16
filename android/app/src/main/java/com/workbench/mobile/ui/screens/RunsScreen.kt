@@ -275,41 +275,13 @@ fun RunsScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Segmented Sub-Tab Switcher
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm)
-                .clip(WbRadius.Medium)
-                .background(Zinc900)
-                .border(1.dp, Zinc800, WbRadius.Medium)
-                .padding(WbSpace.xs),
-            horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
-        ) {
-            listOf(
-                "runs" to "Sessions",
-                "coordinators" to "Coordinators",
-                "terminal" to "Terminal"
-            ).forEach { (id, label) ->
-                val selected = subTab == id
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(WbRadius.Small)
-                        .background(if (selected) Indigo600 else Color.Transparent)
-                        .minimumInteractiveComponentSize()
-                        .clickable(role = Role.Tab) { subTab = id }
-                        .padding(vertical = WbSpace.sm),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selected) OnAccent else Zinc400,
-                        fontSize = WbType.Caption,
-                        fontWeight = if (selected) WbType.Strong else WbType.Regular
-                    )
-                }
-            }
-        }
+        val subTabIds = listOf("runs", "coordinators", "terminal")
+        com.workbench.mobile.ui.WbSegmentedControl(
+            options = listOf("Runs", "Coordinators", "Terminal"),
+            selectedIndex = subTabIds.indexOf(subTab).coerceAtLeast(0),
+            onSelect = { idx -> subTab = subTabIds[idx] },
+            modifier = Modifier.padding(horizontal = WbSpace.lg, vertical = WbSpace.sm)
+        )
 
         when (subTab) {
             "runs" -> if (twoPane) {

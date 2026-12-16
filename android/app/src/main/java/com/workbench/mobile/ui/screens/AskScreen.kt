@@ -1299,46 +1299,58 @@ private fun ApprovalCard(c: ConfirmationRecord, json: kotlinx.serialization.json
         AskChatLogic.RiskTone.MEDIUM -> Amber400
         else -> Emerald400
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(WbRadius.Large)
-            .background(Zinc900)
-            .border(1.dp, Amber400.copy(alpha = 0.5f), WbRadius.Large)
-            .padding(WbSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
+    com.workbench.mobile.ui.WbCard(
+        borderColor = approveColor.copy(alpha = 0.45f),
+        accentBarColor = approveColor
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
-            Icon(Icons.Default.Shield, contentDescription = null, tint = Amber400, modifier = Modifier.size(16.dp))
-            Text("Needs your OK", color = Amber400, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
-            Text(AskChatLogic.humanizeToolName(c.tool), color = Zinc400, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text(c.summary, color = Zinc100, fontSize = WbType.Heading, lineHeight = WbType.HeadingLine)
-        if (risk.level != null) Text("Risk ${risk.level}: ${risk.label}", color = approveColor, fontSize = WbType.Caption)
-        if (c.args != null) {
-            Text(
-                if (showArgs) "Hide details" else "Show details",
-                color = Zinc400, fontSize = WbType.Caption,
-                modifier = Modifier.clip(WbRadius.Small).clickable(role = Role.Button) { showArgs = !showArgs }.wbTapTarget().padding(vertical = WbSpace.sm)
-            )
-            if (showArgs) CodeSnippet(remember(c.args) {
-                runCatching { kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), c.args) }
-                    .getOrDefault(c.args.toString())
-            })
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
-            Button(
-                onClick = { if (risk.confirmTwice && !armed) armed = true else onDecide(true) },
-                enabled = !acting,
-                colors = ButtonDefaults.buttonColors(containerColor = approveColor, contentColor = Zinc950),
-                shape = WbRadius.Small,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-            ) {
-                if (acting) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Zinc950)
-                else Text(if (armed) "Tap again to approve" else "Approve", fontSize = WbType.Body, fontWeight = WbType.Strong)
+        Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+                Icon(Icons.Default.Shield, contentDescription = null, tint = approveColor, modifier = Modifier.size(16.dp))
+                Text("Approval required", color = approveColor, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
+                if (risk.level != null) {
+                    com.workbench.mobile.ui.StatusPill(risk.label, approveColor)
+                }
             }
-            OutlinedButton(onClick = { onDecide(false) }, enabled = !acting, shape = WbRadius.Small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text("Deny", fontSize = WbType.Body, color = Zinc100)
+            Text(c.summary, color = Zinc100, fontSize = WbType.Heading, lineHeight = WbType.HeadingLine, fontWeight = WbType.Strong)
+            Text(
+                text = AskChatLogic.humanizeToolName(c.tool),
+                color = Zinc400,
+                fontSize = WbType.Caption,
+                fontFamily = WbMono,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (c.args != null) {
+                Text(
+                    if (showArgs) "Hide parameters" else "Show parameters",
+                    color = Indigo400, fontSize = WbType.Caption, fontWeight = WbType.Strong,
+                    modifier = Modifier.clip(WbRadius.Small).clickable(role = Role.Button) { showArgs = !showArgs }.wbTapTarget().padding(vertical = WbSpace.xs)
+                )
+                if (showArgs) CodeSnippet(remember(c.args) {
+                    runCatching { kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), c.args) }
+                        .getOrDefault(c.args.toString())
+                })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+                Button(
+                    onClick = { if (risk.confirmTwice && !armed) armed = true else onDecide(true) },
+                    enabled = !acting,
+                    colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent),
+                    shape = WbRadius.Small,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    if (acting) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = OnAccent)
+                    else Text(if (armed) "Tap again" else "Approve", fontSize = WbType.Body, fontWeight = WbType.Strong)
+                }
+                OutlinedButton(
+                    onClick = { onDecide(false) },
+                    enabled = !acting,
+                    shape = WbRadius.Small,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Rose400.copy(alpha = 0.55f)),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Text("Deny", fontSize = WbType.Body, fontWeight = WbType.Strong, color = Rose400)
+                }
             }
         }
     }

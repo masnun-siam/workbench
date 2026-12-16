@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +49,7 @@ fun WbCard(
     modifier: Modifier = Modifier,
     borderColor: Color = Zinc800,
     backgroundColor: Color = Zinc900,
+    accentBarColor: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -55,10 +59,111 @@ fun WbCard(
         .background(backgroundColor)
         .border(1.dp, borderColor, WbRadius.Medium)
     val finalMod = if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
+    if (accentBarColor != null) {
+        Row(modifier = finalMod.height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(accentBarColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(WbSpace.lg),
+                content = content
+            )
+        }
+    } else {
+        Column(
+            modifier = finalMod.padding(WbSpace.lg),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun WbKpiTile(
+    value: String,
+    label: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val base = modifier
+        .clip(WbRadius.Medium)
+        .background(Zinc900)
+        .border(1.dp, Zinc800, WbRadius.Medium)
+    val clickableMod = if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
     Column(
-        modifier = finalMod.padding(WbSpace.lg),
-        content = content
-    )
+        modifier = clickableMod.padding(horizontal = WbSpace.md, vertical = WbSpace.md),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)
+    ) {
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = WbType.Kpi,
+            lineHeight = WbType.KpiLine,
+            fontWeight = WbType.Strong,
+            fontFamily = WbMono,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            color = Zinc400,
+            fontSize = WbType.Caption,
+            lineHeight = WbType.CaptionLine,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun WbSegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(WbRadius.Small)
+            .background(Zinc850)
+            .border(1.dp, Zinc700, WbRadius.Small)
+            .padding(WbSpace.xs),
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
+                    .then(
+                        if (selected) Modifier.border(1.dp, Indigo500.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                        else Modifier
+                    )
+                    .minimumInteractiveComponentSize()
+                    .semantics { this.selected = selected }
+                    .clickable(role = Role.Tab) { onSelect(idx) }
+                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) Indigo400 else Zinc400,
+                    fontSize = WbType.Caption,
+                    fontWeight = if (selected) WbType.Strong else WbType.Regular,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -124,8 +229,8 @@ fun FilterChipPill(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val bg = if (selected) Indigo500.copy(alpha = 0.22f) else Zinc900
-    val border = if (selected) Indigo500 else Zinc800
+    val bg = if (selected) Indigo500.copy(alpha = 0.16f) else Zinc850
+    val border = if (selected) Indigo500.copy(alpha = 0.65f) else Zinc700
     val fg = if (selected) Indigo400 else Zinc400
     Box(
         modifier = Modifier
@@ -135,7 +240,8 @@ fun FilterChipPill(
             .border(1.dp, border, CircleShape)
             .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
@@ -232,11 +338,13 @@ fun ErrorBanner(message: String, onRetry: (() -> Unit)? = null) {
 fun wbTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = Indigo500,
     unfocusedBorderColor = Zinc700,
+    focusedContainerColor = Zinc850,
+    unfocusedContainerColor = Zinc850,
     focusedTextColor = Zinc100,
     unfocusedTextColor = Zinc100,
-    cursorColor = Indigo500,
-    focusedPlaceholderColor = Zinc400,
-    unfocusedPlaceholderColor = Zinc400
+    cursorColor = Indigo400,
+    focusedPlaceholderColor = Zinc500,
+    unfocusedPlaceholderColor = Zinc500
 )
 
 @Composable
@@ -245,13 +353,13 @@ fun MonoBlock(text: String, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .clip(WbRadius.Small)
-            .background(Zinc950)
+            .background(TerminalBackground)
             .border(1.dp, Zinc800, WbRadius.Small)
             .padding(WbSpace.md)
     ) {
         Text(
             text = text,
-            color = Zinc200,
+            color = TerminalForeground,
             fontSize = WbType.Caption,
             fontFamily = WbMono,
             lineHeight = WbType.CaptionLine

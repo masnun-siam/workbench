@@ -57,8 +57,12 @@ import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.SectionLabel
 import com.workbench.mobile.ui.StatusPill
 import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.WbKpiTile
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
+import com.workbench.mobile.ui.Zinc800
+import com.workbench.mobile.ui.Zinc850
+import com.workbench.mobile.ui.Zinc900
 import com.workbench.mobile.ui.VoiceOutlinedTextField
 import com.workbench.mobile.ui.wbTextFieldColors
 import kotlinx.coroutines.async
@@ -130,15 +134,29 @@ fun HomeScreen(
             return@LazyColumn
         }
 
-        // Key counts: values are the strongest element, labels secondary
+        // Key counts: values are the strongest element, labels secondary (Obsidian Precision KPI strip)
         item {
             val runningCount = runs.count { it.status == "running" }
+            val failedCount = runs.count { it.status == "failed" }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
-                HomeStat("Running", runningCount, Emerald400, Modifier.weight(1f))
-                HomeStat("Needs input", waitingRuns.size, if (waitingRuns.isNotEmpty()) Amber400 else Zinc400, Modifier.weight(1f))
-                // The runs list is a recent window, not a total, so count failures in it instead.
-                val failedCount = runs.count { it.status == "failed" }
-                HomeStat("Failed", failedCount, if (failedCount > 0) Rose400 else Zinc400, Modifier.weight(1f))
+                WbKpiTile(
+                    value = runningCount.toString(),
+                    label = "Running",
+                    valueColor = if (runningCount > 0) Indigo400 else Zinc400,
+                    modifier = Modifier.weight(1f)
+                )
+                WbKpiTile(
+                    value = waitingRuns.size.toString(),
+                    label = "Needs input",
+                    valueColor = if (waitingRuns.isNotEmpty()) Amber400 else Zinc400,
+                    modifier = Modifier.weight(1f)
+                )
+                WbKpiTile(
+                    value = if (failedCount > 0) failedCount.toString() else runs.size.toString(),
+                    label = if (failedCount > 0) "Failed" else "Recent runs",
+                    valueColor = if (failedCount > 0) Rose400 else Zinc100,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -177,7 +195,8 @@ fun HomeScreen(
             }
             items(waitingRuns, key = { "wait-${it.id}" }) { run ->
                 WbCard(
-                    borderColor = Amber400.copy(alpha = 0.5f),
+                    borderColor = Amber400.copy(alpha = 0.4f),
+                    accentBarColor = Amber400,
                     onClick = { onOpenRun(run.id) }
                 ) {
                     Row(
@@ -259,42 +278,65 @@ fun HomeScreen(
             }
         }
 
-        // Pinned Actions
+        // Pinned Actions (compact horizontal rail matching Stitch Home)
         if (pinned.isNotEmpty()) {
-            item { SectionLabel("Pinned actions") }
-            items(pinned, key = { "pin-${it.id}" }) { action ->
-                WbCard(onClick = {
-                    scope.launch {
-                        runCatching {
-                            api.createRun(
-                                prompt = action.defaultArgs?.takeIf { it.isNotBlank() } ?: "/${action.skillId}",
-                                projectId = action.projectId ?: selectedProjectId,
-                                skillId = action.skillId,
-                                title = action.title,
-                                engine = action.engine,
-                                permissionMode = action.permissionMode
-                            )
-                        }.onSuccess { created ->
-                            onToast("Launched ${action.title}")
-                            onOpenRun(created.id)
-                        }.onFailure { onToast(it.message ?: "Launch failed") }
-                    }
-                }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(action.title, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
-                            Text(
-                                text = "${action.skillId} · ${action.engine}",
-                                color = Zinc400,
-                                fontSize = WbType.Caption,
-                                fontFamily = WbMono
-                            )
+            item {
+                SectionLabel("Pinned actions")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
+                ) {
+                    pinned.forEach { action ->
+                        WbCard(
+                            modifier = Modifier.width(210.dp),
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        api.createRun(
+                                            prompt = action.defaultArgs?.takeIf { it.isNotBlank() } ?: "/${action.skillId}",
+                                            projectId = action.projectId ?: selectedProjectId,
+                                            skillId = action.skillId,
+                                            title = action.title,
+                                            engine = action.engine,
+                                            permissionMode = action.permissionMode
+                                        )
+                                    }.onSuccess { created ->
+                                        onToast("Launched ${action.title}")
+                                        onOpenRun(created.id)
+                                    }.onFailure { onToast(it.message ?: "Launch failed") }
+                                }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = action.title,
+                                        color = Zinc100,
+                                        fontSize = WbType.Body,
+                                        fontWeight = WbType.Strong,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(WbSpace.xxs))
+                                    Text(
+                                        text = "${action.skillId} · ${action.engine}",
+                                        color = Zinc400,
+                                        fontSize = WbType.Caption,
+                                        fontFamily = WbMono,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(WbSpace.sm))
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Run ${action.title}", tint = Indigo400, modifier = Modifier.size(18.dp))
+                            }
                         }
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Run ${action.title}", tint = Indigo400)
                     }
                 }
             }
@@ -363,19 +405,5 @@ fun HomeScreen(
         }
 
         item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
-    }
-}
-
-@Composable
-private fun HomeStat(label: String, value: Int, valueColor: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
-    WbCard(modifier = modifier) {
-        Text(
-            text = value.toString(),
-            color = valueColor,
-            fontSize = WbType.Title,
-            lineHeight = WbType.TitleLine,
-            fontWeight = WbType.Strong
-        )
-        Text(text = label, color = Zinc400, fontSize = WbType.Caption, lineHeight = WbType.CaptionLine, maxLines = 1)
     }
 }

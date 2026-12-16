@@ -1688,11 +1688,12 @@ private fun AppearanceSection() {
     WbCard {
         Text("Theme", color = Zinc400, fontSize = WbType.Caption)
         Spacer(modifier = Modifier.height(WbSpace.sm))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
-            com.workbench.mobile.ui.ThemeMode.entries.forEach { m ->
-                FilterChipPill(m.label, appearance.mode == m) { appearance.onMode(m) }
-            }
-        }
+        val modes = com.workbench.mobile.ui.ThemeMode.entries
+        com.workbench.mobile.ui.WbSegmentedControl(
+            options = modes.map { it.label },
+            selectedIndex = modes.indexOf(appearance.mode).coerceAtLeast(0),
+            onSelect = { idx -> appearance.onMode(modes[idx]) }
+        )
         if (appearance.dynamicSupported) {
             Spacer(modifier = Modifier.height(WbSpace.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -335,7 +335,8 @@ private fun QuickNoteCard(
     val accent = noteAccent(note.color)
 
     WbCard(
-        borderColor = if (note.color != "none") accent.copy(alpha = 0.65f) else Zinc800,
+        borderColor = if (note.color != "none") accent.copy(alpha = 0.45f) else Zinc800,
+        accentBarColor = if (note.color != "none") accent else null,
         onClick = onEdit
     ) {
         Row(

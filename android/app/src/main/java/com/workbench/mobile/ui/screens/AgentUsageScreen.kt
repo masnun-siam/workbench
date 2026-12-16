@@ -279,17 +279,31 @@ private fun UsageBar(
     Column {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Text(label, color = Zinc400, fontSize = WbType.Caption)
-            Text(value, color = if (stale) Zinc400 else color, fontSize = WbType.Body, fontWeight = WbType.Strong)
+            Text(
+                text = value,
+                color = if (stale) Zinc400 else color,
+                fontSize = WbType.Body,
+                fontWeight = WbType.Strong,
+                fontFamily = com.workbench.mobile.ui.WbMono,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+            )
             Spacer(Modifier.weight(1f))
-            Text(note, color = Zinc400, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = note,
+                color = Zinc400,
+                fontSize = WbType.Caption,
+                fontFamily = com.workbench.mobile.ui.WbMono,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Spacer(Modifier.height(WbSpace.xs))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(WbRadius.Small)
-                .background(Zinc800)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(com.workbench.mobile.ui.Zinc850)
                 .semantics {
                     contentDescription = "$a11yLabel $value"
                     progressBarRangeInfo = ProgressBarRangeInfo(clamped.toFloat(), 0f..100f)
@@ -299,7 +313,7 @@ private fun UsageBar(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth((clamped / 100).toFloat())
-                    .clip(WbRadius.Small)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(color)
             )
         }

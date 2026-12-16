@@ -30,14 +30,16 @@ class WbColors(
     val onAccent: Color = Color.White
 )
 
+// Obsidian Precision palette (matches Stitch DESIGN.md).
 val DarkWbColors = WbColors(
-    zinc950 = Color(0xFF09090B), zinc900 = Color(0xFF18181B), zinc850 = Color(0xFF1F1F23),
-    zinc800 = Color(0xFF27272A), zinc700 = Color(0xFF3F3F46), zinc500 = Color(0xFF71717A),
+    zinc950 = Color(0xFF09090B), zinc900 = Color(0xFF121216), zinc850 = Color(0xFF1A1A20),
+    zinc800 = Color(0xFF242429), zinc700 = Color(0xFF2A2A32), zinc500 = Color(0xFF71717A),
     zinc400 = Color(0xFFA1A1AA), zinc200 = Color(0xFFE4E4E7), zinc100 = Color(0xFFF4F4F5),
     indigo600 = Color(0xFF4F46E5), indigo500 = Color(0xFF6366F1), indigo400 = Color(0xFF818CF8),
     emerald400 = Color(0xFF34D399), amber400 = Color(0xFFFBBF24), rose400 = Color(0xFFFB7185),
     sky400 = Color(0xFF38BDF8), violet400 = Color(0xFFA78BFA), fuchsia400 = Color(0xFFE879F9),
-    cyan400 = Color(0xFF22D3EE)
+    cyan400 = Color(0xFF22D3EE),
+    onAccent = Color(0xFF070707)
 )
 
 // Light shades are picked for >= 4.5:1 contrast against the light surfaces for text-sized use.
@@ -102,16 +104,17 @@ val TerminalForeground = Color(0xFFE4E4E7)
 
 val WorkbenchDarkColors = darkColorScheme(
     primary = DarkWbColors.indigo500,
-    onPrimary = Color.White,
+    onPrimary = DarkWbColors.onAccent,
     secondary = DarkWbColors.indigo400,
-    onSecondary = Color.White,
+    onSecondary = DarkWbColors.onAccent,
     background = DarkWbColors.zinc950,
     onBackground = DarkWbColors.zinc100,
     surface = DarkWbColors.zinc900,
     onSurface = DarkWbColors.zinc100,
-    surfaceVariant = DarkWbColors.zinc800,
+    surfaceVariant = DarkWbColors.zinc850,
     onSurfaceVariant = DarkWbColors.zinc400,
     outline = DarkWbColors.zinc800,
+    outlineVariant = DarkWbColors.zinc700,
     error = DarkWbColors.rose400
 )
 
