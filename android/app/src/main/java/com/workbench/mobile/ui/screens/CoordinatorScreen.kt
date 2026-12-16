@@ -90,7 +90,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.workbench.mobile.api.CoordinatorEvent
@@ -1451,7 +1450,7 @@ private fun CoordinatorEventRow(ev: CoordinatorEvent) {
                 color = Zinc400,
                 fontSize = WbType.Caption,
                 fontFamily = FontFamily.Monospace,
-                lineHeight = 14.sp
+                lineHeight = WbType.CaptionLine
             )
         }
     }
@@ -2149,7 +2148,7 @@ private fun PauseModeDialog(
                         "Stops the loop and presses Esc in every open session (implement and pr-grind). Each stops its current turn; panes stay open. Resume tells them to continue.",
                         color = Zinc400,
                         fontSize = WbType.Caption,
-                        lineHeight = 15.sp
+                        lineHeight = WbType.CaptionLine
                     )
                 }
                 Column(
@@ -2167,7 +2166,7 @@ private fun PauseModeDialog(
                         "Stops the loop only. Open sessions keep working, but nothing new launches, no session is woken and nothing is merged until you resume.",
                         color = Zinc400,
                         fontSize = WbType.Caption,
-                        lineHeight = 15.sp
+                        lineHeight = WbType.CaptionLine
                     )
                 }
             }
