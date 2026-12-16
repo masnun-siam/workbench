@@ -149,8 +149,9 @@ impl RunManager {
             }
             cursor = Some(adapter.initial_cursor());
             // Agents that cannot expand a slash skill get it as a file to read.
-            let mut typed = run.prompt.clone();
-            if adapter.skill_delivery() == SkillDelivery::Inline {
+            // If `sent_prompt` was already set (e.g. a spilled handoff.md), use it verbatim.
+            let mut typed = sent_prompt.clone().unwrap_or_else(|| run.prompt.clone());
+            if sent_prompt.is_none() && adapter.skill_delivery() == SkillDelivery::Inline {
                 if let Some(path) = adapters::skill_inline::run_skill_path(&run.id) {
                     let skills = super::skills::discover_skills();
                     match adapters::skill_inline::deliver(&run.prompt, &skills, adapter.tool_preamble(), &path) {
@@ -346,6 +347,12 @@ impl RunManager {
         Ok(())
     }
 
+    /// Flushes any unread transcript entries for `run_id` into `run_events`.
+    pub async fn flush_transcript(&self, run_id: &str) -> anyhow::Result<()> {
+        let run = self.load(run_id).await?;
+        self.ingest_transcript(&run).await
+    }
+
     /// Reads transcript entries past the run's cursor into `run_events`.
     async fn ingest_transcript(&self, run: &RunRecord) -> anyhow::Result<()> {
         let lock = self
@@ -492,8 +499,8 @@ impl RunManager {
         start_immediately: bool,
     ) -> anyhow::Result<RunRecord> {
         sqlx::query(
-            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model, sent_prompt, parent_run_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&run.id)
         .bind(&run.project_id)
@@ -516,6 +523,8 @@ impl RunManager {
         .bind(&run.finished_at)
         .bind(run.pr_number)
         .bind(&run.model)
+        .bind(&run.sent_prompt)
+        .bind(&run.parent_run_id)
         .execute(&self.pool)
         .await?;
 
@@ -892,6 +901,7 @@ pub fn make_run_record(
         model: None,
         skill_path: None,
         sent_prompt: None,
+        parent_run_id: None,
     }
 }
 

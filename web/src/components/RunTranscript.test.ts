@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunEventRecord } from "../types";
-import { buildDisplayItems } from "./RunTranscript";
+import { buildDisplayItems, isLongPrompt } from "./RunTranscript";
 
 let id = 0;
 const toolUse = (seq: number, toolId: string): RunEventRecord => ({
@@ -64,5 +64,14 @@ describe("buildDisplayItems stability (B-47)", () => {
       expect(g.tools).toBeGreaterThanOrEqual(last);
       last = g.tools;
     }
+  });
+});
+
+describe("isLongPrompt", () => {
+  it("keeps short prompts expanded and collapses multi-line or long handoff prompts", () => {
+    expect(isLongPrompt("Fix the login bug")).toBe(false);
+    expect(isLongPrompt(Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n"))).toBe(false);
+    expect(isLongPrompt(Array.from({ length: 13 }, (_, i) => `line ${i}`).join("\n"))).toBe(true);
+    expect(isLongPrompt("a".repeat(801))).toBe(true);
   });
 });

@@ -13,6 +13,7 @@ pub mod keyterm_fix;
 pub mod git_maintenance;
 pub mod git_ops;
 pub mod github;
+pub mod handoff;
 pub mod health;
 pub mod hermes;
 pub mod idle_nudge;

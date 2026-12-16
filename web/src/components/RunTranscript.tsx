@@ -570,14 +570,10 @@ export function EventRow({
       const raw = String(payload.prompt || payload.text || "");
       if (raw.includes("<task-notification>")) return <TaskNotificationRow text={raw} />;
       return (
-        <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
-          <div className="text-caption font-semibold text-accent">
-            {event.event_type === "user_prompt" ? "Prompt" : "Your Reply"}
-          </div>
-          <div className="mt-1 whitespace-pre-wrap font-mono text-caption text-fg">
-            {raw}
-          </div>
-        </div>
+        <PromptBubble
+          label={event.event_type === "user_prompt" ? "Prompt" : "Your Reply"}
+          text={raw}
+        />
       );
     }
     case "assistant":
@@ -835,6 +831,50 @@ function NotificationEvent({ line }: { line: string }) {
       <span className={`rounded px-1.5 py-0.5 font-mono text-caption font-semibold ${LEVEL_STYLES[level]}`}>{level}</span>
       {code && <span className="font-mono text-fg-muted">#{code}</span>}
       <span className="min-w-0 break-words text-fg">{after.join(" ")}</span>
+    </div>
+  );
+}
+
+const LONG_PROMPT_LINES = 12;
+const LONG_PROMPT_CHARS = 800;
+
+export function isLongPrompt(text: string): boolean {
+  if (text.length > LONG_PROMPT_CHARS) return true;
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      lines++;
+      if (lines > LONG_PROMPT_LINES) return true;
+    }
+  }
+  return false;
+}
+
+function PromptBubble({ label, text }: { label: string; text: string }) {
+  const collapsible = isLongPrompt(text);
+  const [expanded, setExpanded] = useState(false);
+  const lineCount = text.split("\n").length;
+  const shown = collapsible && !expanded
+    ? `${text.split("\n").slice(0, 6).join("\n").slice(0, 480)}…`
+    : text;
+
+  return (
+    <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-caption font-semibold text-accent">{label}</div>
+        {collapsible && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="text-caption font-medium text-accent hover:underline"
+          >
+            {expanded ? "Collapse" : `Show full prompt (${lineCount} lines)`}
+          </button>
+        )}
+      </div>
+      <div className="mt-1 whitespace-pre-wrap font-mono text-caption text-fg">
+        {shown}
+      </div>
     </div>
   );
 }

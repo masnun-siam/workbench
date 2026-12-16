@@ -748,6 +748,20 @@ export const api = {
     req<{ cancelled: boolean }>(`/api/runs/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
     }),
+  continueRunWithEngine: (
+    id: string,
+    body: {
+      engine: Engine;
+      model?: string;
+      permission_mode?: PermissionMode;
+      note?: string;
+      stop_source?: boolean;
+    },
+  ) =>
+    req<RunRecord>(`/api/runs/${encodeURIComponent(id)}/continue-with-engine`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   endDonePreview: () => req<{ runs: EndDonePreviewItem[] }>("/api/runs/end-done/preview", { method: "POST" }),
   endDone: (runs: { id: string; reason: string }[]) =>
     req<{ ended: number; results: EndDoneResult[] }>("/api/runs/end-done", {

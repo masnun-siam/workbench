@@ -84,6 +84,7 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
     ("GET /api/runs/{id}/events", "run_get"),
     ("POST /api/runs/{id}/reply", "run_control"),
     ("POST /api/runs/{id}/cancel", "run_control"),
+    ("POST /api/runs/{id}/continue-with-engine", "run_control"),
     ("POST /api/dispatch/batch", "dispatch"),
     ("GET /api/dispatch/batches", "coordinator_status"),
     ("GET /api/coordinator-runs", "coordinator_status"),

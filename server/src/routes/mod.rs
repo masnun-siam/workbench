@@ -213,6 +213,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/runs/{id}/question-hint", get(runs::question_hint))
         .route("/api/runs/{id}/reply", post(runs::reply_run))
         .route("/api/runs/{id}/cancel", post(runs::cancel_run))
+        .route("/api/runs/{id}/continue-with-engine", post(runs::continue_run_with_engine))
         .route("/api/runs/{id}/open-terminal", post(runs::open_run_terminal))
         .route("/api/dispatch/batch", post(runs::dispatch_batch))
         .route("/api/dispatch/batches", get(runs::list_batches))

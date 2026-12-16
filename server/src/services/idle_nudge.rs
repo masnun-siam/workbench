@@ -144,6 +144,7 @@ mod tests {
             model: None,
             skill_path: None,
             sent_prompt: None,
+            parent_run_id: None,
         }
     }
 

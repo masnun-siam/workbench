@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
+  ArrowRightLeft,
   Code2,
   Loader2,
   MoreHorizontal,
@@ -23,6 +24,8 @@ import { Tooltip } from "./ui/Tooltip";
 import { RunHealthBadge } from "./RunHealthBadge";
 import type { PendingQuestion, QuestionHint, RunEventRecord, RunRecord, SkillSummary } from "../types";
 import { PtyTerminal } from "./PtyTerminal";
+import { ContinueWithEngineModal } from "./ContinueWithEngineModal";
+import { openRun } from "../lib/agentLaunch";
 import { pinToDock } from "../lib/dockStore";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
@@ -94,6 +97,7 @@ export function RunDetailView({
   };
   const [openingTerm, setOpeningTerm] = useState(false);
   const [termError, setTermError] = useState("");
+  const [showContinueModal, setShowContinueModal] = useState(false);
   const [run, setRun] = useState<RunRecord | null>(null);
   const [loadError, setLoadError] = useState("");
   const [notFound, setNotFound] = useState(false);
@@ -455,6 +459,14 @@ export function RunDetailView({
       onSelect: handleOpenTerminal,
     });
   }
+  if (run.status !== "queued") {
+    actions.push({
+      label: "Switch engine",
+      title: "Start a new run on another engine with this run's prompt and full conversation",
+      icon: <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden />,
+      onSelect: () => setShowContinueModal(true),
+    });
+  }
   actions.push(
     {
       label: "Pin to dock",
@@ -506,6 +518,17 @@ export function RunDetailView({
                 {run.repo_path}
               </span>
               {run.provider_session_id && <span>session: {run.provider_session_id.slice(0, 12)}…</span>}
+              {run.parent_run_id && (
+                <button
+                  type="button"
+                  onClick={() => openRun(run.parent_run_id!)}
+                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                  title={`Open previous run ${run.parent_run_id}`}
+                >
+                  <ArrowRightLeft className="h-3 w-3" aria-hidden />
+                  continued from {run.parent_run_id.slice(0, 8)}
+                </button>
+              )}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -818,6 +841,12 @@ export function RunDetailView({
           </button>
         </div>
       </div>
+      <ContinueWithEngineModal
+        run={run}
+        open={showContinueModal}
+        onClose={() => setShowContinueModal(false)}
+        onContinued={() => onRunUpdated()}
+      />
     </div>
   );
 }

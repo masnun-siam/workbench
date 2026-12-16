@@ -480,6 +480,8 @@ export interface RunRecord {
   model?: string | null;
   /** The skill.md Workbench wrote for an inline-skill engine. */
   skill_path?: string | null;
+  /** Source run id when continued from another run with a different engine. */
+  parent_run_id?: string | null;
   mode: string;
   permission_mode: string;
   status: RunStatus;

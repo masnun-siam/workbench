@@ -99,9 +99,12 @@ pub struct RunRecord {
     /// `skill.md` Workbench wrote for an engine with inline skill delivery (audit).
     #[sqlx(default)]
     pub skill_path: Option<String>,
-    /// The prompt actually typed into the agent, when it differs from `prompt` (inline skills).
+    /// The prompt actually typed into the agent, when it differs from `prompt` (inline skills or spilled handoffs).
     #[sqlx(default)]
     pub sent_prompt: Option<String>,
+    /// Source run id when this run was continued from another run with a different engine.
+    #[sqlx(default)]
+    pub parent_run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

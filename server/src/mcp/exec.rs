@@ -261,6 +261,9 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             match req_str(args, "action")?.as_str() {
                 "reply" => js(runs::reply_run(State(state.clone()), Path(id), Json(de(args)?)).await)?,
                 "cancel" => js(runs::cancel_run(State(state.clone()), Path(id)).await)?,
+                "continue_with_engine" => js(
+                    runs::continue_run_with_engine(State(state.clone()), Path(id), Json(de(args)?)).await,
+                )?,
                 a => return Err(format!("unknown action '{a}'")),
             }
         }

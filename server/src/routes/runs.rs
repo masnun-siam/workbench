@@ -18,7 +18,7 @@ use crate::{
         coordinator_control,
         coordinator_monitor::{self, CoordinatorRunSummary},
         agent_endpoints, coordinator_proxy,
-        github, issue_readiness, jev, projects, question_hint,
+        github, handoff, issue_readiness, jev, projects, question_hint,
         runner::make_run_record,
     },
     state::AppState,
@@ -53,6 +53,18 @@ pub struct ReplyRunReq {
     /// Several picks, for a multi-select question (0-based).
     #[serde(default)]
     pub option_indices: Vec<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ContinueWithEngineReq {
+    pub engine: String,
+    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    /// Optional extra instruction appended to the handoff prompt.
+    pub note: Option<String>,
+    /// When true (default), end the source run if it is still live after starting the new one.
+    pub stop_source: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -428,6 +440,100 @@ pub async fn cancel_run(
     }
     state.runner.cancel_run(&id).await?;
     Ok(Json(serde_json::json!({ "cancelled": true })))
+}
+
+/// Continues an existing run from its current midpoint on another engine (or model):
+/// builds a prompt containing the original prompt + full conversation history and launches a new run.
+pub async fn continue_run_with_engine(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ContinueWithEngineReq>,
+) -> AppResult<Json<RunRecord>> {
+    let source: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
+
+    if source.mode == "frontdoor" {
+        return Err(AppError::BadRequest(
+            "Frontdoor chats cannot be continued as runs".to_string(),
+        ));
+    }
+
+    crate::services::adapters::require(&req.engine).map_err(AppError::BadRequest)?;
+    let model = agent_endpoints::validate_model(&state.pool, &req.engine, req.model.as_deref())
+        .await
+        .map_err(AppError::BadRequest)?;
+    let permission_mode = req
+        .permission_mode
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| source.permission_mode.clone());
+    if !crate::models::is_valid_permission_mode(&permission_mode) {
+        return Err(AppError::BadRequest(format!(
+            "Invalid permission_mode '{permission_mode}': must be 'accept-edits', 'auto', 'plan', or 'bypass'"
+        )));
+    }
+
+    if !std::path::Path::new(&source.repo_path).is_dir() {
+        return Err(AppError::BadRequest(format!(
+            "Working directory does not exist: {}",
+            source.repo_path
+        )));
+    }
+
+    // Flush the live transcript first so the midpoint snapshot includes the very latest turns.
+    if matches!(source.status.as_str(), "interactive" | "handed_off") {
+        let _ = state.runner.flush_transcript(&source.id).await;
+    }
+
+    // Re-read source after flush so pending_question_json is fresh too.
+    let source: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
+
+    let events: Vec<RunEventRecord> =
+        sqlx::query_as("SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC")
+            .bind(&source.id)
+            .fetch_all(&state.pool)
+            .await?;
+
+    let mut record = make_run_record(
+        source.project_id.clone(),
+        source.repo_path.clone(),
+        source.skill_id.clone(),
+        source.title.clone(),
+        String::new(),
+        req.engine.clone(),
+        permission_mode,
+        source.issue_number,
+        source.github_repo.clone(),
+        None,
+        false,
+    );
+    let prepared = handoff::prepare_handoff(&record.id, &source, &events, req.note.as_deref())
+        .map_err(|e| anyhow::anyhow!("Failed to prepare handoff prompt: {e}"))?;
+    record.prompt = prepared.prompt;
+    record.sent_prompt = prepared.sent_prompt;
+    record.model = model;
+    record.pr_number = source.pr_number;
+    record.parent_run_id = Some(source.id.clone());
+
+    let saved = state.runner.create_and_maybe_start(record, true).await?;
+
+    if req.stop_source.unwrap_or(true) && source.status == "interactive" {
+        let label = crate::services::adapters::get(&req.engine)
+            .map(|a| a.label())
+            .unwrap_or(&req.engine);
+        let _ = state
+            .runner
+            .finish_run(&source.id, &format!("Continued with {label} (run {})", saved.id))
+            .await;
+    }
+
+    Ok(Json(saved))
 }
 
 /// jev judges every idle/done interactive session; nothing is ended here.
