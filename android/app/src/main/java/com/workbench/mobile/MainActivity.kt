@@ -68,6 +68,8 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
@@ -221,6 +223,7 @@ enum class WbTab(val title: String, val shortLabel: String, val icon: ImageVecto
     TASKS("Tasks", "Tasks", Icons.Default.CheckBox),
     PROJECTS("Projects & issues", "Projects", Icons.Default.Folder),
     PR_REVIEW("PR review", "PRs", Icons.AutoMirrored.Filled.MergeType),
+    GIT("Git", "Git", Icons.Default.AccountTree),
     FLOWS("Flows", "Flows", Icons.Default.Route),
     NOTES("Notes & meetings", "Docs", Icons.Default.Description),
     SLACK("Slack", "Slack", Icons.Default.ChatBubbleOutline),
@@ -228,6 +231,7 @@ enum class WbTab(val title: String, val shortLabel: String, val icon: ImageVecto
     VIBEXP("VibeXP", "VibeXP", Icons.Default.Psychology),
     MAKE("Make", "Make", Icons.Default.Build),
     SCHEDULES("Scheduled routines", "Schedules", Icons.Default.Schedule),
+    USAGE("Agent usage", "Usage", Icons.Default.Speed),
     SETTINGS("Settings", "Settings", Icons.Default.Settings)
 }
 
@@ -240,6 +244,7 @@ data class PendingLaunchAction(
     val shareIssue: GithubIssueRef? = null,
     val startIssueDialog: Boolean = false,
     val askVoice: Boolean = false,
+    val voiceNote: Boolean = false,
     val openProjectId: String? = null
 )
 
@@ -317,9 +322,13 @@ class MainActivity : ComponentActivity() {
                     pendingLaunch.value = PendingLaunchAction(startIssueDialog = true)
                 } else if (action == LaunchActions.ASK_VOICE) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ASK, askVoice = true)
-                } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE ||
-                    action == AttentionNotificationService.ACTION_NEW_NOTE
-                ) {
+                } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE) {
+                    pendingLaunch.value = PendingLaunchAction(
+                        openTab = WbTab.QUICK_NOTES,
+                        openNoteCreate = true,
+                        voiceNote = true
+                    )
+                } else if (action == AttentionNotificationService.ACTION_NEW_NOTE) {
                     pendingLaunch.value = PendingLaunchAction(
                         openTab = WbTab.QUICK_NOTES,
                         openNoteCreate = true
@@ -453,6 +462,7 @@ private fun WorkbenchNativeApp(
     var pendingNoteTitle by remember { mutableStateOf<String?>(null) }
     var pendingNoteBody by remember { mutableStateOf<String?>(null) }
     var pendingNoteCreate by remember { mutableStateOf(false) }
+    var pendingNoteVoice by remember { mutableStateOf(false) }
     var pendingIssueShare by remember { mutableStateOf<GithubIssueRef?>(null) }
     var pendingIssueDialog by remember { mutableStateOf(false) }
     var askVoicePending by remember { mutableStateOf(false) }
@@ -513,6 +523,7 @@ private fun WorkbenchNativeApp(
             pendingNoteTitle = act.shareTitle
             pendingNoteBody = act.shareBody
             pendingNoteCreate = true
+            pendingNoteVoice = act.voiceNote
         }
         if (act.shareIssue != null) pendingIssueShare = act.shareIssue
         if (act.startIssueDialog) pendingIssueDialog = true
@@ -1072,10 +1083,12 @@ private fun WorkbenchNativeApp(
                                 pendingTitle = pendingNoteTitle,
                                 pendingBody = pendingNoteBody,
                                 pendingOpenCreate = pendingNoteCreate,
+                                pendingVoice = pendingNoteVoice,
                                 onConsumePending = {
                                     pendingNoteTitle = null
                                     pendingNoteBody = null
                                     pendingNoteCreate = false
+                                    pendingNoteVoice = false
                                 }
                             )
                             WbTab.TASKS -> TasksScreen(
@@ -1099,6 +1112,13 @@ private fun WorkbenchNativeApp(
                                 onSelectProject = { selectGlobalProject(it) },
                                 onToast = ::showToast
                             )
+                            WbTab.GIT -> com.workbench.mobile.ui.screens.GitScreen(
+                                api = api,
+                                selectedProjectId = selectedProjectId,
+                                onSelectProject = { selectGlobalProject(it) },
+                                onToast = ::showToast
+                            )
+                            WbTab.USAGE -> com.workbench.mobile.ui.screens.AgentUsageScreen(api = api)
                             WbTab.FLOWS -> FlowsScreen(
                                 api = api,
                                 selectedProjectId = selectedProjectId,
@@ -2024,6 +2044,7 @@ private fun GlobalProjectSwitcherDialog(
                             listOf(
                                 WbTab.PROJECTS to "Issues",
                                 WbTab.PR_REVIEW to "PRs",
+                                WbTab.GIT to "Git",
                                 WbTab.HOME to "Home",
                                 WbTab.FLOWS to "Flows",
                                 WbTab.TASKS to "Tasks",

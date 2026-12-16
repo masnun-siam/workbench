@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -62,7 +63,8 @@ fun VoiceDictationButton(
     value: String,
     onValueChange: (String) -> Unit,
     enabled: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    autoStart: Boolean = false
 ) {
     val api = LocalDictationApi.current
     val context = LocalContext.current
@@ -104,6 +106,16 @@ fun VoiceDictationButton(
                 "Microphone permission is required for voice dictation."
             )
         }
+    }
+
+    // Start recording once when opened for a voice note (widget / launcher shortcut).
+    LaunchedEffect(sessionId, autoStart) {
+        if (!autoStart || !enabled) return@LaunchedEffect
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) startRecording() else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     IconButton(
@@ -308,7 +320,8 @@ fun VoiceOutlinedTextField(
     shape: androidx.compose.ui.graphics.Shape = WbRadius.Medium,
     textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    autoStartDictation: Boolean = false
 ) {
     val sessionId = remember { UUID.randomUUID().toString() }
     Column(
@@ -330,7 +343,8 @@ fun VoiceOutlinedTextField(
                         sessionId = sessionId,
                         value = value,
                         onValueChange = onValueChange,
-                        enabled = enabled
+                        enabled = enabled,
+                        autoStart = autoStartDictation
                     )
                     trailingIcon?.invoke()
                 }

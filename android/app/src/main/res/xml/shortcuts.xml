@@ -21,7 +21,7 @@
             android:action="android.intent.action.VIEW"
             android:targetClass="com.workbench.mobile.MainActivity"
             android:targetPackage="com.workbench.mobile">
-            <extra android:name="extra_action" android:value="ask_voice" />
+            <extra android:name="extra_action" android:value="open_ask" />
         </intent>
     </shortcut>
     <shortcut

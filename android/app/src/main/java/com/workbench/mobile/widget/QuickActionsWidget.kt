@@ -26,7 +26,6 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.workbench.mobile.AttentionNotificationService
-import com.workbench.mobile.LaunchActions
 import com.workbench.mobile.R
 
 /** One-tap launcher row: Voice note, Ask, Quick note, Runs, Tasks. More buttons as it widens. */
@@ -38,7 +37,7 @@ class QuickActionsWidget : GlanceAppWidget() {
             QuickAction("Voice", R.drawable.ic_widget_mic, true) {
                 openAppAction(it, AttentionNotificationService.ACTION_VOICE_NOTE)
             },
-            QuickAction("Ask", R.drawable.ic_widget_ask, false) { openAppAction(it, LaunchActions.ASK_VOICE) },
+            QuickAction("Ask", R.drawable.ic_widget_ask, false) { openAppAction(it, AttentionNotificationService.ACTION_OPEN_ASK) },
             QuickAction("Inbox", R.drawable.ic_widget_alert, false) {
                 openAppAction(it, AttentionNotificationService.ACTION_OPEN_ATTENTION)
             },

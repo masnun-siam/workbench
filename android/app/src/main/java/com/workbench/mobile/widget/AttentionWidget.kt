@@ -32,7 +32,6 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.workbench.mobile.AttentionNotificationService
-import com.workbench.mobile.LaunchActions
 import com.workbench.mobile.R
 import com.workbench.mobile.cache.Staleness
 
@@ -127,7 +126,7 @@ class AttentionWidget : GlanceAppWidget() {
                     Spacer(GlanceModifier.width(8.dp))
                     PillButton(
                         "Ask", R.drawable.ic_widget_ask,
-                        openAppAction(context, LaunchActions.ASK_VOICE),
+                        openAppAction(context, AttentionNotificationService.ACTION_OPEN_ASK),
                         primary = false, modifier = GlanceModifier.defaultWeight()
                     )
                 }

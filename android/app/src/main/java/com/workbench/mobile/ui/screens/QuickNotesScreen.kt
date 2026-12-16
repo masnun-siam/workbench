@@ -118,6 +118,7 @@ fun QuickNotesScreen(
     pendingTitle: String? = null,
     pendingBody: String? = null,
     pendingOpenCreate: Boolean = false,
+    pendingVoice: Boolean = false,
     onConsumePending: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
@@ -131,11 +132,13 @@ fun QuickNotesScreen(
     var showCreate by remember { mutableStateOf(false) }
     var prefillTitle by remember { mutableStateOf("") }
     var prefillBody by remember { mutableStateOf("") }
+    var prefillVoice by remember { mutableStateOf(false) }
 
-    LaunchedEffect(pendingOpenCreate, pendingTitle, pendingBody) {
+    LaunchedEffect(pendingOpenCreate, pendingTitle, pendingBody, pendingVoice) {
         if (pendingOpenCreate || !pendingTitle.isNullOrBlank() || !pendingBody.isNullOrBlank()) {
             prefillTitle = pendingTitle.orEmpty()
             prefillBody = pendingBody.orEmpty()
+            prefillVoice = pendingVoice
             editingNote = null
             showCreate = true
             onConsumePending()
@@ -279,11 +282,13 @@ fun QuickNotesScreen(
             initial = editingNote,
             prefillTitle = if (editingNote == null) prefillTitle else "",
             prefillBody = if (editingNote == null) prefillBody else "",
+            startVoice = editingNote == null && prefillVoice,
             onDismiss = {
                 showCreate = false
                 editingNote = null
                 prefillTitle = ""
                 prefillBody = ""
+                prefillVoice = false
             },
             onSave = { title, body, color, pinned ->
                 scope.launch {
@@ -440,6 +445,7 @@ private fun NoteEditorDialog(
     initial: QuickNote?,
     prefillTitle: String = "",
     prefillBody: String = "",
+    startVoice: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (String, String, String, Boolean) -> Unit,
     onExportObsidian: (() -> Unit)?
@@ -511,7 +517,8 @@ private fun NoteEditorDialog(
                     minLines = 5,
                     maxLines = 9,
                     shape = WbRadius.Small,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    autoStartDictation = startVoice
                 )
 
                 // Quick insert checklist helper + Color swatches

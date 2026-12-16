@@ -310,6 +310,169 @@ data class ProjectGitActionResult(
     @SerialName("release_readiness") val releaseReadiness: ReleaseReadiness? = null
 )
 
+// ---- Git panel (`/api/projects/{id}/git/*`) ----
+
+@Serializable
+data class GitFileChange(
+    val path: String = "",
+    @SerialName("orig_path") val origPath: String? = null,
+    /** Staged status letter, "." for none; "?" untracked. */
+    val index: String = ".",
+    /** Work-tree status letter, "." for none. */
+    val worktree: String = ".",
+    val conflicted: Boolean = false,
+    val untracked: Boolean = false
+)
+
+@Serializable
+data class GitBranchInfo(
+    val name: String = "",
+    @SerialName("is_remote") val isRemote: Boolean = false,
+    @SerialName("is_current") val isCurrent: Boolean = false,
+    val upstream: String? = null,
+    val ahead: Int = 0,
+    val behind: Int = 0,
+    val gone: Boolean = false,
+    val sha: String = "",
+    val date: String = "",
+    val author: String = "",
+    val subject: String = "",
+    val merged: Boolean = false,
+    @SerialName("worktree_path") val worktreePath: String? = null
+)
+
+@Serializable
+data class GitStashEntry(
+    val index: Int = 0,
+    val name: String = "",
+    val date: String = "",
+    val message: String = ""
+)
+
+@Serializable
+data class GitCommitInfo(
+    val sha: String = "",
+    val short: String = "",
+    val author: String = "",
+    val date: String = "",
+    val refs: String = "",
+    val subject: String = ""
+)
+
+@Serializable
+data class GitOverview(
+    @SerialName("repo_path") val repoPath: String = "",
+    val branch: String? = null,
+    val head: String = "",
+    val upstream: String? = null,
+    val ahead: Int = 0,
+    val behind: Int = 0,
+    val operation: String? = null,
+    @SerialName("default_branch") val defaultBranch: String? = null,
+    val remotes: List<String> = emptyList(),
+    val files: List<GitFileChange> = emptyList(),
+    val branches: List<GitBranchInfo> = emptyList(),
+    val stashes: List<GitStashEntry> = emptyList(),
+    val commits: List<GitCommitInfo> = emptyList(),
+    val worktrees: List<WorktreeEntry> = emptyList(),
+    val busy: Boolean = false
+)
+
+@Serializable
+data class GitOpRequest(
+    val op: String,
+    @SerialName("repo_path") val repoPath: String? = null,
+    val branch: String? = null,
+    val from: String? = null,
+    val paths: List<String>? = null,
+    val message: String? = null,
+    val index: Int? = null,
+    val force: Boolean? = null,
+    val checkout: Boolean? = null,
+    val mode: String? = null,
+    val amend: Boolean? = null,
+    @SerialName("include_untracked") val includeUntracked: Boolean? = null
+)
+
+@Serializable
+data class GitOpResult(
+    val ok: Boolean = false,
+    val op: String = "",
+    val output: String = "",
+    val overview: GitOverview? = null
+)
+
+@Serializable
+data class GitDiffResult(
+    val diff: String = "",
+    val truncated: Boolean = false
+)
+
+// ---- Agent plan usage (`/api/agents/usage`) ----
+
+@Serializable
+data class AgentUsageWindow(
+    /** "5h" | "7d" */
+    val window: String = "",
+    @SerialName("used_percent") val usedPercent: Double = 0.0,
+    @SerialName("resets_at") val resetsAt: String? = null
+)
+
+@Serializable
+data class AgentUsageScoped(
+    val label: String = "",
+    @SerialName("used_percent") val usedPercent: Double = 0.0,
+    @SerialName("resets_at") val resetsAt: String? = null
+)
+
+@Serializable
+data class AgentUsageGroup(
+    val name: String = "",
+    val windows: List<AgentUsageWindow> = emptyList(),
+    val scoped: List<AgentUsageScoped> = emptyList()
+)
+
+@Serializable
+data class AgentUsage(
+    val agent: String = "",
+    val label: String = "",
+    val groups: List<AgentUsageGroup> = emptyList(),
+    @SerialName("fetched_at") val fetchedAt: String? = null,
+    val source: String? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class AgentsUsageSnapshot(
+    val agents: List<AgentUsage> = emptyList(),
+    @SerialName("checked_at") val checkedAt: String = "",
+    @SerialName("warning_at") val warningAt: Double = 75.0,
+    @SerialName("critical_at") val criticalAt: Double = 90.0
+)
+
+@Serializable
+data class TokenHarborUsage(
+    val configured: Boolean = false,
+    @SerialName("plan_name") val planName: String? = null,
+    @SerialName("plan_used_pct") val planUsedPct: Double? = null,
+    @SerialName("plan_exhausted") val planExhausted: Boolean = false,
+    @SerialName("free_used_pct") val freeUsedPct: Double? = null,
+    @SerialName("free_exhausted") val freeExhausted: Boolean = false,
+    @SerialName("free_disabled") val freeDisabled: Boolean = false,
+    @SerialName("reset_at") val resetAt: String? = null
+)
+
+/** The spend/allowance slice of `/api/frontdoor/hermes/status` the usage screen shows. */
+@Serializable
+data class HermesUsageLite(
+    val providers: List<HermesProviderLite> = emptyList(),
+    @SerialName("monthly_spend_usd") val monthlySpendUsd: Double = 0.0,
+    @SerialName("monthly_budget_usd") val monthlyBudgetUsd: Double = 0.0,
+    @SerialName("daily_spend_usd") val dailySpendUsd: Double = 0.0,
+    @SerialName("daily_budget_usd") val dailyBudgetUsd: Double = 0.0,
+    val tokenharbor: TokenHarborUsage = TokenHarborUsage()
+)
+
 @Serializable
 data class CleanupWorktreeCandidate(
     @SerialName("repo_path") val repoPath: String = "",
@@ -1287,6 +1450,9 @@ class WorkbenchApi(
     suspend fun updateSettings(settings: WorkbenchSettings): WorkbenchSettings =
         put("/api/settings", json.encodeToString(WorkbenchSettings.serializer(), settings))
     suspend fun jevUsage(): JevUsage = get("/api/jev/usage")
+    suspend fun agentsUsage(refresh: Boolean = false): AgentsUsageSnapshot =
+        if (refresh) get("/api/agents/usage?refresh=1") else get("/api/agents/usage")
+    suspend fun hermesUsage(): HermesUsageLite = get("/api/frontdoor/hermes/status")
 
     // ---- Projects, Issues, PRs, Flows ----
     suspend fun listProjects(): List<ProjectRecord> = get("/api/projects")
@@ -1307,6 +1473,25 @@ class WorkbenchApi(
         }.toString()
         return post("/api/projects/${enc(id)}/git/action", payload)
     }
+    suspend fun gitOverview(id: String, repoPath: String? = null): GitOverview =
+        get("/api/projects/${enc(id)}/git/overview" + (repoPath?.takeIf { it.isNotBlank() }?.let { "?repo_path=${enc(it)}" } ?: ""))
+    suspend fun gitDiff(
+        id: String,
+        repoPath: String? = null,
+        path: String? = null,
+        staged: Boolean = false,
+        commit: String? = null
+    ): GitDiffResult {
+        val qs = buildList {
+            repoPath?.takeIf { it.isNotBlank() }?.let { add("repo_path=${enc(it)}") }
+            path?.takeIf { it.isNotBlank() }?.let { add("path=${enc(it)}") }
+            if (staged) add("staged=true")
+            commit?.takeIf { it.isNotBlank() }?.let { add("commit=${enc(it)}") }
+        }.joinToString("&")
+        return get("/api/projects/${enc(id)}/git/diff?$qs")
+    }
+    suspend fun gitOp(id: String, req: GitOpRequest): GitOpResult =
+        post("/api/projects/${enc(id)}/git/op", json.encodeToString(GitOpRequest.serializer(), req))
     suspend fun updateProjectCleanupConfig(id: String, cfg: ProjectCleanupConfig): ProjectCleanupConfig =
         put("/api/projects/${enc(id)}/cleanup-config", json.encodeToString(ProjectCleanupConfig.serializer(), cfg))
     suspend fun projectCleanupPreview(id: String): CleanupPreviewResponse =
