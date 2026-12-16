@@ -40,7 +40,8 @@ export function SlackRecipientPicker({ recipientId, recipientLabel, onChange }: 
     refetchInterval: (q) => (q.state.data?.refreshing ? 5000 : false),
   });
 
-  const items = data?.items ?? [];
+  // User groups (@handle) are directory entries for rendering mentions, not recipients.
+  const items = useMemo(() => (data?.items ?? []).filter((i) => i.kind !== "group"), [data]);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
   // A saved ID not in the directory (e.g. a DM) is easier to edit by hand.

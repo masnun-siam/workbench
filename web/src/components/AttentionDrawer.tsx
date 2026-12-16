@@ -73,6 +73,8 @@ function kindLabel(kind: AttentionItem["kind"]): string {
       return "Task reminder";
     case "slack_sweep":
       return "Slack emergency";
+    case "slack_saved":
+      return "Slack Later";
     case "mcp_confirmation":
       return "Approval needed";
     case "hermes_budget":
@@ -227,7 +229,7 @@ export function AttentionDrawer({
     } else if (item.task_id) {
       onOpenTasks(item.task_id);
       onClose();
-    } else if (item.kind === "slack_sweep") {
+    } else if (item.kind === "slack_sweep" || item.kind === "slack_saved") {
       onOpenSlack();
       onClose();
     }
@@ -432,7 +434,7 @@ export function AttentionDrawer({
                         className="control inline-flex items-center gap-1 rounded bg-zinc-800 px-2 text-zinc-300 hover:bg-zinc-700"
                       >
                         <ExternalLink className="h-3 w-3" />
-                        GitHub
+                        {item.kind === "slack_saved" ? "Slack" : "GitHub"}
                       </a>
                     )}
 

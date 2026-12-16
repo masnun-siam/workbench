@@ -20,12 +20,14 @@ use crate::models::SlackSendLogRecord;
 pub struct SlackSearchResult {
     pub id: String,
     pub label: String,
-    pub kind: String, // "channel" | "person"
+    pub kind: String, // "channel" | "person" | "group"
     pub extra: Option<String>,
 }
 
 pub struct SlackService {
     cache: DashMap<String, (Instant, Vec<SlackSearchResult>)>,
+    /// Message-search cache (60s), keyed by lower-cased query.
+    msg_cache: DashMap<String, (Instant, Vec<SlackMessageHit>)>,
     /// Serialises directory refreshes so concurrent callers don't run slackcli twice.
     dir_lock: tokio::sync::Mutex<()>,
     /// Program run for searches; `slackcli` except in tests.
@@ -46,6 +48,7 @@ impl SlackService {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             cache: DashMap::new(),
+            msg_cache: DashMap::new(),
             dir_lock: tokio::sync::Mutex::new(()),
             search_cli: std::sync::RwLock::new("slackcli".to_string()),
         })
@@ -56,6 +59,7 @@ impl SlackService {
     pub fn set_search_cli(&self, program: &str) {
         *self.search_cli.write().unwrap() = program.to_string();
         self.cache.clear();
+        self.msg_cache.clear();
     }
 
     pub fn is_refreshing(&self) -> bool {
@@ -98,10 +102,18 @@ impl SlackService {
         }
 
         let (channels, people) = tokio::try_join!(fetch_all_channels(), fetch_all_people())?;
+        // User groups are optional: a failure here must not fail the whole refresh.
+        let groups = match fetch_all_usergroups().await {
+            Ok(g) => g,
+            Err(e) => {
+                tracing::warn!("slack usergroups fetch failed: {e}");
+                Vec::new()
+            }
+        };
         let now = Utc::now().to_rfc3339();
         let mut tx = pool.begin().await?;
         sqlx::query("DELETE FROM slack_directory").execute(&mut *tx).await?;
-        for (sort_key, item) in channels.iter().chain(people.iter()) {
+        for (sort_key, item) in channels.iter().chain(people.iter()).chain(groups.iter()) {
             sqlx::query(
                 "INSERT OR REPLACE INTO slack_directory (id, kind, label, extra, sort_key, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?)",
@@ -135,6 +147,24 @@ impl SlackService {
         let parsed = run_slackcli_search(&program, kind, q, SLACK_SEARCH_TIMEOUT).await?;
         self.cache.insert(cache_key, (Instant::now(), parsed.clone()));
         Ok(parsed)
+    }
+
+    /// Full-text message search (`slackcli search messages`), cached for 60s.
+    pub async fn search_messages(&self, query: &str) -> anyhow::Result<Vec<SlackMessageHit>> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let key = q.to_lowercase();
+        if let Some(entry) = self.msg_cache.get(&key) {
+            if entry.0.elapsed() < Duration::from_secs(60) {
+                return Ok(entry.1.clone());
+            }
+        }
+        let program = self.search_cli.read().map(|p| p.clone()).unwrap_or_else(|_| "slackcli".to_string());
+        let hits = run_slackcli_message_search(&program, q, SLACK_SEARCH_TIMEOUT).await?;
+        self.msg_cache.insert(key, (Instant::now(), hits.clone()));
+        Ok(hits)
     }
 
     /// Sends a Slack message strictly once (never auto-retries) using request_id idempotency.
@@ -280,7 +310,7 @@ impl SlackService {
         // Only the message fields parse_conversation reads (users is a top-level key and is kept).
         let mut args = vec![
             "conversations", "read", channel, "--limit", &limit, "--json",
-            "--fields", "ts,thread_ts,user,username,user_name,text,reply_count,reactions,bot_id",
+            "--fields", "ts,thread_ts,user,username,user_name,text,reply_count,reactions,bot_id,files",
         ];
         if let Some(t) = thread_ts.filter(|t| !t.trim().is_empty()) {
             args.push("--thread-ts");
@@ -848,6 +878,43 @@ pub struct SlackMessage {
     pub reply_count: u64,
     pub reactions: Vec<SlackReaction>,
     pub is_bot: bool,
+    pub files: Vec<SlackFile>,
+}
+
+/// A file attached to a message. `kind` is "audio" | "video" | "other".
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SlackFile {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+fn parse_files(m: &Value) -> Vec<SlackFile> {
+    m.get("files")
+        .and_then(Value::as_array)
+        .map(|fs| {
+            fs.iter()
+                .filter_map(|f| {
+                    let id = f.get("id").and_then(Value::as_str)?.to_string();
+                    let name = ["name", "title"]
+                        .iter()
+                        .find_map(|k| f.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+                        .unwrap_or(&id)
+                        .to_string();
+                    let mime = f.get("mimetype").and_then(Value::as_str).unwrap_or("");
+                    let ft = f.get("filetype").and_then(Value::as_str).unwrap_or("");
+                    let kind = if mime.starts_with("audio/") || matches!(ft, "mp3" | "m4a" | "wav" | "ogg" | "aac") {
+                        "audio"
+                    } else if mime.starts_with("video/") || matches!(ft, "mp4" | "mov" | "webm" | "mkv") {
+                        "video"
+                    } else {
+                        "other"
+                    };
+                    Some(SlackFile { id, name, kind: kind.to_string() })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -911,6 +978,7 @@ pub fn parse_conversation(channel: &str, val: &Value) -> SlackConversation {
                         reply_count: m.get("reply_count").and_then(Value::as_u64).unwrap_or(0),
                         reactions,
                         is_bot: m.get("bot_id").map(|b| !b.is_null()).unwrap_or(false),
+                        files: parse_files(m),
                         ts,
                     })
                 })
@@ -1011,6 +1079,14 @@ pub fn extract_json_block(stdout: &str) -> Option<Value> {
 }
 
 pub(crate) async fn run_slackcli_json(args: &[&str]) -> anyhow::Result<Value> {
+    run_slackcli_json_opt(args)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("slackcli did not return JSON output"))
+}
+
+/// Like [`run_slackcli_json`], but a successful run with no JSON on stdout (slackcli prints
+/// nothing for an empty result) is `Ok(None)` instead of an error.
+pub(crate) async fn run_slackcli_json_opt(args: &[&str]) -> anyhow::Result<Option<Value>> {
     let out = Command::new("slackcli").args(args).stdin(std::process::Stdio::null()).output().await?;
     if !out.status.success() {
         anyhow::bail!(
@@ -1019,8 +1095,7 @@ pub(crate) async fn run_slackcli_json(args: &[&str]) -> anyhow::Result<Value> {
             slackcli_error_text(&String::from_utf8_lossy(&out.stderr))
         );
     }
-    extract_json_block(&String::from_utf8_lossy(&out.stdout))
-        .ok_or_else(|| anyhow::anyhow!("slackcli did not return JSON output"))
+    Ok(extract_json_block(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// With `--json`, slackcli's last stderr line on failure is
@@ -1091,6 +1166,31 @@ async fn fetch_all_people() -> anyhow::Result<Vec<(i64, SlackSearchResult)>> {
     ])
     .await?;
     Ok(parse_users_list(&val))
+}
+
+async fn fetch_all_usergroups() -> anyhow::Result<Vec<(i64, SlackSearchResult)>> {
+    let val = run_slackcli_json(&["usergroups", "list", "--json", "--fields", "id,handle,name,user_count"]).await?;
+    Ok(parse_usergroups(&val))
+}
+
+/// `slackcli usergroups list --json` as directory items of kind "group" (label `@handle`,
+/// extra = the group's name). Groups sort after channels and people.
+pub fn parse_usergroups(val: &Value) -> Vec<(i64, SlackSearchResult)> {
+    let Some(arr) = val.get("usergroups").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|g| {
+            let id = g.get("id")?.as_str()?;
+            let handle = g.get("handle").and_then(Value::as_str).map(|h| h.trim_start_matches('@')).filter(|h| !h.is_empty());
+            let name = g.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
+            let label = match handle {
+                Some(h) => format!("@{h}"),
+                None => format!("@{}", name.as_deref().unwrap_or(id)),
+            };
+            Some((2, SlackSearchResult { id: id.to_string(), label, kind: "group".to_string(), extra: name }))
+        })
+        .collect()
 }
 
 pub fn parse_conversations_page(val: &Value) -> Vec<(i64, SlackSearchResult)> {
@@ -1205,6 +1305,93 @@ pub async fn run_slackcli_search(
     )
 }
 
+/// One message-search hit.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SlackMessageHit {
+    pub channel_id: String,
+    pub channel_name: String,
+    pub ts: String,
+    pub user: String,
+    pub text: String,
+    pub permalink: Option<String>,
+}
+
+/// Runs `slackcli search messages <q> --json --limit 20` with a time limit.
+pub async fn run_slackcli_message_search(program: &str, q: &str, limit: Duration) -> anyhow::Result<Vec<SlackMessageHit>> {
+    let run = Command::new(program)
+        .args([
+            "search", "messages", q, "--json", "--limit", "20", "--fields",
+            "ts,user,username,text,channel.id,channel.name,permalink",
+        ])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = match tokio::time::timeout(limit, run).await {
+        Err(_) => anyhow::bail!("Slack search timed out. Try again in a moment."),
+        Ok(Err(e)) => anyhow::bail!("Slack search could not start slackcli: {e}"),
+        Ok(Ok(out)) => out,
+    };
+    if !out.status.success() {
+        anyhow::bail!("Slack search failed: {}", slackcli_error_text(&String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(extract_json_block(&String::from_utf8_lossy(&out.stdout)).map(|v| parse_message_hits(&v)).unwrap_or_default())
+}
+
+/// `search messages --json` output (`{matches:[{ts,user,username,text,channel:{id,name},permalink}]}`).
+/// `user` is the display name when slackcli resolved one, else the username, else the user id.
+pub fn parse_message_hits(val: &Value) -> Vec<SlackMessageHit> {
+    let Some(arr) = val.get("matches").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|m| {
+            let ts = m.get("ts").and_then(Value::as_str)?.to_string();
+            let channel_id = m.pointer("/channel/id").and_then(Value::as_str)?.to_string();
+            let channel_name = m
+                .pointer("/channel/name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&channel_id)
+                .to_string();
+            let pick = |k: &str| m.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+            let user = pick("username").or_else(|| pick("user")).unwrap_or("").to_string();
+            Some(SlackMessageHit {
+                channel_id,
+                channel_name,
+                ts,
+                user,
+                text: m.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+                permalink: pick("permalink").map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// A clip/huddle transcript (cues dropped).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SlackTranscript {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+}
+
+/// `slackcli files transcript <id> --json` output (`{id,name,locale,status,cues,text}`).
+pub fn parse_transcript(file: &str, val: &Value) -> anyhow::Result<SlackTranscript> {
+    let text = val.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if text.is_empty() {
+        anyhow::bail!("This file has no transcript yet");
+    }
+    let id = val.get("id").and_then(Value::as_str).unwrap_or(file).to_string();
+    let name = val.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&id).to_string();
+    Ok(SlackTranscript { id, name, text })
+}
+
+pub async fn fetch_transcript(file: &str) -> anyhow::Result<SlackTranscript> {
+    let val = run_slackcli_json(&["files", "transcript", file, "--json", "--fields", "start"]).await?;
+    // `--fields` limits only the cues; id and name stay as top-level keys.
+    parse_transcript(file, &val)
+}
+
 /// Turns one `slackcli search` run into results. Exit 0 with empty or
 /// non-JSON output (for example "No channels found") is an empty result;
 /// a non-zero exit is a plain-language error, never the raw stderr dump.
@@ -1305,6 +1492,58 @@ pub fn parse_slackcli_search_json(sub: &str, stdout: &str) -> anyhow::Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_hits_parse() {
+        let v = serde_json::json!({"query":"x","matches":[
+            {"ts":"1.2","user":"U1","username":"ann","text":"hello","channel":{"id":"C1","name":"dev"},"permalink":"https://a.slack.com/archives/C1/p12"},
+            {"ts":"3.4","user":null,"text":"x","channel":{"id":"C2"}},
+            {"text":"no ts"}
+        ]});
+        let hits = parse_message_hits(&v);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].user, "ann");
+        assert_eq!(hits[0].channel_name, "dev");
+        assert_eq!(hits[0].permalink.as_deref(), Some("https://a.slack.com/archives/C1/p12"));
+        assert_eq!(hits[1].channel_name, "C2");
+        assert!(hits[1].permalink.is_none());
+        assert!(parse_message_hits(&serde_json::json!({"matches":[]})).is_empty());
+    }
+
+    #[test]
+    fn conversation_parses_files() {
+        let v = serde_json::json!({"messages":[{"ts":"1.0","text":"clip","files":[
+            {"id":"F1","name":"standup.mp4","mimetype":"video/mp4"},
+            {"id":"F2","title":"call","filetype":"m4a"},
+            {"id":"F3","name":"a.pdf","mimetype":"application/pdf"}
+        ]},{"ts":"2.0","text":"plain"}]});
+        let c = parse_conversation("C1", &v);
+        let kinds: Vec<_> = c.messages[0].files.iter().map(|f| (f.id.as_str(), f.name.as_str(), f.kind.as_str())).collect();
+        assert_eq!(kinds, [("F1", "standup.mp4", "video"), ("F2", "call", "audio"), ("F3", "a.pdf", "other")]);
+        assert!(c.messages[1].files.is_empty());
+    }
+
+    #[test]
+    fn usergroups_become_group_items() {
+        let v = serde_json::json!({"usergroup_count":2,"usergroups":[
+            {"id":"S1","handle":"backend","name":"Backend team","user_count":4},
+            {"id":"S2","name":"Ops"},
+            {"handle":"x"}
+        ]});
+        let g = parse_usergroups(&v);
+        assert_eq!(g.len(), 2);
+        assert_eq!((g[0].1.label.as_str(), g[0].1.kind.as_str(), g[0].1.extra.as_deref()), ("@backend", "group", Some("Backend team")));
+        assert_eq!(g[1].1.label, "@Ops");
+        assert!(parse_usergroups(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn transcript_parses_text_and_rejects_empty() {
+        let v = serde_json::json!({"id":"F1","name":"Clip","status":"ready","cues":[{"start":"0"}],"text":"hello\nworld"});
+        let t = parse_transcript("F1", &v).unwrap();
+        assert_eq!((t.id.as_str(), t.name.as_str(), t.text.as_str()), ("F1", "Clip", "hello\nworld"));
+        assert!(parse_transcript("F1", &serde_json::json!({"text":" "})).is_err());
+    }
 
     #[test]
     fn slack_search_exit_zero_without_json_is_empty() {

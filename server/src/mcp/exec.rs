@@ -158,7 +158,12 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         }
         "notes_comments" => js(notes::list_comments(State(state.clone()), Query(de(args)?)).await)?,
         "slack_read" => match req_str(args, "mode")?.as_str() {
+            "search" if str_arg(args, "kind").as_deref() == Some("messages") => {
+                js(slack::search_slack_messages(State(state.clone()), Query(de(args)?)).await)?
+            }
             "search" => js(slack::search_slack(State(state.clone()), Query(de(args)?)).await)?,
+            "saved" => js(slack::list_saved(State(state.clone())).await)?,
+            "transcript" => js(slack::get_transcript(Query(de(args)?)).await)?,
             "history" => js(slack::list_history(State(state.clone())).await)?,
             "scheduled" => js(slack::list_scheduled(State(state.clone())).await)?,
             "channel" => js(slack::read_conversation(State(state.clone()), Query(de(args)?)).await)?,
@@ -306,6 +311,8 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "delete" => js(slack::delete_sent(State(state.clone()), Path(req_str(args, "id")?)).await)?,
             "cancel_scheduled" => js(slack::cancel_scheduled(State(state.clone()), Path(req_str(args, "id")?)).await)?,
             "mark_read" => js(slack::mark_read_slack(State(state.clone()), Json(de(args)?)).await)?,
+            "save" => js(slack::add_saved(State(state.clone()), Json(de(args)?)).await)?,
+            "complete_saved" => js(slack::complete_saved(State(state.clone()), Json(de(args)?)).await)?,
             a => return Err(format!("unknown action '{a}'")),
         },
         "slack_react" => js(slack::react_slack(State(state.clone()), Json(de(args)?)).await)?,
@@ -836,6 +843,8 @@ pub fn summarize(name: &str, args: &Value) -> String {
             "delete" => format!("Delete sent Slack message {}", s("id")),
             "cancel_scheduled" => format!("Cancel send-later Slack message {}", s("id")),
             "mark_read" => format!("Mark Slack conversation {} read up to {}", s("channel"), s("ts")),
+            "save" => format!("Save Slack message {} in {} to Later", s("ts"), s("channel")),
+            "complete_saved" => format!("Complete Slack Later item {} in {}", s("ts"), s("channel")),
             a => format!("Run slack_message_act '{a}'"),
         },
         "slack_react" => format!("React :{}: to Slack message {} in {}", s("emoji").trim_matches(':'), s("ts"), s("channel")),

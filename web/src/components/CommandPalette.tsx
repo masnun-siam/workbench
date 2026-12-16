@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
+import { slackToPlain } from "../lib/slackText";
 import { openQuickCapture } from "../lib/quickNoteDraft";
 import { NAV_ITEMS } from "../lib/navItems";
 import { ShortcutKbd } from "./ui/Kbd";
@@ -24,6 +25,7 @@ import type {
   GlobalSearchResult,
   ProjectRecord,
   SkillSummary,
+  SlackMessageHit,
   SlackTemplate,
 } from "../types";
 
@@ -125,6 +127,7 @@ export function CommandPalette({
   const [activeIdx, setActiveIdx] = useState(0);
   const [remoteHits, setRemoteHits] = useState<GlobalSearchResult[]>([]);
   const [searchingRemote, setSearchingRemote] = useState(false);
+  const [slackHits, setSlackHits] = useState<SlackMessageHit[]>([]);
   const [recents, setRecents] = useState<RecentRecord[]>([]);
 
   const [suggestedId, setSuggestedId] = useState<{ id: string; p: number } | null>(null);
@@ -136,6 +139,7 @@ export function CommandPalette({
       setQuery("");
       setActiveIdx(0);
       setRemoteHits([]);
+      setSlackHits([]);
       setRecents(loadRecents());
     }
   }, [open]);
@@ -163,6 +167,22 @@ export function CommandPalette({
           if (latestQuery.current.trim() === q) setSearchingRemote(false);
         });
     }, 180);
+    return () => window.clearTimeout(t);
+  }, [query, open]);
+
+  // Slack message search: >= 3 chars, 300ms after the last keystroke (it is a live Slack call).
+  useEffect(() => {
+    const q = query.trim();
+    setSlackHits([]);
+    if (!open || q.length < 3) return;
+    const t = window.setTimeout(() => {
+      api
+        .searchSlackMessages(q)
+        .then((hits) => {
+          if (latestQuery.current.trim() === q) setSlackHits(hits.slice(0, 6));
+        })
+        .catch(() => {});
+    }, 300);
     return () => window.clearTimeout(t);
   }, [query, open]);
 
@@ -301,6 +321,23 @@ export function CommandPalette({
     });
   }, [remoteHits, onOpenRun, onOpenQuickNote, onOpenObsidianNote, onOpenPr, onNavigate]);
 
+  const slackItems = useMemo<PaletteItem[]>(
+    () =>
+      slackHits
+        .filter((h) => h.permalink)
+        .map((h) => ({
+          id: `slackmsg-${h.channel_id}-${h.ts}`,
+          group: "Slack messages",
+          label: slackToPlain(h.text, []).slice(0, 100) || "(no text)",
+          sub: `#${h.channel_name}${h.user ? ` · ${h.user}` : ""}`,
+          icon: "slack" as const,
+          run: () => {
+            window.open(h.permalink!, "_blank", "noopener,noreferrer");
+          },
+        })),
+    [slackHits],
+  );
+
   const recentItems = useMemo<PaletteItem[]>(() => {
     return recents.map((r) => ({
       id: `recent-${r.id}`,
@@ -335,8 +372,8 @@ export function CommandPalette({
           i.group.toLowerCase().includes(q)
       )
       .slice(0, 12);
-    return [...local, ...remoteItems].slice(0, 26);
-  }, [query, routeAll, remoteItems, recentItems]);
+    return [...local, ...remoteItems].slice(0, 26).concat(slackItems);
+  }, [query, routeAll, remoteItems, recentItems, slackItems]);
 
   // Natural-language routing (jev): >= 3 words, debounced; stale answers are dropped.
   const routeOptions = useMemo(

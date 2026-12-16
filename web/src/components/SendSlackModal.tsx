@@ -86,7 +86,7 @@ export function SendSlackModal({
     retry: false,
     enabled: open,
   });
-  const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person"), [directory]);
+  const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person" || i.kind === "group"), [directory]);
 
   useEffect(() => {
     if (open) {

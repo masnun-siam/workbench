@@ -80,6 +80,13 @@ export function mentionName(id: string, people?: SlackSearchResult[], inline?: s
   return `@${raw.replace(/^@/, "")}`;
 }
 
+/** "@handle" for a user-group id (`<!subteam^S123>`), from the cached directory; falls back to the inline label, then "@group". */
+export function groupName(id: string, people?: SlackSearchResult[], inline?: string): string {
+  const hit = people?.find((p) => p.kind === "group" && p.id === id);
+  const raw = hit?.label ?? inline ?? "group";
+  return `@${raw.replace(/^@/, "")}`;
+}
+
 /** What an `<...>` token shows: a mention, channel, broadcast or link label. */
 export function angleText(inner: string, people?: SlackSearchResult[]): string {
   const bar = inner.indexOf("|");
@@ -89,6 +96,7 @@ export function angleText(inner: string, people?: SlackSearchResult[]): string {
   if (target.startsWith("#")) return `#${label ?? target.slice(1)}`;
   if (target.startsWith("!")) {
     const kind = target.slice(1);
+    if (kind.startsWith("subteam^")) return groupName(kind.slice("subteam^".length), people, label);
     if (kind === "here" || kind === "channel" || kind === "everyone") return `@${kind}`;
     return label ?? `@${kind}`;
   }
