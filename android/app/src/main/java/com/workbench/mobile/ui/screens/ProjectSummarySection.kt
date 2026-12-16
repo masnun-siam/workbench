@@ -49,8 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +79,12 @@ import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.SectionLabel
 import com.workbench.mobile.ui.StatusPill
 import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.WbMono
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.wbTapTarget
+import com.workbench.mobile.ui.OnAccent
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc200
 import com.workbench.mobile.ui.Zinc400
@@ -131,25 +138,25 @@ internal fun LazyListScope.projectSummaryItems(
     item {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val codeRepos = summary?.repos?.filter { !it.isDocsRepo && it.exists }.orEmpty()
                 .ifEmpty { summary?.repos?.filter { it.exists }.orEmpty() }
             Button(
                 onClick = { onStartRelease(codeRepos.firstOrNull()?.path) },
-                colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Start Release", fontSize = 12.sp)
+                Spacer(modifier = Modifier.width(WbSpace.xs))
+                Text("Start release", fontSize = WbType.Body)
             }
             OutlinedButton(onClick = onOpenCleanup) {
-                Text("Cleanup", color = Amber400, fontSize = 12.sp)
+                Text("Cleanup", color = Amber400, fontSize = WbType.Body)
             }
             Spacer(modifier = Modifier.weight(1f))
             IconButton(onClick = onRefresh) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh project summary", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -165,18 +172,18 @@ internal fun LazyListScope.projectSummaryItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Open Epics (${epics.size})", color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Open epics (${epics.size})", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
                 if (totalChildren > 0) {
-                    Text("$doneChildren done · $openChildren open", color = Zinc400, fontSize = 11.sp)
+                    Text("$doneChildren done · $openChildren open", color = Zinc400, fontSize = WbType.Caption)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             when {
                 epicsLoading -> LoadingBox("Loading epics…")
-                epicsError != null -> ErrorBanner(epicsError)
-                epics.isEmpty() -> Text("No open epics found.", color = Zinc500, fontSize = 12.sp)
+                epicsError != null -> ErrorBanner(epicsError, onRetry = onRefresh)
+                epics.isEmpty() -> Text("No open epics found.", color = Zinc500, fontSize = WbType.Caption)
                 else -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         epics.forEach { epic ->
                             val progress = if (epic.totalChildren > 0) {
                                 epic.completedChildren.toFloat() / epic.totalChildren.toFloat()
@@ -184,10 +191,10 @@ internal fun LazyListScope.projectSummaryItems(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(WbRadius.Small)
                                     .background(Zinc950)
-                                    .clickable { onSelectEpic(epic) }
-                                    .padding(10.dp)
+                                    .clickable(role = Role.Button) { onSelectEpic(epic) }
+                                    .padding(WbSpace.md)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -197,8 +204,8 @@ internal fun LazyListScope.projectSummaryItems(
                                     Text(
                                         text = "#${epic.number} · ${epic.title}",
                                         color = Zinc100,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = WbType.Caption,
+                                        fontWeight = WbType.Strong,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -209,20 +216,20 @@ internal fun LazyListScope.projectSummaryItems(
                                     ) {
                                         Icon(
                                             Icons.AutoMirrored.Filled.OpenInNew,
-                                            contentDescription = "Epic detail",
+                                            contentDescription = "Open epic #${epic.number} details",
                                             tint = Zinc400,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(WbSpace.sm))
                                 LinearProgressIndicator(
                                     progress = { progress },
                                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
                                     color = Emerald400,
                                     trackColor = Zinc800
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(WbSpace.xs))
                                 Text(
                                     text = if (epic.totalChildren > 0) {
                                         "${epic.completedChildren}/${epic.totalChildren} done · ${epic.openChildren} left"
@@ -230,7 +237,7 @@ internal fun LazyListScope.projectSummaryItems(
                                         "No linked children"
                                     },
                                     color = Zinc400,
-                                    fontSize = 11.sp
+                                    fontSize = WbType.Caption
                                 )
                             }
                         }
@@ -250,14 +257,14 @@ internal fun LazyListScope.projectSummaryItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Open PRs", color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("View PRs →", color = Indigo400, fontSize = 11.sp)
+                Text("Open PRs", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
+                Text("View PRs →", color = Indigo400, fontSize = WbType.Caption)
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             if (prsLoading) {
-                Text("Loading PRs…", color = Zinc500, fontSize = 12.sp)
+                Text("Loading PRs…", color = Zinc500, fontSize = WbType.Caption)
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     StatusPill("${openPrs.size} open", Zinc200)
                     if (readyCount > 0) StatusPill("$readyCount ready", Emerald400)
                     if (reviewCount > 0) StatusPill("$reviewCount review", Amber400)
@@ -277,26 +284,26 @@ internal fun LazyListScope.projectSummaryItems(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Coordinator", color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Coordinator", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
                 TextButton(onClick = onOpenCoordinator) {
-                    Text(if (liveCoords.isEmpty()) "Start / Open →" else "Open →", color = Indigo400, fontSize = 11.sp)
+                    Text(if (liveCoords.isEmpty()) "Start / open →" else "Open →", color = Indigo400, fontSize = WbType.Body)
                 }
             }
             if (summaryLoading && summary == null) {
-                Text("Loading…", color = Zinc500, fontSize = 12.sp)
+                Text("Loading…", color = Zinc500, fontSize = WbType.Caption)
             } else if (liveCoords.isEmpty()) {
-                Text("No active coordinator for this project.", color = Zinc500, fontSize = 12.sp)
+                Text("No active coordinator for this project.", color = Zinc500, fontSize = WbType.Caption)
                 if (lastDrained != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
                     Text(
                         "Last run: ${lastDrained.id} · ${lastDrained.loopState}",
                         color = Zinc400,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontSize = WbType.Caption,
+                        fontFamily = WbMono
                     )
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     liveCoords.forEach { c ->
                         val active = c.issues.count { it.holdsSlot }
                         val done = c.issues.count { it.section == "done" }
@@ -304,9 +311,9 @@ internal fun LazyListScope.projectSummaryItems(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(WbRadius.Small)
                                 .background(Zinc950)
-                                .padding(10.dp)
+                                .padding(WbSpace.md)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -314,8 +321,8 @@ internal fun LazyListScope.projectSummaryItems(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(c.repo ?: c.repoDir, color = Zinc100, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    Text("$active active · ${c.queue.size} queued · $done done", color = Zinc400, fontSize = 11.sp)
+                                    Text(c.repo ?: c.repoDir, color = Zinc100, fontSize = WbType.Caption, fontWeight = WbType.Strong)
+                                    Text("$active active · ${c.queue.size} queued · $done done", color = Zinc400, fontSize = WbType.Caption)
                                 }
                                 StatusPill(
                                     c.loopState,
@@ -323,27 +330,27 @@ internal fun LazyListScope.projectSummaryItems(
                                 )
                             }
                             if (needsYou.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(WbSpace.sm))
                                 Text(
                                     "Needs you: ${needsYou.joinToString(", ") { "#${it.number}" }}",
                                     color = Amber400,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontSize = WbType.Caption,
+                                    fontWeight = WbType.Strong
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
+                            Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                                 if (c.loopState == "paused") {
                                     OutlinedButton(onClick = { onResumeCoordinator(c.repoDir, c.id) }) {
-                                        Text("Resume", fontSize = 11.sp, color = Emerald400)
+                                        Text("Resume", fontSize = WbType.Body, color = Emerald400)
                                     }
                                 } else {
                                     OutlinedButton(onClick = { onPauseCoordinator(c.repoDir, c.id) }) {
-                                        Text("Pause", fontSize = 11.sp, color = Amber400)
+                                        Text("Pause", fontSize = WbType.Body, color = Amber400)
                                     }
                                 }
                                 TextButton(onClick = onOpenCoordinator) {
-                                    Text("Inspect", fontSize = 11.sp, color = Indigo400)
+                                    Text("Inspect", fontSize = WbType.Body, color = Indigo400)
                                 }
                             }
                         }
@@ -360,47 +367,48 @@ internal fun LazyListScope.projectSummaryItems(
         if (runs.isNotEmpty() || ptys.isNotEmpty()) {
             WbCard {
                 Text(
-                    "Active Runs & Sessions (${runs.size + ptys.size})",
+                    "Active runs & sessions (${runs.size + ptys.size})",
                     color = Zinc100,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = WbType.Body,
+                    fontWeight = WbType.Strong,
+                    modifier = Modifier.semantics { heading() }
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     runs.forEach { r ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(WbRadius.Small)
                                 .background(Zinc950)
-                                .clickable { onOpenRun(r.id) }
-                                .padding(10.dp),
+                                .clickable(role = Role.Button) { onOpenRun(r.id) }
+                                .padding(WbSpace.md),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(r.title, color = Zinc100, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${r.engine} · ${r.activity ?: r.status}", color = Zinc400, fontSize = 11.sp)
+                                Text(r.title, color = Zinc100, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${r.engine} · ${r.activity ?: r.status}", color = Zinc400, fontSize = WbType.Caption)
                             }
-                            Text("Open →", color = Indigo400, fontSize = 11.sp)
+                            Text("Open →", color = Indigo400, fontSize = WbType.Caption)
                         }
                     }
                     ptys.forEach { p ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(WbRadius.Small)
                                 .background(Zinc950)
-                                .clickable { onOpenPty(p.id) }
-                                .padding(10.dp),
+                                .clickable(role = Role.Button) { onOpenPty(p.id) }
+                                .padding(WbSpace.md),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(p.name ?: p.command, color = Zinc100, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(p.cwd, color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(p.name ?: p.command, color = Zinc100, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(p.cwd, color = Zinc500, fontSize = WbType.Caption, fontFamily = WbMono, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("Terminal →", color = Indigo400, fontSize = 11.sp)
+                            Text("Terminal →", color = Indigo400, fontSize = WbType.Caption)
                         }
                     }
                 }
@@ -413,18 +421,19 @@ internal fun LazyListScope.projectSummaryItems(
         val repos = summary?.repos.orEmpty()
         WbCard {
             Text(
-                "Git Status & Release Readiness (${repos.size})",
+                "Git status & release readiness (${repos.size})",
                 color = Zinc100,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = WbType.Body,
+                fontWeight = WbType.Strong,
+                modifier = Modifier.semantics { heading() }
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             if (summaryLoading && summary == null) {
                 LoadingBox("Loading git status…")
             } else if (repos.isEmpty()) {
-                Text("No local repositories found.", color = Zinc500, fontSize = 12.sp)
+                Text("No local repositories found.", color = Zinc500, fontSize = WbType.Caption)
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     repos.forEach { repo ->
                         val git = repo.git
                         val dirty = git?.dirtyCount ?: 0
@@ -432,16 +441,16 @@ internal fun LazyListScope.projectSummaryItems(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(WbRadius.Small)
                                 .background(Zinc950)
-                                .padding(10.dp)
+                                .padding(WbSpace.md)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(repo.name, color = Zinc100, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(repo.name, color = Zinc100, fontSize = WbType.Caption, fontWeight = WbType.Strong)
                                 if (!repo.exists) {
                                     StatusPill("missing", Rose400)
                                 } else {
@@ -452,22 +461,22 @@ internal fun LazyListScope.projectSummaryItems(
                                 }
                             }
                             if (repo.exists && git != null) {
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(WbSpace.xs))
                                 Text(
                                     buildString {
                                         append(git.branch)
                                         if (git.worktrees.size > 1) append(" · ${git.worktrees.size} worktrees")
                                     },
                                     color = Zinc400,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace
+                                    fontSize = WbType.Caption,
+                                    fontFamily = WbMono
                                 )
                             }
                             if (rr != null) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(WbSpace.sm))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                                 ) {
                                     StatusPill(
                                         "${rr.headBranch} → ${rr.baseBranch}: ${rr.ahead} ahead" +
@@ -478,19 +487,19 @@ internal fun LazyListScope.projectSummaryItems(
                                         Text(
                                             "Release →",
                                             color = Indigo400,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.clickable { onStartRelease(repo.path) }
+                                            fontSize = WbType.Caption,
+                                            fontWeight = WbType.Strong,
+                                            modifier = Modifier.wbTapTarget().clickable(role = Role.Button) { onStartRelease(repo.path) }
                                         )
                                     }
                                 }
                             }
                             if (repo.exists) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(WbSpace.sm))
                                 val busy = gitBusyKey != null
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                                    verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                                 ) {
                                     FilterChipPill("Fetch", false) { if (!busy) onGitAction(repo, "fetch", null) }
                                     FilterChipPill("Pull", false) { if (!busy) onGitAction(repo, "pull", null) }
@@ -500,7 +509,7 @@ internal fun LazyListScope.projectSummaryItems(
                                     ) {
                                         if (!busy && dirty == 0) onOpenBranchPicker(repo)
                                     }
-                                    FilterChipPill("Prune WTs", false) {
+                                    FilterChipPill("Prune worktrees", false) {
                                         if (!busy) onGitAction(repo, "prune_worktrees", null)
                                     }
                                     FilterChipPill("Terminal", false) {
@@ -530,13 +539,13 @@ internal fun BranchPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Zinc900,
-        title = { Text("Switch branch (${repo.name})", color = Zinc100, fontSize = 15.sp) },
+        title = { Text("Switch branch (${repo.name})", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() }) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 OutlinedTextField(
                     value = filter,
                     onValueChange = { filter = it },
-                    placeholder = { Text("Filter branches…", fontSize = 12.sp) },
+                    placeholder = { Text("Filter branches…", fontSize = WbType.Caption) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -546,21 +555,21 @@ internal fun BranchPickerDialog(
                         .fillMaxWidth()
                         .heightIn(max = 260.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
                     filtered.forEach { b ->
                         val active = b == repo.git?.branch
                         Text(
                             text = if (active) "• $b (current)" else b,
                             color = if (active) Emerald400 else Zinc200,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
+                            fontFamily = WbMono,
+                            fontSize = WbType.Caption,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(WbRadius.Small)
                                 .minimumInteractiveComponentSize()
-                                .clickable(enabled = !active) { onSelectBranch(b) }
-                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                                .clickable(enabled = !active, role = Role.Button) { onSelectBranch(b) }
+                                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
                         )
                     }
                 }
@@ -603,28 +612,28 @@ internal fun StartReleaseDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Zinc900,
-        title = { Text("Start Release (/release-pr)", color = Zinc100, fontSize = 15.sp) },
+        title = { Text("Start release (/release-pr)", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() }) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 if (repos.size > 1) {
-                    Text("Repository", color = Zinc400, fontSize = 11.sp)
+                    Text("Repository", color = Zinc400, fontSize = WbType.Caption)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         repos.forEach { r ->
                             FilterChipPill(r.name, r.path == repoPath) { repoPath = r.path }
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     OutlinedTextField(
                         value = headBranch,
                         onValueChange = { headBranch = it },
-                        label = { Text("Head", fontSize = 11.sp) },
+                        label = { Text("Head", fontSize = WbType.Caption) },
                         singleLine = true,
                         colors = wbTextFieldColors(),
                         modifier = Modifier.weight(1f)
@@ -632,7 +641,7 @@ internal fun StartReleaseDialog(
                     OutlinedTextField(
                         value = baseBranch,
                         onValueChange = { baseBranch = it },
-                        label = { Text("Base", fontSize = 11.sp) },
+                        label = { Text("Base", fontSize = WbType.Caption) },
                         singleLine = true,
                         colors = wbTextFieldColors(),
                         modifier = Modifier.weight(1f)
@@ -641,8 +650,8 @@ internal fun StartReleaseDialog(
                 VoiceOutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Partial release / notes (optional)", fontSize = 11.sp) },
-                    placeholder = { Text("e.g. skip billing", fontSize = 12.sp) },
+                    label = { Text("Partial release / notes (optional)", fontSize = WbType.Caption) },
+                    placeholder = { Text("e.g. skip billing", fontSize = WbType.Caption) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -651,10 +660,10 @@ internal fun StartReleaseDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Dry run (--dry-run)", color = Zinc200, fontSize = 12.sp)
+                    Text("Dry run (--dry-run)", color = Zinc200, fontSize = WbType.Caption)
                     Switch(checked = dryRun, onCheckedChange = { dryRun = it })
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     FilterChipPill("Claude", engine == "claude") { engine = "claude" }
                     FilterChipPill("Agy", engine == "agy") { engine = "agy" }
                     FilterChipPill("Qwen", engine == "qwen") { engine = "qwen" }
@@ -664,7 +673,7 @@ internal fun StartReleaseDialog(
         confirmButton = {
             Button(
                 enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent),
                 onClick = {
                     busy = true
                     scope.launch {
@@ -779,14 +788,14 @@ internal fun ProjectCleanupDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Zinc900,
-        title = { Text("Project Cleanup", color = Zinc100, fontSize = 15.sp) },
+        title = { Text("Project cleanup", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() }) },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 when {
                     loading -> LoadingBox("Scanning worktrees, issues & caches…")
@@ -796,21 +805,21 @@ internal fun ProjectCleanupDialog(
                         Text(
                             "Reclaimed ${formatDiskBytes(r.reclaimedBytes)}",
                             color = Emerald400,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
+                            fontWeight = WbType.Strong,
+                            fontSize = WbType.Body
                         )
-                        Text("Worktrees removed: ${r.removedWorktrees.size}", color = Zinc200, fontSize = 12.sp)
-                        Text("Issues closed: ${r.closedIssues.size}", color = Zinc200, fontSize = 12.sp)
-                        Text("Caches cleaned: ${r.cleanedCaches.size}", color = Zinc200, fontSize = 12.sp)
+                        Text("Worktrees removed: ${r.removedWorktrees.size}", color = Zinc200, fontSize = WbType.Caption)
+                        Text("Issues closed: ${r.closedIssues.size}", color = Zinc200, fontSize = WbType.Caption)
+                        Text("Caches cleaned: ${r.cleanedCaches.size}", color = Zinc200, fontSize = WbType.Caption)
                         if (r.errors.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            r.errors.forEach { Text(it, color = Amber400, fontSize = 11.sp) }
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
+                            r.errors.forEach { Text(it, color = Amber400, fontSize = WbType.Caption) }
                         }
                     }
                     p != null -> {
-                        SectionLabel("Merged Worktrees (${p.worktrees.size})")
+                        SectionLabel("Merged worktrees (${p.worktrees.size})")
                         if (p.worktrees.isEmpty()) {
-                            Text("None found.", color = Zinc500, fontSize = 11.sp)
+                            Text("None found.", color = Zinc500, fontSize = WbType.Caption)
                         } else {
                             p.worktrees.forEach { w ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -821,7 +830,7 @@ internal fun ProjectCleanupDialog(
                                         }
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(w.branch ?: "(detached)", color = Zinc100, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                                        Text(w.branch ?: "(detached)", color = Zinc100, fontSize = WbType.Caption, fontFamily = WbMono)
                                         Text(
                                             buildString {
                                                 append(formatDiskBytes(w.sizeBytes))
@@ -829,7 +838,7 @@ internal fun ProjectCleanupDialog(
                                                 if (w.coordinatorActive) append(" · coordinator active")
                                             },
                                             color = if (!w.safeToRemove) Rose400 else Zinc400,
-                                            fontSize = 11.sp
+                                            fontSize = WbType.Caption
                                         )
                                     }
                                 }
@@ -837,9 +846,9 @@ internal fun ProjectCleanupDialog(
                         }
 
                         HorizontalDivider(color = Zinc800)
-                        SectionLabel("Open Issues with Merged PRs (${p.issues.size})")
+                        SectionLabel("Open issues with merged PRs (${p.issues.size})")
                         if (p.issues.isEmpty()) {
-                            Text("None found.", color = Zinc500, fontSize = 11.sp)
+                            Text("None found.", color = Zinc500, fontSize = WbType.Caption)
                         } else {
                             p.issues.forEach { i ->
                                 val key = "${i.githubRepo}#${i.issueNumber}"
@@ -849,8 +858,8 @@ internal fun ProjectCleanupDialog(
                                         onCheckedChange = { selectedIssues = selectedIssues + (key to it) }
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("#${i.issueNumber} ${i.issueTitle}", color = Zinc100, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("PR #${i.prNumber} → ${i.prBaseBranch}", color = Emerald400, fontSize = 11.sp)
+                                        Text("#${i.issueNumber} ${i.issueTitle}", color = Zinc100, fontSize = WbType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("PR #${i.prNumber} → ${i.prBaseBranch}", color = Emerald400, fontSize = WbType.Caption)
                                     }
                                 }
                             }
@@ -862,14 +871,14 @@ internal fun ProjectCleanupDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Allow library/cache cleanup", color = Zinc200, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text("Allow library/cache cleanup", color = Zinc200, fontSize = WbType.Caption, fontWeight = WbType.Strong)
                             Switch(
                                 checked = p.config.allowLibraryCleanup,
                                 onCheckedChange = { saveConfig(p.config.copy(allowLibraryCleanup = it)) }
                             )
                         }
                         if (p.config.allowLibraryCleanup) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm), verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                                 FilterChipPill("Node", p.config.cleanNode) { saveConfig(p.config.copy(cleanNode = !p.config.cleanNode)) }
                                 FilterChipPill("Flutter", p.config.cleanFlutter) { saveConfig(p.config.copy(cleanFlutter = !p.config.cleanFlutter)) }
                                 FilterChipPill("Rust", p.config.cleanRust) { saveConfig(p.config.copy(cleanRust = !p.config.cleanRust)) }
@@ -879,7 +888,7 @@ internal fun ProjectCleanupDialog(
                             }
                         }
                         if (p.caches.isEmpty()) {
-                            Text("No project-local caches detected.", color = Zinc500, fontSize = 11.sp)
+                            Text("No project-local caches detected.", color = Zinc500, fontSize = WbType.Caption)
                         } else {
                             p.caches.forEach { c ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -892,10 +901,10 @@ internal fun ProjectCleanupDialog(
                                         Text(
                                             c.label,
                                             color = if (c.allowedByConfig) Zinc100 else Zinc500,
-                                            fontSize = 12.sp,
-                                            fontFamily = FontFamily.Monospace
+                                            fontSize = WbType.Caption,
+                                            fontFamily = WbMono
                                         )
-                                        Text("${c.repoName} · ${formatDiskBytes(c.sizeBytes)}", color = Zinc400, fontSize = 11.sp)
+                                        Text("${c.repoName} · ${formatDiskBytes(c.sizeBytes)}", color = Zinc400, fontSize = WbType.Caption)
                                     }
                                 }
                             }

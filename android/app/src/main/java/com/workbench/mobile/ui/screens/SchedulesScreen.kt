@@ -28,10 +28,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.workbench.mobile.api.ScheduledRoutine
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.ui.EmptyBox
@@ -40,6 +40,8 @@ import com.workbench.mobile.ui.FilterChipPill
 import com.workbench.mobile.ui.Indigo500
 import com.workbench.mobile.ui.LoadingBox
 import com.workbench.mobile.ui.SectionLabel
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.StatusPill
 import com.workbench.mobile.ui.WbCard
 import com.workbench.mobile.ui.Zinc100
@@ -104,35 +106,41 @@ fun SchedulesScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp)
+            .padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm),
+        contentPadding = PaddingValues(top = WbSpace.xs, bottom = WbSpace.xl)
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 FilterChipPill("All (${all.size})", filter == "all") { filter = "all" }
                 FilterChipPill("Agent", filter == "agent") { filter = "agent" }
                 FilterChipPill("Slack", filter == "slack") { filter = "slack" }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = { scope.launch { load() } }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh schedules", tint = Zinc400, modifier = Modifier.size(20.dp))
                 }
             }
         }
         item {
             Text(
                 "Pause, resume or run a routine now. Create and edit routines on the web.",
-                color = Zinc500,
-                fontSize = 11.sp
+                color = Zinc400,
+                fontSize = WbType.Caption
             )
         }
 
-        if (error != null) item { ErrorBanner(error!!) }
+        if (error != null) item { ErrorBanner(error!!, onRetry = { scope.launch { load() } }) }
 
         if (loading && routines == null) {
             item { LoadingBox("Loading schedules…") }
         } else if (shown.isEmpty()) {
-            item { EmptyBox("No scheduled routines") }
+            item { EmptyBox(
+                    if (all.isEmpty()) "No scheduled routines" else "No routines in this filter",
+                    if (all.isEmpty()) "Routines you create on the web will show up here, ready to pause or run." else "Switch the filter to see other routines.",
+                    icon = Icons.Default.Refresh,
+                    actionLabel = if (all.isEmpty()) "Refresh" else "Show all",
+                    onAction = { if (all.isEmpty()) scope.launch { load() } else filter = "all" }
+                ) }
         } else {
             val active = shown.filter { it.enabled != 0 }
             val paused = shown.filter { it.enabled == 0 }
@@ -211,20 +219,21 @@ private fun RoutineCard(
                 Text(
                     text = r.name,
                     color = if (enabled) Zinc100 else Zinc400,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = WbType.Body,
+                    fontWeight = WbType.Strong,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${routineTarget(r)} · ${scheduleLabel(r)}",
-                    color = Zinc500,
-                    fontSize = 11.sp,
+                    color = Zinc400,
+                    fontSize = WbType.Caption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Switch(
+                modifier = Modifier.semantics { contentDescription = if (enabled) "Pause ${r.name}" else "Resume ${r.name}" },
                 checked = enabled,
                 enabled = !busy,
                 onCheckedChange = onToggle,
@@ -236,14 +245,14 @@ private fun RoutineCard(
             )
         }
         if (r.description.isNotBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = r.description, color = Zinc400, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(modifier = Modifier.height(WbSpace.xs))
+            Text(text = r.description, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             val next = if (enabled) relativeLabel(r.nextRunAt) else ""
             val last = relativeLabel(r.lastRunAt)
@@ -252,14 +261,14 @@ private fun RoutineCard(
                     next.takeIf { it.isNotBlank() }?.let { "Next $it" },
                     last.takeIf { it.isNotBlank() }?.let { "Last $it" }
                 ).joinToString(" · ").ifBlank { if (enabled) "Not run yet" else "Paused" },
-                color = Zinc500,
-                fontSize = 11.sp,
+                color = Zinc400,
+                fontSize = WbType.Caption,
                 modifier = Modifier.weight(1f)
             )
             r.lastStatus?.takeIf { it.isNotBlank() }?.let { StatusPill(it) }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(modifier = Modifier.height(WbSpace.sm))
+        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             ActionChip("Run now", enabled = !busy, highlight = true, onClick = onRunNow)
             if (!r.lastRunId.isNullOrBlank() && r.kind != "slack" && r.kind != "make") {
                 ActionChip("Last run", enabled = !busy) { onOpenRun(r.lastRunId) }

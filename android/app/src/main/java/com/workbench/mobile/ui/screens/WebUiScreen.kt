@@ -66,6 +66,11 @@ import com.workbench.mobile.UrlPolicy
 import com.workbench.mobile.WebUiLogic
 import com.workbench.mobile.ui.Indigo400
 import com.workbench.mobile.ui.Indigo600
+import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.workbench.mobile.ui.LocalAppearance
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
@@ -176,7 +181,7 @@ fun WebUiScreen(
             .imePadding()
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().height(WbSpace.xxl).padding(horizontal = WbSpace.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
@@ -185,11 +190,11 @@ fun WebUiScreen(
             Text(
                 text = title,
                 color = Zinc100,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = WbType.Heading,
+                fontWeight = WbType.Strong,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).semantics { heading() }
             )
             IconButton(
                 onClick = {
@@ -198,7 +203,7 @@ fun WebUiScreen(
                 },
                 enabled = policyError == null
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400)
+                Icon(Icons.Default.Refresh, contentDescription = "Reload page", tint = Zinc400)
             }
         }
         Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
@@ -323,7 +328,7 @@ fun WebUiScreen(
 @Composable
 private fun WebUiMessage(message: String, onRetry: (() -> Unit)?) {
     Column(
-        modifier = Modifier.fillMaxSize().background(Zinc950).padding(24.dp),
+        modifier = Modifier.fillMaxSize().background(Zinc950).padding(WbSpace.xl),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -331,14 +336,14 @@ private fun WebUiMessage(message: String, onRetry: (() -> Unit)?) {
         Text(
             message,
             color = Zinc100,
-            fontSize = 14.sp,
+            fontSize = WbType.Body,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp, bottom = 16.dp)
+            modifier = Modifier.padding(top = WbSpace.md, bottom = WbSpace.lg)
         )
         if (onRetry != null) {
             Button(
                 onClick = onRetry,
-                colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = Zinc100)
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = OnAccent)
             ) { Text("Retry") }
         }
     }

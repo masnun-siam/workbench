@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -48,12 +51,12 @@ fun WbCard(
 ) {
     val base = modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
+        .clip(WbRadius.Medium)
         .background(backgroundColor)
-        .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+        .border(1.dp, borderColor, WbRadius.Medium)
     val finalMod = if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
     Column(
-        modifier = finalMod.padding(14.dp),
+        modifier = finalMod.padding(WbSpace.lg),
         content = content
     )
 }
@@ -69,9 +72,9 @@ fun StatusPill(
             .clip(CircleShape)
             .background(color.copy(alpha = 0.14f))
             .border(1.dp, color.copy(alpha = 0.35f), CircleShape)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
     ) {
         Box(
             modifier = Modifier
@@ -80,10 +83,12 @@ fun StatusPill(
                 .background(color)
         )
         Text(
-            text = text.replace('_', ' '),
+            // Server states arrive as OPEN / CHANGES_REQUESTED; show them like the other pills.
+            text = text.replace('_', ' ').let { t -> if (t.any { it.isLetter() } && t == t.uppercase()) t.lowercase() else t },
             color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = WbType.Caption,
+            lineHeight = WbType.CaptionLine,
+            fontWeight = WbType.Strong,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -98,16 +103,15 @@ fun SectionLabel(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = WbSpace.xs),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = title.uppercase(),
-            color = Zinc400,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
+            text = title,
+            color = Zinc200,
+            fontSize = WbType.Body,
+            fontWeight = WbType.Strong,
             modifier = Modifier.semantics { heading() }
         )
         trailing?.invoke()
@@ -131,13 +135,13 @@ fun FilterChipPill(
             .border(1.dp, border, CircleShape)
             .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
     ) {
         Text(
             text = label,
             color = fg,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            fontSize = WbType.Caption,
+            fontWeight = if (selected) WbType.Strong else WbType.Regular
         )
     }
 }
@@ -147,42 +151,80 @@ fun LoadingBox(label: String = "Loading…") {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 40.dp),
+            .padding(vertical = WbSpace.xxxl),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(WbSpace.md)
     ) {
         CircularProgressIndicator(
             color = Indigo500,
             modifier = Modifier.size(28.dp).clearAndSetSemantics { },
             strokeWidth = 2.5.dp
         )
-        Text(text = label, color = Zinc400, fontSize = 12.sp)
+        Text(text = label, color = Zinc400, fontSize = WbType.Caption)
     }
 }
 
+/**
+ * Empty state. Always say what the list is for and, when possible, how to fill it:
+ * pass [actionLabel] + [onAction] for a direct next step.
+ */
 @Composable
-fun EmptyBox(title: String, subtitle: String? = null) {
+fun EmptyBox(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
     WbCard(backgroundColor = Zinc900.copy(alpha = 0.5f)) {
-        Text(text = title, color = Zinc200, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        if (!subtitle.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = subtitle, color = Zinc400, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(WbSpace.md)) {
+            if (icon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Indigo500.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = Indigo400, modifier = Modifier.size(20.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, color = Zinc200, fontSize = WbType.Body, fontWeight = WbType.Strong)
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    Text(text = subtitle, color = Zinc400, fontSize = WbType.Caption, lineHeight = WbType.CaptionLine)
+                }
+                if (actionLabel != null && onAction != null) {
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    TextButton(onClick = onAction, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp)) {
+                        Text(actionLabel, color = Indigo400, fontSize = WbType.Body, fontWeight = WbType.Strong)
+                    }
+                }
+            }
         }
     }
 }
 
+/** Error banner. Pass [onRetry] whenever the failed action can be re-run. */
 @Composable
-fun ErrorBanner(message: String) {
-    Box(
+fun ErrorBanner(message: String, onRetry: (() -> Unit)? = null) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(WbRadius.Small)
             .background(Rose400.copy(alpha = 0.12f))
-            .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .border(1.dp, Rose400.copy(alpha = 0.35f), WbRadius.Small)
             .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(12.dp)
+            .padding(start = WbSpace.md, end = if (onRetry != null) WbSpace.xs else WbSpace.md, top = WbSpace.md, bottom = WbSpace.md),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = message, color = Rose400, fontSize = 12.sp)
+        Text(text = message, color = Rose400, fontSize = WbType.Caption, lineHeight = WbType.CaptionLine, modifier = Modifier.weight(1f))
+        if (onRetry != null) {
+            TextButton(onClick = onRetry) {
+                Text("Retry", color = Rose400, fontSize = WbType.Caption, fontWeight = WbType.Strong)
+            }
+        }
     }
 }
 
@@ -202,17 +244,17 @@ fun MonoBlock(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(WbRadius.Small)
             .background(Zinc950)
-            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-            .padding(10.dp)
+            .border(1.dp, Zinc800, WbRadius.Small)
+            .padding(WbSpace.md)
     ) {
         Text(
             text = text,
             color = Zinc200,
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            lineHeight = 16.sp
+            fontSize = WbType.Caption,
+            fontFamily = WbMono,
+            lineHeight = WbType.CaptionLine
         )
     }
 }

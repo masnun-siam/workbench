@@ -23,10 +23,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.workbench.mobile.api.EndDonePreviewItem
 import com.workbench.mobile.api.WorkbenchApi
 import com.workbench.mobile.ui.Amber400
@@ -40,6 +39,8 @@ import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc500
 import com.workbench.mobile.ui.Zinc900
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
 import kotlinx.coroutines.launch
 
 /**
@@ -72,32 +73,33 @@ fun EndDoneDialog(
     AlertDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         containerColor = Zinc900,
-        title = { Text("End finished sessions", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        title = { Text("End finished sessions", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 when {
                     error != null -> ErrorBanner(error!!)
                     items == null -> LoadingBox("jev is checking idle sessions…")
-                    items!!.isEmpty() -> Text("No idle or finished sessions to end.", color = Zinc400, fontSize = 13.sp)
+                    items!!.isEmpty() -> Text("No idle or finished sessions to end. Sessions that go idle or finish will show up here.", color = Zinc400, fontSize = WbType.Body)
                     else -> {
                         Text(
                             "jev's picks are ticked. Tap a row to change it; nothing ends until you confirm.",
                             color = Zinc400,
-                            fontSize = 12.sp
+                            fontSize = WbType.Caption
                         )
                         LazyColumn(
                             modifier = Modifier.heightIn(max = 420.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                         ) {
                             items(items!!, key = { it.runId }) { item ->
                                 val checked = item.runId in selected
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(enabled = !submitting) {
+                                        .clickable(enabled = !submitting, role = Role.Checkbox) {
                                             selected = if (checked) selected - item.runId else selected + item.runId
                                         }
-                                        .padding(vertical = 4.dp),
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = WbSpace.xs),
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Checkbox(
@@ -105,12 +107,12 @@ fun EndDoneDialog(
                                         onCheckedChange = null,
                                         colors = CheckboxDefaults.colors(checkedColor = Indigo500, uncheckedColor = Zinc500)
                                     )
-                                    Column(modifier = Modifier.weight(1f).padding(start = 6.dp, top = 2.dp)) {
+                                    Column(modifier = Modifier.weight(1f).padding(start = WbSpace.sm, top = WbSpace.xxs)) {
                                         Text(
                                             text = item.title.ifBlank { item.runId.take(8) },
                                             color = Zinc100,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            fontSize = WbType.Body,
+                                            fontWeight = WbType.Strong,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -119,14 +121,14 @@ fun EndDoneDialog(
                                         Text(
                                             text = "jev: $verdict · $pct%",
                                             color = if (item.done) Emerald400 else Amber400,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontSize = WbType.Caption,
+                                            fontWeight = WbType.Strong
                                         )
                                         if (item.reason.isNotBlank()) {
                                             Text(
                                                 text = item.reason,
                                                 color = Zinc400,
-                                                fontSize = 11.sp,
+                                                fontSize = WbType.Caption,
                                                 maxLines = 3,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -166,7 +168,7 @@ fun EndDoneDialog(
                 Text(
                     if (submitting) "Ending…" else "End $count",
                     color = if (count > 0 && !submitting) Rose400 else Zinc500,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = WbType.Strong
                 )
             }
         },

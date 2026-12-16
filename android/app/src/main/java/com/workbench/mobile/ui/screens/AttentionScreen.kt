@@ -39,12 +39,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.workbench.mobile.api.AttentionItem
 import com.workbench.mobile.api.AttentionSnapshot
 import com.workbench.mobile.api.WorkbenchApi
@@ -57,6 +56,9 @@ import com.workbench.mobile.ui.LoadingBox
 import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.Sky400
 import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc400
 import com.workbench.mobile.ui.Zinc500
@@ -199,21 +201,21 @@ fun AttentionScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp)
+            .padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm),
+        contentPadding = PaddingValues(top = WbSpace.xs, bottom = WbSpace.xl)
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     FilterChipPill(
                         label = "Inbox (${snap?.totalCount ?: 0})",
@@ -225,12 +227,12 @@ fun AttentionScreen(
                     ) { showSnoozed = true }
                 }
                 IconButton(onClick = { scope.launch { load(forceRefresh = true); onToast("Refreshed") } }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh now", tint = Zinc400, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh inbox", tint = Zinc400, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
-        if (error != null) item { ErrorBanner(error!!) }
+        if (error != null) item { ErrorBanner(error!!, onRetry = { scope.launch { load() } }) }
 
         if (loading && snap == null) {
             item { LoadingBox("Loading inbox…") }
@@ -238,8 +240,14 @@ fun AttentionScreen(
             item { LoadingBox("Loading snoozed…") }
         } else if (displayed.isEmpty()) {
             item {
-                if (showSnoozed) EmptyBox("Nothing snoozed")
-                else EmptyBox("All clear", "Nothing needs your attention right now.")
+                if (showSnoozed) EmptyBox("Nothing snoozed", "Items you snooze or dismiss from the inbox are kept here.", icon = Icons.Default.Refresh)
+                else EmptyBox(
+                    "All clear",
+                    "Nothing needs your attention right now.",
+                    icon = Icons.Default.Refresh,
+                    actionLabel = "Refresh now",
+                    onAction = { scope.launch { load(forceRefresh = true); onToast("Refreshed") } }
+                )
             }
         } else {
             items(displayed, key = { it.key }) { item ->
@@ -354,7 +362,7 @@ private fun AttentionCard(
         borderColor = accent.copy(alpha = 0.35f),
         onClick = if (canOpen) onOpen else null
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
@@ -362,11 +370,10 @@ private fun AttentionCard(
                     .background(accent)
             )
             Text(
-                text = kindLabel(item.kind).uppercase(),
+                text = kindLabel(item.kind),
                 color = accent,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
+                fontSize = WbType.Caption,
+                fontWeight = WbType.Strong
             )
             val meta = listOfNotNull(
                 item.projectName?.takeIf { it.isNotBlank() },
@@ -375,28 +382,28 @@ private fun AttentionCard(
             ).joinToString(" · ")
             Text(
                 text = meta,
-                color = Zinc500,
-                fontSize = 10.sp,
+                color = Zinc400,
+                fontSize = WbType.Caption,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         Text(
             text = item.title,
             color = Zinc100,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = WbType.Body,
+            fontWeight = WbType.Strong,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (item.subtitle.isNotBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(WbSpace.xxs))
             Text(
                 text = item.subtitle,
                 color = Zinc400,
-                fontSize = 12.sp,
+                fontSize = WbType.Caption,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
@@ -406,18 +413,18 @@ private fun AttentionCard(
                 item.dismissed -> "Dismissed"
                 else -> relativeLabel(item.snoozedUntil).let { if (it.isBlank()) "Snoozed" else "Snoozed · back $it" }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = label, color = Zinc500, fontSize = 11.sp)
+            Spacer(modifier = Modifier.height(WbSpace.xs))
+            Text(text = label, color = Zinc400, fontSize = WbType.Caption)
         }
 
         if (replyOpen) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = replyText,
                     onValueChange = onReplyTextChange,
-                    placeholder = { Text("Reply to the session…", fontSize = 13.sp) },
-                    shape = RoundedCornerShape(10.dp),
+                    placeholder = { Text("Reply to the session…", fontSize = WbType.Body) },
+                    shape = WbRadius.Small,
                     colors = wbTextFieldColors(),
                     maxLines = 4,
                     modifier = Modifier.weight(1f)
@@ -432,12 +439,12 @@ private fun AttentionCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(WbSpace.sm))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             if (snoozedView) {
                 ActionChip("Restore", enabled = !busy, onClick = onRestore)
@@ -474,13 +481,13 @@ internal fun ActionChip(
     }
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(WbRadius.Small)
             .background(if (highlight) Indigo400.copy(alpha = 0.12f) else Zinc900)
-            .border(1.dp, if (highlight) Indigo400.copy(alpha = 0.4f) else Zinc800, RoundedCornerShape(8.dp))
+            .border(1.dp, if (highlight) Indigo400.copy(alpha = 0.4f) else Zinc800, WbRadius.Small)
             .minimumInteractiveComponentSize()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = WbSpace.md, vertical = WbSpace.sm)
     ) {
-        Text(text = label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(text = label, color = fg, fontSize = WbType.Caption, fontWeight = if (highlight) WbType.Strong else WbType.Regular)
     }
 }

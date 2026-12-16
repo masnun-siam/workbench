@@ -30,8 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,11 +56,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -89,6 +92,12 @@ import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.SectionLabel
 import com.workbench.mobile.ui.StatusPill
 import com.workbench.mobile.ui.WbCard
+import com.workbench.mobile.ui.WbMono
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.wbTapTarget
+import com.workbench.mobile.ui.OnAccent
 import com.workbench.mobile.ui.Zinc100
 import com.workbench.mobile.ui.Zinc200
 import com.workbench.mobile.ui.Zinc400
@@ -280,11 +289,11 @@ fun ProjectsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(WbSpace.xs))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -292,7 +301,7 @@ fun ProjectsScreen(
             ) {
                 Row(
                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     projects.forEach { p ->
                         FilterChipPill(p.name, p.id == selectedProjectId) { onSelectProject(p.id) }
@@ -304,15 +313,32 @@ fun ProjectsScreen(
                             .onSuccess { projects = it; onToast("Scanned ${it.size} projects") }
                     }
                 }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Scan", tint = Zinc400, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = "Scan for projects", tint = Zinc400, modifier = Modifier.size(18.dp))
                 }
+            }
+        }
+
+        if (!loading && projects.isEmpty() && error == null) {
+            item {
+                EmptyBox(
+                    title = "No projects found",
+                    subtitle = "Projects are discovered from the folders Workbench scans.",
+                    icon = Icons.Default.Search,
+                    actionLabel = "Scan for projects",
+                    onAction = {
+                        scope.launch {
+                            runCatching { api.scanProjects() }
+                                .onSuccess { projects = it; onToast("Scanned ${it.size} projects") }
+                        }
+                    }
+                )
             }
         }
 
         // 2-tab segmented switcher: Summary | Issues
         if (selectedProject != null) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     FilterChipPill("Summary", subTab == "summary") { subTab = "summary" }
                     FilterChipPill("Issues (${filteredIssues.size})", subTab == "issues") { subTab = "issues" }
                 }
@@ -404,20 +430,28 @@ fun ProjectsScreen(
                     ) {
                         StatusPill("Epic #${ef.number}: ${ef.title}", Indigo400)
                         TextButton(onClick = { epicFilter = null; issueState = "open" }) {
-                            Text("Clear", color = Zinc400, fontSize = 11.sp)
+                            Text("Clear", color = Zinc400, fontSize = WbType.Caption)
                         }
                     }
                 }
             }
-            if (error != null) item { ErrorBanner(error!!) }
+            if (error != null) item { ErrorBanner(error!!, onRetry = { error = null; loadProjects(); refreshTick++ }) }
             if (loading) item { LoadingBox("Loading issues…") }
-            else if (filteredIssues.isEmpty()) item { EmptyBox("No matching issues") }
+            else if (filteredIssues.isEmpty()) item {
+                EmptyBox(
+                    title = "No matching issues",
+                    subtitle = if (epicFilter != null) "No issues belong to this epic in the current list." else "Issues from this project's GitHub repos appear here.",
+                    icon = Icons.Default.Info,
+                    actionLabel = "Refresh",
+                    onAction = { refreshTick++ }
+                )
+            }
             else {
                 item { SectionLabel("Issues (${filteredIssues.size})") }
                 items(filteredIssues, key = { "${it.githubRepo}-${it.number}" }) { issue ->
                     WbCard(onClick = { selectedIssue = issue }) {
-                        Text("#${issue.number} · ${issue.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("#${issue.number} · ${issue.title}", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
+                        Spacer(modifier = Modifier.height(WbSpace.xs))
                         Text(
                             text = buildList {
                                 add(issue.githubRepo)
@@ -425,15 +459,21 @@ fun ProjectsScreen(
                                 issue.labels.mapNotNull { it.name }.take(3).forEach { add("#$it") }
                             }.joinToString(" · "),
                             color = Zinc400,
-                            fontSize = 11.sp
+                            fontSize = WbType.Caption
                         )
                     }
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 }
+
+/** Number of failing CI checks on a PR; 0 when none fail or checks are unknown. */
+private fun failedCheckCount(checks: List<com.workbench.mobile.api.PrCheck>?): Int =
+    checks.orEmpty().count {
+        (it.conclusion ?: it.state ?: "").lowercase() in setOf("failure", "failed", "timed_out", "action_required", "cancelled", "error")
+    }
 
 private fun formatRelativeTime(iso: String?): String {
     if (iso.isNullOrBlank()) return ""
@@ -482,7 +522,7 @@ private fun IssueDetailScreen(
     LaunchedEffect(api.baseUrl, projectId, issue.githubRepo, issue.number) { load() }
 
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: issue.title
-    val state = (detail?.state ?: issue.state).uppercase()
+    val state = (detail?.state ?: issue.state).lowercase()
     val body = detail?.body?.takeIf { it.isNotBlank() } ?: issue.body?.takeIf { it.isNotBlank() }
     val labels = (detail?.labels ?: issue.labels).mapNotNull { it.name?.takeIf { n -> n.isNotBlank() } }
     val assignees = (detail?.assignees ?: issue.assignees).mapNotNull { it.login?.takeIf { l -> l.isNotBlank() } }
@@ -494,7 +534,7 @@ private fun IssueDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
@@ -503,11 +543,11 @@ private fun IssueDetailScreen(
             Text(
                 text = "${issue.githubRepo.substringAfterLast('/')}#${issue.number}",
                 color = Zinc400,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
+                fontSize = WbType.Caption,
+                fontFamily = WbMono,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                modifier = Modifier.weight(1f).padding(horizontal = WbSpace.xs)
             )
             IconButton(onClick = { load() }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400, modifier = Modifier.size(18.dp))
@@ -526,7 +566,7 @@ private fun IssueDetailScreen(
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub", tint = Zinc400, modifier = Modifier.size(18.dp))
                 }
             }
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(WbSpace.xs))
             Button(
                 enabled = !launching && !issue.coordinatorClaimed,
                 onClick = {
@@ -552,47 +592,49 @@ private fun IssueDetailScreen(
                         }
                     }
                 },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
+                shape = WbRadius.Small,
+                contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.sm),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(if (launching) "Starting…" else "Run", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(WbSpace.xs))
+                Text(if (launching) "Starting…" else "Run", fontSize = WbType.Body, fontWeight = WbType.Strong)
             }
         }
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = WbSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             // Title + state + metadata header
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     Text(
                         text = title,
                         color = Zinc100,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 22.sp
+                        fontSize = WbType.Heading,
+                        fontWeight = WbType.Strong,
+                        lineHeight = WbType.HeadingLine,
+                        modifier = Modifier.semantics { heading() }
                     )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
+                        if (issue.coordinatorClaimed) StatusPill("Claimed by coordinator", Amber400)
                         StatusPill(
-                            text = if (state == "OPEN") "Open" else "Closed",
-                            color = if (state == "OPEN") Emerald400 else Indigo400
+                            text = if (state == "open") "Open" else "Closed",
+                            color = if (state == "open") Emerald400 else Indigo400
                         )
                         detail?.author?.login?.let { login ->
                             val created = formatRelativeTime(detail?.createdAt)
                             Text(
                                 text = "opened by $login" + if (created.isNotBlank()) " · $created" else "",
                                 color = Zinc400,
-                                fontSize = 11.sp,
+                                fontSize = WbType.Caption,
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
@@ -601,7 +643,7 @@ private fun IssueDetailScreen(
                             Text(
                                 text = "updated $updated",
                                 color = Zinc500,
-                                fontSize = 11.sp,
+                                fontSize = WbType.Caption,
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
@@ -610,8 +652,8 @@ private fun IssueDetailScreen(
                         WbCard {
                             if (labels.isNotEmpty()) {
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                                    verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                                 ) {
                                     labels.forEach { lbl ->
                                         Box(
@@ -619,24 +661,24 @@ private fun IssueDetailScreen(
                                                 .clip(CircleShape)
                                                 .background(Zinc800)
                                                 .border(1.dp, Zinc700, CircleShape)
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .padding(horizontal = WbSpace.sm, vertical = WbSpace.xs)
                                         ) {
-                                            Text(lbl, color = Zinc200, fontSize = 10.sp)
+                                            Text(lbl, color = Zinc200, fontSize = WbType.Caption)
                                         }
                                     }
                                 }
                             }
                             if (assignees.isNotEmpty()) {
-                                if (labels.isNotEmpty()) Spacer(modifier = Modifier.height(6.dp))
+                                if (labels.isNotEmpty()) Spacer(modifier = Modifier.height(WbSpace.sm))
                                 Text(
                                     text = "Assignees: ${assignees.joinToString(", ") { "@$it" }}",
                                     color = Zinc400,
-                                    fontSize = 11.sp
+                                    fontSize = WbType.Caption
                                 )
                             }
                             detail?.milestone?.title?.takeIf { it.isNotBlank() }?.let { ms ->
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("Milestone: $ms", color = Zinc400, fontSize = 11.sp)
+                                Spacer(modifier = Modifier.height(WbSpace.xs))
+                                Text("Milestone: $ms", color = Zinc400, fontSize = WbType.Caption)
                             }
                         }
                     }
@@ -647,11 +689,11 @@ private fun IssueDetailScreen(
             item {
                 WbCard {
                     if (body != null) {
-                        MarkdownText(markdown = body, fontSize = 13.sp, lineHeight = 19.sp)
+                        MarkdownText(markdown = body, fontSize = WbType.Body, lineHeight = WbType.BodyLine)
                     } else if (loading && detail == null) {
-                        Text("Loading description…", color = Zinc500, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+                        Text("Loading description…", color = Zinc500, fontSize = WbType.Caption, fontStyle = FontStyle.Italic)
                     } else {
-                        Text("No description provided.", color = Zinc500, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+                        Text("No description provided.", color = Zinc500, fontSize = WbType.Caption, fontStyle = FontStyle.Italic)
                     }
                 }
             }
@@ -664,7 +706,7 @@ private fun IssueDetailScreen(
             }
 
             if (error != null) {
-                item { ErrorBanner(error!!) }
+                item { ErrorBanner(error!!, onRetry = { load() }) }
             }
 
             if (loading && detail == null) {
@@ -674,8 +716,8 @@ private fun IssueDetailScreen(
                     Text(
                         text = "No comments.",
                         color = Zinc500,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 4.dp)
+                        fontSize = WbType.Caption,
+                        modifier = Modifier.padding(vertical = WbSpace.xs)
                     )
                 }
             } else {
@@ -687,44 +729,45 @@ private fun IssueDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = c.author?.login ?: "ghost",
                                     color = Indigo400,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = WbType.Caption,
+                                    fontWeight = WbType.Strong
                                 )
                                 c.authorAssociation?.takeIf { it.isNotBlank() && it != "NONE" }?.let { assoc ->
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(4.dp))
                                             .border(1.dp, Zinc700, RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            .padding(horizontal = WbSpace.xs, vertical = 1.dp)
                                     ) {
-                                        Text(assoc.lowercase(), color = Zinc500, fontSize = 9.sp)
+                                        Text(assoc.lowercase(), color = Zinc500, fontSize = WbType.Caption)
                                     }
                                 }
                             }
                             val ago = formatRelativeTime(c.createdAt)
                             if (ago.isNotBlank()) {
-                                Text(ago, color = Zinc500, fontSize = 11.sp)
+                                Text(ago, color = Zinc500, fontSize = WbType.Caption)
                             }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         HorizontalDivider(color = Zinc800)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        MarkdownText(markdown = c.body, fontSize = 12.sp, lineHeight = 18.sp)
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
+                        MarkdownText(markdown = c.body, fontSize = WbType.Body, lineHeight = WbType.BodyLine)
                     }
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrReviewScreen(
     api: WorkbenchApi,
@@ -807,7 +850,7 @@ fun PrReviewScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             // Compact top bar
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { selectedPr = null; prDetail = null }, modifier = Modifier.size(48.dp)) {
@@ -816,11 +859,11 @@ fun PrReviewScreen(
                 Text(
                     text = "${curPr.githubRepo.substringAfterLast('/')}#${curPr.number}",
                     color = Zinc400,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontSize = WbType.Caption,
+                    fontFamily = WbMono,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                    modifier = Modifier.weight(1f).padding(horizontal = WbSpace.xs)
                 )
                 IconButton(onClick = { prDetailRefreshTick++ }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = Zinc400, modifier = Modifier.size(18.dp))
@@ -842,22 +885,23 @@ fun PrReviewScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.weight(1f).padding(horizontal = WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 // Full PR Title + branch + stats
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         Text(
                             text = prTitle,
                             color = Zinc100,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            lineHeight = 22.sp
+                            fontSize = WbType.Heading,
+                            fontWeight = WbType.Strong,
+                            lineHeight = WbType.HeadingLine,
+                            modifier = Modifier.semantics { heading() }
                         )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (curPr.isDraft) StatusPill("draft", Zinc400)
@@ -867,25 +911,25 @@ fun PrReviewScreen(
                             Text(
                                 text = "${curPr.headRefName} → ${curPr.baseRefName}",
                                 color = Zinc400,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontSize = WbType.Caption,
+                                fontFamily = WbMono
                             )
                         }
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             curPr.author?.login?.let { login ->
-                                Text("by $login", color = Zinc500, fontSize = 11.sp)
+                                Text("by $login", color = Zinc500, fontSize = WbType.Caption)
                             }
                             val adds = prDetail?.detail?.additions ?: curPr.additions
                             val dels = prDetail?.detail?.deletions ?: curPr.deletions
                             if (adds != null || dels != null) {
-                                Text("+${adds ?: 0}", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                                Text("-${dels ?: 0}", color = Rose400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                Text("+${adds ?: 0}", color = Emerald400, fontSize = WbType.Caption, fontFamily = WbMono, fontWeight = WbType.Strong)
+                                Text("-${dels ?: 0}", color = Rose400, fontSize = WbType.Caption, fontFamily = WbMono, fontWeight = WbType.Strong)
                             }
                             prDetail?.diffFiles?.size?.let { n ->
-                                Text("$n file${if (n == 1) "" else "s"}", color = Zinc500, fontSize = 11.sp)
+                                Text("$n file${if (n == 1) "" else "s"}", color = Zinc500, fontSize = WbType.Caption)
                             }
                         }
                     }
@@ -893,11 +937,11 @@ fun PrReviewScreen(
 
                 // Compact action bar
                 item {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
-                        Button(
+                        OutlinedButton(
                             enabled = !actionBusy,
                             onClick = {
                                 actionBusy = true
@@ -908,26 +952,26 @@ fun PrReviewScreen(
                                     actionBusy = false
                                 }
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950),
+                            shape = WbRadius.Small,
+                            contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.sm),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Emerald400),
                             modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("Approve", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text("Approve", fontSize = WbType.Body, fontWeight = WbType.Strong) }
 
                         Button(
                             enabled = !actionBusy,
                             onClick = { confirmMerge = true },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
+                            shape = WbRadius.Small,
+                            contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.sm),
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent),
                             modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("Squash Merge", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text("Squash merge", fontSize = WbType.Body, fontWeight = WbType.Strong) }
 
                         if (curPr.isDraft) {
                             OutlinedButton(
                                 enabled = !actionBusy,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = WbRadius.Small,
+                                contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                                 modifier = Modifier.heightIn(min = 48.dp),
                                 onClick = {
                                     actionBusy = true
@@ -938,13 +982,13 @@ fun PrReviewScreen(
                                         actionBusy = false
                                     }
                                 }
-                            ) { Text("Mark Ready", fontSize = 12.sp) }
+                            ) { Text("Mark ready", fontSize = WbType.Body) }
                         }
 
                         OutlinedButton(
                             enabled = !actionBusy,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = WbRadius.Small,
+                            contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 actionBusy = true
@@ -955,12 +999,12 @@ fun PrReviewScreen(
                                     actionBusy = false
                                 }
                             }
-                        ) { Text("Update Branch", fontSize = 12.sp) }
+                        ) { Text("Update branch", fontSize = WbType.Body) }
 
                         OutlinedButton(
                             enabled = !actionBusy,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = WbRadius.Small,
+                            contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 actionBusy = true
@@ -971,7 +1015,7 @@ fun PrReviewScreen(
                                     actionBusy = false
                                 }
                             }
-                        ) { Text("Rerun CI", fontSize = 12.sp) }
+                        ) { Text("Rerun CI", fontSize = WbType.Body) }
                     }
                 }
 
@@ -980,13 +1024,13 @@ fun PrReviewScreen(
                     if (prDetailLoading) {
                         item { LoadingBox("Loading PR details & diff…") }
                     } else if (prDetailError != null) {
-                        item { ErrorBanner(prDetailError!!) }
+                        item { ErrorBanner(prDetailError!!, onRetry = { prDetailRefreshTick++ }) }
                     }
                 } else {
                     if (!detail.detail.body.isNullOrBlank()) {
                         item {
                             WbCard {
-                                MarkdownText(markdown = detail.detail.body, fontSize = 12.sp, lineHeight = 18.sp)
+                                MarkdownText(markdown = detail.detail.body, fontSize = WbType.Body, lineHeight = WbType.BodyLine)
                             }
                         }
                     }
@@ -1020,33 +1064,35 @@ fun PrReviewScreen(
                                 onClick = { checksExpanded = !isExpanded }
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { stateDescription = if (isExpanded) "Expanded" else "Collapsed" },
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "CI Checks (${checks.size})",
+                                        text = "CI checks (${checks.size})",
                                         color = Zinc100,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontSize = WbType.Body,
+                                        fontWeight = WbType.Strong
                                     )
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         StatusPill(summaryText.ifBlank { "checks" }, color = summaryColor)
                                         Text(
                                             text = if (isExpanded) "▾" else "▸",
                                             color = Zinc400,
-                                            fontSize = 12.sp
+                                            fontSize = WbType.Caption
                                         )
                                     }
                                 }
                                 if (isExpanded) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(WbSpace.sm))
                                     HorizontalDivider(color = Zinc800)
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Spacer(modifier = Modifier.height(WbSpace.sm))
+                                    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                                         checks.forEach { ch ->
                                             val rawStatus = ch.conclusion?.takeIf { it.isNotBlank() }
                                                 ?: ch.state?.takeIf { it.isNotBlank() }
@@ -1060,12 +1106,12 @@ fun PrReviewScreen(
                                                 Text(
                                                     text = ch.name ?: ch.context ?: "check",
                                                     color = Zinc200,
-                                                    fontSize = 12.sp,
+                                                    fontSize = WbType.Caption,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
-                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Spacer(modifier = Modifier.width(WbSpace.sm))
                                                 StatusPill(rawStatus.lowercase())
                                             }
                                         }
@@ -1077,11 +1123,13 @@ fun PrReviewScreen(
 
                     // Collapsible color-coded Changed Files diff cards
                     if (detail.diffFiles.isNotEmpty()) {
-                        item { SectionLabel("Changed Files (${detail.diffFiles.size})") }
+                        item { SectionLabel("Changed files (${detail.diffFiles.size})") }
                         items(detail.diffFiles, key = { it.newPath.ifBlank { it.oldPath } }) { f ->
                             val path = f.newPath.ifBlank { f.oldPath }
                             val isFileOpen = path in expandedFiles
-                            WbCard(onClick = {
+                            WbCard(
+                                modifier = Modifier.semantics { stateDescription = if (isFileOpen) "Expanded" else "Collapsed" },
+                                onClick = {
                                 expandedFiles = if (isFileOpen) expandedFiles - path else expandedFiles + path
                             }) {
                                 Row(
@@ -1092,21 +1140,21 @@ fun PrReviewScreen(
                                     Text(
                                         text = path,
                                         color = Zinc100,
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = WbType.Caption,
+                                        fontFamily = WbMono,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("+${f.additions}", color = Emerald400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                                        Text("-${f.deletions}", color = Rose400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                                        Text(if (isFileOpen) "▾" else "▸", color = Zinc400, fontSize = 12.sp)
+                                    Spacer(modifier = Modifier.width(WbSpace.sm))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("+${f.additions}", color = Emerald400, fontSize = WbType.Caption, fontFamily = WbMono, fontWeight = WbType.Strong)
+                                        Text("-${f.deletions}", color = Rose400, fontSize = WbType.Caption, fontFamily = WbMono, fontWeight = WbType.Strong)
+                                        Text(if (isFileOpen) "▾" else "▸", color = Zinc400, fontSize = WbType.Caption)
                                     }
                                 }
                                 if (isFileOpen && f.hunks.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(WbSpace.sm))
                                     val coloredDiff = remember(f) {
                                         buildAnnotatedString {
                                             f.hunks.forEachIndexed { hIdx, hunk ->
@@ -1139,17 +1187,17 @@ fun PrReviewScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(WbRadius.Small)
                                             .background(Zinc950)
-                                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
+                                            .border(1.dp, Zinc800, WbRadius.Small)
                                             .horizontalScroll(rememberScrollState())
-                                            .padding(8.dp)
+                                            .padding(WbSpace.sm)
                                     ) {
                                         Text(
                                             text = coloredDiff,
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            lineHeight = 15.sp,
+                                            fontSize = WbType.Caption,
+                                            fontFamily = WbMono,
+                                            lineHeight = WbType.CaptionLine,
                                             softWrap = false
                                         )
                                     }
@@ -1160,16 +1208,16 @@ fun PrReviewScreen(
                 }
 
                 item {
-                    SectionLabel("Post Comment")
+                    SectionLabel("Post comment")
                     WbCard {
                         VoiceOutlinedTextField(
                             value = commentText,
                             onValueChange = { commentText = it },
-                            placeholder = { Text("Write a PR comment…", fontSize = 12.sp) },
+                            placeholder = { Text("Write a PR comment…", fontSize = WbType.Caption) },
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         Button(
                             onClick = {
                                 scope.launch {
@@ -1179,12 +1227,13 @@ fun PrReviewScreen(
                                 }
                             },
                             enabled = commentText.isNotBlank(),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                        ) { Text("Comment", fontSize = 12.sp) }
+                            shape = WbRadius.Small,
+                            colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("Comment", fontSize = WbType.Body) }
                     }
                 }
-                item { Spacer(modifier = Modifier.height(16.dp)) }
+                item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
             }
         }
 
@@ -1192,8 +1241,8 @@ fun PrReviewScreen(
             AlertDialog(
                 onDismissRequest = { confirmMerge = false },
                 containerColor = Zinc900,
-                title = { Text("Squash merge #${curPr.number}?", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-                text = { Text("Merge ${curPr.headRefName} into ${curPr.baseRefName} and delete branch?", color = Zinc400, fontSize = 13.sp) },
+                title = { Text("Squash merge #${curPr.number}?", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() }) },
+                text = { Text("Merge ${curPr.headRefName} into ${curPr.baseRefName} and delete branch?", color = Zinc400, fontSize = WbType.Body) },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -1204,8 +1253,8 @@ fun PrReviewScreen(
                                     .onFailure { onToast(it.message ?: "Merge failed") }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                    ) { Text("Merge") }
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo500, contentColor = OnAccent)
+                    ) { Text("Squash merge") }
                 },
                 dismissButton = {
                     TextButton(onClick = { confirmMerge = false }) { Text("Cancel", color = Zinc400) }
@@ -1216,18 +1265,18 @@ fun PrReviewScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(WbSpace.xs))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     projects.forEach { p ->
                         FilterChipPill(p.name, p.id == selectedProjectId) { onSelectProject(p.id) }
@@ -1238,23 +1287,39 @@ fun PrReviewScreen(
                 }
             }
         }
-        if (error != null) item { ErrorBanner(error!!) }
+        if (error != null) item { ErrorBanner(error!!, onRetry = { refreshTick++ }) }
         if (loading) item { LoadingBox("Loading pull requests…") }
-        else if (prs.isEmpty()) item { EmptyBox("No open pull requests") }
+        else if (prs.isEmpty()) item {
+            EmptyBox(
+                title = "No open pull requests",
+                subtitle = "Open PRs for this project's repos show up here for review and merge.",
+                icon = Icons.Default.Info,
+                actionLabel = "Refresh",
+                onAction = { refreshTick++ }
+            )
+        }
         else {
             items(prs, key = { "${it.githubRepo}-${it.number}" }) { pr ->
                 WbCard(onClick = { selectedPr = pr }) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("#${pr.number} ${pr.title}", color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatusPill(if (pr.isDraft) "draft" else pr.reviewDecision ?: pr.state)
+                        Text("#${pr.number} ${pr.title}", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
+                        StatusPill(if (pr.isDraft) "draft" else pr.reviewDecision?.takeIf { it.isNotBlank() } ?: pr.state)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("${pr.headRefName} → ${pr.baseRefName} · @${pr.author?.login ?: "?"}", color = Zinc400, fontSize = 11.sp)
+                    val failedChecks = failedCheckCount(pr.statusCheckRollup)
+                    if (failedChecks > 0 || pr.mergeable == "CONFLICTING") {
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
+                        Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+                            if (failedChecks > 0) StatusPill("CI failing ($failedChecks)", Rose400)
+                            if (pr.mergeable == "CONFLICTING") StatusPill("Merge conflicts", Amber400)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    Text("${pr.headRefName} → ${pr.baseRefName} · @${pr.author?.login ?: "?"}", color = Zinc400, fontSize = WbType.Caption)
                 }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 }
 
@@ -1297,18 +1362,18 @@ fun FlowsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = WbSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(WbSpace.xs))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     projects.forEach { p ->
                         FilterChipPill(p.name, p.id == selectedProjectId) { onSelectProject(p.id) }
@@ -1319,16 +1384,25 @@ fun FlowsScreen(
                 }
             }
         }
+        if (error != null) item { ErrorBanner(error!!, onRetry = { refreshTick++ }) }
         if (loading) item { LoadingBox("Loading flow context…") }
-        else if (ctx == null) item { EmptyBox("No flow context available") }
+        else if (ctx == null) item {
+            EmptyBox(
+                title = "No flow context available",
+                subtitle = "Repositories and PRDs for the selected project appear here.",
+                icon = Icons.Default.Info,
+                actionLabel = "Refresh",
+                onAction = { refreshTick++ }
+            )
+        }
         else {
             val c = ctx!!
             if (c.map.isNotEmpty()) {
                 item { SectionLabel("Repositories (${c.map.size})") }
                 items(c.map) { repo ->
                     WbCard {
-                        Text(repo.name, color = Zinc100, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${repo.role ?: "repo"} · ${repo.relPath}", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(repo.name, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
+                        Text("${repo.role ?: "repo"} · ${repo.relPath}", color = Zinc400, fontSize = WbType.Caption, fontFamily = WbMono)
                     }
                 }
             }
@@ -1337,17 +1411,25 @@ fun FlowsScreen(
                 items(c.prds) { prd ->
                     WbCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(prd.title ?: prd.path.substringAfterLast('/'), color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Text(prd.title ?: prd.path.substringAfterLast('/'), color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong, modifier = Modifier.weight(1f))
                             prd.status?.let { StatusPill(it) }
                         }
-                        Text(prd.path, color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(prd.path, color = Zinc400, fontSize = WbType.Caption, fontFamily = WbMono)
                     }
                 }
             }
             if (c.map.isEmpty() && c.prds.isEmpty()) {
-                item { EmptyBox("No repos or PRDs found for this project") }
+                item {
+                    EmptyBox(
+                        title = "No repos or PRDs found for this project",
+                        subtitle = "Add a repo map or PRD files to the project, then refresh.",
+                        icon = Icons.Default.Search,
+                        actionLabel = "Refresh",
+                        onAction = { refreshTick++ }
+                    )
+                }
             }
         }
-        item { Spacer(modifier = Modifier.height(16.dp)) }
+        item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
     }
 }

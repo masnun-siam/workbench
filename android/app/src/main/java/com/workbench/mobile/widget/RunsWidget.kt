@@ -147,14 +147,14 @@ class RunsWidget : GlanceAppWidget() {
                         maxLines = 1
                     )
                     if (!compact) {
-                        Text(detail, style = TextStyle(color = color, fontSize = 11.sp), maxLines = 1)
+                        Text(detail, style = TextStyle(color = color, fontSize = 12.sp), maxLines = 1)
                     }
                 }
                 if (compact) {
                     Spacer(GlanceModifier.width(8.dp))
                     Text(
                         WidgetModel.shortAge(now, run.createdAt),
-                        style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+                        style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
                         maxLines = 1
                     )
                 }

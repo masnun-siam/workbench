@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -142,7 +141,7 @@ fun VoiceDictationButton(
                     Icon(
                         imageVector = Icons.Rounded.Stop,
                         contentDescription = "Stop dictation",
-                        tint = Color.White,
+                        tint = Zinc950,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -172,27 +171,27 @@ fun VoiceDictationBanner(
         val isConfigError = error.contains("settings", ignoreCase = true) ||
             error.contains("api key", ignoreCase = true)
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = WbRadius.Small,
             color = Amber400.copy(alpha = 0.14f),
             border = BorderStroke(1.dp, Amber400.copy(alpha = 0.35f)),
             modifier = modifier.fillMaxWidth()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                modifier = Modifier.padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
             ) {
                 Text(
                     text = error,
                     color = Amber400,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     modifier = Modifier.weight(1f)
                 )
                 if (canRetry) {
                     TextButton(
                         onClick = { DictationManager.retry(sessionId) }
                     ) {
-                        Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Amber400)
+                        Text("Retry", fontSize = WbType.Caption, fontWeight = WbType.Strong, color = Amber400)
                     }
                 }
                 if (isConfigError && openSettings != null) {
@@ -202,7 +201,7 @@ fun VoiceDictationBanner(
                             openSettings()
                         }
                     ) {
-                        Text("Settings", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Amber400)
+                        Text("Settings", fontSize = WbType.Caption, fontWeight = WbType.Strong, color = Amber400)
                     }
                 }
                 IconButton(
@@ -224,15 +223,15 @@ fun VoiceDictationBanner(
     if (!isActive) return
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = WbRadius.Small,
         color = Rose400.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, Rose400.copy(alpha = 0.35f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+            modifier = Modifier.padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
         ) {
             Box(
                 modifier = Modifier
@@ -251,8 +250,8 @@ fun VoiceDictationBanner(
                 },
                 color = Rose400,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = WbType.Caption,
+                fontWeight = WbType.Strong
             )
             val preview = when {
                 state.interimText.isNotBlank() -> state.interimText
@@ -264,7 +263,7 @@ fun VoiceDictationBanner(
                 Text(
                     text = preview,
                     color = if (state.interimText.isNotBlank()) Zinc100 else Zinc400,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontStyle = FontStyle.Italic,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -275,7 +274,7 @@ fun VoiceDictationBanner(
             }
             if (state.phase == DictationPhase.RECORDING) {
                 TextButton(onClick = { DictationManager.stop(sessionId) }) {
-                    Text("Done", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Rose400)
+                    Text("Done", fontSize = WbType.Caption, fontWeight = WbType.Strong, color = Rose400)
                 }
             }
             IconButton(
@@ -306,7 +305,7 @@ fun VoiceOutlinedTextField(
     singleLine: Boolean = false,
     minLines: Int = 1,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp),
+    shape: androidx.compose.ui.graphics.Shape = WbRadius.Medium,
     textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
@@ -314,7 +313,7 @@ fun VoiceOutlinedTextField(
     val sessionId = remember { UUID.randomUUID().toString() }
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         VoiceDictationBanner(sessionId = sessionId)
         OutlinedTextField(

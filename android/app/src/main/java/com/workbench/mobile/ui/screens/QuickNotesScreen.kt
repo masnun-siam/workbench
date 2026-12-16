@@ -5,6 +5,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +73,10 @@ import com.workbench.mobile.ui.EmptyBox
 import com.workbench.mobile.ui.ErrorBanner
 import com.workbench.mobile.ui.FilterChipPill
 import com.workbench.mobile.ui.Indigo400
+import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.Indigo500
 import com.workbench.mobile.ui.Indigo600
 import com.workbench.mobile.ui.LoadingBox
@@ -156,14 +163,14 @@ fun QuickNotesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Search quick notes…", fontSize = 13.sp, color = Zinc500) },
+                placeholder = { Text("Search quick notes…", fontSize = WbType.Body, color = Zinc500) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
                 trailingIcon = if (search.isNotEmpty()) {
                     {
@@ -174,16 +181,17 @@ fun QuickNotesScreen(
                 } else null,
                 singleLine = true,
                 colors = wbTextFieldColors(),
-                shape = RoundedCornerShape(10.dp),
+                shape = WbRadius.Small,
                 modifier = Modifier.weight(1f)
             )
             Button(
                 onClick = { showCreate = true },
-                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = WbRadius.Small,
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.sm)
             ) {
-                Icon(Icons.Default.Add, contentDescription = "New note", modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Add, contentDescription = "New note", tint = OnAccent, modifier = Modifier.size(18.dp))
             }
             IconButton(onClick = { load() }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
@@ -194,8 +202,8 @@ fun QuickNotesScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.xxs),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             FilterChipPill("All", view == "all") { view = "all" }
             FilterChipPill("Pinned", view == "pinned") { view = "pinned" }
@@ -206,12 +214,23 @@ fun QuickNotesScreen(
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
-            if (error != null) item { ErrorBanner(error!!) }
+            if (error != null) item { ErrorBanner(error!!, onRetry = { load() }) }
             if (loading && notes.isEmpty()) item { LoadingBox("Loading quick notes…") }
-            else if (notes.isEmpty()) item { EmptyBox("No quick notes", "Tap + to capture a note or checklist.") }
+            else if (notes.isEmpty()) item { EmptyBox(
+                    title = when (view) {
+                        "pinned" -> "No pinned notes"
+                        "archived" -> "No archived notes"
+                        "trash" -> "Trash is empty"
+                        else -> "No quick notes"
+                    },
+                    subtitle = if (view == "all" || view == "pinned") "Capture a note or checklist and it will show up here." else "Notes you move here will show up here.",
+                    icon = Icons.Default.Add,
+                    actionLabel = if (view == "all" || view == "pinned") "New note" else null,
+                    onAction = if (view == "all" || view == "pinned") ({ showCreate = true }) else null
+                ) }
             else {
                 items(notes, key = { it.id }) { note ->
                     QuickNoteCard(
@@ -251,7 +270,7 @@ fun QuickNotesScreen(
                     )
                 }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
         }
     }
 
@@ -321,7 +340,7 @@ private fun QuickNoteCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                 modifier = Modifier.weight(1f)
             ) {
                 if (note.color != "none") {
@@ -330,26 +349,26 @@ private fun QuickNoteCard(
                 Text(
                     text = note.title.ifBlank { "Untitled" },
                     color = Zinc100,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = WbType.Body,
+                    fontWeight = WbType.Strong
                 )
             }
             Row {
                 IconButton(onClick = onTogglePin, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Default.PushPin,
-                        contentDescription = "Pin",
+                        contentDescription = if (note.pinned) "Unpin" else "Pin",
                         tint = if (note.pinned) Amber400 else Zinc400,
                         modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(onClick = onArchive, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Archive, contentDescription = "Archive", tint = Zinc400, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Archive, contentDescription = if (note.archived) "Unarchive" else "Archive", tint = Zinc400, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = onTrashOrRestore, modifier = Modifier.size(48.dp)) {
                     Icon(
                         if (note.trashedAt != null) Icons.Default.Restore else Icons.Default.Delete,
-                        contentDescription = "Trash",
+                        contentDescription = if (note.trashedAt != null) "Restore" else "Move to trash",
                         tint = Zinc400,
                         modifier = Modifier.size(16.dp)
                     )
@@ -357,7 +376,7 @@ private fun QuickNoteCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(WbSpace.xs))
         lines.take(8).forEach { line ->
             val trimmed = line.trimStart()
             if (trimmed.startsWith("- [ ] ") || trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ")) {
@@ -368,37 +387,37 @@ private fun QuickNoteCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
-                        .clickable { onToggleCheckbox(idx) }
-                        .padding(vertical = 2.dp),
+                        .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggleCheckbox(idx) })
+                        .padding(vertical = WbSpace.xxs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        contentDescription = if (checked) "Checked" else "Unchecked",
+                        contentDescription = null,
                         tint = if (checked) Emerald400 else Zinc400,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
                     Text(
                         text = buildInlineMarkdown(text, if (checked) Zinc500 else Zinc100),
-                        fontSize = 12.sp,
+                        fontSize = WbType.Caption,
                         textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None
                     )
                 }
             } else if (line.isNotBlank()) {
                 Text(
                     text = buildInlineMarkdown(line, Zinc400),
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
+                    fontSize = WbType.Caption,
+                    lineHeight = WbType.CaptionLine
                 )
             }
         }
 
         if (note.tags.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(WbSpace.sm))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.xs),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
             ) {
                 note.tags.forEach { tag ->
                     Box(
@@ -406,9 +425,9 @@ private fun QuickNoteCard(
                             .clip(RoundedCornerShape(999.dp))
                             .background(Indigo500.copy(alpha = 0.14f))
                             .border(1.dp, Indigo500.copy(alpha = 0.3f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xxs)
                     ) {
-                        Text("#$tag", color = Indigo400, fontSize = 10.sp)
+                        Text("#$tag", color = Indigo400, fontSize = WbType.Caption)
                     }
                 }
             }
@@ -437,29 +456,30 @@ private fun NoteEditorDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(WbRadius.Large)
                 .background(Zinc900)
-                .border(1.dp, if (color != "none") noteAccent(color).copy(alpha = 0.6f) else Zinc800, RoundedCornerShape(16.dp))
+                .border(1.dp, if (color != "none") noteAccent(color).copy(alpha = 0.6f) else Zinc800, WbRadius.Large)
         ) {
             // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = WbSpace.lg, vertical = WbSpace.md),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (initial == null) "New Quick Note" else "Edit Quick Note",
+                    text = if (initial == null) "New quick note" else "Edit quick note",
                     color = Zinc100,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = WbType.Heading,
+                    fontWeight = WbType.Strong,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { pinned = !pinned }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Default.PushPin,
-                            contentDescription = "Pin",
+                            contentDescription = if (pinned) "Unpin" else "Pin",
                             tint = if (pinned) Amber400 else Zinc500,
                             modifier = Modifier.size(18.dp)
                         )
@@ -473,24 +493,24 @@ private fun NoteEditorDialog(
 
             // Body
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.md)
             ) {
                 VoiceOutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    placeholder = { Text("Title (optional)", fontSize = 13.sp, color = Zinc500) },
+                    placeholder = { Text("Title (optional)", fontSize = WbType.Body, color = Zinc500) },
                     singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = WbRadius.Small,
                     modifier = Modifier.fillMaxWidth()
                 )
                 VoiceOutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    placeholder = { Text("Write note or - [ ] checklist…", fontSize = 13.sp, color = Zinc500) },
+                    placeholder = { Text("Write note or - [ ] checklist…", fontSize = WbType.Body, color = Zinc500) },
                     minLines = 5,
                     maxLines = 9,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = WbRadius.Small,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -504,7 +524,7 @@ private fun NoteEditorDialog(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         NOTE_COLORS.forEach { (name, swatch) ->
@@ -519,10 +539,10 @@ private fun NoteEditorDialog(
                                         shape = RoundedCornerShape(999.dp)
                                     )
                                     .minimumInteractiveComponentSize()
-                                    .clickable { color = name }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    .clickable(role = Role.RadioButton) { color = name }
+                                    .padding(horizontal = WbSpace.md, vertical = WbSpace.xs),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -532,10 +552,10 @@ private fun NoteEditorDialog(
                                         .border(1.dp, swatch, CircleShape)
                                 )
                                 Text(
-                                    text = name,
+                                    text = name.replaceFirstChar { it.uppercase() },
                                     color = if (selected) Zinc100 else Zinc400,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    fontSize = WbType.Caption,
+                                    fontWeight = if (selected) WbType.Strong else WbType.Regular
                                 )
                             }
                         }
@@ -544,23 +564,23 @@ private fun NoteEditorDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
                             body = if (body.isBlank() || body.endsWith("\n")) "$body- [ ] " else "$body\n- [ ] "
                         },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.xs),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.CheckBoxOutlineBlank, contentDescription = null, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Checklist item", fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                        Text("Checklist item", fontSize = WbType.Caption)
                     }
                     if (onExportObsidian != null) {
                         TextButton(onClick = onExportObsidian) {
-                            Text("Export to Obsidian", color = Indigo400, fontSize = 12.sp)
+                            Text("Export to Obsidian", color = Indigo400, fontSize = WbType.Caption)
                         }
                     }
                 }
@@ -572,17 +592,17 @@ private fun NoteEditorDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = onDismiss) { Text("Cancel", color = Zinc400) }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(WbSpace.sm))
                 Button(
                     onClick = { onSave(title.trim(), body, color, pinned) },
                     enabled = title.isNotBlank() || body.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = Indigo600)
-                ) { Text("Save") }
+                ) { Text("Save", color = OnAccent) }
             }
         }
     }

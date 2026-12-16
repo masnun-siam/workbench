@@ -58,11 +58,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +75,10 @@ import com.workbench.mobile.api.ProjectRecord
 import com.workbench.mobile.api.TskReminder
 import com.workbench.mobile.api.TskTask
 import com.workbench.mobile.api.WorkbenchApi
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.wbTapTarget
 import com.workbench.mobile.ui.Amber400
 import com.workbench.mobile.ui.Emerald400
 import com.workbench.mobile.ui.EmptyBox
@@ -195,15 +201,15 @@ fun TasksScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 FilterChipPill("All (${liveTasks.size})", filter == "all") { filter = "all" }
                 FilterChipPill("Active", filter == "active") { filter = "active" }
@@ -222,26 +228,34 @@ fun TasksScreen(
             }
             Button(
                 onClick = { showCreate = true },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                shape = WbRadius.Small,
+                contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                 colors = ButtonDefaults.buttonColors(containerColor = Indigo500),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("Task", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.width(WbSpace.xs))
+                Text("New task", fontSize = WbType.Body, fontWeight = WbType.Strong)
             }
         }
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = WbSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
-            if (error != null) item { ErrorBanner(error!!) }
+            if (error != null) item { ErrorBanner(error!!, onRetry = { load(includeDone = filter == "done" || doneLoaded) }) }
             if (loading && filtered.isEmpty()) item { LoadingBox("Loading tasks…") }
-            else if (filtered.isEmpty()) item { EmptyBox("No tasks found") }
+            else if (filtered.isEmpty()) item {
+                EmptyBox(
+                    "No tasks here",
+                    "Tasks you or agents create show up in this list.",
+                    icon = Icons.Default.CheckCircle,
+                    actionLabel = "New task",
+                    onAction = { showCreate = true }
+                )
+            }
             else {
                 items(filtered, key = { it.number }) { task ->
                     val summary = tskSummary(task)
@@ -258,35 +272,35 @@ fun TasksScreen(
                                 Text(
                                     text = "T${task.number}",
                                     color = Indigo400,
-                                    fontSize = 12.sp,
+                                    fontSize = WbType.Caption,
                                     fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = WbType.Strong
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(WbSpace.sm))
                                 Text(
                                     text = task.title,
                                     color = Zinc100,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = WbType.Body,
+                                    fontWeight = WbType.Strong,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(WbSpace.sm))
                             StatusPill(task.status, color = tskStatusColor(task.status))
                         }
                         if (!summary.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
                             Text(
                                 text = summary,
                                 color = Zinc400,
-                                fontSize = 12.sp,
+                                fontSize = WbType.Caption,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(modifier = Modifier.height(5.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.xs))
                         val meta = buildList {
                             add(tskProjectLabel(task.project))
                             task.thread?.takeIf { it.isNotBlank() }?.let { add("#$it") }
@@ -298,13 +312,13 @@ fun TasksScreen(
                         Text(
                             text = meta,
                             color = Zinc500,
-                            fontSize = 11.sp,
+                            fontSize = WbType.Caption,
                             fontFamily = FontFamily.Monospace
                         )
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
         }
     }
 
@@ -382,16 +396,16 @@ private fun NewTaskDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, Zinc800, RoundedCornerShape(18.dp)),
+                .clip(WbRadius.Large)
+                .border(1.dp, Zinc800, WbRadius.Large),
             color = Zinc900
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.md)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -399,10 +413,11 @@ private fun NewTaskDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "New Task",
+                        text = "New task",
                         color = Zinc100,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = WbType.Heading,
+                        fontWeight = WbType.Strong,
+                        modifier = Modifier.semantics { heading() }
                     )
                     IconButton(
                         onClick = { if (!creating) onDismiss() },
@@ -419,7 +434,7 @@ private fun NewTaskDialog(
                 VoiceOutlinedTextField(
                     value = title,
                     onValueChange = { title = it; submitError = null },
-                    placeholder = { Text("Task title", fontSize = 14.sp) },
+                    placeholder = { Text("Task title", fontSize = WbType.Body) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -427,24 +442,24 @@ private fun NewTaskDialog(
                 VoiceOutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    placeholder = { Text("Notes (optional)", fontSize = 13.sp) },
+                    placeholder = { Text("Notes (optional)", fontSize = WbType.Body) },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 // Project picker
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Project", color = Zinc400, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("Project", color = Zinc400, fontSize = WbType.Caption, fontWeight = WbType.Regular)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(WbRadius.Small)
                             .background(Zinc950)
-                            .border(1.dp, if (showProjectPicker) Indigo500 else Zinc800, RoundedCornerShape(10.dp))
+                            .border(1.dp, if (showProjectPicker) Indigo500 else Zinc800, WbRadius.Small)
                             .minimumInteractiveComponentSize()
-                            .clickable { showProjectPicker = !showProjectPicker }
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                            .clickable(role = Role.Button) { showProjectPicker = !showProjectPicker }
+                            .padding(horizontal = WbSpace.md, vertical = WbSpace.md),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -452,8 +467,8 @@ private fun NewTaskDialog(
                             Text(
                                 text = selectedProjectName,
                                 color = Zinc100,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontSize = WbType.Body,
+                                fontWeight = WbType.Regular,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -461,7 +476,7 @@ private fun NewTaskDialog(
                                 Text(
                                     text = selectedProjectPath,
                                     color = Zinc500,
-                                    fontSize = 10.sp,
+                                    fontSize = WbType.Caption,
                                     fontFamily = FontFamily.Monospace,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -470,7 +485,7 @@ private fun NewTaskDialog(
                         }
                         Icon(
                             Icons.Default.ExpandMore,
-                            contentDescription = "Choose project",
+                            contentDescription = null,
                             tint = Zinc400,
                             modifier = Modifier.size(18.dp)
                         )
@@ -480,16 +495,16 @@ private fun NewTaskDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(WbRadius.Small)
                                 .background(Zinc950)
-                                .border(1.dp, Zinc800, RoundedCornerShape(10.dp))
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .border(1.dp, Zinc800, WbRadius.Small)
+                                .padding(WbSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             OutlinedTextField(
                                 value = projectQuery,
                                 onValueChange = { projectQuery = it },
-                                placeholder = { Text("Search projects…", fontSize = 12.sp) },
+                                placeholder = { Text("Search projects…", fontSize = WbType.Caption) },
                                 leadingIcon = {
                                     Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp))
                                 },
@@ -509,7 +524,7 @@ private fun NewTaskDialog(
                                     .fillMaxWidth()
                                     .heightIn(max = 180.dp)
                                     .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)
                             ) {
                                 if (q.isEmpty() || "desk".contains(q)) {
                                     ProjectOptionRow(
@@ -545,7 +560,7 @@ private fun NewTaskDialog(
                 }
 
                 // Thread field + existing thread quick chips
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     OutlinedTextField(
                         value = thread,
                         onValueChange = {
@@ -553,8 +568,8 @@ private fun NewTaskDialog(
                             threadTouched = true
                             suggestedLabels = suggestedLabels.filterNot { l -> l == "thread" }
                         },
-                        placeholder = { Text("Thread (optional)", fontSize = 13.sp) },
-                        prefix = { Text("#", color = Zinc500, fontSize = 13.sp) },
+                        placeholder = { Text("Thread (optional)", fontSize = WbType.Body) },
+                        prefix = { Text("#", color = Zinc500, fontSize = WbType.Body) },
                         singleLine = true,
                         colors = wbTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
@@ -564,7 +579,7 @@ private fun NewTaskDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             existingThreads.take(8).forEach { t ->
                                 FilterChipPill("#$t", thread == t) {
@@ -581,7 +596,7 @@ private fun NewTaskDialog(
                     Text(
                         text = "Suggested by jev: ${suggestedLabels.joinToString(" + ")}",
                         color = Indigo400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         fontStyle = FontStyle.Italic
                     )
                 }
@@ -597,9 +612,9 @@ private fun NewTaskDialog(
                         onClick = { if (!creating) onDismiss() },
                         enabled = !creating
                     ) {
-                        Text("Cancel", color = Zinc400, fontSize = 13.sp)
+                        Text("Cancel", color = Zinc400, fontSize = WbType.Body)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.sm))
                     Button(
                         onClick = {
                             if (creating || title.isBlank()) return@Button
@@ -624,10 +639,10 @@ private fun NewTaskDialog(
                             }
                         },
                         enabled = !creating && title.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = WbRadius.Small,
                         colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
                     ) {
-                        Text(if (creating) "Creating…" else "Create", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (creating) "Creating…" else "Create", fontSize = WbType.Body, fontWeight = WbType.Strong)
                     }
                 }
             }
@@ -645,19 +660,19 @@ private fun ProjectOptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(WbRadius.Small)
             .background(if (selected) Indigo500.copy(alpha = 0.16f) else Color.Transparent)
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = name,
                 color = if (selected) Indigo400 else Zinc100,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = WbType.Body,
+                fontWeight = if (selected) WbType.Strong else WbType.Regular,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -665,7 +680,7 @@ private fun ProjectOptionRow(
                 Text(
                     text = path,
                     color = Zinc500,
-                    fontSize = 10.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -733,7 +748,7 @@ private fun TaskDetailView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -741,61 +756,61 @@ private fun TaskDetailView(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "T$number",
                         color = Indigo400,
-                        fontSize = 12.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = WbType.Strong
                     )
                     StatusPill(t.status, color = tskStatusColor(t.status))
                     Text(
                         text = tskProjectLabel(t.project),
                         color = Zinc500,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace
                     )
                     t.thread?.takeIf { it.isNotBlank() }?.let {
-                        Text("#$it", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text("#$it", color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                     }
                 }
                 Text(
                     text = t.title,
                     color = Zinc100,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = WbType.Body,
+                    fontWeight = WbType.Strong,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(WbSpace.sm))
             OutlinedButton(
                 enabled = !busy,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                 onClick = { act("Dispatched T$number") { api.dispatchTskTask(number) } }
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("Dispatch", fontSize = 11.sp)
+                Spacer(modifier = Modifier.width(WbSpace.xs))
+                Text("Dispatch", fontSize = WbType.Body)
             }
         }
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = WbSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.md)
         ) {
-            if (error != null) item { ErrorBanner(error!!) }
+            if (error != null) item { ErrorBanner(error!!, onRetry = { load() }) }
 
             item {
                 SectionLabel("Status")
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     listOf("open", "ready", "started", "blocked", "review", "done").forEach { st ->
                         FilterChipPill(st, t.status == st) {
@@ -811,47 +826,47 @@ private fun TaskDetailView(
                         Text(
                             text = "BLOCKED" + (block.on?.let { " · WAITS ON $it" } ?: ""),
                             color = Amber400,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = WbType.Caption,
+                            fontWeight = WbType.Strong
                         )
                         block.why?.takeIf { it.isNotBlank() }?.let {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(it, color = Zinc100, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
+                            Text(it, color = Zinc100, fontSize = WbType.Body)
                         }
                         block.needs?.takeIf { it.isNotBlank() }?.let {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Needs: $it", color = Zinc400, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
+                            Text("Needs: $it", color = Zinc400, fontSize = WbType.Caption)
                         }
                         block.replies.orEmpty().forEach { r ->
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(WbRadius.Small)
                                     .background(Zinc950)
-                                    .border(1.dp, Zinc800, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .border(1.dp, Zinc800, WbRadius.Small)
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
                             ) {
-                                Text("${r.by}: ${r.text}", color = Zinc200, fontSize = 12.sp)
+                                Text("${r.by}: ${r.text}", color = Zinc200, fontSize = WbType.Caption)
                             }
                         }
                         if (!block.options.isNullOrEmpty()) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                             ) {
                                 block.options.forEach { opt ->
                                     OutlinedButton(
                                         enabled = !busy,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                                         onClick = {
                                             act("Answered & resumed") {
                                                 api.replyTskTask(number, opt, send = sendToAgent, resume = true)
                                             }
                                         }
                                     ) {
-                                        Text(opt, color = Amber400, fontSize = 12.sp)
+                                        Text(opt, color = Amber400, fontSize = WbType.Caption)
                                     }
                                 }
                             }
@@ -866,23 +881,23 @@ private fun TaskDetailView(
                         Text(
                             text = "REVIEW ROUND ${review.round ?: 1}" + (review.on?.let { " · ON $it" } ?: ""),
                             color = Sky400,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = WbType.Caption,
+                            fontWeight = WbType.Strong
                         )
                         review.done?.takeIf { it.isNotBlank() }?.let {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(it, color = Zinc100, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
+                            Text(it, color = Zinc100, fontSize = WbType.Body)
                         }
                         review.checks.orEmpty().forEachIndexed { idx, chk ->
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(WbRadius.Small)
                                     .background(Zinc950)
-                                    .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .border(1.dp, Zinc800, WbRadius.Small)
+                                    .padding(WbSpace.sm),
+                                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     val dotColor = when (chk.state) {
@@ -891,10 +906,10 @@ private fun TaskDetailView(
                                         else -> Zinc500
                                     }
                                     StatusPill(chk.state, color = dotColor)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(chk.text, color = Zinc200, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    Spacer(modifier = Modifier.width(WbSpace.sm))
+                                    Text(chk.text, color = Zinc200, fontSize = WbType.Caption, modifier = Modifier.weight(1f))
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                                     listOf("passed", "failed", "open").forEach { st ->
                                         FilterChipPill(st, chk.state == st) {
                                             if (!busy && chk.state != st) {
@@ -908,30 +923,30 @@ private fun TaskDetailView(
                             }
                         }
                         review.next?.takeIf { it.isNotBlank() }?.let {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text("Next: $it", color = Zinc400, fontSize = 12.sp)
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
+                            Text("Next: $it", color = Zinc400, fontSize = WbType.Caption)
                         }
                         review.feedback.orEmpty().forEach { fb ->
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(WbSpace.sm))
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(WbRadius.Small)
                                     .background(Zinc950)
-                                    .border(1.dp, Zinc800, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .border(1.dp, Zinc800, WbRadius.Small)
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm)
                             ) {
-                                Text("${fb.by}: ${fb.text}", color = Zinc200, fontSize = 12.sp)
+                                Text("${fb.by}: ${fb.text}", color = Zinc200, fontSize = WbType.Caption)
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         Button(
                             enabled = !busy,
                             onClick = { act("Approved (done)") { api.updateTskStatus(number, "done") } },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+                            shape = WbRadius.Small,
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950)
                         ) {
-                            Text("Approve (done)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Approve (done)", fontSize = WbType.Caption, fontWeight = WbType.Strong)
                         }
                     }
                 }
@@ -946,8 +961,8 @@ private fun TaskDetailView(
                     if (!composerOpen) {
                         TextButton(enabled = t.status != "done", onClick = { composerOpen = true }) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Remind me", fontSize = 12.sp)
+                            Spacer(modifier = Modifier.width(WbSpace.xs))
+                            Text("Remind me", fontSize = WbType.Caption)
                         }
                     }
                 }
@@ -956,41 +971,41 @@ private fun TaskDetailView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(WbRadius.Small)
                             .background(if (due) Amber400.copy(alpha = 0.10f) else Color.Transparent)
-                            .padding(start = 8.dp),
+                            .padding(start = WbSpace.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (due) {
                             Text(
                                 "Due",
                                 color = Amber400,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = WbType.Caption,
+                                fontWeight = WbType.Strong,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(WbRadius.Small)
                                     .background(Amber400.copy(alpha = 0.2f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.xxs)
                             )
                         } else {
-                            Text(reminderTimeLabel(r.remindAt), color = Zinc100, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(reminderTimeLabel(r.remindAt), color = Zinc100, fontSize = WbType.Caption, fontWeight = WbType.Regular)
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                         Text(
                             text = r.note.ifBlank { if (due) reminderTimeLabel(r.remindAt) else "" } +
                                 if (r.state == "snoozed") " (snoozed)" else "",
                             color = if (due) Zinc100 else Zinc400,
-                            fontSize = 12.sp,
+                            fontSize = WbType.Caption,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         if (due) {
                             TextButton(enabled = !busy, onClick = { act("Snoozed 1h") { api.snoozeAttention("reminder:${r.id}", 60) } }) {
-                                Text("Snooze", fontSize = 11.sp, color = Zinc400)
+                                Text("Snooze", fontSize = WbType.Caption, color = Zinc400)
                             }
                             TextButton(enabled = !busy, onClick = { act("Reminder done") { api.dismissAttention("reminder:${r.id}") } }) {
-                                Text("Done", fontSize = 11.sp, color = Zinc400)
+                                Text("Done", fontSize = WbType.Caption, color = Zinc400)
                             }
                         } else {
                             IconButton(enabled = !busy, onClick = { act("Reminder deleted") { api.deleteTskReminder(r.id) } }) {
@@ -1004,17 +1019,17 @@ private fun TaskDetailView(
                         if (t.status == "done") "Done tasks can't get new reminders."
                         else "None set. When one is due you get a desktop and phone alert.",
                         color = Zinc500,
-                        fontSize = 12.sp
+                        fontSize = WbType.Caption
                     )
                 }
                 if (composerOpen) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
                     WbCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = reminderNote,
                                 onValueChange = { reminderNote = it.take(300) },
-                                placeholder = { Text("What should it say? (optional)", fontSize = 12.sp) },
+                                placeholder = { Text("What should it say? (optional)", fontSize = WbType.Caption) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1022,15 +1037,15 @@ private fun TaskDetailView(
                                 Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Zinc400)
                             }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(WbSpace.sm))
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             reminderPresets().forEach { (label, at) ->
                                 OutlinedButton(
                                     enabled = !busy,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                                     onClick = {
                                         val note = reminderNote.trim()
                                         act("Reminder set") {
@@ -1039,7 +1054,7 @@ private fun TaskDetailView(
                                             composerOpen = false
                                         }
                                     }
-                                ) { Text(label, fontSize = 11.sp) }
+                                ) { Text(label, fontSize = WbType.Caption) }
                             }
                         }
                     }
@@ -1049,8 +1064,8 @@ private fun TaskDetailView(
             if (!t.notes.isNullOrBlank()) {
                 item {
                     WbCard {
-                        Text("Notes", color = Zinc400, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Notes", color = Zinc400, fontSize = WbType.Caption, fontWeight = WbType.Strong)
+                        Spacer(modifier = Modifier.height(WbSpace.xs))
                         MarkdownText(markdown = t.notes)
                     }
                 }
@@ -1063,10 +1078,11 @@ private fun TaskDetailView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = !busy) {
+                                .wbTapTarget()
+                                .clickable(enabled = !busy, role = Role.Checkbox) {
                                     act { api.updateTskStep(number, "toggle", step.shortId) }
                                 }
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = WbSpace.xs),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -1075,24 +1091,24 @@ private fun TaskDetailView(
                                 tint = if (step.done) Emerald400 else Zinc400,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(WbSpace.sm))
                             Text(
                                 text = step.text,
                                 color = if (step.done) Zinc500 else Zinc100,
-                                fontSize = 13.sp,
+                                fontSize = WbType.Body,
                                 textDecoration = if (step.done) TextDecoration.LineThrough else TextDecoration.None
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         VoiceOutlinedTextField(
                             value = newStep,
                             onValueChange = { newStep = it },
-                            placeholder = { Text("Add step…", fontSize = 12.sp) },
+                            placeholder = { Text("Add step…", fontSize = WbType.Caption) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -1106,9 +1122,9 @@ private fun TaskDetailView(
                                 }
                             },
                             enabled = !busy && newStep.isNotBlank(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = WbRadius.Small,
                             colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                        ) { Text("Add", fontSize = 12.sp) }
+                        ) { Text("Add", fontSize = WbType.Caption) }
                     }
                 }
             }
@@ -1124,26 +1140,26 @@ private fun TaskDetailView(
                                 if (block != null) "Answer the question…"
                                 else if (review != null) "Feedback for the agent…"
                                 else "Send reply to task…",
-                                fontSize = 12.sp
+                                fontSize = WbType.Caption
                             )
                         },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { sendToAgent = !sendToAgent }
+                        modifier = Modifier.clickable(role = Role.Checkbox) { sendToAgent = !sendToAgent }
                     ) {
                         Checkbox(
                             checked = sendToAgent,
                             onCheckedChange = { sendToAgent = it },
                             colors = CheckboxDefaults.colors(checkedColor = Indigo500, uncheckedColor = Zinc500)
                         )
-                        Text("Send to running agent", color = Zinc400, fontSize = 12.sp)
+                        Text("Send to running agent", color = Zinc400, fontSize = WbType.Caption)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(modifier = Modifier.height(WbSpace.xs))
+                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         Button(
                             onClick = {
                                 val text = reply.trim()
@@ -1154,9 +1170,9 @@ private fun TaskDetailView(
                                 }
                             },
                             enabled = !busy && reply.isNotBlank(),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = WbRadius.Small,
                             colors = ButtonDefaults.buttonColors(containerColor = Indigo500)
-                        ) { Text("Send Reply", fontSize = 12.sp) }
+                        ) { Text("Send reply", fontSize = WbType.Body) }
 
                         if (block != null || review != null) {
                             OutlinedButton(
@@ -1169,13 +1185,13 @@ private fun TaskDetailView(
                                     }
                                 },
                                 enabled = !busy && reply.isNotBlank(),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { Text("Reply & Resume", fontSize = 12.sp, color = Emerald400) }
+                                shape = WbRadius.Small
+                            ) { Text("Reply & Resume", fontSize = WbType.Caption, color = Emerald400) }
                         }
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(WbSpace.lg)) }
         }
     }
 }

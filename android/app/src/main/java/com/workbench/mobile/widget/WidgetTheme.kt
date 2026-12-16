@@ -286,7 +286,7 @@ fun EmptyState(
 }
 
 @Composable
-fun StatusNote(text: String, color: ColorProvider = WbTones.warning, size: TextUnit = 11.sp) {
+fun StatusNote(text: String, color: ColorProvider = WbTones.warning, size: TextUnit = 12.sp) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Dot(color, 6.dp)
         Spacer(GlanceModifier.width(6.dp))

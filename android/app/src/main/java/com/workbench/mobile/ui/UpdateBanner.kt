@@ -65,15 +65,15 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .background(accent.copy(alpha = 0.14f))
-            .padding(start = 14.dp, end = 4.dp),
+            .padding(start = WbSpace.lg, end = WbSpace.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         Text(
             text = if (failed) "Update failed: ${st.failedReason ?: "unknown error"}"
             else "Update v${st.pendingVersionName.orEmpty()} ready",
             color = Zinc100,
-            fontSize = 12.sp,
+            fontSize = WbType.Caption,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -82,8 +82,8 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
             onClick = {
                 if (failed) scope.launch { UpdateManager.retry(ctx) } else restartNowAction(ctx, scope)
             }
-        ) { Text(if (failed) "Retry" else "Restart now", color = accent, fontSize = 12.sp) }
-        IconButton(onClick = { dismissedKey = key }, modifier = Modifier.size(36.dp)) {
+        ) { Text(if (failed) "Retry" else "Restart now", color = accent, fontSize = WbType.Caption, fontWeight = WbType.Strong) }
+        IconButton(onClick = { dismissedKey = key }) {
             Icon(Icons.Default.Close, contentDescription = "Dismiss update banner", tint = Zinc400, modifier = Modifier.size(16.dp))
         }
     }
@@ -99,8 +99,8 @@ fun UpdateRestartDialog() {
     AlertDialog(
         onDismissRequest = { UpdateManager.dismissRestartPrompt() },
         containerColor = Zinc900,
-        title = { Text("Restart Workbench?", color = Zinc100) },
-        text = { Text("Dictation in progress will be lost. Restart anyway?", color = Zinc200) },
+        title = { Text("Restart Workbench?", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong) },
+        text = { Text("Dictation in progress will be lost. Restart anyway?", color = Zinc200, fontSize = WbType.Body) },
         confirmButton = {
             TextButton(onClick = {
                 scope.launch { UpdateManager.restartNow(ctx, force = true) }

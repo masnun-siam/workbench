@@ -79,6 +79,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -109,6 +113,11 @@ import com.workbench.mobile.ui.Indigo500
 import com.workbench.mobile.ui.Indigo600
 import com.workbench.mobile.ui.LoadingBox
 import com.workbench.mobile.ui.MarkdownText
+import com.workbench.mobile.ui.OnAccent
+import com.workbench.mobile.ui.WbRadius
+import com.workbench.mobile.ui.WbSpace
+import com.workbench.mobile.ui.WbType
+import com.workbench.mobile.ui.wbTapTarget
 import com.workbench.mobile.ui.Rose400
 import com.workbench.mobile.ui.Sky400
 import com.workbench.mobile.ui.WbCard
@@ -262,13 +271,13 @@ private fun CoordPill(
             .clip(RoundedCornerShape(999.dp))
             .background(color.copy(alpha = 0.14f))
             .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .padding(horizontal = WbSpace.sm, vertical = WbSpace.xxs)
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = WbType.Caption,
+            fontWeight = WbType.Strong,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -341,42 +350,42 @@ fun CoordinatorsListTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Filter by repo, run ID, source…", fontSize = 12.sp, color = Zinc500) },
+                placeholder = { Text("Filter by repo, run ID, source…", fontSize = WbType.Caption, color = Zinc500) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Zinc500, modifier = Modifier.size(16.dp)) },
                 trailingIcon = if (search.isNotEmpty()) {
                     {
                         IconButton(onClick = { search = "" }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Zinc400, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Zinc400, modifier = Modifier.size(15.dp))
                         }
                     }
                 } else null,
                 singleLine = true,
                 colors = wbTextFieldColors(),
-                shape = RoundedCornerShape(10.dp),
+                shape = WbRadius.Small,
                 modifier = Modifier.weight(1f)
             )
             Button(
                 onClick = { showNewDialog = true },
-                colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = OnAccent),
+                contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("New", fontSize = 12.sp)
+                Spacer(modifier = Modifier.width(WbSpace.xs))
+                Text("New", fontSize = WbType.Caption)
             }
             IconButton(
                 onClick = { scope.launch { loading = true; fetchRuns() } },
                 modifier = Modifier.size(48.dp)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh coordinators", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
         }
 
@@ -385,8 +394,8 @@ fun CoordinatorsListTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = WbSpace.lg, vertical = WbSpace.xs),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             FilterChipPill("All (${sortedRuns.size})", filter == "all") { filter = "all" }
             if (liveCount > 0) FilterChipPill("Live ($liveCount)", filter == "live") { filter = "live" }
@@ -397,19 +406,32 @@ fun CoordinatorsListTab(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp)
+                .padding(horizontal = WbSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm),
+            contentPadding = PaddingValues(top = WbSpace.sm, bottom = WbSpace.xl)
         ) {
-            if (error != null) item { ErrorBanner(error!!) }
+            if (error != null) item { ErrorBanner(error!!, onRetry = { scope.launch { loading = true; fetchRuns() } }) }
             if (loading && runs.isEmpty()) {
                 item { LoadingBox("Loading coordinators…") }
             } else if (filtered.isEmpty()) {
                 item {
-                    EmptyBox(
-                        if (runs.isEmpty()) "No coordinator-plus runs found on disk."
-                        else "No coordinator runs match this filter."
-                    )
+                    if (runs.isEmpty()) {
+                        EmptyBox(
+                            title = "No coordinator runs yet",
+                            subtitle = "Runs of coordinator-plus found on disk show up here.",
+                            icon = Icons.Default.Terminal,
+                            actionLabel = "New run",
+                            onAction = { showNewDialog = true }
+                        )
+                    } else {
+                        EmptyBox(
+                            title = "No runs match this filter",
+                            subtitle = "Try another filter or clear the search.",
+                            icon = Icons.Default.Search,
+                            actionLabel = if (search.isNotEmpty()) "Clear search" else null,
+                            onAction = if (search.isNotEmpty()) ({ search = "" }) else null
+                        )
+                    }
                 }
             } else {
                 items(filtered, key = { "coord-${it.repoDir}-${it.id}" }) { coord ->
@@ -473,14 +495,14 @@ private fun CoordinatorListCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(WbRadius.Medium)
             .background(if (needs > 0) Amber400.copy(alpha = 0.05f) else Zinc900)
             .border(
                 1.dp,
                 if (needs > 0) Amber400.copy(alpha = 0.4f) else Zinc800,
-                RoundedCornerShape(14.dp)
+                WbRadius.Medium
             )
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
@@ -491,8 +513,8 @@ private fun CoordinatorListCard(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = WbSpace.md, vertical = WbSpace.md),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -503,8 +525,8 @@ private fun CoordinatorListCard(
                     Text(
                         text = coord.repo.orEmpty().ifBlank { coord.repoDir },
                         color = Zinc100,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = WbType.Body,
+                        fontWeight = WbType.Strong,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -512,13 +534,13 @@ private fun CoordinatorListCard(
                         Text(
                             text = "product · ${coord.children.joinToString(", ") { it.name }}",
                             color = Zinc400,
-                            fontSize = 11.sp,
+                            fontSize = WbType.Caption,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(WbSpace.sm))
                 CoordPill(stateLabel, stateColor)
             }
 
@@ -526,17 +548,17 @@ private fun CoordinatorListCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 Text(
                     text = coord.id,
                     color = Zinc500,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
                     val dotCount = maxOf(maxSlots, working).coerceAtMost(8)
                     repeat(dotCount) { idx ->
@@ -547,11 +569,11 @@ private fun CoordinatorListCard(
                                 .background(if (idx < working) Emerald400 else Zinc700)
                         )
                     }
-                    Spacer(modifier = Modifier.width(2.dp))
+                    Spacer(modifier = Modifier.width(WbSpace.xxs))
                     Text(
                         text = "$working/${if (maxSlots > 0) maxSlots else "?"} slots",
                         color = Zinc400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -559,8 +581,8 @@ private fun CoordinatorListCard(
 
             // Metrics & Config Pills
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
             ) {
                 if (needs > 0) {
                     CoordPill("$needs need you", Amber400)
@@ -732,25 +754,26 @@ fun CoordinatorDetailView(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Zinc950)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Zinc200)
             }
-            Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(horizontal = WbSpace.xs)) {
                 Text(
                     text = currentRun?.repo.orEmpty().ifBlank { repoDir },
                     color = Zinc100,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = WbType.Body,
+                    fontWeight = WbType.Strong,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = "Run $runId",
                     color = Zinc500,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace
                 )
             }
@@ -758,7 +781,7 @@ fun CoordinatorDetailView(
                 onClick = { scope.launch { fetchAll() } },
                 modifier = Modifier.size(48.dp)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Zinc400, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh run", tint = Zinc400, modifier = Modifier.size(18.dp))
             }
         }
         HorizontalDivider(color = Zinc800)
@@ -768,8 +791,8 @@ fun CoordinatorDetailView(
             return
         }
         if (currentRun == null) {
-            Box(modifier = Modifier.padding(16.dp)) {
-                ErrorBanner(error ?: "Coordinator run not found.")
+            Box(modifier = Modifier.padding(WbSpace.lg)) {
+                ErrorBanner(error ?: "Coordinator run not found.", onRetry = { scope.launch { loading = true; fetchAll() } })
             }
             return
         }
@@ -810,24 +833,24 @@ fun CoordinatorDetailView(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(WbSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.md)
         ) {
             if (error != null) {
-                item(key = "err") { ErrorBanner(error!!) }
+                item(key = "err") { ErrorBanner(error!!, onRetry = { scope.launch { fetchAll() } }) }
             }
             if (sessionError != null) {
                 item(key = "sess-err") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(WbRadius.Small)
                             .background(Rose400.copy(alpha = 0.12f))
-                            .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .border(1.dp, Rose400.copy(alpha = 0.35f), WbRadius.Small)
+                            .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(sessionError!!, color = Rose400, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        Text(sessionError!!, color = Rose400, fontSize = WbType.Caption, modifier = Modifier.weight(1f))
                         IconButton(onClick = { sessionError = null }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Rose400, modifier = Modifier.size(14.dp))
                         }
@@ -838,25 +861,25 @@ fun CoordinatorDetailView(
             // 1. Header Card
             item(key = "header") {
                 WbCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         // Title + Live badge
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)) {
                                 Text(
                                     text = currentRun.repo.orEmpty().ifBlank { currentRun.repoDir },
                                     color = Zinc100,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = WbType.Heading,
+                                    fontWeight = WbType.Strong
                                 )
                                 if (currentRun.children.isNotEmpty()) {
                                     Text(
                                         text = "product run · ${currentRun.children.joinToString(", ") { it.name }}",
                                         color = Zinc400,
-                                        fontSize = 11.sp
+                                        fontSize = WbType.Caption
                                     )
                                 }
                                 Text(
@@ -865,14 +888,14 @@ fun CoordinatorDetailView(
                                         if (!currentRun.launchPath.isNullOrBlank()) append(" · ${currentRun.launchPath}")
                                     },
                                     color = Zinc500,
-                                    fontSize = 11.sp,
+                                    fontSize = WbType.Caption,
                                     fontFamily = FontFamily.Monospace
                                 )
                                 if (epicPrefix.isNotBlank()) {
-                                    Text("Epic: $epicPrefix", color = Zinc200, fontSize = 12.sp)
+                                    Text("Epic: $epicPrefix", color = Zinc200, fontSize = WbType.Caption)
                                 }
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(WbSpace.sm))
                             CoordPill(
                                 text = when {
                                     currentRun.isLive -> "● live (PID ${currentRun.loopPid ?: "?"})"
@@ -897,7 +920,7 @@ fun CoordinatorDetailView(
                                     onClick = { showPausePicker = true },
                                     enabled = !ctrlBusy,
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber400),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.sm),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     if (ctrlBusy) {
@@ -905,18 +928,18 @@ fun CoordinatorDetailView(
                                     } else {
                                         Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(14.dp))
                                     }
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text("Pause", fontSize = 12.sp)
+                                    Spacer(modifier = Modifier.width(WbSpace.xs))
+                                    Text("Pause", fontSize = WbType.Caption)
                                 }
                             }
                         } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.xs),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Terminal:", color = Zinc500, fontSize = 11.sp)
+                                    Text("Terminal:", color = Zinc500, fontSize = WbType.Caption)
                                     COORD_TERMINALS.forEach { (value, label) ->
                                         FilterChipPill(label, resumeTerminal == value) { resumeTerminal = value }
                                     }
@@ -928,33 +951,33 @@ fun CoordinatorDetailView(
                                     Button(
                                         onClick = { resumeRun() },
                                         enabled = !ctrlBusy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald400, contentColor = Zinc950),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = OnAccent),
+                                        contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.sm),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         if (ctrlBusy) {
-                                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Zinc950)
+                                            CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = OnAccent)
                                         } else {
                                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                                         }
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Resume", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                                        Text("Resume", fontSize = WbType.Caption, fontWeight = WbType.Strong)
                                     }
                                 }
                             }
                         }
 
                         if (!ctrlError.isNullOrBlank()) {
-                            Text(ctrlError!!, color = Rose400, fontSize = 11.sp)
+                            Text(ctrlError!!, color = Rose400, fontSize = WbType.Caption)
                         } else if (!ctrlInfo.isNullOrBlank()) {
-                            Text(ctrlInfo!!, color = Zinc400, fontSize = 11.sp)
+                            Text(ctrlInfo!!, color = Zinc400, fontSize = WbType.Caption)
                         }
 
                         // Coordinator Session strip
                         currentRun.coordinatorSession?.let { cs ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                             ) {
                                 CoordPill(
                                     text = "Coordinator session · ${if (cs.alive) "live" else "gone"}",
@@ -963,12 +986,12 @@ fun CoordinatorDetailView(
                                 if (cs.alive && !cs.ptyId.isNullOrBlank()) {
                                     OutlinedButton(
                                         onClick = { openSession(cs.ptyId) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(13.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Open terminal", fontSize = 11.sp)
+                                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                                        Text("Open terminal", fontSize = WbType.Caption)
                                     }
                                 }
                             }
@@ -976,14 +999,14 @@ fun CoordinatorDetailView(
 
                         // Slots + Poll Stats
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
                             ) {
-                                Text("Slots", color = Zinc400, fontSize = 11.sp)
+                                Text("Slots", color = Zinc400, fontSize = WbType.Caption)
                                 val dotCount = maxOf(maxSlots, usedSlots).coerceAtMost(8)
                                 repeat(dotCount) { idx ->
                                     Box(
@@ -996,7 +1019,7 @@ fun CoordinatorDetailView(
                                 Text(
                                     text = "$usedSlots/${if (maxSlots > 0) maxSlots else "?"}",
                                     color = Zinc200,
-                                    fontSize = 11.sp,
+                                    fontSize = WbType.Caption,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
@@ -1006,14 +1029,14 @@ fun CoordinatorDetailView(
                                 val pollAge = (effectiveNow - poll.last).coerceAtLeast(0)
                                 val nextIn = poll.every?.let { (it - (effectiveNow - poll.last)).coerceAtLeast(0) }
                                 val ok = poll.result == "ok"
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("poll #${poll.calls ?: 0}", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                                    Text("poll #${poll.calls ?: 0}", color = Zinc400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                                     Text(
                                         if (ok) "ok" else "FAILED",
                                         color = if (ok) Emerald400 else Rose400,
-                                        fontSize = 11.sp,
+                                        fontSize = WbType.Caption,
                                         fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = WbType.Strong
                                     )
                                     Text(
                                         buildString {
@@ -1021,19 +1044,19 @@ fun CoordinatorDetailView(
                                             if (currentRun.isLive && nextIn != null) append(" · next in ${fmtDur(nextIn)}")
                                         },
                                         color = Zinc400,
-                                        fontSize = 11.sp,
+                                        fontSize = WbType.Caption,
                                         fontFamily = FontFamily.Monospace
                                     )
                                 }
                             } else {
-                                Text("waiting for the first poll", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Text("waiting for the first poll", color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                             }
                         }
 
                         // Config Pills
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                         ) {
                             CoordPill(
                                 text = if (currentRun.config.autoMerge)
@@ -1060,27 +1083,27 @@ fun CoordinatorDetailView(
 
                         // Summary counters & source
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                         ) {
                             Text(
                                 text = "$needsCount need you",
                                 color = if (needsCount > 0) Amber400 else Zinc400,
-                                fontSize = 11.sp,
-                                fontWeight = if (needsCount > 0) FontWeight.SemiBold else FontWeight.Normal
+                                fontSize = WbType.Caption,
+                                fontWeight = if (needsCount > 0) WbType.Strong else WbType.Regular
                             )
-                            Text("·", color = Zinc700, fontSize = 11.sp)
-                            Text("${queued.size} queued", color = Zinc400, fontSize = 11.sp)
-                            Text("·", color = Zinc700, fontSize = 11.sp)
-                            Text("${blocked.size} blocked", color = Zinc400, fontSize = 11.sp)
-                            Text("·", color = Zinc700, fontSize = 11.sp)
-                            Text("$doneCount done", color = Zinc400, fontSize = 11.sp)
+                            Text("·", color = Zinc700, fontSize = WbType.Caption)
+                            Text("${queued.size} queued", color = Zinc400, fontSize = WbType.Caption)
+                            Text("·", color = Zinc700, fontSize = WbType.Caption)
+                            Text("${blocked.size} blocked", color = Zinc400, fontSize = WbType.Caption)
+                            Text("·", color = Zinc700, fontSize = WbType.Caption)
+                            Text("$doneCount done", color = Zinc400, fontSize = WbType.Caption)
                             if (!currentRun.config.source.isNullOrBlank()) {
-                                Text("·", color = Zinc700, fontSize = 11.sp)
+                                Text("·", color = Zinc700, fontSize = WbType.Caption)
                                 Text(
                                     text = "source ${currentRun.config.source}",
                                     color = Zinc500,
-                                    fontSize = 11.sp,
+                                    fontSize = WbType.Caption,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
@@ -1090,18 +1113,18 @@ fun CoordinatorDetailView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(WbRadius.Small)
                                     .background(Rose400.copy(alpha = 0.12f))
-                                    .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .border(1.dp, Rose400.copy(alpha = 0.35f), WbRadius.Small)
+                                    .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                             ) {
                                 Icon(Icons.Default.Lock, contentDescription = null, tint = Rose400, modifier = Modifier.size(14.dp))
                                 Text(
-                                    text = "LAUNCHES HELD: git pull failed · ${currentRun.pullHeld}",
+                                    text = "Launches held: git pull failed · ${currentRun.pullHeld}",
                                     color = Rose400,
-                                    fontSize = 11.sp
+                                    fontSize = WbType.Caption
                                 )
                             }
                         }
@@ -1136,11 +1159,11 @@ fun CoordinatorDetailView(
                 if (list.isNotEmpty()) {
                     item(key = "sec-hdr-${sec.key}") {
                         Text(
-                            text = "${sec.label.uppercase()} (${list.size})",
+                            text = "${sec.label} (${list.size})",
                             color = sec.color,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.7.sp
+                            fontSize = WbType.Body,
+                            fontWeight = WbType.Strong,
+                            modifier = Modifier.semantics { heading() }
                         )
                     }
                     items(list, key = { "iss-${sec.key}-${it.tag}#${it.number}" }) { issue ->
@@ -1159,43 +1182,43 @@ fun CoordinatorDetailView(
             if (queued.isNotEmpty() || currentRun.relaunch.isNotEmpty()) {
                 item(key = "queued-hdr") {
                     Text(
-                        text = "QUEUED (${queued.size + currentRun.relaunch.size})",
+                        text = "Queued (${queued.size + currentRun.relaunch.size})",
                         color = Indigo400,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp
-                    )
+                        fontSize = WbType.Body,
+                        fontWeight = WbType.Strong,
+                            modifier = Modifier.semantics { heading() }
+                        )
                 }
                 item(key = "queued-card") {
                     WbCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                             currentRun.relaunch.forEachIndexed { idx, n ->
                                 if (idx > 0) HorizontalDivider(color = Zinc800)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                                 ) {
-                                    Text("#$n", color = Cyan400, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                                    Text("(relaunch)", color = Zinc500, fontSize = 12.sp)
+                                    Text("#$n", color = Cyan400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace, fontWeight = WbType.Strong)
+                                    Text("(relaunch)", color = Zinc500, fontSize = WbType.Caption)
                                 }
                             }
                             queued.forEachIndexed { idx, q ->
                                 if (idx > 0 || currentRun.relaunch.isNotEmpty()) HorizontalDivider(color = Zinc800)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                                 ) {
                                     Text(
                                         "${q.tag}#${q.number}",
                                         color = Zinc200,
-                                        fontSize = 12.sp,
+                                        fontSize = WbType.Caption,
                                         fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Medium
+                                        fontWeight = WbType.Strong
                                     )
                                     Text(
                                         q.title,
                                         color = Zinc400,
-                                        fontSize = 12.sp,
+                                        fontSize = WbType.Caption,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -1212,33 +1235,33 @@ fun CoordinatorDetailView(
                 val visibleBlocked = if (showAllBlocked) blocked else blocked.take(6)
                 item(key = "blocked-hdr") {
                     Text(
-                        text = "BLOCKED / NOT READY (${blocked.size})",
+                        text = "Blocked / not ready (${blocked.size})",
                         color = Zinc400,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp
-                    )
+                        fontSize = WbType.Body,
+                        fontWeight = WbType.Strong,
+                            modifier = Modifier.semantics { heading() }
+                        )
                 }
                 item(key = "blocked-card") {
                     WbCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                             visibleBlocked.forEachIndexed { idx, q ->
                                 if (idx > 0) HorizontalDivider(color = Zinc800)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                                 ) {
                                     Text(
                                         "${q.tag}#${q.number}",
                                         color = Zinc200,
-                                        fontSize = 12.sp,
+                                        fontSize = WbType.Caption,
                                         fontFamily = FontFamily.Monospace
                                     )
                                     Text(
                                         q.title,
                                         color = Zinc400,
-                                        fontSize = 12.sp,
+                                        fontSize = WbType.Caption,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -1255,16 +1278,16 @@ fun CoordinatorDetailView(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
-                                        .clickable { showAllBlocked = !showAllBlocked }
-                                        .padding(vertical = 2.dp),
+                                        .clickable(role = Role.Button) { showAllBlocked = !showAllBlocked }
+                                        .padding(vertical = WbSpace.xxs),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = if (showAllBlocked) "Show fewer" else "Show all ${blocked.size} blocked",
                                         color = Indigo400,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
+                                        fontSize = WbType.Caption,
+                                        fontWeight = WbType.Strong
                                     )
                                 }
                             }
@@ -1277,16 +1300,16 @@ fun CoordinatorDetailView(
             currentRun.push?.let { push ->
                 item(key = "push-hdr") {
                     Text(
-                        text = "PUSH QUEUE (${if (currentRun.config.roundRobin) "ROUND-ROBIN" else "ARRIVAL ORDER"})",
+                        text = "Push queue (${if (currentRun.config.roundRobin) "round-robin" else "arrival order"})",
                         color = Zinc400,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp
-                    )
+                        fontSize = WbType.Body,
+                        fontWeight = WbType.Strong,
+                            modifier = Modifier.semantics { heading() }
+                        )
                 }
                 item(key = "push-card") {
                     WbCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
                             val pushingText = if (!push.ownerIssue.isNullOrBlank()) {
                                 buildString {
                                     append("#${push.ownerIssue}")
@@ -1294,7 +1317,7 @@ fun CoordinatorDetailView(
                                     if (push.ownerSince != null) append(" for ${fmtDur(effectiveNow - push.ownerSince)}")
                                 }
                             } else "nobody"
-                            Text("pushing $pushingText", color = Zinc200, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text("pushing $pushingText", color = Zinc200, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
 
                             val waitingText = if (push.waiting.isNotEmpty()) {
                                 push.waiting.joinToString(" · ") { arr ->
@@ -1303,7 +1326,7 @@ fun CoordinatorDetailView(
                                     if (t != null) "#$n ${fmtDur(effectiveNow - t)}" else "#$n"
                                 }
                             } else "none"
-                            Text("waiting $waitingText", color = Zinc400, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text("waiting $waitingText", color = Zinc400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
 
                             if (push.recent.isNotEmpty()) {
                                 val recentText = push.recent.joinToString(" · ") { arr ->
@@ -1312,7 +1335,7 @@ fun CoordinatorDetailView(
                                     val r = arr.getOrNull(2)?.jsonPrimitive?.contentOrNull.orEmpty()
                                     "${if (t != null) fmtEpochTimeOnly(t) else ""} #$n $r".trim()
                                 }
-                                Text("last $recentText", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Text("last $recentText", color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                             }
                         }
                     }
@@ -1321,25 +1344,25 @@ fun CoordinatorDetailView(
 
             // 7. Timeline Section (flat in LazyColumn — no nested verticalScroll fight)
             item(key = "timeline-hdr") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "TIMELINE (${filteredEvents.size})",
+                            text = "Timeline (${filteredEvents.size})",
                             color = Zinc400,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.7.sp
+                            fontSize = WbType.Body,
+                            fontWeight = WbType.Strong,
+                            modifier = Modifier.semantics { heading() }
                         )
                         FilterChipPill("Show polls", showPolls) { showPolls = !showPolls }
                     }
                     if (eventIssueKeys.isNotEmpty()) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             FilterChipPill("All issues", issueFilter.isBlank()) { issueFilter = "" }
                             eventIssueKeys.forEach { k ->
@@ -1354,14 +1377,18 @@ fun CoordinatorDetailView(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(WbRadius.Medium)
                         .background(Zinc950)
-                        .border(1.dp, Zinc800, RoundedCornerShape(12.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .border(1.dp, Zinc800, WbRadius.Medium)
+                        .padding(WbSpace.sm),
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     if (visibleEvents.isEmpty()) {
-                        Text("No events.", color = Zinc500, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        EmptyBox(
+                            title = "No events yet",
+                            subtitle = "Timeline entries appear as the run picks, launches and merges issues.",
+                            icon = Icons.Default.Schedule
+                        )
                     } else {
                         visibleEvents.forEach { ev ->
                             CoordinatorEventRow(ev)
@@ -1372,15 +1399,15 @@ fun CoordinatorDetailView(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .minimumInteractiveComponentSize()
-                                    .clickable { showAllEvents = !showAllEvents }
-                                    .padding(vertical = 4.dp),
+                                    .clickable(role = Role.Button) { showAllEvents = !showAllEvents }
+                                    .padding(vertical = WbSpace.xs),
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Text(
                                     text = if (showAllEvents) "Show fewer events" else "Show all ${filteredEvents.size} events",
                                     color = Indigo400,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontSize = WbType.Caption,
+                                    fontWeight = WbType.Strong
                                 )
                             }
                         }
@@ -1401,28 +1428,28 @@ fun CoordinatorDetailView(
 @Composable
 private fun CoordinatorEventRow(ev: CoordinatorEvent) {
     val timeStr = if (ev.time.length > 11) ev.time.substring(11) else ev.time
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xxs)) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(timeStr, color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            Text(timeStr, color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
             Text(
                 ev.kind,
                 color = eventColor(ev.kind),
-                fontSize = 10.sp,
+                fontSize = WbType.Caption,
                 fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = WbType.Strong
             )
             if (!ev.issue.isNullOrBlank()) {
-                Text("${ev.tag}#${ev.issue}", color = Zinc400, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("${ev.tag}#${ev.issue}", color = Zinc400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
             }
         }
         if (ev.message.isNotBlank()) {
             Text(
                 text = ev.message,
                 color = Zinc400,
-                fontSize = 10.5.sp,
+                fontSize = WbType.Caption,
                 fontFamily = FontFamily.Monospace,
                 lineHeight = 14.sp
             )
@@ -1466,37 +1493,37 @@ private fun CoordinatorIssueCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(WbRadius.Medium)
             .background(if (highlight) Amber400.copy(alpha = 0.06f) else Zinc900)
             .border(
                 1.dp,
                 if (highlight) Amber400.copy(alpha = 0.4f) else Zinc800,
-                RoundedCornerShape(12.dp)
+                WbRadius.Medium
             )
-            .padding(11.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .padding(WbSpace.md),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
     ) {
         // Header row: icon + ref/title + Open session button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
         ) {
             IssueSectionIcon(issue)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
                     verticalAlignment = Alignment.Top
                 ) {
                     Text(
                         text = ref,
                         color = if (!repo.isNullOrBlank()) Indigo400 else Zinc200,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = WbType.Caption,
+                        fontWeight = WbType.Strong,
                         fontFamily = FontFamily.Monospace,
                         textDecoration = if (!repo.isNullOrBlank()) TextDecoration.Underline else TextDecoration.None,
                         modifier = if (!repo.isNullOrBlank()) {
-                            Modifier.clickable {
+                            Modifier.wbTapTarget().clickable(role = Role.Button) {
                                 runCatching {
                                     context.startActivity(
                                         Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo/issues/${issue.number}"))
@@ -1509,7 +1536,7 @@ private fun CoordinatorIssueCard(
                         Text(
                             text = issue.title,
                             color = Zinc100,
-                            fontSize = 12.sp,
+                            fontSize = WbType.Body,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -1517,8 +1544,8 @@ private fun CoordinatorIssueCard(
 
                 // Stage bar + runtime + status pills
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.xs),
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
                     StageBar(issue.stage)
                     runtime?.let { (secs, running) ->
@@ -1552,12 +1579,12 @@ private fun CoordinatorIssueCard(
             if (liveSession && !issue.sessionId.isNullOrBlank()) {
                 OutlinedButton(
                     onClick = { onOpenSession(issue.sessionId) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(12.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Open", fontSize = 11.sp)
+                    Spacer(modifier = Modifier.width(WbSpace.xs))
+                    Text("Open", fontSize = WbType.Caption)
                 }
             }
         }
@@ -1569,28 +1596,28 @@ private fun CoordinatorIssueCard(
                     if (issue.jevWaiting != null) append(" (jev ${"%.2f".format(issue.jevWaiting)})")
                 },
                 color = Amber400,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(start = 24.dp)
+                fontSize = WbType.Caption,
+                modifier = Modifier.padding(start = WbSpace.xl)
             )
         }
 
         // PR & Grind row
         if (issue.pr != null || g != null) {
             FlowRow(
-                modifier = Modifier.padding(start = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                modifier = Modifier.padding(start = WbSpace.xl),
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.xs),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
             ) {
                 if (issue.pr != null) {
                     Text(
                         text = "PR #${issue.pr}",
                         color = Cyan400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = WbType.Strong,
                         textDecoration = if (!repo.isNullOrBlank()) TextDecoration.Underline else TextDecoration.None,
                         modifier = if (!repo.isNullOrBlank()) {
-                            Modifier.clickable {
+                            Modifier.wbTapTarget().clickable(role = Role.Button) {
                                 runCatching {
                                     context.startActivity(
                                         Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$repo/pull/${issue.pr}"))
@@ -1649,24 +1676,25 @@ private fun CoordinatorIssueCard(
             if (isDone && !msgOpen) {
                 Row(
                     modifier = Modifier
-                        .padding(start = 24.dp)
-                        .clickable { msgOpen = true },
+                        .padding(start = WbSpace.xl)
+                        .wbTapTarget()
+                        .clickable(role = Role.Button) { msgOpen = true },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
                     Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Zinc500, modifier = Modifier.size(14.dp))
-                    Text("Summary", color = Zinc500, fontSize = 11.sp)
+                    Text("Summary", color = Zinc500, fontSize = WbType.Caption)
                 }
             } else {
                 Column(
                     modifier = Modifier
-                        .padding(start = 24.dp)
+                        .padding(start = WbSpace.xl)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(WbRadius.Small)
                         .background(Zinc950.copy(alpha = 0.8f))
-                        .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .border(1.dp, Zinc800, WbRadius.Small)
+                        .padding(WbSpace.sm),
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
                     if (msgOpen) {
                         Box(modifier = Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
@@ -1676,17 +1704,18 @@ private fun CoordinatorIssueCard(
                         Text(
                             text = msg.take(400),
                             color = Zinc400,
-                            fontSize = 11.sp,
+                            fontSize = WbType.Caption,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { msgOpen = true }
+                            modifier = Modifier.clickable(role = Role.Button) { msgOpen = true }
                         )
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { msgOpen = !msgOpen },
+                            .wbTapTarget()
+                            .clickable(role = Role.Button) { msgOpen = !msgOpen },
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1699,7 +1728,7 @@ private fun CoordinatorIssueCard(
                         Text(
                             text = if (msgOpen) (if (isDone) "hide summary" else "show less") else "show more",
                             color = Zinc500,
-                            fontSize = 10.sp
+                            fontSize = WbType.Caption
                         )
                     }
                 }
@@ -1733,15 +1762,17 @@ private fun IssueSectionIcon(issue: CoordinatorIssue) {
         issue.section == "stopped" -> Icons.Default.Stop to Rose400
         else -> Icons.Default.Schedule to Zinc400
     }
-    Icon(icon, contentDescription = issueSectionLabel(issue), tint = tint, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+    Icon(icon, contentDescription = issueSectionLabel(issue), tint = tint, modifier = Modifier.padding(top = WbSpace.xxs).size(16.dp))
 }
 
 @Composable
 private fun StageBar(stage: Int) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(WbSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(vertical = 4.dp)
+        modifier = Modifier
+            .padding(vertical = WbSpace.xs)
+            .semantics { contentDescription = "Stage $stage of 5" }
     ) {
         for (idx in 0 until 5) {
             val color = when {
@@ -1790,19 +1821,19 @@ private fun CoordinatorProxyPanel(
     }
 
     WbCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 Icon(Icons.Default.Security, contentDescription = null, tint = Amber400, modifier = Modifier.size(16.dp))
-                Text("Proxy owner", color = Zinc100, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Proxy owner", color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
                 if (active != null) {
                     CoordPill("attached", Emerald400)
                 } else {
                     val sub = past.firstOrNull()?.let { "${it.status} ${fmtIsoAgo(it.detachedAt)}".trim() } ?: "not attached"
-                    Text(sub, color = Zinc500, fontSize = 11.sp)
+                    Text(sub, color = Zinc500, fontSize = WbType.Caption)
                 }
             }
 
@@ -1810,25 +1841,25 @@ private fun CoordinatorProxyPanel(
                 Text(
                     text = "terminal ${active.ptyId ?: "-"} · since ${fmtIsoWhen(active.attachedAt)} (${fmtIsoAgo(active.attachedAt)})",
                     color = Zinc400,
-                    fontSize = 11.sp,
+                    fontSize = WbType.Caption,
                     fontFamily = FontFamily.Monospace
                 )
             }
 
             // Action Buttons
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(WbSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.sm)
             ) {
                 if (!active?.ptyId.isNullOrBlank()) {
                     OutlinedButton(
                         onClick = { onOpenPty(active!!.ptyId!!) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Open proxy terminal", fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                        Text("Open proxy terminal", fontSize = WbType.Caption)
                     }
                 }
                 if (active != null) {
@@ -1845,12 +1876,12 @@ private fun CoordinatorProxyPanel(
                         },
                         enabled = busyAction == null,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Rose400),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        contentPadding = PaddingValues(horizontal = WbSpace.sm, vertical = WbSpace.xs),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Disconnect", fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                        Text("Disconnect", fontSize = WbType.Caption)
                     }
                 } else {
                     Button(
@@ -1865,25 +1896,25 @@ private fun CoordinatorProxyPanel(
                             }
                         },
                         enabled = view?.eligible == true && busyAction == null,
-                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = OnAccent),
+                        contentPadding = PaddingValues(horizontal = WbSpace.md, vertical = WbSpace.xs),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Attach", fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(WbSpace.xs))
+                        Text("Attach", fontSize = WbType.Caption)
                     }
                 }
             }
 
             if (!actionError.isNullOrBlank()) {
-                Text(actionError!!, color = Rose400, fontSize = 11.sp)
+                Text(actionError!!, color = Rose400, fontSize = WbType.Caption)
             }
             if (view != null && !view.eligible && active == null && !view.ineligibleReason.isNullOrBlank()) {
-                Text(view.ineligibleReason, color = Zinc500, fontSize = 11.sp)
+                Text(view.ineligibleReason, color = Zinc500, fontSize = WbType.Caption)
             }
             if (view != null && view.skippedLines > 0) {
-                Text("${view.skippedLines} unreadable log line(s) skipped.", color = Amber400, fontSize = 11.sp)
+                Text("${view.skippedLines} unreadable log line(s) skipped.", color = Amber400, fontSize = WbType.Caption)
             }
 
             // Decisions (collapsed to latest + any held by default so Issues stay immediately visible)
@@ -1894,28 +1925,29 @@ private fun CoordinatorProxyPanel(
                     val heldOnes = view.decisions.filter { it.decision == "hold" }
                     (heldOnes + view.decisions.take(1)).distinctBy { "${it.proxyId}/${it.id}" }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showAllDecisions = !showAllDecisions },
+                            .wbTapTarget()
+                            .clickable(role = Role.Button) { showAllDecisions = !showAllDecisions },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "DECISIONS (${view.decisions.size})",
-                            color = Zinc500,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp
+                            "Decisions (${view.decisions.size})",
+                            color = Zinc400,
+                            fontSize = WbType.Body,
+                            fontWeight = WbType.Strong,
+                            modifier = Modifier.semantics { heading() }
                         )
                         if (view.decisions.size > visibleDecisions.size || showAllDecisions) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WbSpace.xxs)) {
                                 Text(
                                     text = if (showAllDecisions) "Collapse" else "Show all ${view.decisions.size}",
                                     color = Indigo400,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontSize = WbType.Caption,
+                                    fontWeight = WbType.Strong
                                 )
                                 Icon(
                                     if (showAllDecisions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -1931,29 +1963,29 @@ private fun CoordinatorProxyPanel(
                     }
                 }
             } else if (view != null) {
-                Text("No proxy decisions yet.", color = Zinc500, fontSize = 11.sp)
+                Text("No proxy decisions yet.", color = Zinc500, fontSize = WbType.Caption)
             }
 
             // Previous Attachments
             if (past.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                     Text(
-                        "PREVIOUS ATTACHMENTS",
-                        color = Zinc500,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp
+                        "Previous attachments",
+                        color = Zinc400,
+                        fontSize = WbType.Body,
+                        fontWeight = WbType.Strong,
+                        modifier = Modifier.semantics { heading() }
                     )
                     past.forEach { a ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(WbRadius.Small)
                                 .background(Zinc950.copy(alpha = 0.7f))
-                                .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                .border(1.dp, Zinc800, WbRadius.Small)
+                                .padding(horizontal = WbSpace.sm, vertical = WbSpace.sm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                         ) {
                             CoordPill(
                                 a.status,
@@ -1964,7 +1996,7 @@ private fun CoordinatorProxyPanel(
                                 }
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(shortId(a.id), color = Zinc200, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Text(shortId(a.id), color = Zinc200, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                                 Text(
                                     buildString {
                                         append(fmtIsoWhen(a.attachedAt))
@@ -1972,7 +2004,7 @@ private fun CoordinatorProxyPanel(
                                         if (!a.detachReason.isNullOrBlank()) append(" · ${a.detachReason}")
                                     },
                                     color = Zinc500,
-                                    fontSize = 10.sp
+                                    fontSize = WbType.Caption
                                 )
                             }
                             IconButton(
@@ -1980,7 +2012,7 @@ private fun CoordinatorProxyPanel(
                                 enabled = busyAction == null,
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Zinc500, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.Delete, contentDescription = "Delete attachment", tint = Zinc500, modifier = Modifier.size(15.dp))
                             }
                         }
                     }
@@ -1993,8 +2025,8 @@ private fun CoordinatorProxyPanel(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = Zinc900,
-            title = { Text("Delete proxy attachment?", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("Delete proxy attachment ${shortId(att.id)} and its decision log?", color = Zinc400, fontSize = 13.sp) },
+            title = { Text("Delete proxy attachment?", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() }) },
+            text = { Text("Delete proxy attachment ${shortId(att.id)} and its decision log?", color = Zinc400, fontSize = WbType.Body) },
             confirmButton = {
                 TextButton(onClick = {
                     val id = att.id
@@ -2028,42 +2060,42 @@ private fun ProxyDecisionCard(d: ProxyDecision, attachmentLabel: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
+            .clip(WbRadius.Small)
             .background(if (hold) Amber400.copy(alpha = 0.08f) else Zinc950.copy(alpha = 0.7f))
-            .border(1.dp, if (hold) Amber400.copy(alpha = 0.35f) else Zinc800, RoundedCornerShape(9.dp))
-            .padding(9.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .border(1.dp, if (hold) Amber400.copy(alpha = 0.35f) else Zinc800, WbRadius.Small)
+            .padding(WbSpace.sm),
+        verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(d.issue ?: "-", color = Indigo400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm), verticalAlignment = Alignment.CenterVertically) {
+                Text(d.issue ?: "-", color = Indigo400, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace, fontWeight = WbType.Strong)
                 if (!d.pr.isNullOrBlank()) {
-                    Text("PR ${d.pr}", color = Zinc500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    Text("PR ${d.pr}", color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                 }
             }
             Text(
                 fmtIsoAgo(d.receivedAt).ifBlank { fmtIsoWhen(d.receivedAt) },
                 color = Zinc500,
-                fontSize = 10.sp
+                fontSize = WbType.Caption
             )
         }
-        Text(d.question, color = Zinc200, fontSize = 12.sp)
+        Text(d.question, color = Zinc200, fontSize = WbType.Caption)
         if (!d.askerRec.isNullOrBlank()) {
-            Text("asker rec: ${d.askerRec}", color = Zinc500, fontSize = 10.sp)
+            Text("asker rec: ${d.askerRec}", color = Zinc500, fontSize = WbType.Caption)
         }
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(WbSpace.xs),
+            verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
         ) {
             Text(
                 text = if (hold) "hold for owner" else d.decision,
                 color = if (hold) Amber400 else Emerald400,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = WbType.Caption,
+                fontWeight = WbType.Strong
             )
             if (againstRec) CoordPill("against rec", Rose400)
             if (opusOverride) CoordPill("Opus override", Fuchsia400)
@@ -2076,14 +2108,14 @@ private fun ProxyDecisionCard(d: ProxyDecision, attachmentLabel: String) {
             Text(
                 text = "opus: ${d.opus}",
                 color = Fuchsia400,
-                fontSize = 10.5.sp,
+                fontSize = WbType.Caption,
                 fontFamily = FontFamily.Monospace
             )
         }
         if (d.why.isNotBlank()) {
-            Text(d.why, color = Zinc400, fontSize = 11.sp)
+            Text(d.why, color = Zinc400, fontSize = WbType.Caption)
         }
-        Text(attachmentLabel, color = Zinc500, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+        Text(attachmentLabel, color = Zinc500, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
     }
 }
 
@@ -2099,42 +2131,42 @@ private fun PauseModeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Zinc900,
-        title = { Text("Pause this run", color = Zinc100, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        title = { Text("Pause this run", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() }) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(WbRadius.Small)
                         .background(Rose400.copy(alpha = 0.1f))
-                        .border(1.dp, Rose400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .clickable { onPick("all") }
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                        .border(1.dp, Rose400.copy(alpha = 0.35f), WbRadius.Small)
+                        .clickable(role = Role.Button) { onPick("all") }
+                        .padding(WbSpace.md),
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
-                    Text("Pause all now", color = Rose400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Pause all now", color = Rose400, fontSize = WbType.Body, fontWeight = WbType.Strong)
                     Text(
                         "Stops the loop and presses Esc in every open session (implement and pr-grind). Each stops its current turn; panes stay open. Resume tells them to continue.",
                         color = Zinc400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         lineHeight = 15.sp
                     )
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(WbRadius.Small)
                         .background(Amber400.copy(alpha = 0.1f))
-                        .border(1.dp, Amber400.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .clickable { onPick("next") }
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                        .border(1.dp, Amber400.copy(alpha = 0.35f), WbRadius.Small)
+                        .clickable(role = Role.Button) { onPick("next") }
+                        .padding(WbSpace.md),
+                    verticalArrangement = Arrangement.spacedBy(WbSpace.xs)
                 ) {
-                    Text("Pause from the next ones", color = Amber400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Pause from the next ones", color = Amber400, fontSize = WbType.Body, fontWeight = WbType.Strong)
                     Text(
                         "Stops the loop only. Open sessions keep working, but nothing new launches, no session is woken and nothing is merged until you resume.",
                         color = Zinc400,
-                        fontSize = 11.sp,
+                        fontSize = WbType.Caption,
                         lineHeight = 15.sp
                     )
                 }
@@ -2250,19 +2282,19 @@ private fun NewCoordinatorDialog(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .heightIn(max = 680.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(WbRadius.Large)
                 .background(Zinc950)
-                .border(1.dp, Zinc800, RoundedCornerShape(16.dp))
+                .border(1.dp, Zinc800, WbRadius.Large)
         ) {
             // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = WbSpace.lg, vertical = WbSpace.md),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("New coordinator-plus run", color = Zinc100, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("New coordinator-plus run", color = Zinc100, fontSize = WbType.Heading, fontWeight = WbType.Strong, modifier = Modifier.semantics { heading() })
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Zinc400, modifier = Modifier.size(18.dp))
                 }
@@ -2274,15 +2306,15 @@ private fun NewCoordinatorDialog(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(WbSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(WbSpace.md)
             ) {
                 // Project picker
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Project (sessions launch here)", color = Zinc400, fontSize = 11.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("Project (sessions launch here)", color = Zinc400, fontSize = WbType.Caption)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         projects.forEach { p ->
                             FilterChipPill(
@@ -2296,8 +2328,8 @@ private fun NewCoordinatorDialog(
                 OutlinedTextField(
                     value = source,
                     onValueChange = { source = it },
-                    label = { Text("Source", fontSize = 12.sp) },
-                    placeholder = { Text("Issues search, board view, milestone, label, epic link or #", fontSize = 11.sp, color = Zinc500) },
+                    label = { Text("Source", fontSize = WbType.Caption) },
+                    placeholder = { Text("Issues search, board view, milestone, label, epic link or #", fontSize = WbType.Caption, color = Zinc500) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -2306,17 +2338,17 @@ private fun NewCoordinatorDialog(
                 OutlinedTextField(
                     value = destination,
                     onValueChange = { destination = it },
-                    label = { Text("Destination (optional)", fontSize = 12.sp) },
-                    placeholder = { Text("Board view (blank: last one for this repo)", fontSize = 11.sp, color = Zinc500) },
+                    label = { Text("Destination (optional)", fontSize = WbType.Caption) },
+                    placeholder = { Text("Board view (blank: last one for this repo)", fontSize = WbType.Caption, color = Zinc500) },
                     singleLine = true,
                     colors = wbTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 // Max parallel sessions
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Parallel sessions", color = Zinc400, fontSize = 11.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("Parallel sessions", color = Zinc400, fontSize = WbType.Caption)
+                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         (1..5).forEach { n ->
                             FilterChipPill("$n", maxSlots == n) { maxSlots = n }
                         }
@@ -2324,9 +2356,9 @@ private fun NewCoordinatorDialog(
                 }
 
                 // pr-grind
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("pr-grind", color = Zinc400, fontSize = 11.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("pr-grind", color = Zinc400, fontSize = WbType.Caption)
+                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         listOf("off" to "Off", "simple" to "Simple", "full" to "Full").forEach { (v, lbl) ->
                             FilterChipPill(lbl, grind == v) { grind = v }
                         }
@@ -2334,11 +2366,11 @@ private fun NewCoordinatorDialog(
                 }
 
                 // Auto-merge
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Auto-merge", color = Zinc400, fontSize = 11.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("Auto-merge", color = Zinc400, fontSize = WbType.Caption)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         listOf(
                             "off" to "Off",
@@ -2354,25 +2386,25 @@ private fun NewCoordinatorDialog(
                     if (autoMerge) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { upToDate = !upToDate }
+                            modifier = Modifier.clickable(role = Role.Checkbox) { upToDate = !upToDate }
                         ) {
                             Checkbox(
                                 checked = upToDate,
                                 onCheckedChange = { upToDate = it },
                                 colors = CheckboxDefaults.colors(checkedColor = Indigo500, uncheckedColor = Zinc500)
                             )
-                            Text("Require up to date with base before merging", color = Zinc200, fontSize = 12.sp)
+                            Text("Require up to date with base before merging", color = Zinc200, fontSize = WbType.Caption)
                         }
                     }
                     if (gateNeedsGrind) {
-                        Text("Merge gate \"$autoMergeGate\" needs pr-grind; init turns grind on (simple).", color = Amber400, fontSize = 11.sp)
+                        Text("Merge gate \"$autoMergeGate\" needs pr-grind; init turns grind on (simple).", color = Amber400, fontSize = WbType.Caption)
                     }
                 }
 
                 // Push queue
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Push queue", color = Zinc400, fontSize = 11.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("Push queue", color = Zinc400, fontSize = WbType.Caption)
+                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
                         listOf("off" to "Off", "on" to "On", "rr" to "Round-robin").forEach { (v, lbl) ->
                             FilterChipPill(lbl, pushMode == v) { pushMode = v }
                         }
@@ -2380,11 +2412,11 @@ private fun NewCoordinatorDialog(
                 }
 
                 // Terminal
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Terminal for sessions", color = Zinc400, fontSize = 11.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {
+                    Text("Terminal for sessions", color = Zinc400, fontSize = WbType.Caption)
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                     ) {
                         COORD_TERMINALS.forEach { (v, lbl) ->
                             FilterChipPill(lbl, terminal == v) { terminal = v }
@@ -2395,7 +2427,7 @@ private fun NewCoordinatorDialog(
                 // Attach proxy owner
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable(enabled = proxyEligible) { attachProxy = !attachProxy }
+                    modifier = Modifier.clickable(enabled = proxyEligible, role = Role.Checkbox) { attachProxy = !attachProxy }
                 ) {
                     Checkbox(
                         checked = proxyOn,
@@ -2407,20 +2439,20 @@ private fun NewCoordinatorDialog(
                         text = if (proxyEligible) "Attach proxy owner (Claude answers owner questions)"
                         else "Attach proxy owner (needs Herdr terminal)",
                         color = if (proxyEligible) Zinc200 else Zinc500,
-                        fontSize = 12.sp
+                        fontSize = WbType.Caption
                     )
                 }
 
                 if (error.isNotBlank()) ErrorBanner(error)
 
                 result?.startError?.takeIf { it.isNotBlank() }?.let {
-                    Text("Run created but loop did not start: $it\nUse Resume on the run to retry.", color = Amber400, fontSize = 11.sp)
+                    Text("Run created but loop did not start: $it\nUse Resume on the run to retry.", color = Amber400, fontSize = WbType.Caption)
                 }
                 result?.coordinatorSessionError?.takeIf { it.isNotBlank() }?.let {
-                    Text("Coordinator session did not start: $it", color = Amber400, fontSize = 11.sp)
+                    Text("Coordinator session did not start: $it", color = Amber400, fontSize = WbType.Caption)
                 }
                 result?.proxyError?.takeIf { it.isNotBlank() }?.let {
-                    Text("Proxy owner did not attach: $it", color = Amber400, fontSize = 11.sp)
+                    Text("Proxy owner did not attach: $it", color = Amber400, fontSize = WbType.Caption)
                 }
 
                 result?.output?.takeIf { it.isNotBlank() }?.let { out ->
@@ -2428,13 +2460,13 @@ private fun NewCoordinatorDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 200.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(WbRadius.Small)
                             .background(Zinc900)
-                            .border(1.dp, Zinc800, RoundedCornerShape(8.dp))
-                            .padding(8.dp)
+                            .border(1.dp, Zinc800, WbRadius.Small)
+                            .padding(WbSpace.sm)
                             .verticalScroll(rememberScrollState())
                     ) {
-                        Text(out, color = Zinc200, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                        Text(out, color = Zinc200, fontSize = WbType.Caption, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
@@ -2445,31 +2477,33 @@ private fun NewCoordinatorDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = WbSpace.lg, vertical = WbSpace.sm),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     onClick = { submit(true) },
-                    enabled = busy.isBlank() && source.isNotBlank() && projectId.isNotBlank()
+                    enabled = busy.isBlank() && source.isNotBlank() && projectId.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     if (busy == "plan") {
                         CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Zinc200)
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                     }
-                    Text("Preview plan", fontSize = 12.sp)
+                    Text("Preview plan", fontSize = WbType.Caption)
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(WbSpace.sm))
                 Button(
                     onClick = { submit(false) },
                     enabled = busy.isBlank() && planned,
-                    colors = ButtonDefaults.buttonColors(containerColor = Indigo600)
+                    colors = ButtonDefaults.buttonColors(containerColor = Indigo600, contentColor = OnAccent),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     if (busy == "create") {
-                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = Color.White)
-                        Spacer(modifier = Modifier.width(6.dp))
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp, color = OnAccent)
+                        Spacer(modifier = Modifier.width(WbSpace.sm))
                     }
-                    Text("Create & start", fontSize = 12.sp)
+                    Text("Create & start", fontSize = WbType.Caption)
                 }
             }
         }
