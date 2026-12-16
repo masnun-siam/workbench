@@ -219,6 +219,9 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             .await?
         }
         "tasks_list" => tasks_list(state, args).await?,
+        "mail_read" => crate::services::amail::run(crate::services::amail::read_args(args)?).await?,
+        "mail_organise" => crate::services::amail::run(crate::services::amail::organise_args(args)?).await?,
+        "mail_send" => crate::services::amail::run(crate::services::amail::send_args(args)?).await?,
         "coordinator_status" => json!({
             "runs": coordinator_runs_with_proxy(state).await?,
             "defaults": js(runs::coordinator_defaults().await)?,
@@ -849,6 +852,20 @@ pub fn summarize(name: &str, args: &Value) -> String {
             "complete_saved" => format!("Complete Slack Later item {} in {}", s("ts"), s("channel")),
             a => format!("Run slack_message_act '{a}'"),
         },
+        "mail_send" => {
+            let to = args.get("to").map(|v| match v {
+                Value::Array(a) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+                other => other.as_str().unwrap_or("?").to_string(),
+            }).unwrap_or_else(|| "?".into());
+            let n_ids = args.get("ids").and_then(Value::as_array).map(Vec::len).unwrap_or_else(|| usize::from(str_arg(args, "id").is_some()));
+            match s("action").as_str() {
+                "send" => format!("Send email to {to}: \"{}\" — \"{}\"", clip(s("subject")), clip(s("body"))),
+                "reply" => format!("Reply{} to email {}: \"{}\"", if args.get("all").and_then(Value::as_bool).unwrap_or(false) { " all" } else { "" }, s("id"), clip(s("body"))),
+                "forward" => format!("Forward email {} to {to}: \"{}\"", s("id"), clip(s("body"))),
+                "delete" => format!("Move {n_ids} email(s) to Trash"),
+                a => format!("Run mail_send '{a}'"),
+            }
+        }
         "slack_react" => format!("React :{}: to Slack message {} in {}", s("emoji").trim_matches(':'), s("ts"), s("channel")),
         "dispatch" => match s("kind").as_str() {
             "batch" => format!(
