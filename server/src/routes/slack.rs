@@ -636,3 +636,37 @@ pub async fn complete_saved(
         .map_err(|e| AppError::BadGateway(e.to_string()))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CanvasListQuery {
+    pub channel: Option<String>,
+}
+
+/// Canvases visible to the user, or shared in one channel.
+pub async fn list_canvases(
+    Query(q): Query<CanvasListQuery>,
+) -> AppResult<Json<Vec<slack_ops::SlackCanvas>>> {
+    slack_ops::canvas_list(q.channel.as_deref())
+        .await
+        .map(Json)
+        .map_err(|e| AppError::BadGateway(e.to_string()))
+}
+
+/// One canvas as Markdown (import only).
+pub async fn get_canvas(Path(id): Path<String>) -> AppResult<Json<slack_ops::SlackCanvasContent>> {
+    if id.trim().is_empty() {
+        return Err(AppError::BadRequest("id is required".to_string()));
+    }
+    slack_ops::canvas_read(id.trim())
+        .await
+        .map(Json)
+        .map_err(|e| AppError::BadGateway(e.to_string()))
+}
+
+/// Stored slackcli workspaces for the Settings picker (no token fields).
+pub async fn list_workspaces() -> AppResult<Json<Vec<slack_ops::SlackWorkspace>>> {
+    slack_ops::list_workspaces()
+        .await
+        .map(Json)
+        .map_err(|e| AppError::BadGateway(e.to_string()))
+}

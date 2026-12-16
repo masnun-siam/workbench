@@ -1,9 +1,9 @@
 // @ui-tokens
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileText, Loader2, MessagesSquare, RefreshCw, Send, SmilePlus } from "lucide-react";
+import { ArrowLeft, BookOpen, FileText, Loader2, MessagesSquare, RefreshCw, Send, SmilePlus } from "lucide-react";
 import { api } from "../api";
-import type { SlackFile, SlackMessage } from "../types";
+import type { SlackCanvas, SlackFile, SlackMessage } from "../types";
 import { openHref } from "../lib/urlState";
 import { useToast } from "../lib/toast";
 import { SlackChannelSearch } from "./SlackChannelSearch";
@@ -35,6 +35,36 @@ export function SlackChannelBrowser() {
   const [reactingKey, setReactingKey] = useState<string | null>(null);
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [customEmoji, setCustomEmoji] = useState("");
+  const [showCanvases, setShowCanvases] = useState(false);
+  const [importing, setImporting] = useState<string | null>(null);
+
+  const canvases = useQuery({
+    queryKey: ["slack-canvases", channel?.id ?? ""],
+    queryFn: () => api.slackCanvases(channel!.id),
+    enabled: Boolean(channel) && showCanvases,
+    retry: false,
+  });
+
+  const importCanvas = async (c: SlackCanvas) => {
+    if (importing) return;
+    setImporting(c.id);
+    try {
+      const content = await api.slackCanvas(c.id);
+      const note = await api.createQuickNote({
+        title: content.title || c.title,
+        body: content.markdown,
+        context: { label: "Slack canvas" },
+      });
+      toast.info("Canvas saved as a Quick Note", {
+        label: "Open note",
+        onClick: () => openHref(`/?tab=quick-notes&note=${encodeURIComponent(note.id)}`),
+      });
+    } catch (e) {
+      toast.error(`Canvas: ${e instanceof Error ? e.message : String(e)}`, () => importCanvas(c));
+    } finally {
+      setImporting(null);
+    }
+  };
 
   const queryKey = ["slack-conversation", channel?.id ?? "", thread?.ts ?? ""];
   const conv = useQuery({
@@ -48,6 +78,7 @@ export function SlackChannelBrowser() {
     setChannel({ id, label });
     setThread(null);
     setError("");
+    setShowCanvases(false);
   };
 
   const react = async (m: SlackMessage, emoji: string) => {
@@ -147,12 +178,48 @@ export function SlackChannelBrowser() {
               </span>
             </div>
             <button
+              onClick={() => setShowCanvases((v) => !v)}
+              aria-pressed={showCanvases}
+              className="control inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
+            >
+              <BookOpen aria-hidden className="h-3 w-3" /> Canvases
+            </button>
+            <button
               onClick={() => conv.refetch()}
               className="control inline-flex items-center gap-1 text-caption text-accent hover:text-accent"
             >
               <RefreshCw aria-hidden className={`h-3 w-3 ${conv.isFetching ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
+
+          {showCanvases && (
+            <div className="divide-y divide-line rounded-lg border border-line bg-surface text-caption">
+              {canvases.isLoading && (
+                <div className="flex items-center gap-2 p-3 text-fg-muted">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading canvases…
+                </div>
+              )}
+              {canvases.error && (
+                <ErrorState message="Couldn't list canvases for this channel." onRetry={() => canvases.refetch()} />
+              )}
+              {!canvases.isLoading && !canvases.error && (canvases.data ?? []).length === 0 && (
+                <div className="p-3 text-fg-muted">No canvases in this channel.</div>
+              )}
+              {(canvases.data ?? []).map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <span className="min-w-0 truncate font-medium text-fg">{c.title}</span>
+                  <button
+                    onClick={() => importCanvas(c)}
+                    disabled={importing !== null}
+                    className="control inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-raised px-1.5 text-accent hover:bg-line disabled:opacity-50"
+                  >
+                    {importing === c.id ? <Loader2 aria-hidden className="h-3 w-3 animate-spin" /> : <FileText aria-hidden className="h-3 w-3" />}
+                    Import to Quick Note
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="max-h-[420px] divide-y divide-line overflow-y-auto rounded-lg border border-line bg-surface">
             {conv.isLoading && (

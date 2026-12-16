@@ -80,6 +80,9 @@ import type {
   SlackMessageHit,
   SlackSavedItem,
   SlackTranscript,
+  SlackCanvas,
+  SlackCanvasContent,
+  SlackWorkspace,
   SlackTemplate,
   TskReminder,
   TskTask,
@@ -922,6 +925,10 @@ export const api = {
     req<SlackMessageHit[]>(`/api/slack/search/messages?q=${encodeURIComponent(q)}`),
   slackTranscript: (file: string) =>
     req<SlackTranscript>(`/api/slack/transcript?file=${encodeURIComponent(file)}`),
+  slackCanvases: (channel?: string) =>
+    req<SlackCanvas[]>(`/api/slack/canvases${channel ? `?channel=${encodeURIComponent(channel)}` : ""}`),
+  slackCanvas: (id: string) => req<SlackCanvasContent>(`/api/slack/canvases/${encodeURIComponent(id)}`),
+  slackWorkspaces: () => req<SlackWorkspace[]>("/api/slack/workspaces"),
   slackSaved: () => req<SlackSavedItem[]>("/api/slack/saved"),
   saveSlackForLater: (channel: string, ts: string, due?: string) =>
     req<{ ok: boolean }>("/api/slack/saved", { method: "POST", body: JSON.stringify({ channel, ts, due }) }),

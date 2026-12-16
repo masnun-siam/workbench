@@ -217,6 +217,9 @@ pub struct WorkbenchSettings {
     /// Marking a Slack Sweep item done also marks its conversation read in Slack.
     #[serde(default = "default_true")]
     pub slack_mark_read_on_done: bool,
+    /// Slack workspace (id or name) every slackcli call uses. Empty: slackcli's stored default.
+    #[serde(default)]
+    pub slack_workspace: String,
     /// Ollama embedding model; changing it re-embeds the whole vault.
     #[serde(default = "default_vault_rag_model")]
     pub vault_rag_model: String,
@@ -444,6 +447,7 @@ impl Default for WorkbenchSettings {
             dictation: DictationSettings::default(),
             vault_rag_enabled: true,
             slack_mark_read_on_done: true,
+            slack_workspace: String::new(),
             vault_rag_model: default_vault_rag_model(),
             vault_rag_ollama_url: default_vault_rag_ollama_url(),
             vault_rag_exclude: Vec::new(),

@@ -39,11 +39,45 @@ export interface BrewPackage {
   pinned: boolean;
 }
 
+export interface SlackcliHealth {
+  installed: boolean;
+  version?: string | null;
+  /** null while unknown. */
+  auth_ok?: boolean | null;
+  workspace_name?: string | null;
+  user_id?: string | null;
+  auth_type?: string | null;
+  /** null when the update check could not reach GitHub. */
+  update_available?: boolean | null;
+  latest_version?: string | null;
+}
+
+export interface SlackWorkspace {
+  id: string;
+  name: string;
+  auth_type: string;
+  is_default: boolean;
+}
+
+export interface SlackCanvas {
+  id: string;
+  title: string;
+  edited_at?: number | null;
+  permalink?: string | null;
+}
+
+export interface SlackCanvasContent {
+  id: string;
+  title: string;
+  markdown: string;
+}
+
 export interface HealthResponse {
   ok: boolean;
   auth_required: boolean;
   active_runs: number;
   tools: CliToolStatus[];
+  slackcli?: SlackcliHealth;
 }
 
 export interface WorkbenchSettings {
@@ -61,6 +95,8 @@ export interface WorkbenchSettings {
   auto_end_idle_sessions?: boolean;
   /** Marking a Slack Sweep item done also marks its conversation read in Slack (default true). */
   slack_mark_read_on_done?: boolean;
+  /** Slack workspace id or name every slackcli call uses; empty = slackcli's stored default. */
+  slack_workspace?: string;
   auto_end_idle_minutes?: number;
   /** `<endpoint>/<model>` opencode runs use when the run picks no model; empty = opencode's own default. */
   opencode_default_model?: string;

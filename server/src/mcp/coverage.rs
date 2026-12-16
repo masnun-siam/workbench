@@ -102,6 +102,8 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
     ("POST /api/slack/send", "slack_send"),
     ("GET /api/slack/history", "slack_read"),
     ("GET /api/slack/conversation", "slack_read"),
+    ("GET /api/slack/canvases", "slack_read"),
+    ("GET /api/slack/canvases/{id}", "slack_read"),
     ("POST /api/slack/react", "slack_react"),
     ("POST /api/slack/draft", "slack_draft"),
     ("POST /api/slack/mark-read", "slack_message_act"),
@@ -135,6 +137,7 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
 pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("GET /api/ping", "Lightweight mobile route-probing ping"),
     ("GET /api/connection-info", "UI-only mobile QR pairing routes and bearer token"),
+    ("GET /api/slack/workspaces", "UI-only Settings workspace picker"),
     ("GET /api/slack/directory", "UI-only Slack recipient picker cache"),
     ("POST /api/slack/directory/refresh", "UI-only Slack recipient picker cache refresh"),
     ("GET /api/coordinator-runs/{repo_dir}/{id}/proxy", "UI-only proxy decision log (MCP coordinator_status carries a summary)"),

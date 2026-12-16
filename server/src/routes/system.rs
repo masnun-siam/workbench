@@ -274,6 +274,7 @@ pub async fn get_health(
         "auth_required": state.config.bearer_token.is_some(),
         "active_runs": active_runs,
         "tools": tools,
+        "slackcli": health::slackcli_health().await,
     })))
 }
 
@@ -348,6 +349,10 @@ pub async fn update_settings(
     }
 
     db::save_settings(&state.pool, &payload).await?;
+    if crate::services::slack::set_slack_workspace(&payload.slack_workspace) {
+        state.slack.on_workspace_changed(&state.pool).await;
+        crate::services::health::reset_slackcli_cache().await;
+    }
     state.vault_rag.wake();
     state.runner.queue_notify.notify_one();
     Ok(Json(payload))
