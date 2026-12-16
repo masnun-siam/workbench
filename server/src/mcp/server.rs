@@ -34,21 +34,33 @@ impl WorkbenchMcp {
         Self { state }
     }
 
-    async fn vault_rag_hermes(&self) -> bool {
-        crate::db::get_settings(&self.state.pool).await.map(|s| s.vault_rag_hermes).unwrap_or(false)
+    /// The Hermes opt-ins: (`vault_rag_hermes`, `mail_hermes`), both false when settings fail to load.
+    async fn hermes_opt_ins(&self) -> HermesOptIns {
+        crate::db::get_settings(&self.state.pool)
+            .await
+            .map(|s| HermesOptIns { vault_rag: s.vault_rag_hermes, mail: s.mail_hermes })
+            .unwrap_or_default()
     }
 }
 
 /// Tool that returns excerpts of the owner's private notes; hidden from Hermes unless opted in.
 pub const VAULT_RAG_TOOL: &str = "notes_search";
 
-/// True when `name` must be hidden from/refused for this client: the Hermes front door (free
-/// cloud models) only gets the vault search when `vault_rag_hermes` is on.
-/// Email tools never reach Hermes: its free-tier providers must not see the user's mail.
+/// Email tools: hidden from Hermes unless `mail_hermes` is on, since its free-tier providers
+/// would see the user's mail.
 const MAIL_TOOLS: &[&str] = &["mail_read", "mail_organise", "mail_send"];
 
-fn hidden_for_client(name: &str, is_hermes: bool, vault_rag_hermes: bool) -> bool {
-    is_hermes && ((!vault_rag_hermes && name == VAULT_RAG_TOOL) || MAIL_TOOLS.contains(&name))
+/// Private-data tool groups the owner has let the Hermes front door (free cloud models) use.
+#[derive(Debug, Clone, Copy, Default)]
+struct HermesOptIns {
+    vault_rag: bool,
+    mail: bool,
+}
+
+/// True when `name` must be hidden from/refused for this client: the Hermes front door only gets
+/// the vault search when `vault_rag_hermes` is on and the mail tools when `mail_hermes` is on.
+fn hidden_for_client(name: &str, is_hermes: bool, opt: HermesOptIns) -> bool {
+    is_hermes && ((!opt.vault_rag && name == VAULT_RAG_TOOL) || (!opt.mail && MAIL_TOOLS.contains(&name)))
 }
 
 fn tools(allowed: Option<&[&str]>, hidden: impl Fn(&str) -> bool) -> Vec<Tool> {
@@ -95,8 +107,8 @@ impl ServerHandler for WorkbenchMcp {
         } else {
             None
         };
-        let vault_rag_hermes = self.vault_rag_hermes().await;
-        Ok(ListToolsResult::with_all_items(tools(allowed.as_deref(), |n| hidden_for_client(n, is_hermes, vault_rag_hermes))))
+        let opt = self.hermes_opt_ins().await;
+        Ok(ListToolsResult::with_all_items(tools(allowed.as_deref(), |n| hidden_for_client(n, is_hermes, opt))))
     }
 
     async fn call_tool(
@@ -116,7 +128,7 @@ impl ServerHandler for WorkbenchMcp {
                 }
             }
         }
-        if hidden_for_client(&request.name, is_hermes, self.vault_rag_hermes().await) {
+        if hidden_for_client(&request.name, is_hermes, self.hermes_opt_ins().await) {
             let block = ContentBlock::text(
                 serde_json::json!({ "error": format!("tool '{}' is not available to this client", request.name) }).to_string(),
             );
@@ -159,23 +171,36 @@ mod tests {
         ts.iter().map(|t| t.name.to_string()).collect()
     }
 
+    const NONE: HermesOptIns = HermesOptIns { vault_rag: false, mail: false };
+    const RAG: HermesOptIns = HermesOptIns { vault_rag: true, mail: false };
+    const MAIL: HermesOptIns = HermesOptIns { vault_rag: false, mail: true };
+
     #[test]
     fn hermes_does_not_see_notes_search_unless_opted_in() {
-        assert!(hidden_for_client("notes_search", true, false));
-        assert!(!hidden_for_client("notes_search", true, true));
-        assert!(!hidden_for_client("notes_search", false, false), "Claude engine / other clients keep it");
-        assert!(!hidden_for_client("notes_find", true, false));
+        assert!(hidden_for_client("notes_search", true, NONE));
+        assert!(!hidden_for_client("notes_search", true, RAG));
+        assert!(hidden_for_client("notes_search", true, MAIL), "mail opt-in does not unlock the vault");
+        assert!(!hidden_for_client("notes_search", false, NONE), "Claude engine / other clients keep it");
+        assert!(!hidden_for_client("notes_find", true, NONE));
+
+        assert!(names(&tools(None, |n| hidden_for_client(n, true, RAG))).contains(&"notes_search".to_string()));
+        assert!(!names(&tools(None, |n| hidden_for_client(n, true, NONE))).contains(&"notes_search".to_string()));
+        assert!(names(&tools(None, |n| hidden_for_client(n, true, NONE))).contains(&"notes_find".to_string()));
+        // An allow-list that names it still cannot resurrect it while hidden.
+        assert!(!names(&tools(Some(&["notes_search", "notes_find"]), |n| hidden_for_client(n, true, NONE))).contains(&"notes_search".to_string()));
+    }
+
+    #[test]
+    fn hermes_does_not_see_mail_unless_opted_in() {
         for t in MAIL_TOOLS {
             assert!(catalog::find(t).is_some(), "{t}");
-            assert!(hidden_for_client(t, true, true), "{t} must stay hidden from Hermes even with vault_rag_hermes");
-            assert!(!hidden_for_client(t, false, false), "{t} stays available to Claude / other clients");
+            assert!(hidden_for_client(t, true, NONE), "{t} hidden from Hermes by default");
+            assert!(hidden_for_client(t, true, RAG), "{t} stays hidden with only vault_rag_hermes");
+            assert!(!hidden_for_client(t, true, MAIL), "{t} offered to Hermes with mail_hermes");
+            assert!(!hidden_for_client(t, false, NONE), "{t} stays available to Claude / other clients");
         }
-        assert!(!names(&tools(None, |n| hidden_for_client(n, true, true))).contains(&"mail_read".to_string()));
-
-        assert!(names(&tools(None, |n| hidden_for_client(n, true, true))).contains(&"notes_search".to_string()));
-        assert!(!names(&tools(None, |n| hidden_for_client(n, true, false))).contains(&"notes_search".to_string()));
-        assert!(names(&tools(None, |n| hidden_for_client(n, true, false))).contains(&"notes_find".to_string()));
-        // An allow-list that names it still cannot resurrect it while hidden.
-        assert!(!names(&tools(Some(&["notes_search", "notes_find"]), |n| hidden_for_client(n, true, false))).contains(&"notes_search".to_string()));
+        assert!(!names(&tools(None, |n| hidden_for_client(n, true, RAG))).contains(&"mail_read".to_string()));
+        assert!(names(&tools(None, |n| hidden_for_client(n, true, MAIL))).contains(&"mail_read".to_string()));
+        assert!(!names(&tools(Some(&["mail_read"]), |n| hidden_for_client(n, true, NONE))).contains(&"mail_read".to_string()));
     }
 }

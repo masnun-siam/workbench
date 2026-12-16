@@ -124,7 +124,8 @@ data class WorkbenchSettings(
     @SerialName("vault_rag_model") val vaultRagModel: String = "embeddinggemma",
     @SerialName("vault_rag_ollama_url") val vaultRagOllamaUrl: String = "http://127.0.0.1:11434",
     @SerialName("vault_rag_exclude") val vaultRagExclude: List<String> = emptyList(),
-    @SerialName("vault_rag_hermes") val vaultRagHermes: Boolean = false
+    @SerialName("vault_rag_hermes") val vaultRagHermes: Boolean = false,
+    @SerialName("mail_hermes") val mailHermes: Boolean = false
 )
 
 @Serializable

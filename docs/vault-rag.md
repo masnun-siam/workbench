@@ -9,7 +9,7 @@ Semantic + lexical search over the Obsidian vault, exposed to the front door as 
 | Goal | Both semantic recall and in-body keyword search |
 | Integration | New read-tier MCP tool `notes_search(query, k?, folder?, tag?, since?)` in the `notes` TOOL_GROUP. `notes_find` unchanged (tree/read, used to open a full note) |
 | Scope | `settings.obsidian_vault_path` only, `.md` only. New setting `vault_rag_exclude: Vec<String>` (relative folders, default empty) on top of the existing skip list in `services/notes.rs` (.git, .obsidian, .trash, node_modules, …) |
-| Privacy | Available to the Claude engine. Hidden from Hermes (`frontdoor:hermes` client) unless `vault_rag_hermes: bool` (default false) is on |
+| Privacy | Available to the Claude engine. Hidden from Hermes (`frontdoor:hermes` client) unless `vault_rag_hermes: bool` (default false) is on. The Apple Mail tools have the same gate under `mail_hermes: bool` (default false) |
 | Embeddings | Local Ollama `POST http://127.0.0.1:11434/api/embed`, model setting `vault_rag_model` (default `embeddinggemma`). Model change ⇒ full re-embed. Ollama down ⇒ index chunks without vectors, search falls back to FTS-only, and fills vectors later |
 | Storage | `workbench.db`: chunk table + f32 BLOB embeddings, brute-force cosine in memory. FTS5 table over chunk text |
 | Chunking | Split by Markdown heading section; sections > ~400 tokens (~1600 chars) split further with ~15% overlap. Embedded text is prefixed `"<note title> › <heading path>\n"`. Strip YAML frontmatter from the body; keep `tags` (frontmatter + inline `#tag`) and `date`/mtime as filter metadata |

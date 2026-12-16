@@ -431,6 +431,7 @@ export function AttentionDrawer({
                         href={item.pr_url}
                         target="_blank"
                         rel="noreferrer"
+                        data-external
                         className="control inline-flex items-center gap-1 rounded bg-zinc-800 px-2 text-zinc-300 hover:bg-zinc-700"
                       >
                         <ExternalLink className="h-3 w-3" />

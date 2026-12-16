@@ -35,6 +35,7 @@ import type {
 } from "../types";
 import SearchableSelect from "../components/SearchableSelect";
 import { filterIssues, formatIssueParam, nextStepFor, parseIssueParam } from "../lib/issueFlow";
+import { extractProductRepoSlugs } from "../lib/projectRepos";
 import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
 import { useAgentLaunch } from "../lib/agentLaunch";
@@ -73,42 +74,6 @@ interface ProjectsIssuesPageProps {
   onOpenPty?: (ptyId: string) => void;
   onOpenRun?: (runId: string) => void;
   isActive?: boolean;
-}
-
-function extractProductRepoSlugs(reposJson?: string | null): string[] {
-  if (!reposJson) return [];
-  try {
-    const parsed = JSON.parse(reposJson) as unknown;
-    const out: string[] = [];
-    const pushSlug = (s?: unknown) => {
-      if (typeof s === "string" && s.includes("/") && !out.includes(s)) {
-        out.push(s);
-      }
-    };
-    const collectEntry = (val: unknown, keyHint?: string) => {
-      if (typeof val === "string") {
-        pushSlug(val);
-      } else if (val && typeof val === "object") {
-        const obj = val as Record<string, unknown>;
-        const gh = obj.github ?? obj.repo ?? obj.github_repo;
-        if (typeof gh === "string") pushSlug(gh);
-        else if (keyHint) pushSlug(keyHint);
-      }
-    };
-    if (Array.isArray(parsed)) {
-      parsed.forEach((item) => collectEntry(item));
-    } else if (parsed && typeof parsed === "object") {
-      const map = parsed as Record<string, unknown>;
-      if (Array.isArray(map.repos)) {
-        map.repos.forEach((item) => collectEntry(item));
-      } else {
-        Object.entries(map).forEach(([k, v]) => collectEntry(v, k));
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
 }
 
 const STEP_ICON: Record<string, typeof Wrench> = {
@@ -215,16 +180,21 @@ export function ProjectsIssuesPage({
 
   // A different project: its filters and open issue do not carry over. The first run
   // keeps what the URL says (a deep link opens that issue).
+  // A link that sets the project and the issue together (a github.com issue link) keeps its issue.
   const lastProjectRef = useRef<string | null>(null);
+  const lastIssueRef = useRef<string | null>(issueParam);
   useEffect(() => {
     const id = selectedProject?.id ?? null;
     const before = lastProjectRef.current;
+    const issueBefore = lastIssueRef.current;
     lastProjectRef.current = id;
+    lastIssueRef.current = issueParam;
+    if (before === id) return;
     setRepoFilter("");
     setRenaming(false);
     setEpicFilter(null);
-    if (before !== null && before !== id) setIssueParam(null, { push: false });
-  }, [selectedProject?.id, setIssueParam]);
+    if (before !== null && issueParam === issueBefore) setIssueParam(null, { push: false });
+  }, [selectedProject?.id, issueParam, setIssueParam]);
 
   const { data: gitStatus } = useQuery({
     queryKey: ["project-git-status", selectedProject?.id],
@@ -833,6 +803,7 @@ export function ProjectsIssuesPage({
                         href={issue.url}
                         target="_blank"
                         rel="noreferrer"
+                        data-external
                         className="control inline-flex items-center justify-center rounded-lg text-fg-muted hover:bg-line hover:text-fg"
                         aria-label={`Open #${issue.number} on GitHub`}
                         title="Open on GitHub"

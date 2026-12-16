@@ -51,6 +51,7 @@ export const settings: WorkbenchSettings = {
   vault_rag_ollama_url: "http://127.0.0.1:11434",
   vault_rag_exclude: [],
   vault_rag_hermes: false,
+  mail_hermes: false,
 };
 
 export const projects: ProjectRecord[] = [

@@ -232,6 +232,10 @@ pub struct WorkbenchSettings {
     /// excerpts would leave the machine.
     #[serde(default)]
     pub vault_rag_hermes: bool,
+    /// Let the Hermes front door (free cloud models) use the Apple Mail tools (`mail_read`,
+    /// `mail_organise`, `mail_send`). Off by default: message contents would leave the machine.
+    #[serde(default)]
+    pub mail_hermes: bool,
 }
 
 pub fn default_vault_rag_model() -> String {
@@ -452,6 +456,7 @@ impl Default for WorkbenchSettings {
             vault_rag_ollama_url: default_vault_rag_ollama_url(),
             vault_rag_exclude: Vec::new(),
             vault_rag_hermes: false,
+            mail_hermes: false,
         }
     }
 }

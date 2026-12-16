@@ -41,6 +41,8 @@ import { loadEngine, loadModel } from "./components/FrontdoorModel";
 import { frontdoorLastActivity, isFrontdoorIdle, markFrontdoorActivity } from "./lib/frontdoorSession";
 import { getPageContext } from "./lib/pageContext";
 import { parseDeepLink, type DeepLink } from "./lib/deepLink";
+import { projectForRepo } from "./lib/projectRepos";
+import { interceptGithubLinkClick } from "./lib/githubLinkClick";
 import { CommandPalette } from "./components/CommandPalette";
 import { cliHealthState } from "./lib/cliUpdate";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
@@ -679,10 +681,18 @@ function AppShell() {
    */
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
+  const selectedProjectIdRef = useRef(selectedProjectId);
+  selectedProjectIdRef.current = selectedProjectId;
   const applyLink = useCallback((href: string, opts: SetOptions = {}): boolean => {
     const dl = parseDeepLink(href);
     if (!dl) return false;
-    const project = dl.project && projectsRef.current.some((p) => p.id === dl.project) ? dl.project : undefined;
+    let project = dl.project && projectsRef.current.some((p) => p.id === dl.project) ? dl.project : undefined;
+    if (dl.githubRepo) {
+      // A github.com link opens in the project that owns the repo. The issue drawer needs one,
+      // so an issue of a repo no project knows stays a GitHub link; PR review can fetch any repo.
+      project = projectForRepo(projectsRef.current, dl.githubRepo, selectedProjectIdRef.current)?.id;
+      if (!project && dl.tab === "projects") return false;
+    }
     navigate(dl.tab, linkParams(dl, project), opts);
     if (dl.tab === "notes" && dl.path) setOpenMarkdownTarget({ path: dl.path, nonce: Date.now() });
     // The front-door panel is non-modal: it stays open over the page a link opens,
@@ -693,6 +703,12 @@ function AppShell() {
   useEffect(() => {
     setHrefHandler(applyLink);
     return () => setHrefHandler(null);
+  }, [applyLink]);
+  // A click on any github.com PR or issue link opens it in Workbench, not on GitHub.
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => interceptGithubLinkClick(e, (href) => applyLink(href, { push: true }));
+    window.addEventListener("click", onClick, true);
+    return () => window.removeEventListener("click", onClick, true);
   }, [applyLink]);
   const handleDeepLink = (href: string): boolean => applyLink(href, { push: true });
 
