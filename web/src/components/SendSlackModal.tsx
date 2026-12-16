@@ -1,7 +1,7 @@
 // @ui-tokens
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, MessagesSquare, RefreshCw, Send, Sparkles } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, AlertTriangle, CheckCircle2, Clock, FilePen, Loader2, MessagesSquare, RefreshCw, Send, Sparkles } from "lucide-react";
 import { api } from "../api";
 import type { SlackPrecheckFlag, SlackTemplate } from "../types";
 import { SlackRecipientPicker } from "./SlackRecipientPicker";
@@ -12,6 +12,7 @@ import { Dialog } from "./ui/Dialog";
 import { Field } from "./ui/Field";
 import { parseBlockKit } from "../lib/blockKit";
 import { fillDate, placeholdersIn } from "../lib/slackText";
+import { formatFullTime } from "../lib/format";
 
 /** Prefill for replying in a Slack thread (e.g. from the Slack Sweep pane). */
 export interface SlackReplyPrefill {
@@ -20,6 +21,23 @@ export interface SlackReplyPrefill {
   body: string;
   /** Thread to reply in; dropped if the recipient is changed. */
   threadTs: string;
+}
+
+/** now: post it; draft: unsent draft in the Slack composer; later: Workbench posts it at a set time. */
+export type SlackDelivery = "now" | "draft" | "later";
+
+/** `datetime-local` value for `d` in local time. */
+export function toLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Tomorrow 09:00 local. */
+export function tomorrowNine(now = new Date()): Date {
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d;
 }
 
 interface SendSlackModalProps {
@@ -56,6 +74,9 @@ export function SendSlackModal({
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiError, setAiError] = useState("");
   const [allowPlaceholders, setAllowPlaceholders] = useState(false);
+  const qc = useQueryClient();
+  const [delivery, setDelivery] = useState<SlackDelivery>("now");
+  const [postAt, setPostAt] = useState("");
   const kit = useMemo(() => parseBlockKit(body), [body]);
   const missing = useMemo(() => placeholdersIn(body), [body]);
   const { data: directory } = useQuery({
@@ -74,6 +95,9 @@ export function SendSlackModal({
       setRecipientLabel(reply?.recipientLabel || template?.recipient_label || "");
       setBody(reply ? reply.body : fillDate(template?.body_template || ""));
       setAllowPlaceholders(false);
+      // A reply prefilled by the sweep was written by an agent: land it as a draft by default.
+      setDelivery(reply ? "draft" : "now");
+      setPostAt(toLocalInput(new Date(Date.now() + 60 * 60_000)));
       setSentResult(null);
       setSending(false);
       setChecking(false);
@@ -131,7 +155,26 @@ export function SendSlackModal({
       setRequestId(activeRequestId);
     }
     setSending(true);
+    const target = {
+      recipient_id: recipientId.trim(),
+      recipient_label: recipientLabel.trim() || recipientId.trim(),
+      body,
+      thread_ts: threadTs,
+    };
     try {
+      if (delivery === "draft") {
+        const res = await api.draftSlack({ ...target, template_id: template?.id || null });
+        setSentResult({ status: res.status });
+        onSent();
+        return;
+      }
+      if (delivery === "later") {
+        await api.scheduleSlack({ ...target, post_at: new Date(postAt).toISOString() });
+        setSentResult({ status: "scheduled" });
+        qc.invalidateQueries({ queryKey: ["slack-scheduled"] });
+        onSent();
+        return;
+      }
       const res = await api.sendSlack({
         request_id: activeRequestId,
         template_id: template?.id || null,
@@ -145,13 +188,15 @@ export function SendSlackModal({
     } catch (e) {
       setSentResult({
         status: "failed",
-        error: e instanceof Error ? e.message : "Failed to send",
+        error: e instanceof Error ? e.message : delivery === "draft" ? "Failed to create the draft" : "Failed to send",
       });
     } finally {
       setSending(false);
     }
   };
 
+  const laterTime = postAt ? new Date(postAt) : null;
+  const done = sentResult !== null && sentResult.status !== "failed";
   const blockedReason = !recipientId.trim()
     ? "Choose a recipient to send."
     : !body.trim()
@@ -162,8 +207,12 @@ export function SendSlackModal({
           ? `Fill in ${missing.map((n) => `{{${n}}}`).join(", ")} or tick "Send with placeholders anyway".`
           : aiDrafting
             ? "Wait for the draft to finish."
-            : null;
-  const sendDisabled = sending || checking || sentResult?.status === "sent" || blockedReason !== null;
+            : delivery === "draft" && kit.kind === "blocks"
+              ? "Slack drafts take plain text only: send Block Kit now or later."
+              : delivery === "later" && (!laterTime || Number.isNaN(laterTime.getTime()) || laterTime.getTime() <= Date.now())
+                ? "Pick a send time in the future."
+                : null;
+  const sendDisabled = sending || checking || done || blockedReason !== null;
   const to = recipientLabel.trim() || recipientId.trim();
 
   return (
@@ -173,7 +222,7 @@ export function SendSlackModal({
       label={reply ? "Reply in Slack thread" : template ? `Preview and send — ${template.name}` : "Compose Slack message"}
       footer={
         <>
-          {blockedReason && sentResult?.status !== "sent" && (
+          {blockedReason && !done && (
             <p className="mr-auto min-w-0 text-caption text-fg-muted">{blockedReason}</p>
           )}
           <button
@@ -187,28 +236,96 @@ export function SendSlackModal({
             onClick={handleSend}
             className="control inline-flex items-center justify-center gap-1.5 rounded-lg bg-success px-4 text-caption font-semibold text-surface hover:bg-success/90 disabled:opacity-50"
           >
-            <Send aria-hidden className="h-3.5 w-3.5" />
+            {delivery === "draft" ? (
+              <FilePen aria-hidden className="h-3.5 w-3.5" />
+            ) : delivery === "later" ? (
+              <Clock aria-hidden className="h-3.5 w-3.5" />
+            ) : (
+              <Send aria-hidden className="h-3.5 w-3.5" />
+            )}
             {checking
               ? "Checking..."
               : sending
-                ? "Sending..."
+                ? delivery === "draft" ? "Creating draft..." : delivery === "later" ? "Scheduling..." : "Sending..."
                 : sentResult?.status === "sent"
                   ? "Sent"
-                  : warnings.length > 0 && warnedBody === body
-                    ? "Send anyway"
-                    : sentResult?.status === "failed"
-                      ? "Retry send"
-                      : to
-                        ? `Confirm & send to ${to}`
-                        : "Confirm & send"}
+                  : sentResult?.status === "drafted"
+                    ? "Draft created"
+                    : sentResult?.status === "scheduled"
+                      ? "Scheduled"
+                      : warnings.length > 0 && warnedBody === body
+                        ? delivery === "now" ? "Send anyway" : "Continue anyway"
+                        : sentResult?.status === "failed"
+                          ? "Retry"
+                          : delivery === "draft"
+                            ? "Create Slack draft"
+                            : delivery === "later"
+                              ? "Schedule send"
+                              : to
+                                ? `Confirm & send to ${to}`
+                                : "Confirm & send"}
           </button>
         </>
       }
     >
       <div className="space-y-3 p-4">
+        <div role="radiogroup" aria-label="Delivery" className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ["now", "Send now", "Posts once via slackcli (no auto-retry)."],
+              ["draft", "Slack draft", "Puts it in your Slack composer, unsent, to review and send from Slack."],
+              ["later", "Send later", "Workbench posts it at the time you pick; it must be running then."],
+            ] as const
+          ).map(([value, label, title]) => (
+            <button
+              key={value}
+              role="radio"
+              aria-checked={delivery === value}
+              title={title}
+              disabled={done}
+              onClick={() => setDelivery(value)}
+              className={`control rounded-lg border px-3 text-caption ${
+                delivery === value
+                  ? "border-accent bg-accent/10 font-medium text-accent"
+                  : "border-line bg-surface text-fg hover:bg-line/60"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <p className="text-caption text-fg-muted">
-          Sent once via <code className="text-fg">slackcli</code> (no auto-retry).
+          {delivery === "now" && <>Sent once via <code className="text-fg">slackcli</code> (no auto-retry).</>}
+          {delivery === "draft" && "Lands in your Slack composer, unsent. Review and send it from Slack."}
+          {delivery === "later" && "Workbench posts it at this time. It must be running then; more than 6 hours late counts as missed."}
         </p>
+        {delivery === "later" && (
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Send at">
+              <input
+                type="datetime-local"
+                value={postAt}
+                onChange={(e) => setPostAt(e.target.value)}
+                className="control rounded-lg border border-line bg-surface px-3 text-caption text-fg outline-none focus:border-accent"
+              />
+            </Field>
+            {(
+              [
+                ["In 1 hour", () => new Date(Date.now() + 60 * 60_000)],
+                ["In 3 hours", () => new Date(Date.now() + 3 * 60 * 60_000)],
+                ["Tomorrow 9:00", () => tomorrowNine()],
+              ] as const
+            ).map(([label, at]) => (
+              <button
+                key={label}
+                onClick={() => setPostAt(toLocalInput(at()))}
+                className="control rounded-lg border border-line bg-surface px-2.5 text-caption text-fg hover:bg-line/60"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {reply && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/25 bg-accent/5 px-3 py-2 text-caption">
             <span className="flex min-w-0 items-center gap-1.5 text-fg">
@@ -355,18 +472,24 @@ export function SendSlackModal({
           <div
             role="status"
             className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-caption ${
-              sentResult.status === "sent"
+              done
                 ? "border-success/30 bg-success/10 text-success"
                 : "border-danger/30 bg-danger/10 text-danger"
             }`}
           >
-            {sentResult.status === "sent" ? (
+            {done ? (
               <CheckCircle2 aria-hidden className="h-4 w-4 shrink-0" />
             ) : (
               <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
             )}
             <span>
-              {sentResult.status === "sent" ? "Message posted to Slack." : `Failed: ${sentResult.error || "Unknown error"}`}
+              {sentResult.status === "sent"
+                ? "Message posted to Slack."
+                : sentResult.status === "drafted"
+                  ? "Draft is in your Slack composer. Open Slack to review and send it."
+                  : sentResult.status === "scheduled"
+                    ? `Scheduled for ${laterTime ? formatFullTime(laterTime.toISOString()) : postAt}. Cancel it under Slack → Send later.`
+                    : `Failed: ${sentResult.error || "Unknown error"}`}
             </span>
           </div>
         )}

@@ -168,7 +168,7 @@ const SECTIONS: SectionDef[] = [
     id: "automation",
     label: "Automation",
     icon: Workflow,
-    description: "jev decisions and what happens to idle sessions.",
+    description: "jev decisions, what happens to idle sessions, and Slack Sweep follow-through.",
     keys: [
       "jev_enabled",
       "auto_end_idle_sessions",
@@ -177,6 +177,7 @@ const SECTIONS: SectionDef[] = [
       "idle_nudge_minutes",
       "idle_nudge_prompt",
       "idle_nudge_prompt_agy",
+      "slack_mark_read_on_done",
     ],
   },
   {
@@ -1223,6 +1224,16 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   />
                 </Field>
               )}
+              <SaveHint mode="bar" />
+            </Card>
+
+            <Card title="Slack Sweep">
+              <Switch
+                checked={form.slack_mark_read_on_done ?? true}
+                onChange={(v) => setForm({ ...form, slack_mark_read_on_done: v })}
+                label="Mark done also marks read in Slack"
+                description="Marking a sweep item done clears its unread badge in Slack. A newer read position is never moved back."
+              />
               <SaveHint mode="bar" />
             </Card>
           </>

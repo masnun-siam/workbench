@@ -225,11 +225,19 @@ export function SlackSweepPane() {
     status?.last_run_status === "running" ||
     status?.last_run_status === "queued";
 
+  const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
+
   const markDone = async (it: SlackSweepItem) => {
     setBusyKey(it.key);
     try {
       await api.dismissAttention(it.key);
       await refresh();
+      if (settings?.slack_mark_read_on_done ?? true) {
+        // Best effort: the item stays done in Workbench even if Slack refuses.
+        api
+          .slackMarkRead(it.channel_id, it.message_ts)
+          .catch((e) => toast.error(`Marked done, but not read in Slack: ${errText(e)}`));
+      }
       toast.undo({
         message: "Marked done",
         onUndo: () =>

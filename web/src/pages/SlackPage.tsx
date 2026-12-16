@@ -9,6 +9,7 @@ import SearchableSelect from "../components/SearchableSelect";
 import { BlockKitPreview } from "../components/BlockKitPreview";
 import { SlackChannelBrowser } from "../components/SlackChannelBrowser";
 import { SlackSchedulesSection } from "../components/SlackSchedulesSection";
+import { SlackSendLaterSection } from "../components/SlackSendLaterSection";
 import { SlackSweepPane } from "../components/SlackSweepPane";
 import { Dialog } from "../components/ui/Dialog";
 import { Field } from "../components/ui/Field";
@@ -20,7 +21,7 @@ import { BLOCK_KIT_SAMPLE, parseBlockKit } from "../lib/blockKit";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { useConfirm } from "../lib/confirm";
 import { slackToPlain } from "../lib/slackText";
-import type { Engine, PermissionMode, SlackTemplate } from "../types";
+import type { Engine, PermissionMode, SlackSendLog, SlackTemplate } from "../types";
 
 interface SlackPageProps {
   templates: SlackTemplate[];
@@ -83,6 +84,44 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
     retry: false,
   });
   const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person"), [directory]);
+
+  // Edit / delete a message sent through Workbench.
+  const [editingSent, setEditingSent] = useState<SlackSendLog | null>(null);
+  const [editBody, setEditBody] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
+  const canChange = (h: SlackSendLog) => h.status === "sent" && !h.deleted_at && !!h.channel_id && !!h.ts;
+  const startEdit = (h: SlackSendLog) => {
+    setEditingSent(h);
+    setEditBody(h.body);
+    setEditError("");
+  };
+  const saveEdit = async () => {
+    if (!editingSent || !editBody.trim() || editBusy) return;
+    setEditBusy(true);
+    setEditError("");
+    try {
+      await api.editSlackSent(editingSent.id, editBody);
+      setEditingSent(null);
+      refetchHistory();
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : "Edit failed");
+    } finally {
+      setEditBusy(false);
+    }
+  };
+  const deleteSent = (h: SlackSendLog) =>
+    confirm({
+      title: "Delete Slack message",
+      target: h.recipient_label,
+      body: "Deletes the message from Slack for everyone. This cannot be undone.",
+      confirmLabel: "Delete message",
+      danger: true,
+      onConfirm: async () => {
+        await api.deleteSlackSent(h.id);
+        refetchHistory();
+      },
+    });
 
   // jev "needs me" (advisory): probability that a message asks the reader to act.
   const [needsMeOnly, setNeedsMeOnly] = useState(false);
@@ -351,6 +390,8 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
         ))}
       </div>
 
+      <SlackSendLaterSection />
+
       <SlackSchedulesSection templates={templates} />
 
       <SlackChannelBrowser />
@@ -392,10 +433,17 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
               >
                 <span
                   className={`w-fit rounded px-1.5 py-0.5 text-caption font-medium ${
-                    h.status === "sent" ? "bg-success/15 text-success" : "bg-danger/15 text-danger"
+                    h.deleted_at
+                      ? "bg-line text-fg-muted"
+                      : h.status === "sent"
+                        ? "bg-success/15 text-success"
+                        : h.status === "drafted"
+                          ? "bg-accent/15 text-accent"
+                          : "bg-danger/15 text-danger"
                   }`}
+                  title={h.status === "drafted" ? "Unsent draft in your Slack composer" : undefined}
                 >
-                  {h.status}
+                  {h.deleted_at ? "deleted" : h.status}
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 font-medium text-fg">
                   {(needsMe?.[h.id] ?? 0) >= NEEDS_ME_P && (
@@ -408,12 +456,31 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
                     {h.recipient_label}
                   </span>
                   {h.thread_ts && <span className="shrink-0 text-caption text-accent">thread</span>}
+                  {h.edited_at && !h.deleted_at && <span className="shrink-0 text-caption text-fg-muted">edited</span>}
                 </span>
                 <span className="min-w-0 truncate text-fg-muted" title={plain}>
                   {plain}
                 </span>
-                <span>
-                  {h.permalink && (
+                <span className="flex items-center gap-0.5">
+                  {canChange(h) && (
+                    <>
+                      <button
+                        onClick={() => startEdit(h)}
+                        aria-label={`Edit message to ${h.recipient_label}`}
+                        className="hit-target inline-flex items-center justify-center rounded-md px-1 text-caption text-accent hover:bg-accent/10"
+                      >
+                        edit
+                      </button>
+                      <button
+                        onClick={() => deleteSent(h)}
+                        aria-label={`Delete message to ${h.recipient_label}`}
+                        className="hit-target inline-flex items-center justify-center rounded-md px-1 text-caption text-danger hover:bg-danger/10"
+                      >
+                        delete
+                      </button>
+                    </>
+                  )}
+                  {h.permalink && !h.deleted_at && (
                     <a
                       href={h.permalink}
                       target="_blank"
@@ -445,6 +512,40 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
           {!historyFailed && history.length === 0 && <EmptyState title="No messages sent from Workbench yet." />}
         </div>
       </div>
+
+      <Dialog
+        open={editingSent !== null}
+        onClose={() => setEditingSent(null)}
+        label={`Edit message to ${editingSent?.recipient_label ?? ""}`}
+        footer={
+          <>
+            {editError && <p className="mr-auto min-w-0 text-caption text-danger">{editError}</p>}
+            <button
+              onClick={() => setEditingSent(null)}
+              className="control rounded-lg border border-line bg-line px-3 text-caption text-fg hover:bg-line/70"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={saveEdit}
+              disabled={editBusy || !editBody.trim() || editBody === editingSent?.body}
+              className="control rounded-lg bg-accent px-4 text-caption font-semibold text-surface hover:bg-accent/90 disabled:opacity-50"
+            >
+              {editBusy ? "Saving..." : "Save in Slack"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-2 p-4">
+          <p className="text-caption text-fg-muted">Replaces the text of the message in Slack. Slack shows it as edited.</p>
+          <VoiceTextarea
+            rows={7}
+            value={editBody}
+            onValueChange={setEditBody}
+            className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-caption text-fg outline-none focus:border-accent"
+          />
+        </div>
+      </Dialog>
 
       {/* Edit / Create template */}
       <Dialog

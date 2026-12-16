@@ -145,6 +145,13 @@ pub struct SlackSendLogRecord {
     pub ts: Option<String>,
     /// Set when this send was a reply in a thread.
     pub thread_ts: Option<String>,
+    /// Set when the message was edited / deleted from Workbench after it was sent.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub edited_at: Option<String>,
+    #[sqlx(default)]
+    #[serde(default)]
+    pub deleted_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -207,6 +214,9 @@ pub struct WorkbenchSettings {
     /// Vault RAG: index the Obsidian vault for the front door's `notes_search` tool.
     #[serde(default = "default_true")]
     pub vault_rag_enabled: bool,
+    /// Marking a Slack Sweep item done also marks its conversation read in Slack.
+    #[serde(default = "default_true")]
+    pub slack_mark_read_on_done: bool,
     /// Ollama embedding model; changing it re-embeds the whole vault.
     #[serde(default = "default_vault_rag_model")]
     pub vault_rag_model: String,
@@ -433,6 +443,7 @@ impl Default for WorkbenchSettings {
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
             dictation: DictationSettings::default(),
             vault_rag_enabled: true,
+            slack_mark_read_on_done: true,
             vault_rag_model: default_vault_rag_model(),
             vault_rag_ollama_url: default_vault_rag_ollama_url(),
             vault_rag_exclude: Vec::new(),

@@ -160,6 +160,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "slack_read" => match req_str(args, "mode")?.as_str() {
             "search" => js(slack::search_slack(State(state.clone()), Query(de(args)?)).await)?,
             "history" => js(slack::list_history(State(state.clone())).await)?,
+            "scheduled" => js(slack::list_scheduled(State(state.clone())).await)?,
             "channel" => js(slack::read_conversation(State(state.clone()), Query(de(args)?)).await)?,
             m => return Err(format!("unknown mode '{m}'")),
         },
@@ -275,6 +276,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "notify" => notify(state, args).await?,
         "slack_sweep_report" => slack_sweep_report(state, args).await?,
         "slack_templates_write" => slack_templates_write(state, args).await?,
+        "slack_draft" => js(slack::draft_slack(State(state.clone()), Json(de(args)?)).await)?,
         "pinned_actions_update" => match req_str(args, "action")?.as_str() {
             "create" => {
                 let mut a = args.clone();
@@ -291,11 +293,21 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "pr_act" => pr_act(state, args).await?,
         "issue_act" => issue_act(state, args).await?,
         "vibexp_write" => vibexp_write(args).await?,
+        "slack_send" if str_arg(args, "post_at").is_some() => {
+            js(slack::schedule_slack(State(state.clone()), Json(de(args)?)).await)?
+        }
         "slack_send" => {
             let mut a = args.clone();
             a["request_id"] = Value::Null;
             js(slack::send_slack(State(state.clone()), Json(de(&a)?)).await)?
         }
+        "slack_message_act" => match req_str(args, "action")?.as_str() {
+            "edit" => js(slack::edit_sent(State(state.clone()), Path(req_str(args, "id")?), Json(de(args)?)).await)?,
+            "delete" => js(slack::delete_sent(State(state.clone()), Path(req_str(args, "id")?)).await)?,
+            "cancel_scheduled" => js(slack::cancel_scheduled(State(state.clone()), Path(req_str(args, "id")?)).await)?,
+            "mark_read" => js(slack::mark_read_slack(State(state.clone()), Json(de(args)?)).await)?,
+            a => return Err(format!("unknown action '{a}'")),
+        },
         "slack_react" => js(slack::react_slack(State(state.clone()), Json(de(args)?)).await)?,
         "dispatch" => dispatch_tool(state, args).await?,
         "schedules_write" => match req_str(args, "action")?.as_str() {
@@ -812,11 +824,20 @@ pub fn summarize(name: &str, args: &Value) -> String {
             a => format!("Run vibexp_write '{a}'"),
         },
         "slack_send" => format!(
-            "Send a Slack message to {}{}: \"{}\"",
+            "{} a Slack message to {}{}{}: \"{}\"",
+            if str_arg(args, "post_at").is_some() { "Schedule" } else { "Send" },
             str_arg(args, "recipient_label").unwrap_or_else(|| s("recipient_id")),
             if str_arg(args, "thread_ts").is_some() { " (thread reply)" } else { "" },
+            str_arg(args, "post_at").map(|t| format!(" for {t}")).unwrap_or_default(),
             clip(s("body"))
         ),
+        "slack_message_act" => match s("action").as_str() {
+            "edit" => format!("Edit sent Slack message {} to: \"{}\"", s("id"), clip(s("body"))),
+            "delete" => format!("Delete sent Slack message {}", s("id")),
+            "cancel_scheduled" => format!("Cancel send-later Slack message {}", s("id")),
+            "mark_read" => format!("Mark Slack conversation {} read up to {}", s("channel"), s("ts")),
+            a => format!("Run slack_message_act '{a}'"),
+        },
         "slack_react" => format!("React :{}: to Slack message {} in {}", s("emoji").trim_matches(':'), s("ts"), s("channel")),
         "dispatch" => match s("kind").as_str() {
             "batch" => format!(

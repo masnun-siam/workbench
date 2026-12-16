@@ -9,7 +9,10 @@ use uuid::Uuid;
 use crate::{
     error::{AppError, AppResult},
     models::{SlackSendLogRecord, SlackTemplateRecord},
-    services::slack::{self as slack_svc, jev_checks, SlackConversation, SlackSearchResult, SlackService},
+    services::{
+        slack::{self as slack_svc, jev_checks, SlackConversation, SlackSearchResult, SlackService},
+        slack_ops,
+    },
     state::AppState,
 };
 
@@ -420,4 +423,133 @@ pub async fn sweep_regenerate(
     )
     .await?;
     Ok(Json(serde_json::json!({ "ok": true, "chat_id": chat.id })))
+}
+
+// ------------------------------------------------------------ drafts, send later, edit/delete
+
+fn label_or_id(label: Option<String>, id: &str) -> String {
+    label.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| id.to_string())
+}
+
+fn require_message(recipient_id: &str, body: &str) -> AppResult<()> {
+    if recipient_id.trim().is_empty() {
+        return Err(AppError::BadRequest("Recipient ID is required".to_string()));
+    }
+    if body.trim().is_empty() {
+        return Err(AppError::BadRequest("Message body cannot be empty".to_string()));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DraftSlackReq {
+    pub template_id: Option<String>,
+    pub recipient_id: String,
+    pub recipient_label: Option<String>,
+    pub body: String,
+    pub thread_ts: Option<String>,
+}
+
+/// Puts the message in the Slack composer as an unsent draft, for a last look before sending.
+pub async fn draft_slack(
+    State(state): State<AppState>,
+    Json(req): Json<DraftSlackReq>,
+) -> AppResult<Json<SlackSendLogRecord>> {
+    require_message(&req.recipient_id, &req.body)?;
+    let label = label_or_id(req.recipient_label, &req.recipient_id);
+    let rec = slack_ops::create_draft(
+        &state.pool,
+        req.recipient_id.trim(),
+        &label,
+        &req.body,
+        req.thread_ts.as_deref(),
+        req.template_id,
+    )
+    .await
+    .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(rec))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MarkReadReq {
+    pub channel: String,
+    pub ts: String,
+}
+
+/// Marks a conversation read up to `ts` (never moves a newer read cursor back).
+pub async fn mark_read_slack(
+    State(_state): State<AppState>,
+    Json(req): Json<MarkReadReq>,
+) -> AppResult<Json<slack_ops::MarkReadResult>> {
+    if req.channel.trim().is_empty() || req.ts.trim().is_empty() {
+        return Err(AppError::BadRequest("channel and ts are required".to_string()));
+    }
+    let res = slack_ops::mark_read(req.channel.trim(), req.ts.trim())
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EditSentReq {
+    pub body: String,
+}
+
+pub async fn edit_sent(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<EditSentReq>,
+) -> AppResult<Json<SlackSendLogRecord>> {
+    let rec = slack_ops::edit_sent(&state.pool, &id, &req.body)
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(rec))
+}
+
+pub async fn delete_sent(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<SlackSendLogRecord>> {
+    let rec = slack_ops::delete_sent(&state.pool, &id)
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(rec))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScheduleSlackReq {
+    pub recipient_id: String,
+    pub recipient_label: Option<String>,
+    pub body: String,
+    pub thread_ts: Option<String>,
+    /// RFC 3339 time, or a duration from now: 45m, 2h, 1d, 1h30m.
+    pub post_at: String,
+}
+
+/// Queues a one-off message that the Workbench scheduler posts at `post_at`.
+pub async fn schedule_slack(
+    State(state): State<AppState>,
+    Json(req): Json<ScheduleSlackReq>,
+) -> AppResult<Json<slack_ops::ScheduledSend>> {
+    require_message(&req.recipient_id, &req.body)?;
+    let at = slack_ops::parse_post_at(&req.post_at, Utc::now()).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let label = label_or_id(req.recipient_label, &req.recipient_id);
+    let rec = slack_ops::create_scheduled(&state.pool, req.recipient_id.trim(), &label, &req.body, req.thread_ts.as_deref(), at)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    Ok(Json(rec))
+}
+
+pub async fn list_scheduled(State(state): State<AppState>) -> AppResult<Json<Vec<slack_ops::ScheduledSend>>> {
+    Ok(Json(slack_ops::list_scheduled(&state.pool).await?))
+}
+
+pub async fn cancel_scheduled(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    if !slack_ops::cancel_scheduled(&state.pool, &id).await? {
+        return Err(AppError::Conflict("That message is no longer pending".to_string()));
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
 }

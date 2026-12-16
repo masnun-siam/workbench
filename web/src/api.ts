@@ -75,6 +75,7 @@ import type {
   SlackDirectory,
   SlackSearchResult,
   SlackSendLog,
+  SlackScheduledSend,
   SlackConversation,
   SlackTemplate,
   TskReminder,
@@ -878,6 +879,37 @@ export const api = {
       body: JSON.stringify(body),
     }),
   slackHistory: () => req<SlackSendLog[]>("/api/slack/history"),
+  /** Puts the message in the Slack composer as an unsent draft. */
+  draftSlack: (body: {
+    template_id?: string | null;
+    recipient_id: string;
+    recipient_label?: string;
+    body: string;
+    thread_ts?: string | null;
+  }) => req<SlackSendLog>("/api/slack/draft", { method: "POST", body: JSON.stringify(body) }),
+  /** `post_at`: RFC 3339 time or a duration like 45m / 2h / 1d. */
+  scheduleSlack: (body: {
+    recipient_id: string;
+    recipient_label?: string;
+    body: string;
+    thread_ts?: string | null;
+    post_at: string;
+  }) => req<SlackScheduledSend>("/api/slack/scheduled", { method: "POST", body: JSON.stringify(body) }),
+  slackScheduled: () => req<SlackScheduledSend[]>("/api/slack/scheduled"),
+  cancelSlackScheduled: (id: string) =>
+    req<{ ok: boolean }>(`/api/slack/scheduled/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  editSlackSent: (id: string, body: string) =>
+    req<SlackSendLog>(`/api/slack/history/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ body }),
+    }),
+  deleteSlackSent: (id: string) =>
+    req<SlackSendLog>(`/api/slack/history/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  slackMarkRead: (channel: string, ts: string) =>
+    req<{ channel_id: string; ts: string; kept_newer_cursor: boolean }>("/api/slack/mark-read", {
+      method: "POST",
+      body: JSON.stringify({ channel, ts }),
+    }),
   readSlackConversation: (channel: string, threadTs?: string | null, limit = 30) => {
     const sp = new URLSearchParams({ channel, limit: String(limit) });
     if (threadTs) sp.set("thread_ts", threadTs);

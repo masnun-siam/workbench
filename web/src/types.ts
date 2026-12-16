@@ -59,6 +59,8 @@ export interface WorkbenchSettings {
   jev_enabled?: boolean;
   /** End interactive sessions that sat done/idle for `auto_end_idle_minutes` when jev judges them finished. */
   auto_end_idle_sessions?: boolean;
+  /** Marking a Slack Sweep item done also marks its conversation read in Slack (default true). */
+  slack_mark_read_on_done?: boolean;
   auto_end_idle_minutes?: number;
   /** `<endpoint>/<model>` opencode runs use when the run picks no model; empty = opencode's own default. */
   opencode_default_model?: string;
@@ -728,6 +730,23 @@ export interface SlackSendLog {
   channel_id?: string | null;
   ts?: string | null;
   thread_ts?: string | null;
+  edited_at?: string | null;
+  deleted_at?: string | null;
+}
+
+/** A one-off "send later" message that Workbench posts at `post_at`. */
+export interface SlackScheduledSend {
+  id: string;
+  recipient_id: string;
+  recipient_label: string;
+  body: string;
+  thread_ts?: string | null;
+  post_at: string;
+  status: "pending" | "sending" | "sent" | "failed" | "cancelled" | "missed";
+  send_log_id?: string | null;
+  error_text?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface SlackReaction {
