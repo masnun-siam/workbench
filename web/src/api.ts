@@ -77,6 +77,9 @@ import type {
   SlackSendLog,
   SlackScheduledSend,
   SlackConversation,
+  SlackMessageHit,
+  SlackSavedItem,
+  SlackTranscript,
   SlackTemplate,
   TskReminder,
   TskTask,
@@ -915,6 +918,15 @@ export const api = {
     if (threadTs) sp.set("thread_ts", threadTs);
     return req<SlackConversation>(`/api/slack/conversation?${sp}`);
   },
+  searchSlackMessages: (q: string) =>
+    req<SlackMessageHit[]>(`/api/slack/search/messages?q=${encodeURIComponent(q)}`),
+  slackTranscript: (file: string) =>
+    req<SlackTranscript>(`/api/slack/transcript?file=${encodeURIComponent(file)}`),
+  slackSaved: () => req<SlackSavedItem[]>("/api/slack/saved"),
+  saveSlackForLater: (channel: string, ts: string, due?: string) =>
+    req<{ ok: boolean }>("/api/slack/saved", { method: "POST", body: JSON.stringify({ channel, ts, due }) }),
+  completeSlackSaved: (channel: string, ts: string) =>
+    req<{ ok: boolean }>("/api/slack/saved/complete", { method: "POST", body: JSON.stringify({ channel, ts }) }),
   reactSlack: (body: { channel: string; ts: string; emoji: string }) =>
     req<{ ok: boolean }>("/api/slack/react", { method: "POST", body: JSON.stringify(body) }),
   draftSlackTemplate: (id: string, context: string) =>

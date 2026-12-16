@@ -11,6 +11,7 @@ import { SlackChannelBrowser } from "../components/SlackChannelBrowser";
 import { SlackSchedulesSection } from "../components/SlackSchedulesSection";
 import { SlackSendLaterSection } from "../components/SlackSendLaterSection";
 import { SlackSweepPane } from "../components/SlackSweepPane";
+import { SlackLaterSection } from "../components/SlackLaterSection";
 import { Dialog } from "../components/ui/Dialog";
 import { Field } from "../components/ui/Field";
 import { EmptyState, ErrorState } from "../components/ui/ListState";
@@ -83,7 +84,7 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
     staleTime: 10 * 60_000,
     retry: false,
   });
-  const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person"), [directory]);
+  const people = useMemo(() => (directory?.items ?? []).filter((i) => i.kind === "person" || i.kind === "group"), [directory]);
 
   // Edit / delete a message sent through Workbench.
   const [editingSent, setEditingSent] = useState<SlackSendLog | null>(null);
@@ -294,6 +295,8 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
       )}
 
       <SlackSweepPane />
+
+      <SlackLaterSection />
 
       {/* Release note helper */}
       <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">

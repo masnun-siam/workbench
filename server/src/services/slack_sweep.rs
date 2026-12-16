@@ -304,7 +304,7 @@ fn ts_to_rfc3339(ts: &str) -> Option<String> {
 }
 
 /// `https://<workspace>.slack.com/archives/<channel>/p<ts>` from a workspace origin.
-fn build_permalink(origin: &str, channel: &str, ts: &str, thread_ts: Option<&str>) -> String {
+pub(crate) fn build_permalink(origin: &str, channel: &str, ts: &str, thread_ts: Option<&str>) -> String {
     let p = ts.replace('.', "");
     match thread_ts.filter(|t| *t != ts) {
         Some(t) => format!("{origin}/archives/{channel}/p{p}?thread_ts={t}&cid={channel}"),
@@ -313,7 +313,7 @@ fn build_permalink(origin: &str, channel: &str, ts: &str, thread_ts: Option<&str
 }
 
 /// The workspace origin (`https://acme.slack.com`) from a permalink Workbench has seen.
-async fn workspace_origin(pool: &SqlitePool) -> Option<String> {
+pub(crate) async fn workspace_origin(pool: &SqlitePool) -> Option<String> {
     let found: Option<(String,)> = sqlx::query_as(
         "SELECT permalink FROM (
            SELECT permalink FROM slack_sweep_items WHERE permalink LIKE 'https://%.slack.com/archives/%'

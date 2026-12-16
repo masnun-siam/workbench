@@ -148,6 +148,43 @@ pub async fn search_slack(
     Ok(Json(items))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SlackMessageSearchQuery {
+    pub q: String,
+}
+
+/// Message full-text search (`slackcli search messages`).
+pub async fn search_slack_messages(
+    State(state): State<AppState>,
+    Query(query): Query<SlackMessageSearchQuery>,
+) -> AppResult<Json<Vec<crate::services::slack::SlackMessageHit>>> {
+    let hits = state
+        .slack
+        .search_messages(&query.q)
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(hits))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TranscriptQuery {
+    pub file: String,
+}
+
+/// The transcript of a Slack clip/huddle recording. 409 while it is not ready or missing.
+pub async fn get_transcript(
+    Query(q): Query<TranscriptQuery>,
+) -> AppResult<Json<crate::services::slack::SlackTranscript>> {
+    let file = q.file.trim();
+    if file.is_empty() {
+        return Err(AppError::BadRequest("file is required".to_string()));
+    }
+    let t = crate::services::slack::fetch_transcript(file)
+        .await
+        .map_err(|e| AppError::Conflict(e.to_string()))?;
+    Ok(Json(t))
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct SlackDirectoryResp {
     pub items: Vec<SlackSearchResult>,
@@ -551,5 +588,51 @@ pub async fn cancel_scheduled(
     if !slack_ops::cancel_scheduled(&state.pool, &id).await? {
         return Err(AppError::Conflict("That message is no longer pending".to_string()));
     }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ------------------------------------------------------------ saved for later
+
+pub async fn list_saved(State(_state): State<AppState>) -> AppResult<Json<Vec<slack_ops::SavedItem>>> {
+    let items = slack_ops::saved_list_todo().await.map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(items))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SavedAddReq {
+    pub channel: String,
+    pub ts: String,
+    pub due: Option<String>,
+}
+
+pub async fn add_saved(
+    State(_state): State<AppState>,
+    Json(req): Json<SavedAddReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    if req.channel.trim().is_empty() || req.ts.trim().is_empty() {
+        return Err(AppError::BadRequest("channel and ts are required".to_string()));
+    }
+    slack_ops::saved_add(req.channel.trim(), req.ts.trim(), req.due.as_deref())
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SavedCompleteReq {
+    pub channel: String,
+    pub ts: String,
+}
+
+pub async fn complete_saved(
+    State(_state): State<AppState>,
+    Json(req): Json<SavedCompleteReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    if req.channel.trim().is_empty() || req.ts.trim().is_empty() {
+        return Err(AppError::BadRequest("channel and ts are required".to_string()));
+    }
+    slack_ops::saved_complete(req.channel.trim(), req.ts.trim())
+        .await
+        .map_err(|e| AppError::BadGateway(e.to_string()))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

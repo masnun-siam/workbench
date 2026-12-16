@@ -342,6 +342,160 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
     Ok(posted)
 }
 
+// ---------------------------------------------------------------- saved for later
+
+/// One "Saved for later" (to-do) message.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SavedItem {
+    pub channel_id: String,
+    pub channel_name: String,
+    pub ts: String,
+    pub text: String,
+    /// Unix seconds.
+    pub date_saved: i64,
+    /// Unix seconds, when a due date is set.
+    pub date_due: Option<i64>,
+}
+
+/// `slackcli saved list --json` (`{item_count, items:[{type, channel_id, channel_name,
+/// message:{ts,text}, date_saved, todo_state, date_due?}]}`). Only message items are kept.
+pub fn parse_saved_list(val: &Value) -> Vec<SavedItem> {
+    let Some(arr) = val.get("items").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|i| {
+            if i.get("type").and_then(Value::as_str).is_some_and(|t| t != "message") {
+                return None;
+            }
+            let channel_id = i.get("channel_id").and_then(Value::as_str)?.to_string();
+            let ts = i.pointer("/message/ts").and_then(Value::as_str)?.to_string();
+            let channel_name = i
+                .get("channel_name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&channel_id)
+                .to_string();
+            Some(SavedItem {
+                text: i.pointer("/message/text").and_then(Value::as_str).unwrap_or("").to_string(),
+                date_saved: i.get("date_saved").and_then(Value::as_i64).unwrap_or(0),
+                date_due: i.get("date_due").and_then(Value::as_i64).filter(|d| *d > 0),
+                channel_id,
+                channel_name,
+                ts,
+            })
+        })
+        .collect()
+}
+
+/// The to-do items on the Later list. An empty list prints nothing on stdout, which is an
+/// empty result, not an error.
+pub async fn saved_list_todo() -> anyhow::Result<Vec<SavedItem>> {
+    let v = crate::services::slack::run_slackcli_json_opt(&["saved", "list", "--state", "to_do", "--json"]).await?;
+    Ok(v.map(|v| parse_saved_list(&v)).unwrap_or_default())
+}
+
+/// Adds a message to the Later list (optionally due at `due`, e.g. "2026-10-12 09:50").
+pub async fn saved_add(channel: &str, ts: &str, due: Option<&str>) -> anyhow::Result<Value> {
+    let mut args = vec!["saved", "add", "--channel-id", channel, "--timestamp", ts, "--json"];
+    if let Some(d) = due.map(str::trim).filter(|d| !d.is_empty()) {
+        args.extend(["--due", d]);
+    }
+    let v = run_slackcli_json(&args).await;
+    invalidate_saved_cache();
+    v
+}
+
+/// Marks a Later item completed.
+pub async fn saved_complete(channel: &str, ts: &str) -> anyhow::Result<Value> {
+    let v = run_slackcli_json(&["saved", "complete", "--channel-id", channel, "--timestamp", ts, "--json"]).await;
+    invalidate_saved_cache();
+    v
+}
+
+const SAVED_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+type SavedCache = Option<(std::time::Instant, Vec<SavedItem>)>;
+
+fn saved_cache() -> &'static std::sync::Mutex<SavedCache> {
+    static C: std::sync::OnceLock<std::sync::Mutex<SavedCache>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn invalidate_saved_cache() {
+    if let Ok(mut c) = saved_cache().lock() {
+        *c = None;
+    }
+}
+
+/// Fail-soft, cached (about 2 minutes) list for the attention inbox: a slackcli error is
+/// logged and cached as "no items" so a broken CLI is not called on every refresh.
+async fn saved_todo_cached() -> Vec<SavedItem> {
+    if let Ok(c) = saved_cache().lock() {
+        if let Some((at, items)) = c.as_ref() {
+            if at.elapsed() < SAVED_CACHE_TTL {
+                return items.clone();
+            }
+        }
+    }
+    let items = match saved_list_todo().await {
+        Ok(items) => items,
+        Err(e) => {
+            tracing::warn!("slack saved list failed: {e}");
+            Vec::new()
+        }
+    };
+    if let Ok(mut c) = saved_cache().lock() {
+        *c = Some((std::time::Instant::now(), items.clone()));
+    }
+    items
+}
+
+/// Slack Later to-dos as attention items.
+pub async fn saved_attention_items(pool: &SqlitePool) -> Vec<crate::services::attention::AttentionItem> {
+    // Unit tests must not talk to the real slackcli.
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let items = saved_todo_cached().await;
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let origin = crate::services::slack_sweep::workspace_origin(pool).await;
+    items.iter().map(|i| saved_attention_item(i, origin.as_deref())).collect()
+}
+
+pub fn saved_attention_item(i: &SavedItem, origin: Option<&str>) -> crate::services::attention::AttentionItem {
+    use crate::services::attention::{clip, AttentionItem};
+    let place = if i.channel_name.starts_with(['C', 'D', 'G']) && i.channel_name == i.channel_id {
+        "a conversation".to_string()
+    } else {
+        format!("#{}", i.channel_name.trim_start_matches('#'))
+    };
+    let text = clip(&i.text, 100);
+    AttentionItem {
+        key: format!("slack_saved:{}:{}", i.channel_id, i.ts),
+        kind: "slack_saved".to_string(),
+        severity: "info".to_string(),
+        notify: false,
+        title: if text.is_empty() { format!("Slack Later · {place}") } else { format!("Slack Later · {place}: {text}") },
+        subtitle: match i.date_due {
+            Some(d) => format!("Saved for later, due {}", DateTime::from_timestamp(d, 0).map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default()),
+            None => "Saved for later".to_string(),
+        },
+        timestamp: DateTime::from_timestamp(i.date_saved, 0).unwrap_or_else(Utc::now).to_rfc3339(),
+        project_id: None,
+        project_name: None,
+        run_id: None,
+        pr_number: None,
+        pr_url: origin.map(|o| crate::services::slack_sweep::build_permalink(o, &i.channel_id, &i.ts, None)),
+        task_id: None,
+        token: None,
+        chat_id: None,
+        snoozed_until: None,
+        dismissed: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,5 +545,32 @@ mod tests {
         assert!(cancel_scheduled(&pool, &s.id).await.unwrap());
         assert!(!cancel_scheduled(&pool, &s.id).await.unwrap());
         assert_eq!(list_scheduled(&pool).await.unwrap()[0].status, "cancelled");
+    }
+
+    #[test]
+    fn saved_list_parses_message_items() {
+        let v = serde_json::json!({"item_count":2,"items":[
+            {"type":"message","channel_id":"C1","channel_name":"dev","message":{"ts":"1.5","text":"hi"},"date_saved":100,"todo_state":"to_do"},
+            {"type":"message","channel_id":"D1","channel_name":"D1","message":{"ts":"2.5"},"date_saved":200,"date_due":300},
+            {"type":"file","channel_id":"C2","message":{"ts":"3.5"}},
+            {"type":"message","channel_id":"C3"}
+        ]});
+        let items = parse_saved_list(&v);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].channel_name, "dev");
+        assert_eq!(items[0].date_due, None);
+        assert_eq!(items[1].date_due, Some(300));
+        assert!(parse_saved_list(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn saved_attention_item_shape() {
+        let it = SavedItem { channel_id: "C1".into(), channel_name: "dev".into(), ts: "1700000000.000100".into(), text: "ship  it".into(), date_saved: 1700000100, date_due: None };
+        let a = saved_attention_item(&it, Some("https://x.slack.com"));
+        assert_eq!(a.key, "slack_saved:C1:1700000000.000100");
+        assert_eq!(a.kind, "slack_saved");
+        assert_eq!(a.title, "Slack Later · #dev: ship it");
+        assert_eq!(a.pr_url.as_deref(), Some("https://x.slack.com/archives/C1/p1700000000000100"));
+        assert!(saved_attention_item(&it, None).pr_url.is_none());
     }
 }

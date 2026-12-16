@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlarmClock,
   AlertOctagon,
+  Bookmark,
   Check,
   ExternalLink,
   ListChecks,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { SlackSweepItem, SlackSweepStatus } from "../types";
+import { SLACK_SAVED_KEY } from "./SlackLaterSection";
 import { SendSlackModal, type SlackReplyPrefill } from "./SendSlackModal";
 import { IconButton } from "./ui/IconButton";
 import { ErrorState } from "./ui/ListState";
@@ -97,6 +99,7 @@ interface ItemCardProps {
   onReply: () => void;
   onDone: () => void;
   onSnooze: (minutes: number, label: string) => void;
+  onSaveLater: () => void;
 }
 
 function SweepItemCard({
@@ -105,6 +108,7 @@ function SweepItemCard({
   onReply,
   onDone,
   onSnooze,
+  onSaveLater,
 }: ItemCardProps) {
   const urgent = item.severity === "urgent";
   const place = item.channel_label || item.channel_id;
@@ -187,6 +191,13 @@ function SweepItemCard({
               },
             ]}
           />
+          <IconButton
+            label={`Save for later: ${item.summary}`}
+            onClick={onSaveLater}
+            disabled={busy}
+          >
+            <Bookmark aria-hidden className="h-4 w-4" />
+          </IconButton>
           <IconButton
             label={`Mark done: ${item.summary}`}
             onClick={onDone}
@@ -273,6 +284,19 @@ export function SlackSweepPane() {
     }
   };
 
+  const saveLater = async (it: SlackSweepItem) => {
+    setBusyKey(it.key);
+    try {
+      await api.saveSlackForLater(it.channel_id, it.message_ts);
+      qc.invalidateQueries({ queryKey: SLACK_SAVED_KEY });
+      toast.info("Saved to Slack Later");
+    } catch (e) {
+      toast.error(`Could not save to Slack Later: ${errText(e)}`, () => saveLater(it));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const openReply = (it: SlackSweepItem) => {
     setReplyItem(it);
     setReply({
@@ -340,6 +364,7 @@ export function SlackSweepPane() {
               onReply={() => openReply(it)}
               onDone={() => markDone(it)}
               onSnooze={(m, l) => snooze(it, m, l)}
+              onSaveLater={() => saveLater(it)}
             />
           ))}
         </ul>

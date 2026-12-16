@@ -45,3 +45,14 @@ describe("slackToPlain", () => {
     expect(slackToPlain("snake_case_name and 2*3*4")).toBe("snake_case_name and 2*3*4");
   });
 });
+
+describe("user groups", () => {
+  const groups: SlackSearchResult[] = [{ id: "S123", label: "@backend", kind: "group", extra: "Backend team" }];
+
+  it("renders <!subteam^ID> from the directory, falling back to the inline label, then @group", () => {
+    expect(slackToPlain("ping <!subteam^S123>", groups)).toBe("ping @backend");
+    expect(slackToPlain("ping <!subteam^S999|@ops>", groups)).toBe("ping @ops");
+    expect(slackToPlain("ping <!subteam^S999>", groups)).toBe("ping @group");
+    expect(slackToPlain("ping <!subteam^S123|@old>")).toBe("ping @old");
+  });
+});

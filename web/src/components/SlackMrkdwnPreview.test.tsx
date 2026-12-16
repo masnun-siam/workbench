@@ -36,4 +36,10 @@ describe("SlackMrkdwnPreview", () => {
     expect(screen.getByText("yesterday")).toBeInTheDocument();
     expect(screen.getByText("date")).toBeInTheDocument();
   });
+
+  it("shows user-group mentions as @handle", () => {
+    render(<SlackMrkdwnPreview text="cc <!subteam^S1> and <!subteam^S2|@ops>" people={[{ id: "S1", label: "@backend", kind: "group" }]} />);
+    expect(screen.getByText("@backend")).toBeInTheDocument();
+    expect(screen.getByText("@ops")).toBeInTheDocument();
+  });
 });

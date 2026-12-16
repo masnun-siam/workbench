@@ -705,7 +705,7 @@ export interface SlackTemplate {
 export interface SlackSearchResult {
   id: string;
   label: string;
-  kind: "channel" | "person";
+  kind: "channel" | "person" | "group";
   extra?: string | null;
 }
 
@@ -763,6 +763,39 @@ export interface SlackMessage {
   reply_count: number;
   reactions: SlackReaction[];
   is_bot: boolean;
+  files: SlackFile[];
+}
+
+export interface SlackFile {
+  id: string;
+  name: string;
+  kind: "audio" | "video" | "other";
+}
+
+export interface SlackTranscript {
+  id: string;
+  name: string;
+  text: string;
+}
+
+/** A message-search hit (`/api/slack/search/messages`). */
+export interface SlackMessageHit {
+  channel_id: string;
+  channel_name: string;
+  ts: string;
+  user: string;
+  text: string;
+  permalink?: string | null;
+}
+
+/** A message on the Slack Later list (to-do). Times are Unix seconds. */
+export interface SlackSavedItem {
+  channel_id: string;
+  channel_name: string;
+  ts: string;
+  text: string;
+  date_saved: number;
+  date_due?: number | null;
 }
 
 export interface SlackConversation {
@@ -1578,7 +1611,8 @@ export type AttentionKind =
   | "mcp_confirmation"
   | "hermes_budget"
   | "notification"
-  | "slack_sweep";
+  | "slack_sweep"
+  | "slack_saved";
 
 export interface AttentionItem {
   key: string;

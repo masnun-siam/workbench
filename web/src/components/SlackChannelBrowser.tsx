@@ -1,9 +1,11 @@
 // @ui-tokens
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Loader2, MessagesSquare, RefreshCw, Send, SmilePlus } from "lucide-react";
+import { ArrowLeft, FileText, Loader2, MessagesSquare, RefreshCw, Send, SmilePlus } from "lucide-react";
 import { api } from "../api";
-import type { SlackMessage } from "../types";
+import type { SlackFile, SlackMessage } from "../types";
+import { openHref } from "../lib/urlState";
+import { useToast } from "../lib/toast";
 import { SlackChannelSearch } from "./SlackChannelSearch";
 import { SlackMrkdwnPreview } from "./SlackMrkdwnPreview";
 import { Time } from "./ui/Time";
@@ -23,6 +25,8 @@ const tsDate = (ts: string) => new Date(Number(ts.split(".")[0]) * 1000);
 export function SlackChannelBrowser() {
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const toast = useToast();
+  const [transcribing, setTranscribing] = useState<string | null>(null);
   const [channel, setChannel] = useState<{ id: string; label: string } | null>(null);
   const [thread, setThread] = useState<SlackMessage | null>(null);
   const [reply, setReply] = useState("");
@@ -60,6 +64,27 @@ export function SlackChannelBrowser() {
       setError(e instanceof Error ? e.message : "Failed to react");
     } finally {
       setReactingKey(null);
+    }
+  };
+
+  const transcriptToNote = async (f: SlackFile) => {
+    if (transcribing) return;
+    setTranscribing(f.id);
+    try {
+      const t = await api.slackTranscript(f.id);
+      const note = await api.createQuickNote({
+        title: `Transcript: ${f.name}`,
+        body: t.text,
+        context: { label: "Slack" },
+      });
+      toast.info("Transcript saved as a Quick Note", {
+        label: "Open note",
+        onClick: () => openHref(`/?tab=quick-notes&note=${encodeURIComponent(note.id)}`),
+      });
+    } catch (e) {
+      toast.error(`Transcript: ${e instanceof Error ? e.message : String(e)}`, () => transcriptToNote(f));
+    } finally {
+      setTranscribing(null);
     }
   };
 
@@ -156,6 +181,24 @@ export function SlackChannelBrowser() {
                 </div>
                 <div className="mt-0.5 whitespace-pre-wrap break-words text-fg">{m.text || <i className="text-fg-muted">(no text)</i>}</div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {(m.files ?? [])
+                    .filter((f) => f.kind === "audio" || f.kind === "video")
+                    .map((f) => (
+                      <button
+                        key={f.id}
+                        onClick={() => transcriptToNote(f)}
+                        disabled={transcribing !== null}
+                        title={`Make a Quick Note from the transcript of ${f.name}`}
+                        className="control inline-flex items-center gap-1 rounded-md border border-line bg-raised px-1.5 text-caption text-accent hover:bg-line disabled:opacity-50"
+                      >
+                        {transcribing === f.id ? (
+                          <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <FileText aria-hidden className="h-3 w-3" />
+                        )}
+                        Transcript → note
+                      </button>
+                    ))}
                   {m.reactions.map((r) => (
                     <button
                       key={r.name}
