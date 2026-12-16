@@ -142,6 +142,7 @@ export function IssueDetailDrawer({
                 href={url}
                 target="_blank"
                 rel="noreferrer"
+                data-external
                 aria-label="Open on GitHub"
                 title="Open on GitHub"
                 className="control inline-flex shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-line hover:text-fg"
@@ -301,7 +302,7 @@ export function IssueDetailDrawer({
                         )}
                       </span>
                       {c.url ? (
-                        <a href={c.url} target="_blank" rel="noreferrer" className="shrink-0 hover:text-fg">
+                        <a href={c.url} target="_blank" rel="noreferrer" data-external className="shrink-0 hover:text-fg">
                           <Time value={c.createdAt} />
                         </a>
                       ) : (

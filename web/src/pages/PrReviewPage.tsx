@@ -120,19 +120,23 @@ export function PrReviewPage({
   );
   const hasRemoteRepo = Boolean(activeProject?.github_repo || activeProject?.repos_json);
 
-  // Another project: its PR ids do not apply (automatic, so replace).
+  // Another project: its PR ids do not apply (automatic, so replace). A link that sets the
+  // project and the PR together (a github.com PR link) keeps its PR.
   const lastProjectId = useRef<string | null>(null);
+  const lastPrSel = useRef<string>("");
+  const prSel = `${repoParam ?? ""}#${prParam ?? ""}`;
   useEffect(() => {
     const id = activeProject?.id ?? null;
     if (!id) return;
-    if (lastProjectId.current && lastProjectId.current !== id) {
+    if (lastProjectId.current && lastProjectId.current !== id && prSel === lastPrSel.current) {
       setPrParam(null, { push: false });
       setRepoParam(null, { push: false });
       setViewParam(null, { push: false });
       setFileParam(null, { push: false });
     }
     lastProjectId.current = id;
-  }, [activeProject?.id, setPrParam, setRepoParam, setViewParam, setFileParam]);
+    lastPrSel.current = prSel;
+  }, [activeProject?.id, prSel, setPrParam, setRepoParam, setViewParam, setFileParam]);
 
   // No `pr`: the view keys that belonged to it go too.
   useEffect(() => {
@@ -554,6 +558,7 @@ export function PrReviewPage({
                     href={selectedPr.url}
                     target="_blank"
                     rel="noreferrer"
+                    data-external
                     className="control inline-flex items-center justify-center rounded-lg border border-line text-fg-muted hover:text-fg"
                     aria-label="Open on GitHub"
                   >
