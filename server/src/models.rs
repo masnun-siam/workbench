@@ -105,6 +105,9 @@ pub struct RunRecord {
     /// Source run id when this run was continued from another run with a different engine.
     #[sqlx(default)]
     pub parent_run_id: Option<String>,
+    /// 1 when the user pinned this run to keep it in the Active list and skip auto-end/cleanup.
+    #[sqlx(default)]
+    pub pinned: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

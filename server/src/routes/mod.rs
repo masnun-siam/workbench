@@ -207,7 +207,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/runs", get(runs::list_runs).post(runs::create_run))
         .route("/api/runs/end-done/preview", post(runs::end_done_preview))
         .route("/api/runs/end-done", post(runs::end_done))
-        .route("/api/runs/{id}", get(runs::get_run))
+        .route("/api/runs/{id}", get(runs::get_run).patch(runs::update_run))
         .route("/api/runs/{id}/events", get(runs::get_run_events))
         .route("/api/runs/{id}/stream", get(runs::stream_run))
         .route("/api/runs/{id}/question-hint", get(runs::question_hint))

@@ -502,6 +502,8 @@ export interface RunRecord {
   pr_number?: number | null;
   /** jev run-health verdict, JSON `{level,label,confidence,checked_at}` (level 1 looping, 2 stuck). */
   jev_health?: string | null;
+  /** 1 when pinned to stay in the Active run list and skip auto-end/cleanup. */
+  pinned?: number;
 }
 
 /** jev's guess for the pending question's option (advisory). */

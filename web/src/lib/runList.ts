@@ -15,20 +15,28 @@ export function filterRuns<T extends RunStateInput>(runs: readonly T[], filter: 
 
 const STATE_ORDER: Record<RunDisplayState, number> = { needs_you: 0, live: 1, failed: 2, done: 3, cancelled: 4 };
 
-/** Needs you first, then live, then finished; newest first within a state. Stable for equal keys. */
-export function sortRuns<T extends RunStateInput & { created_at: string }>(runs: readonly T[]): T[] {
+export type RunPinInput = RunStateInput & { pinned?: number | boolean | null };
+
+export function isPinnedRun(run: { pinned?: number | boolean | null }): boolean {
+  return Boolean(run.pinned);
+}
+
+/** Pinned first, then Needs you, Live, Finished; newest first within a state. Stable for equal keys. */
+export function sortRuns<T extends RunPinInput & { created_at: string }>(runs: readonly T[]): T[] {
   return [...runs].sort(
     (a, b) =>
-      STATE_ORDER[runDisplayState(a)] - STATE_ORDER[runDisplayState(b)] || b.created_at.localeCompare(a.created_at)
+      Number(isPinnedRun(b)) - Number(isPinnedRun(a)) ||
+      STATE_ORDER[runDisplayState(a)] - STATE_ORDER[runDisplayState(b)] ||
+      b.created_at.localeCompare(a.created_at)
   );
 }
 
 /**
  * The Runs list views. Active is what still wants attention: running, blocked or waiting
- * on you, and every open terminal session, including one idle after its turn (there may be
- * a follow-up). Finished is completed, failed and cancelled.
+ * on you, every open terminal session (including one idle after its turn), plus pinned runs.
+ * Pinned shows only pinned runs. Finished is completed, failed and cancelled.
  */
-export type RunViewId = "active" | "finished" | "all";
+export type RunViewId = "active" | "pinned" | "finished" | "all";
 
 export function isActiveRun(run: RunStateInput): boolean {
   const state = runDisplayState(run);
@@ -36,18 +44,37 @@ export function isActiveRun(run: RunStateInput): boolean {
   return run.status === "interactive" || run.status === "handed_off";
 }
 
-export const RUN_VIEWS: readonly { id: RunViewId; label: string; matches: (run: RunStateInput) => boolean }[] = [
-  { id: "active", label: "Active", matches: isActiveRun },
+export const RUN_VIEWS: readonly { id: RunViewId; label: string; matches: (run: RunPinInput) => boolean }[] = [
+  { id: "active", label: "Active", matches: (r) => isActiveRun(r) || isPinnedRun(r) },
+  { id: "pinned", label: "Pinned", matches: isPinnedRun },
   { id: "finished", label: "Finished", matches: (r) => !isActiveRun(r) },
   { id: "all", label: "All", matches: () => true },
 ];
 
-export function runViewCounts(runs: readonly RunStateInput[]): Record<RunViewId, number> {
-  const active = runs.filter(isActiveRun).length;
-  return { active, finished: runs.length - active, all: runs.length };
+export function runViewCounts(runs: readonly RunPinInput[]): Record<RunViewId, number> {
+  let active = 0;
+  let pinned = 0;
+  let finished = 0;
+  for (const r of runs) {
+    const isAct = isActiveRun(r);
+    const isPin = isPinnedRun(r);
+    if (isAct || isPin) active++;
+    if (isPin) pinned++;
+    if (!isAct) finished++;
+  }
+  return { active, pinned, finished, all: runs.length };
 }
 
-export function filterRunsByView<T extends RunStateInput>(runs: readonly T[], view: RunViewId): T[] {
+/**
+ * The count a Runs view shows. When the list is capped (a full page came back), Finished and
+ * All are lower bounds, written `n+` and never more than `99+` so the segments keep one width.
+ */
+export function runViewCountLabel(view: RunViewId, count: number, capped: boolean): string {
+  if (count > 99) return "99+";
+  return capped && (view === "finished" || view === "all") ? `${count}+` : String(count);
+}
+
+export function filterRunsByView<T extends RunPinInput>(runs: readonly T[], view: RunViewId): T[] {
   const v = RUN_VIEWS.find((x) => x.id === view);
   return v ? runs.filter((r) => v.matches(r)) : [...runs];
 }

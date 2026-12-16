@@ -145,6 +145,7 @@ mod tests {
             skill_path: None,
             sent_prompt: None,
             parent_run_id: None,
+            pinned: 0,
         }
     }
 

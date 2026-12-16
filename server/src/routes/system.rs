@@ -348,7 +348,14 @@ pub async fn update_settings(
         ));
     }
 
+    let prev = db::get_settings(&state.pool).await.ok();
     db::save_settings(&state.pool, &payload).await?;
+    if prev
+        .as_ref()
+        .is_some_and(|p| p.mail_hermes != payload.mail_hermes || p.vault_rag_hermes != payload.vault_rag_hermes)
+    {
+        crate::services::hermes::reload_for_mcp_change(&state);
+    }
     if crate::services::slack::set_slack_workspace(&payload.slack_workspace) {
         state.slack.on_workspace_changed(&state.pool).await;
         crate::services::health::reset_slackcli_cache().await;

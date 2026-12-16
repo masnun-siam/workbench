@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { formatDuration, formatFullTime, formatLongDate, formatNumber, formatTime } from "./format";
+import { formatDuration, formatFullTime, formatLongDate, formatNumber, formatTime, shortPath } from "./format";
 
 const ORIGINAL_TZ = process.env.TZ;
 afterEach(() => {
@@ -102,5 +102,19 @@ describe("invalid input", () => {
     expect(formatTime(v as never, new Date(2026, 11, 13))).toBe("—");
     expect(formatFullTime(v as never)).toBe("—");
     expect(formatLongDate(v as never)).toBe("—");
+  });
+});
+
+describe("shortPath", () => {
+  it("keeps short paths and swaps the home folder for ~", () => {
+    expect(shortPath("/Users/sam/work")).toBe("~/work");
+    expect(shortPath("/home/sam")).toBe("~");
+    expect(shortPath("/opt/app")).toBe("/opt/app");
+  });
+  it("keeps only the last two folders of a long path", () => {
+    expect(shortPath("/Users/sam/Documents/Projects/BluBird/api")).toBe("…/BluBird/api");
+  });
+  it("shows a dash for no path", () => {
+    expect(shortPath(null)).toBe("—");
   });
 });

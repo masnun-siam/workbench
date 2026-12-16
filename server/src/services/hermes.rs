@@ -2457,6 +2457,24 @@ pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
     Ok(status(state).await)
 }
 
+/// Reloads Hermes's warm MCP session when the set of MCP tools exposed to Hermes changes
+/// (e.g. `mail_hermes` or `vault_rag_hermes` toggled in Settings), since Hermes caches
+/// `list_tools` at startup. Safe to call during an active turn (defers until turn end).
+pub fn reload_for_mcp_change(state: &AppState) {
+    if state.hermes.active_turn_count() > 0 {
+        state.hermes.reload_pending.store(true, Ordering::SeqCst);
+        return;
+    }
+    let st = state.clone();
+    tokio::spawn(async move {
+        if !st.hermes.is_child_alive().await {
+            return;
+        }
+        st.hermes.stop().await;
+        let _ = ensure_running(&st).await;
+    });
+}
+
 async fn health_ok(base_url: &str) -> bool {
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))

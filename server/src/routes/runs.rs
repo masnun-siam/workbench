@@ -106,33 +106,60 @@ pub async fn list_runs(
     Query(q): Query<ListRunsQuery>,
 ) -> AppResult<Json<Vec<RunRecord>>> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let mut sql = String::from("SELECT * FROM runs WHERE mode != 'frontdoor'");
+    let mut where_sql = String::from("mode != 'frontdoor'");
     let status = q.status.filter(|s| !s.is_empty());
     let repo = q.github_repo.filter(|s| !s.trim().is_empty());
     if status.is_some() {
-        sql.push_str(" AND status = ?");
+        where_sql.push_str(" AND status = ?");
     }
     if repo.is_some() {
-        sql.push_str(" AND github_repo = ?");
+        where_sql.push_str(" AND github_repo = ?");
     }
     if q.pr_number.is_some() {
-        sql.push_str(" AND pr_number = ?");
+        where_sql.push_str(" AND pr_number = ?");
     }
     if q.has_pr == Some(true) {
-        sql.push_str(" AND pr_number IS NOT NULL");
+        where_sql.push_str(" AND pr_number IS NOT NULL");
     }
-    sql.push_str(" ORDER BY created_at DESC LIMIT ?");
-    let mut query = sqlx::query_as::<_, RunRecord>(&sql);
-    if let Some(st) = status {
-        query = query.bind(st);
+
+    let recent_sql = format!("SELECT * FROM runs WHERE {where_sql} ORDER BY created_at DESC LIMIT ?");
+    let mut recent_query = sqlx::query_as::<_, RunRecord>(&recent_sql);
+    if let Some(ref st) = status {
+        recent_query = recent_query.bind(st);
     }
-    if let Some(r) = repo {
-        query = query.bind(r);
+    if let Some(ref r) = repo {
+        recent_query = recent_query.bind(r);
     }
     if let Some(n) = q.pr_number {
-        query = query.bind(n);
+        recent_query = recent_query.bind(n);
     }
-    let rows: Vec<RunRecord> = query.bind(limit).fetch_all(&state.pool).await?;
+    let mut rows: Vec<RunRecord> = recent_query.bind(limit).fetch_all(&state.pool).await?;
+
+    // Always include pinned runs matching the explicit filters, even if older than `limit`.
+    let pinned_sql = format!(
+        "SELECT * FROM runs WHERE {where_sql} AND pinned = 1 ORDER BY created_at DESC"
+    );
+    let mut pinned_query = sqlx::query_as::<_, RunRecord>(&pinned_sql);
+    if let Some(ref st) = status {
+        pinned_query = pinned_query.bind(st);
+    }
+    if let Some(ref r) = repo {
+        pinned_query = pinned_query.bind(r);
+    }
+    if let Some(n) = q.pr_number {
+        pinned_query = pinned_query.bind(n);
+    }
+    let pinned_rows: Vec<RunRecord> = pinned_query.fetch_all(&state.pool).await?;
+    if !pinned_rows.is_empty() {
+        let mut seen: std::collections::HashSet<String> =
+            rows.iter().map(|r| r.id.clone()).collect();
+        for run in pinned_rows {
+            if seen.insert(run.id.clone()) {
+                rows.push(run);
+            }
+        }
+        rows.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| b.created_at.cmp(&a.created_at)));
+    }
     Ok(Json(rows))
 }
 
@@ -279,6 +306,11 @@ pub async fn open_run_terminal(
     Ok(Json(run))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateRunReq {
+    pub pinned: Option<bool>,
+}
+
 pub async fn get_run(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -289,6 +321,44 @@ pub async fn get_run(
         .await?
         .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
     Ok(Json(row))
+}
+
+pub async fn update_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateRunReq>,
+) -> AppResult<Json<RunRecord>> {
+    let existing: RunRecord =
+        sqlx::query_as("SELECT * FROM runs WHERE id = ? AND mode != 'frontdoor'")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Run not found".to_string()))?;
+
+    if let Some(pin) = req.pinned {
+        let pinned_val: i64 = if pin { 1 } else { 0 };
+        if !pin && existing.status == "interactive" {
+            // Reset idle timers so unpinning an idle session doesn't get immediately auto-ended.
+            sqlx::query(
+                "UPDATE runs SET pinned = 0, idle_since = NULL, auto_end_checked_at = NULL WHERE id = ?",
+            )
+            .bind(&id)
+            .execute(&state.pool)
+            .await?;
+        } else {
+            sqlx::query("UPDATE runs SET pinned = ? WHERE id = ?")
+                .bind(pinned_val)
+                .bind(&id)
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+
+    let updated: RunRecord = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&state.pool)
+        .await?;
+    Ok(Json(updated))
 }
 
 pub async fn get_run_events(

@@ -50,6 +50,9 @@ const ENGINE_BADGE_LABELS: Record<string, string> = {
   qwen: "Qwen",
 };
 
+/** The engine's display name, as the badge shows it. */
+export const engineLabel = (engine: string) => ENGINE_BADGE_LABELS[engine] ?? engine;
+
 export function EngineBadge({ engine }: { engine: string }) {
   const cls =
     engine === "claude"

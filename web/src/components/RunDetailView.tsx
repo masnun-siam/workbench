@@ -7,6 +7,7 @@ import {
   Code2,
   Loader2,
   MoreHorizontal,
+  PanelBottom,
   Pin,
   Send,
   Sparkles,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, ApiError, withAuthQuery } from "../api";
 import { useConfirm } from "../lib/confirm";
+import { useToast } from "../lib/toast";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { DetailNotFound } from "./ui/ListDetail";
 import { ErrorState } from "./ui/ListState";
@@ -53,6 +55,8 @@ function loadRunView(runId: string): RunView {
 
 interface RunDetailViewProps {
   runId: string;
+  /** Optional external pinned state from the runs list so shortcuts stay in sync. */
+  pinned?: number;
   onOpenPty: (cwd: string) => void;
   /** Show a terminal (by session id) in the Terminal sub-tab. */
   onAttachPty?: (sessionId: string) => void;
@@ -73,6 +77,7 @@ const FOLLOW_PX = 80;
 
 export function RunDetailView({
   runId,
+  pinned: pinnedProp,
   onOpenPty,
   onAttachPty,
   onRunUpdated,
@@ -80,6 +85,7 @@ export function RunDetailView({
   onBackToList,
 }: RunDetailViewProps) {
   const confirm = useConfirm();
+  const toast = useToast();
   const wide = useMediaQuery("(min-width: 1024px)");
   // The id the current load belongs to: a late answer for the previous run is dropped.
   const runIdRef = useRef(runId);
@@ -96,9 +102,14 @@ export function RunDetailView({
     }
   };
   const [openingTerm, setOpeningTerm] = useState(false);
+  const [togglingPin, setTogglingPin] = useState(false);
   const [termError, setTermError] = useState("");
   const [showContinueModal, setShowContinueModal] = useState(false);
   const [run, setRun] = useState<RunRecord | null>(null);
+  useEffect(() => {
+    if (pinnedProp === undefined) return;
+    setRun((prev) => (prev && prev.id === runId && prev.pinned !== pinnedProp ? { ...prev, pinned: pinnedProp } : prev));
+  }, [pinnedProp, runId]);
   const [loadError, setLoadError] = useState("");
   const [notFound, setNotFound] = useState(false);
   const [streamWarning, setStreamWarning] = useState("");
@@ -419,6 +430,31 @@ export function RunDetailView({
     run.status === "cancelled";
 
   const canStop = run.status === "running" || run.status === "queued" || inTerminal;
+  const isPinned = Boolean(run.pinned);
+  const handleTogglePin = async () => {
+    if (togglingPin) return;
+    const nextPinned = !isPinned;
+    setTogglingPin(true);
+    try {
+      const updated = await api.updateRun(run.id, { pinned: nextPinned });
+      setRun(updated);
+      onRunUpdated();
+      if (!nextPinned) {
+        toast.undo({
+          message: `Unpinned ${run.title || "run"}`,
+          onUndo: async () => {
+            const restored = await api.updateRun(run.id, { pinned: true });
+            setRun(restored);
+            onRunUpdated();
+          },
+        });
+      }
+    } catch (e) {
+      toast.error(`Could not ${nextPinned ? "pin" : "unpin"} run: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setTogglingPin(false);
+    }
+  };
   const actionBtn =
    "control inline-flex items-center gap-1.5 rounded-lg border px-2.5 text-caption";
   interface HeaderAction {
@@ -427,9 +463,22 @@ export function RunDetailView({
     icon: React.ReactNode;
     onSelect: () => void;
     pressed?: boolean;
+    tone?: "accent" | "warning";
     disabled?: boolean;
   }
-  const actions: HeaderAction[] = [];
+  const actions: HeaderAction[] = [
+    {
+      label: isPinned ? "Pinned" : "Pin",
+      title: isPinned
+        ? "Unpin this run (pinned runs stay in Active and skip auto-end cleanup)"
+        : "Pin this run to keep it at the top of Active and skip auto-end cleanup",
+      icon: <Pin className={`h-3.5 w-3.5 ${isPinned ? "fill-current" : ""}`} aria-hidden />,
+      pressed: isPinned,
+      tone: "warning",
+      disabled: togglingPin,
+      onSelect: () => void handleTogglePin(),
+    },
+  ];
   if (!showTerminal) {
     actions.push({
       label: "JSON",
@@ -469,9 +518,9 @@ export function RunDetailView({
   }
   actions.push(
     {
-      label: "Pin to dock",
-      title: "Pin this run to the persistent bottom dock",
-      icon: <Pin className="h-3.5 w-3.5" aria-hidden />,
+      label: "Dock",
+      title: "Open this run in the persistent bottom dock",
+      icon: <PanelBottom className="h-3.5 w-3.5" aria-hidden />,
       onSelect: () => pinToDock({ kind: "run", targetId: run.id, title: run.title || `Run ${run.id.slice(0, 8)}` }),
     },
     {
@@ -561,7 +610,11 @@ export function RunDetailView({
                   aria-pressed={a.pressed}
                   onClick={a.onSelect}
                   className={`${actionBtn} ${
-                    a.pressed ? "border-accent/40 bg-accent/15 text-accent" : "border-line bg-raised text-fg hover:bg-line"
+                    a.pressed
+                      ? a.tone === "warning"
+                        ? "border-warning/40 bg-warning/15 text-warning"
+                        : "border-accent/40 bg-accent/15 text-accent"
+                      : "border-line bg-raised text-fg hover:bg-line"
                   } disabled:opacity-50`}
                 >
                   {a.icon}

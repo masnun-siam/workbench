@@ -712,6 +712,11 @@ export const api = {
     return req<RunRecord[]>(`/api/runs?${qs.toString()}`);
   },
   getRun: (id: string) => req<RunRecord>(`/api/runs/${encodeURIComponent(id)}`),
+  updateRun: (id: string, body: { pinned?: boolean }) =>
+    req<RunRecord>(`/api/runs/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   getQuestionHint: (id: string) =>
     req<QuestionHint>(`/api/runs/${encodeURIComponent(id)}/question-hint`),
   getRunEvents: (id: string) =>

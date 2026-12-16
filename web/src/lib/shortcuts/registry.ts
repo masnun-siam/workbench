@@ -99,6 +99,7 @@ const PAGES: ShortcutDef[] = [
 
   def({ id: "runs.stop", group: "Runs", description: "Stop the selected run", defaultKeys: ["x"], scope: "page" }),
   def({ id: "runs.terminal", group: "Runs", description: "Open the selected run in the terminal", defaultKeys: ["t"], scope: "page" }),
+  def({ id: "runs.pin", group: "Runs", description: "Pin or unpin the selected run", defaultKeys: ["p"], scope: "page" }),
 
   def({ id: "tasks.edit", group: "Tasks", description: "Edit the selected task", defaultKeys: ["e"], scope: "page" }),
 

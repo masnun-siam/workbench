@@ -228,7 +228,9 @@ pub async fn judge(pool: &SqlitePool, run: &RunRecord) -> anyhow::Result<Verdict
 }
 
 async fn eligible_runs(pool: &SqlitePool) -> anyhow::Result<Vec<RunRecord>> {
-    Ok(sqlx::query_as(&format!("SELECT * FROM runs WHERE {ELIGIBLE_SQL} ORDER BY created_at"))
+    Ok(sqlx::query_as(&format!(
+        "SELECT * FROM runs WHERE {ELIGIBLE_SQL} AND pinned = 0 ORDER BY created_at"
+    ))
         .fetch_all(pool)
         .await?)
 }
@@ -270,8 +272,9 @@ pub async fn end_selected(
 ) -> Vec<EndResult> {
     let mut out = Vec::new();
     for item in items {
-        let still: Option<(String,)> =
-            sqlx::query_as(&format!("SELECT id FROM runs WHERE id = ? AND {ELIGIBLE_SQL}"))
+        let still: Option<(String,)> = sqlx::query_as(&format!(
+            "SELECT id FROM runs WHERE id = ? AND {ELIGIBLE_SQL} AND pinned = 0"
+        ))
                 .bind(&item.id)
                 .fetch_optional(pool)
                 .await
@@ -303,8 +306,11 @@ pub(crate) fn older_than(ts: Option<&str>, secs: i64, now: DateTime<Utc>) -> boo
         .is_some_and(|t| (now - t.with_timezone(&Utc)).num_seconds() >= secs)
 }
 
-/// Is this run due for an automatic check? Idle long enough, and not checked within the same window.
+/// Is this run due for an automatic check? Idle long enough, not pinned, and not checked within the same window.
 pub fn due(run: &RunRecord, idle_minutes: u32, now: DateTime<Utc>) -> bool {
+    if run.pinned != 0 {
+        return false;
+    }
     let secs = idle_minutes as i64 * 60;
     older_than(run.idle_since.as_deref(), secs, now)
         && (run.auto_end_checked_at.is_none() || older_than(run.auto_end_checked_at.as_deref(), secs, now))
@@ -390,6 +396,7 @@ mod tests {
             skill_path: None,
             sent_prompt: None,
             parent_run_id: None,
+            pinned: 0,
         }
     }
 
@@ -402,6 +409,9 @@ mod tests {
         assert!(due(&run(Some(&ago(90)), None), 60, now));
         assert!(!due(&run(Some(&ago(90)), Some(&ago(10))), 60, now));
         assert!(due(&run(Some(&ago(200)), Some(&ago(70))), 60, now));
+        let mut pinned_run = run(Some(&ago(200)), None);
+        pinned_run.pinned = 1;
+        assert!(!due(&pinned_run, 60, now));
     }
 
     #[test]

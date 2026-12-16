@@ -28,6 +28,7 @@ import { loadEngine, loadModel } from "../components/FrontdoorModel";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import { permissionModeInfo } from "../lib/permissionMode";
 import { runDisplayState } from "../lib/runDisplayState";
+import { isPinnedRun, sortRuns } from "../lib/runList";
 import { fillDate } from "../lib/slackText";
 import { useToast } from "../lib/toast";
 import { EngineBadge, StatusBadge } from "../components/StatusBadge";
@@ -149,7 +150,9 @@ export function CommandCenterPage({
     const st = runDisplayState(r);
     return st === "live" || st === "needs_you";
   };
-  const shownRuns = [...runs.filter(isActive), ...runs.filter((r) => !isActive(r))].slice(0, RUNS_SHOWN);
+  const pinnedShown = sortRuns(runs.filter(isPinnedRun));
+  const unpinnedRuns = runs.filter((r) => !isPinnedRun(r));
+  const shownRuns = [...unpinnedRuns.filter(isActive), ...unpinnedRuns.filter((r) => !isActive(r))].slice(0, RUNS_SHOWN);
   const activeShown = shownRuns.filter(isActive);
   const recentShown = shownRuns.filter((r) => !isActive(r));
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name;
@@ -269,6 +272,7 @@ export function CommandCenterPage({
       >
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
+            {isPinnedRun(r) && <Pin className="h-3 w-3 shrink-0 fill-current text-warning" aria-label="Pinned" />}
             <EngineBadge engine={r.engine} />
             <StatusBadge status={r.status} activity={r.activity} hasPendingQuestion={Boolean(r.pending_question_json)} />
             <span className="truncate text-body font-medium text-fg">{shortTitle(r.title)}</span>
@@ -523,14 +527,20 @@ export function CommandCenterPage({
           </AppLink>
         </div>
         <div className="overflow-hidden rounded-xl border border-line bg-raised">
-          {activeShown.length > 0 && (
+          {pinnedShown.length > 0 && (
             <div>
+              <div className="border-b border-line px-3 py-1.5 text-caption font-medium text-fg-muted sm:px-4">Pinned</div>
+              <div className="divide-y divide-line">{pinnedShown.map(renderRun)}</div>
+            </div>
+          )}
+          {activeShown.length > 0 && (
+            <div className={pinnedShown.length > 0 ? "border-t border-line" : ""}>
               <div className="border-b border-line px-3 py-1.5 text-caption font-medium text-fg-muted sm:px-4">Active</div>
               <div className="divide-y divide-line">{activeShown.map(renderRun)}</div>
             </div>
           )}
           {recentShown.length > 0 && (
-            <div className={activeShown.length > 0 ? "border-t border-line" : ""}>
+            <div className={pinnedShown.length > 0 || activeShown.length > 0 ? "border-t border-line" : ""}>
               <div className="border-b border-line px-3 py-1.5 text-caption font-medium text-fg-muted sm:px-4">Recent</div>
               <div className="divide-y divide-line">{recentShown.map(renderRun)}</div>
             </div>

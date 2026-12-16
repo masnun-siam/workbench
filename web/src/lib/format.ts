@@ -97,3 +97,14 @@ const numberFormat = new Intl.NumberFormat("en-US");
 export function formatNumber(n: number | null | undefined): string {
   return typeof n === "number" && Number.isFinite(n) ? numberFormat.format(n) : EMPTY;
 }
+
+/**
+ * A path short enough for a list row: the home folder becomes `~` and only the last two
+ * folders are kept, so the part that tells rows apart is the part that shows.
+ */
+export function shortPath(path: string | null | undefined): string {
+  if (!path) return EMPTY;
+  const tilde = path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+  const parts = tilde.split("/").filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : tilde;
+}

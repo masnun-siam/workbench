@@ -567,11 +567,12 @@ export function EventRow({
       return <FrontdoorRequestCard event={event} />;
     case "user_prompt":
     case "user_reply": {
-      const raw = String(payload.prompt || payload.text || "");
+      const { text: raw, from } = unwrapHcMessage(String(payload.prompt || payload.text || ""));
       if (raw.includes("<task-notification>")) return <TaskNotificationRow text={raw} />;
       return (
         <PromptBubble
           label={event.event_type === "user_prompt" ? "Prompt" : "Your Reply"}
+          from={from}
           text={raw}
         />
       );
@@ -850,7 +851,17 @@ export function isLongPrompt(text: string): boolean {
   return false;
 }
 
-function PromptBubble({ label, text }: { label: string; text: string }) {
+/** `hc send` from another hc terminal wraps the text as `<hc from="t1">…</hc>`. */
+export function unwrapHcMessage(text: string): { text: string; from: string | null } {
+  let from: string | null = null;
+  const out = text.replace(/<hc\s+from="([^"]*)"\s*>([\s\S]*?)<\/hc>/g, (_, f: string, body: string) => {
+    from ??= f;
+    return body.trim();
+  });
+  return { text: out.trim(), from };
+}
+
+function PromptBubble({ label, text, from }: { label: string; text: string; from?: string | null }) {
   const collapsible = isLongPrompt(text);
   const [expanded, setExpanded] = useState(false);
   const lineCount = text.split("\n").length;
@@ -861,7 +872,12 @@ function PromptBubble({ label, text }: { label: string; text: string }) {
   return (
     <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-caption font-semibold text-accent">{label}</div>
+        <div className="flex items-center gap-2 text-caption font-semibold text-accent">
+          {label}
+          {from && (
+            <span className="rounded bg-raised px-1.5 py-0.5 font-mono font-normal text-fg-muted">from {from}</span>
+          )}
+        </div>
         {collapsible && (
           <button
             type="button"
@@ -927,7 +943,7 @@ function TaskNotificationRow({ text }: { text: string }) {
       {rest && (
         <div className="rounded-lg border border-accent/25 bg-accent/10 px-3.5 py-2.5">
           <div className="text-caption font-semibold text-accent">Your Reply</div>
-          <div className="mt-1 whitespace-pre-wrap font-mono text-caption text-fg">{rest}</div>
+          <div className="mt-1 whitespace-pre-wrap font-mono text-caption text-fg">{unwrapHcMessage(rest).text}</div>
         </div>
       )}
     </div>

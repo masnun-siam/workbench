@@ -185,6 +185,7 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("POST /api/pty/sessions/{id}/interrupt", "PTY session management"),
     ("GET /api/runs/{id}/stream", "SSE stream (use run_get)"),
     ("POST /api/runs/{id}/open-terminal", "attaches a UI terminal"),
+    ("PATCH /api/runs/{id}", "UI-only run pinning"),
     ("PATCH /api/projects/{id}", "UI-only project editing"),
     ("DELETE /api/projects/{id}", "UI-only destructive project removal"),
     ("GET /api/projects/{id}/summary", "UI-only aggregated project summary view"),

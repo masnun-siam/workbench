@@ -24,7 +24,7 @@ import { useShortcut } from "../lib/shortcuts/dispatcher";
 import { RunDetailView } from "../components/RunDetailView";
 import { CoordinatorRunView, CoordinatorStatusBadge } from "../components/CoordinatorRunView";
 import { CoordinatorRunControls, NewCoordinatorModal } from "../components/CoordinatorControls";
-import { EngineBadge, StatusBadge } from "../components/StatusBadge";
+import { engineLabel, StatusBadge } from "../components/StatusBadge";
 import { EndDoneModal } from "../components/EndDoneModal";
 import { RunHealthBadge } from "../components/RunHealthBadge";
 import type { ProjectRecord, PtySessionInfo, RunRecord } from "../types";
@@ -40,17 +40,19 @@ import { ListSkeleton } from "../components/ui/Skeleton";
 import { Tabs } from "../components/ui/Tabs";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useConfirm } from "../lib/confirm";
-import { formatDuration, formatFullTime, formatTime } from "../lib/format";
-import { filterRunsByView, RUN_VIEWS, RUNS_FETCH_LIMIT, runViewCounts, sortRuns, type RunViewId } from "../lib/runList";
+import { useToast } from "../lib/toast";
+import { formatDuration, formatFullTime, formatTime, shortPath } from "../lib/format";
+import { filterRunsByView, isPinnedRun, RUN_VIEWS, RUNS_FETCH_LIMIT, runViewCountLabel, runViewCounts, sortRuns, type RunViewId } from "../lib/runList";
 import { closeView, useTab, useUrlParam } from "../lib/urlState";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { EngineSelect } from "../components/AgentSelect";
 
 type View = "runs" | "coordinator" | "terminal";
 
-const rowBase = "w-full rounded-lg border px-3 py-2.5 text-left transition-colors";
+const rowBase = "w-full rounded-lg px-3 py-2.5 text-left transition-colors";
+// Selected: the same accent edge as the keyboard cursor, so the two read as one state.
 const rowCls = (active: boolean) =>
-  `${rowBase} ${active ? "border-accent/40 bg-accent/15" : "border-transparent hover:bg-line"}`;
+  `${rowBase} ${active ? "bg-accent/10 shadow-[inset_2px_0_0_var(--color-accent)]" : "hover:bg-line"}`;
 const smallBtn =
   "control inline-flex items-center gap-1 rounded-md border px-2.5 text-caption font-medium disabled:opacity-50";
 
@@ -88,6 +90,7 @@ export function RunsPage({
   onOpenMarkdownFile,
 }: RunsPageProps) {
   const confirm = useConfirm();
+  const toast = useToast();
   const wide = useMediaQuery("(min-width: 1024px)");
   const active = useTab() === "runs";
   const [viewParam, setViewParam] = useUrlParam("view");
@@ -241,6 +244,7 @@ export function RunsPage({
 
   const endableCount = runs.filter(
     (r) =>
+      !isPinnedRun(r) &&
       r.status === "interactive" &&
       (r.activity === "done" || r.activity === "idle") &&
       !r.pending_question_json &&
@@ -309,16 +313,91 @@ export function RunsPage({
     },
     { enabled: listNavOn && !!selectedRun },
   );
+  useShortcut(
+    "runs.pin",
+    () => {
+      const r = selectedRun;
+      if (!r) return false;
+      const nextPinned = !isPinnedRun(r);
+      void api
+        .updateRun(r.id, { pinned: nextPinned })
+        .then(() => {
+          onRunsChanged();
+          if (!nextPinned) {
+            toast.undo({
+              message: `Unpinned ${r.title || "run"}`,
+              onUndo: async () => {
+                await api.updateRun(r.id, { pinned: true });
+                onRunsChanged();
+              },
+            });
+          }
+        })
+        .catch((e) => {
+          toast.error(`Could not ${nextPinned ? "pin" : "unpin"} run: ${e instanceof Error ? e.message : String(e)}`);
+        });
+    },
+    { enabled: listNavOn && !!selectedRun },
+  );
   const activePty = ptySessions.find((s) => s.id === activePtyId);
+
+  // Pinned runs sit in their own tray at the top; the Pinned view is all pinned, so it needs none.
+  const pinnedRows = runFilter === "pinned" ? [] : visibleRuns.filter(isPinnedRun);
+  const otherRows = runFilter === "pinned" ? visibleRuns : visibleRuns.filter((r) => !isPinnedRun(r));
+  const renderRunRow = (r: RunRecord) => {
+    const coord = coordOf(r.id);
+    const end = r.finished_at ? Date.parse(r.finished_at) : Date.now();
+    const start = Date.parse(r.started_at ?? r.created_at);
+    return (
+      <li key={r.id} {...rowProps(r.id)}>
+        <button
+          type="button"
+          onClick={() => selectRun(r.id)}
+          aria-current={selectedRunId === r.id ? "true" : undefined}
+          className={rowCls(selectedRunId === r.id)}
+        >
+          <div className="flex items-start gap-2">
+            <div className="line-clamp-2 min-w-0 flex-1 text-body font-medium text-fg" title={r.title}>
+              {r.title}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {coord ? (
+                <CoordinatorStatusBadge run={coord} />
+              ) : (
+                <StatusBadge status={r.status} activity={r.activity} hasPendingQuestion={Boolean(r.pending_question_json)} />
+              )}
+              <RunHealthBadge run={r} />
+            </div>
+          </div>
+          <div className="mt-1 truncate font-mono text-caption text-fg-muted" title={r.repo_path}>
+            {shortPath(r.repo_path)}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-muted">
+            <span className="font-medium text-fg">{engineLabel(r.engine)}</span>
+            <span aria-hidden>·</span>
+            {/* Not <Time>: its focusable element would nest inside the row button. */}
+            <span title={formatFullTime(r.started_at ?? r.created_at)}>{formatTime(r.started_at ?? r.created_at)}</span>
+            <span aria-hidden>·</span>
+            <span>{formatDuration(end - start)}</span>
+          </div>
+        </button>
+      </li>
+    );
+  };
 
   const runsList = (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
       <div className="flex flex-wrap items-center gap-1">
         <SegmentedControl
           label="Filter runs"
+          stretch
           value={runFilter}
           onChange={(v) => setRunFilter(v as RunViewId)}
-          options={RUN_VIEWS.map((f) => ({ value: f.id, label: `${f.label} ${filterCounts[f.id]}${capped && f.id !== "active" ? "+" : ""}` }))}
+          options={RUN_VIEWS.map((f) => ({
+            value: f.id,
+            label: f.label,
+            count: runViewCountLabel(f.id, filterCounts[f.id], capped),
+          }))}
         />
         {endableCount > 0 && (
           <Tooltip content={`Ask jev which of the ${endableCount} idle/done terminal sessions are really finished, then end them`}>
@@ -332,51 +411,18 @@ export function RunsPage({
           </Tooltip>
         )}
       </div>
-      <ul className="space-y-1">
-        {visibleRuns.map((r) => {
-          const coord = coordOf(r.id);
-          const end = r.finished_at ? Date.parse(r.finished_at) : Date.now();
-          const start = Date.parse(r.started_at ?? r.created_at);
-          return (
-            <li key={r.id} {...rowProps(r.id)}>
-              <button
-                type="button"
-                onClick={() => selectRun(r.id)}
-                aria-current={selectedRunId === r.id ? "true" : undefined}
-                className={rowCls(selectedRunId === r.id)}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <EngineBadge engine={r.engine} />
-                  <div className="flex items-center gap-2">
-                    {coord ? (
-                      <CoordinatorStatusBadge run={coord} />
-                    ) : (
-                      <StatusBadge
-                        status={r.status}
-                        activity={r.activity}
-                        hasPendingQuestion={Boolean(r.pending_question_json)}
-                      />
-                    )}
-                    <RunHealthBadge run={r} />
-                  </div>
-                </div>
-                <div className="mt-1.5 line-clamp-2 text-body font-medium text-fg" title={r.title}>
-                  {r.title}
-                </div>
-                <div className="mt-0.5 truncate font-mono text-caption text-fg-muted" title={r.repo_path}>
-                  {r.repo_path}
-                </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-muted">
-                  {/* Not <Time>: its focusable element would nest inside the row button. */}
-                  <span title={formatFullTime(r.started_at ?? r.created_at)}>{formatTime(r.started_at ?? r.created_at)}</span>
-                  <span aria-hidden>·</span>
-                  <span>{formatDuration(end - start)}</span>
-                </div>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {pinnedRows.length > 0 && (
+        <section aria-labelledby="runs-pinned-heading" className="rounded-xl border border-line bg-raised p-1">
+          <h3
+            id="runs-pinned-heading"
+            className="flex items-center gap-1.5 px-2 pb-1 pt-1.5 text-caption font-medium text-fg-muted"
+          >
+            <Pin className="h-3.5 w-3.5 -rotate-45" aria-hidden /> Pinned
+          </h3>
+          <ul className="space-y-0.5">{pinnedRows.map(renderRunRow)}</ul>
+        </section>
+      )}
+      {otherRows.length > 0 && <ul className="space-y-0.5">{otherRows.map(renderRunRow)}</ul>}
       {runs.length === 0 ? (
         <EmptyState title="No Workbench runs yet" body="Runs you start from Projects, Skills or Home appear here." />
       ) : (
@@ -397,6 +443,11 @@ export function RunsPage({
               )
             }
           />
+        ) : runFilter === "pinned" ? (
+          <EmptyState
+            title="No pinned runs"
+            body="Pin a run to keep it at the top of Active and protect it from auto-end cleanup."
+          />
         ) : (
           <NoResults query={RUN_VIEWS.find((f) => f.id === runFilter)?.label ?? ""} onClear={() => setRunFilter("all")} />
         ))
@@ -407,6 +458,7 @@ export function RunsPage({
   const runsDetail = selectedRunId ? (
     <RunDetailView
       runId={selectedRunId}
+      pinned={runs.find((r) => r.id === selectedRunId)?.pinned}
       onOpenPty={(cwd) => openPty(cwd, "shell")}
       onAttachPty={(sid) => {
         refetchPty();

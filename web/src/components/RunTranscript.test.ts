@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunEventRecord } from "../types";
-import { buildDisplayItems, isLongPrompt } from "./RunTranscript";
+import { buildDisplayItems, isLongPrompt, unwrapHcMessage } from "./RunTranscript";
 
 let id = 0;
 const toolUse = (seq: number, toolId: string): RunEventRecord => ({
@@ -73,5 +73,14 @@ describe("isLongPrompt", () => {
     expect(isLongPrompt(Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n"))).toBe(false);
     expect(isLongPrompt(Array.from({ length: 13 }, (_, i) => `line ${i}`).join("\n"))).toBe(true);
     expect(isLongPrompt("a".repeat(801))).toBe(true);
+  });
+});
+
+describe("unwrapHcMessage", () => {
+  it("strips the hc wrapper and keeps the sender", () => {
+    expect(unwrapHcMessage('<hc from="t2kg">approved</hc>')).toEqual({ text: "approved", from: "t2kg" });
+  });
+  it("leaves plain text alone", () => {
+    expect(unwrapHcMessage("ship it")).toEqual({ text: "ship it", from: null });
   });
 });

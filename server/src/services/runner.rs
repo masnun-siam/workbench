@@ -849,6 +849,18 @@ fn qwen_picker_keys(option_indices: &[usize], multi_select: bool) -> Vec<String>
     keys
 }
 
+/// The key that confirms Claude's question picker once its last question is answered, if any.
+/// A call of several questions ends on a review tab ("1" = Submit answers); a lone multi-select
+/// question ends with the cursor on its inline Submit row (Enter); a lone single-select question
+/// is submitted by its number key alone.
+fn claude_submit_key(question_count: usize, multi_select: bool) -> Option<&'static str> {
+    if question_count > 1 {
+        Some("1")
+    } else {
+        None
+    }
+}
+
 fn question_tool_id(pq: &PendingQuestion) -> Option<String> {
     pq.raw
         .as_ref()
@@ -902,6 +914,7 @@ pub fn make_run_record(
         skill_path: None,
         sent_prompt: None,
         parent_run_id: None,
+        pinned: 0,
     }
 }
 
@@ -910,6 +923,18 @@ mod tests {
     use super::*;
     use crate::db::init_pool;
     use tempfile::TempDir;
+
+    #[test]
+    fn claude_submit_key_confirms_every_picker_that_waits() {
+        // Several questions: the review tab's "1. Submit answers".
+        assert_eq!(claude_submit_key(2, false), Some("1"));
+        assert_eq!(claude_submit_key(3, true), Some("1"));
+        // A lone multi-select question: → left the cursor on its Submit row.
+        assert_eq!(claude_submit_key(1, true), Some("enter"));
+        assert_eq!(claude_submit_key(0, true), Some("enter"));
+        // A lone single-select question submits on its number key.
+        assert_eq!(claude_submit_key(1, false), None);
+    }
 
     #[test]
     fn qwen_picker_keys_select_by_number() {
