@@ -646,14 +646,14 @@ impl RunManager {
                     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
                     pty.send_keys(term, &keys).await?;
 
-                    if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
-                        if pq.advance() {
-                            still_open = Some(pq);
-                        } else {
-                            // Last question answered: the picker now shows its review tab.
-                            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-                            pty.send_keys(term, &["1"]).await?;
-                        }
+                    let count = pending.as_ref().map_or(0, |pq| pq.questions.len());
+                    let mut pq = pending.filter(|pq| pq.questions.len() > 1);
+                    if pq.as_mut().is_some_and(PendingQuestion::advance) {
+                        still_open = pq;
+                    } else if let Some(key) = claude_submit_key(count, multi) {
+                        // Last (or only) question answered: confirm the picker's Submit step.
+                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                        pty.send_keys(term, &[key]).await?;
                     }
                 } else if run.engine == "qwen" && option_indices.iter().all(|&i| i < 9) {
                     // qwen's picker selects by number too, but one key per read: a batched "1 "
@@ -856,6 +856,8 @@ fn qwen_picker_keys(option_indices: &[usize], multi_select: bool) -> Vec<String>
 fn claude_submit_key(question_count: usize, multi_select: bool) -> Option<&'static str> {
     if question_count > 1 {
         Some("1")
+    } else if multi_select {
+        Some("enter")
     } else {
         None
     }
