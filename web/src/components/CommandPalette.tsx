@@ -17,6 +17,7 @@ import {
 import { api } from "../api";
 import { slackToPlain } from "../lib/slackText";
 import { openQuickCapture } from "../lib/quickNoteDraft";
+import { openQuickPrompt } from "../lib/quickPromptDraft";
 import { NAV_ITEMS } from "../lib/navItems";
 import { ShortcutKbd } from "./ui/Kbd";
 import { formatBinding, keysFor } from "../lib/shortcuts";
@@ -203,6 +204,15 @@ export function CommandPalette({
           onNavigate(n.id);
         },
       };
+    });
+    list.push({
+      id: "act-quick-prompt",
+      group: "Quick Action",
+      label: "Ask an agent or run a skill",
+      shortcutId: "quickprompt.open",
+      sub: "Launch an agent, run a /skill, or mention @files from anywhere",
+      icon: "skill",
+      run: () => openQuickPrompt(),
     });
     list.push({
       id: "act-quick-note",

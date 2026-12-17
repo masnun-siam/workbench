@@ -1,5 +1,6 @@
 // @ui-tokens
 import { Tooltip } from "./ui/Tooltip";
+import { useDialogLayer } from "./ui/Dialog";
 import {
   forwardRef,
   useCallback,
@@ -311,6 +312,16 @@ export const SkillPromptInput = forwardRef<HTMLTextAreaElement, SkillPromptInput
 
     const open = slashOpen || mentionActive;
     const itemCount = slashOpen ? results.length : mentionResults.length;
+
+    // Register the open / or @ menu on Dialog's Escape layer stack so pressing Escape
+    // inside a modal closes the autocomplete menu first instead of dismissing the modal.
+    useDialogLayer(open, {
+      modal: false,
+      onEscape: () => {
+        if (slashOpen && token) setDismissedAt(token.start);
+        else if (mention) setDismissedAt(mention.start);
+      },
+    });
 
     const syncToken = useCallback(() => {
       const el = taRef.current;

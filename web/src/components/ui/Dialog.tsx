@@ -173,12 +173,14 @@ function releaseInert(held: Element[]) {
   }
 }
 
-export type DialogVariant = "modal" | "drawer" | "sheet";
+export type DialogVariant = "modal" | "drawer" | "sheet" | "spotlight";
 
 const WRAPPER: Record<DialogVariant, string> = {
   modal: "fixed inset-0 z-50 flex items-end justify-center bg-black/70 animate-fade sm:items-center sm:p-4",
   sheet: "fixed inset-0 z-50 flex items-end justify-center bg-black/70 animate-fade sm:items-center sm:p-4",
   drawer: "fixed inset-0 z-50 flex justify-end bg-black/70 animate-fade",
+  spotlight:
+    "fixed inset-0 z-50 flex items-start justify-center bg-black/60 backdrop-blur-sm animate-fade p-2 pt-safe sm:p-4 sm:pt-[11vh]",
 };
 
 const PANEL: Record<DialogVariant, string> = {
@@ -187,6 +189,8 @@ const PANEL: Record<DialogVariant, string> = {
   sheet:
     "flex max-h-[90dvh] w-full animate-sheet flex-col overflow-hidden rounded-t-2xl border border-line bg-raised text-fg shadow-2xl sm:max-w-lg sm:rounded-xl",
   drawer: "flex h-full w-full max-w-md flex-col overflow-hidden border-l border-line bg-raised text-fg shadow-2xl",
+  spotlight:
+    "animate-pop flex w-full flex-col overflow-visible rounded-2xl border border-line bg-raised text-fg shadow-2xl shadow-black/60 ring-1 ring-accent/20 sm:max-w-2xl",
 };
 
 const DRAWER_LEFT_WRAPPER = "fixed inset-0 z-50 flex justify-start bg-black/70 animate-fade";
@@ -325,7 +329,14 @@ export function Dialog({
             </IconButton>
           </div>
         )}
-        <div data-dialog-body="" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div
+          data-dialog-body=""
+          className={
+            variant === "spotlight"
+              ? "relative min-h-0 flex-1 overflow-visible"
+              : "relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          }
+        >
           {children}
         </div>
         {footer && (

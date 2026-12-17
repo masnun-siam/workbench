@@ -1,0 +1,157 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api";
+import { ConfirmProvider } from "../lib/confirm";
+import { clearQuickPromptDraft } from "../lib/quickPromptDraft";
+import { ToastProvider } from "../lib/toast";
+import type { AgentInfo, ProjectRecord } from "../types";
+import { QuickPromptModal, type QuickPromptModalProps } from "./QuickPromptModal";
+
+vi.mock("../api", () => ({
+  api: {
+    listAgents: vi.fn(),
+    listSkills: vi.fn(),
+    createRun: vi.fn(),
+    frontdoorMention: vi.fn(),
+    mentionFiles: vi.fn(),
+  },
+}));
+
+const projects: ProjectRecord[] = [
+  { id: "p1", name: "workbench", path: "/tmp/workbench", kind: "repo", discovered_auto: 0, pinned: 0, created_at: "2026-01-01T00:00:00Z" },
+  { id: "p2", name: "bop-bd", path: "/tmp/bop-bd", kind: "repo", discovered_auto: 0, pinned: 0, created_at: "2026-01-01T00:00:00Z" },
+];
+
+const agents: AgentInfo[] = [
+  { id: "claude", label: "Claude Code", skill_delivery: "native", capabilities: { usage: true, models: false } },
+  { id: "agy", label: "Antigravity", skill_delivery: "inline", capabilities: { usage: true, models: false } },
+];
+
+function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onClose = vi.fn();
+  const props: QuickPromptModalProps = {
+    open: true,
+    onClose,
+    projects,
+    globalProjectId: "p1",
+    pinnedActions: [],
+    defaultEngine: "claude",
+    defaultPermissionMode: "accept-edits",
+    pageContext: null,
+    ...overrides,
+  };
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <ConfirmProvider>
+          <QuickPromptModal {...props} />
+        </ConfirmProvider>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  return { onClose, ...view };
+}
+
+describe("QuickPromptModal", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearQuickPromptDraft();
+    vi.clearAllMocks();
+    vi.mocked(api.listAgents).mockResolvedValue(agents);
+    vi.mocked(api.listSkills).mockResolvedValue([]);
+    vi.mocked(api.mentionFiles).mockResolvedValue({ files: [] } as never);
+    vi.mocked(api.createRun).mockResolvedValue({ id: "run-1", title: "Fix bug" } as never);
+    vi.mocked(api.frontdoorMention).mockResolvedValue({ chat: { id: "chat-1" } } as never);
+  });
+
+  it("launches a prompt for the global project and closes on success", async () => {
+    const { onClose } = renderModal();
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    fireEvent.change(input, { target: { value: "Fix the failing test" } });
+    fireEvent.click(screen.getByRole("button", { name: /^launch$/i }));
+
+    await waitFor(() =>
+      expect(api.createRun).toHaveBeenCalledWith({
+        project_id: "p1",
+        prompt: "Fix the failing test",
+        engine: "claude",
+        permission_mode: "accept-edits",
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports a one-off inline project override and opt-in page context chip", async () => {
+    const { onClose } = renderModal({
+      pageContext: {
+        kind: "pr",
+        label: "PR #42",
+        contextLine: "Context: PR #42 in workbench",
+      },
+    });
+
+    // Override target project to bop-bd
+    fireEvent.click(screen.getByRole("button", { name: /workbench/i }));
+    fireEvent.click(screen.getByRole("option", { name: /bop-bd/i }));
+
+    // Opt in to attaching PR #42 context
+    fireEvent.click(screen.getByRole("button", { name: /attach pr #42/i }));
+
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    fireEvent.change(input, { target: { value: "Review the diff" } });
+    fireEvent.click(screen.getByRole("button", { name: /^launch$/i }));
+
+    await waitFor(() =>
+      expect(api.createRun).toHaveBeenCalledWith({
+        project_id: "p2",
+        prompt: "Context: PR #42 in workbench\n\nReview the diff",
+        engine: "claude",
+        permission_mode: "accept-edits",
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("morphs CTA for @frontdoor mentions and routes to frontdoorMention", async () => {
+    const { onClose } = renderModal();
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    fireEvent.change(input, { target: { value: "@frontdoor summarize today" } });
+
+    const btn = screen.getByRole("button", { name: /send to frontdoor/i });
+    fireEvent.click(btn);
+
+    await waitFor(() =>
+      expect(api.frontdoorMention).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "@frontdoor summarize today",
+          project_id: "p1",
+        }),
+      ),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists unfinished draft across close and reopen", () => {
+    const { unmount } = renderModal();
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    fireEvent.change(input, { target: { value: "Half typed thought" } });
+    unmount();
+
+    renderModal();
+    expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("Half typed thought");
+  });
+
+  it("stays open with an inline error and keeps the prompt when launch fails", async () => {
+    vi.mocked(api.createRun).mockRejectedValueOnce(new Error("Daemon offline"));
+    const { onClose } = renderModal();
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    fireEvent.change(input, { target: { value: "Run checks" } });
+    fireEvent.click(screen.getByRole("button", { name: /^launch$/i }));
+
+    expect(await screen.findByText(/could not start: daemon offline/i)).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("Run checks");
+  });
+});

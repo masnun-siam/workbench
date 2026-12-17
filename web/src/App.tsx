@@ -14,6 +14,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Sparkles,
   StickyNote,
 } from "lucide-react";
 import { ApiError, api, bootstrapTokenFromUrl, withAuthQuery } from "./api";
@@ -56,6 +57,7 @@ import {
   onQuickCapture,
   type OpenQuickCaptureDetail,
 } from "./lib/quickNoteDraft";
+import { onQuickPrompt, type PagePromptContext } from "./lib/quickPromptDraft";
 import { onOpenFrontdoorChat, openFrontdoorChat } from "./lib/mentions";
 import { useInstallPrompt } from "./lib/pwa";
 import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, HealthResponse, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
@@ -103,6 +105,7 @@ const AskPage = lazy(() => import("./pages/AskPage").then((m) => ({ default: m.A
 const FlowsPage = lazy(() => import("./pages/FlowsPage").then((m) => ({ default: m.FlowsPage })));
 const MakePage = lazy(() => import("./pages/MakePage").then((m) => ({ default: m.MakePage })));
 const VibexpPage = lazy(() => import("./pages/VibexpPage").then((m) => ({ default: m.VibexpPage })));
+const QuickPromptModal = lazy(() => import("./components/QuickPromptModal").then((m) => ({ default: m.QuickPromptModal })));
 
 const SIDEBAR_COLLAPSED_KEY = "wb.sidebar.collapsed";
 
@@ -329,6 +332,7 @@ function AppShell() {
     template: SlackTemplate | null;
   }>({ open: false, template: null });
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [quickPromptOpen, setQuickPromptOpen] = useState(false);
   const [quickCaptureDetail, setQuickCaptureDetail] = useState<OpenQuickCaptureDetail | undefined>(undefined);
   const [focusPty, setFocusPty] = useState<{ id: string; nonce: number } | null>(null);
   const [focusCoordinatorNonce, setFocusCoordinatorNonce] = useState<number>(0);
@@ -447,25 +451,35 @@ function AppShell() {
   }, [qc]);
 
   // Global keys (lib/shortcuts/registry.ts; rebindable in Settings → Keyboard).
+  useShortcut("quickprompt.open", () => {
+    setSwitcherOpen(false);
+    setPaletteOpen(false);
+    setQuickCaptureOpen(false);
+    setQuickPromptOpen((v) => !v);
+  });
   useShortcut("frontdoor.toggle", () => {
     setSwitcherOpen(false);
     setPaletteOpen(false);
+    setQuickPromptOpen(false);
     setChatOpen((v) => !v);
   });
   useShortcut("palette.toggle", () => {
     setSwitcherOpen(false);
     setChatOpen(false);
+    setQuickPromptOpen(false);
     setPaletteOpen((v) => !v);
   });
   // Overrides the browser's print dialog.
   useShortcut("project.switch", () => {
     setPaletteOpen(false);
+    setQuickPromptOpen(false);
     setSwitcherOpen((v) => !v);
   });
   // Quick Note on every page, also over the ⌘K drawer (A-54).
   useShortcut("quicknote.capture", () => {
     setPaletteOpen(false);
     setSwitcherOpen(false);
+    setQuickPromptOpen(false);
     setQuickCaptureDetail(undefined);
     setQuickCaptureOpen((v) => !v);
   });
@@ -528,6 +542,11 @@ function AppShell() {
       setQuickCaptureDetail(detail);
       setQuickCaptureOpen(true);
     });
+    const offQuickPrompt = onQuickPrompt(() => {
+      setPaletteOpen(false);
+      setSwitcherOpen(false);
+      setQuickPromptOpen(true);
+    });
     const offFrontdoor = onFrontdoorPrompt(() => {
       setChatOpen(true);
     });
@@ -537,6 +556,7 @@ function AppShell() {
     });
     return () => {
       offCapture();
+      offQuickPrompt();
       offFrontdoor();
       offOpenChat();
     };
@@ -640,6 +660,39 @@ function AppShell() {
     if (tab === "pr-review" && extra.pr !== undefined) ctx.pr = extra.pr;
     if (tab === "notes" && extra.note !== undefined) ctx.note = extra.note;
     return ctx;
+  };
+
+  const getPagePromptContext = (): PagePromptContext | null => {
+    const extra = getPageContext();
+    if (tab === "pr-review" && selectedProject && extra.pr !== undefined) {
+      return {
+        kind: "pr",
+        label: `PR #${extra.pr}`,
+        contextLine: `Context: PR #${extra.pr} in ${selectedProject.name}`,
+      };
+    }
+    if (tab === "notes" && typeof extra.note === "string" && extra.note) {
+      const base = extra.note.split(/[\\/]/).pop() || extra.note;
+      return {
+        kind: "note",
+        label: base,
+        contextLine: `Context: Note ${extra.note}`,
+      };
+    }
+    if (tab === "runs" && selectedRunId) {
+      const run = runs.find((r) => r.id === selectedRunId);
+      const runLabel = run?.title
+        ? run.title.length > 28
+          ? `${run.title.slice(0, 28)}…`
+          : run.title
+        : `Run ${selectedRunId.slice(0, 8)}`;
+      return {
+        kind: "run",
+        label: runLabel,
+        contextLine: `Context: Run ${selectedRunId}${run?.title ? ` (${run.title})` : ""}`,
+      };
+    }
+    return null;
   };
 
   const getQuickNoteContext = (): QuickNoteContext | null => {
@@ -790,6 +843,7 @@ function AppShell() {
           </>
         ),
       },
+      { label: "Ask an agent", id: "quickprompt.open", kbd: kbdFor("quickprompt.open"), icon: <Sparkles className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setQuickPromptOpen(true) },
       { label: "Command Palette", id: "palette.toggle", kbd: kbdFor("palette.toggle"), icon: <Command className="h-4 w-4" aria-hidden />, onClick: () => setPaletteOpen(true) },
       { label: "Quick Note", id: "quicknote.capture", kbd: kbdFor("quicknote.capture"), icon: <StickyNote className="h-4 w-4 text-amber-300" aria-hidden />, onClick: openQuickCaptureModal },
       { label: "Ask Workbench", id: "frontdoor.toggle", kbd: kbdFor("frontdoor.toggle"), icon: <Bot className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setChatOpen(true) },
@@ -1464,6 +1518,7 @@ function AppShell() {
         </nav>
         <div className="space-y-0.5 border-t border-zinc-800 p-2">
           {[
+            { label: "Ask an agent or run a skill", icon: <Sparkles className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => setQuickPromptOpen(true) },
             { label: "New quick note", icon: <StickyNote className="h-5 w-5 text-amber-300" aria-hidden />, run: openQuickCaptureModal },
             { label: "Ask Workbench", icon: <Bot className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => setChatOpen(true) },
             { label: "Search", icon: <Search className="h-5 w-5 text-zinc-300" aria-hidden />, run: () => setPaletteOpen(true) },
@@ -1544,6 +1599,21 @@ function AppShell() {
         onClose={() => setSlackModal({ open: false, template: null })}
         onSent={() => qc.invalidateQueries({ queryKey: ["slack-history"] })}
       />
+
+      {quickPromptOpen && (
+        <Suspense fallback={null}>
+          <QuickPromptModal
+            open={quickPromptOpen}
+            onClose={() => setQuickPromptOpen(false)}
+            projects={projects}
+            globalProjectId={selectedProjectId}
+            pinnedActions={pinnedActions}
+            defaultEngine={defaultEngine}
+            defaultPermissionMode={defaultPerm}
+            pageContext={getPagePromptContext()}
+          />
+        </Suspense>
+      )}
 
       <QuickCaptureModal
         open={quickCaptureOpen}

@@ -23,8 +23,9 @@ import type {
   SlackTemplate,
 } from "../types";
 import { useAgentLaunch } from "../lib/agentLaunch";
-import { mentionedFiles, mentionsFrontdoor, openFrontdoorChat } from "../lib/mentions";
-import { loadEngine, loadModel } from "../components/FrontdoorModel";
+import { mentionsFrontdoor } from "../lib/mentions";
+import { useQuickPromptLaunch } from "../lib/useQuickPromptLaunch";
+import { ShortcutKbd } from "../components/ui/Kbd";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
 import { permissionModeInfo } from "../lib/permissionMode";
 import { runDisplayState } from "../lib/runDisplayState";
@@ -114,7 +115,7 @@ export function CommandCenterPage({
   const qc = useQueryClient();
   const toast = useToast();
   const launch = useAgentLaunch();
-  const { project, projectId } = useGlobalProject();
+  const { projectId } = useGlobalProject();
   // Observes App's ["runs"] query (no fetch of its own) so a failed list shows here with Retry.
   const runsQuery = useQuery({ queryKey: ["runs"], queryFn: () => api.listRuns(), enabled: false });
   const [prompt, setPrompt] = useState("");
@@ -127,8 +128,7 @@ export function CommandCenterPage({
   const [engine, setEngine] = useState<Engine>(defaultEngine);
   const [permissionMode, setPermissionMode] =
     useState<PermissionMode>(defaultPermissionMode);
-  const [launching, setLaunching] = useState(false);
-  const [launchError, setLaunchError] = useState("");
+  const { launching, launchError, launchPrompt } = useQuickPromptLaunch(projects);
   const userTouchedEngineRef = useRef(false);
   const userTouchedPermRef = useRef(false);
 
@@ -158,60 +158,17 @@ export function CommandCenterPage({
   const projectName = (id?: string | null) => projects.find((p) => p.id === id)?.name;
 
   const handleLaunchPrompt = async () => {
-    if (!composedPrompt || launching) return;
-    setLaunching(true);
-    setLaunchError("");
-    // @frontdoor opens a front-door chat instead of starting a run.
-    if (toFrontdoor) {
-      try {
-        const { chat } = await api.frontdoorMention({
-          message: composedPrompt,
-          project_id: mentionProject,
-          files: mentionedFiles(composedPrompt),
-          engine: loadEngine(),
-          model: loadModel(),
-        });
-        openFrontdoorChat(chat.id);
-        setPrompt("");
-        setPromptSkill(null);
-      } catch (e) {
-        setLaunchError(e instanceof Error ? e.message : "Failed to reach frontdoor");
-      } finally {
-        setLaunching(false);
-      }
-      return;
-    }
-    try {
-      const title = promptSkill?.command ?? (composedPrompt.length > 48 ? `${composedPrompt.slice(0, 48)}…` : composedPrompt);
-      const run = await launch({
-        title,
-        mode: permissionMode,
-        skillOrPrompt: composedPrompt,
-        repo: homeDir ? "Home directory" : project?.name,
-        engine,
-        start: async () => {
-          try {
-            const created = await api.createRun({
-              project_id: homeDir ? null : projectId || null,
-              prompt: composedPrompt,
-              engine,
-              permission_mode: permissionMode,
-            });
-            await qc.invalidateQueries({ queryKey: ["runs"] });
-            return created;
-          } catch (e) {
-            setLaunchError(e instanceof Error ? e.message : "Failed to launch run");
-            throw e;
-          }
-        },
-      });
-      if (run) {
-        setLaunchError("");
-        setPrompt("");
-        setPromptSkill(null);
-      }
-    } finally {
-      setLaunching(false);
+    const res = await launchPrompt({
+      prompt,
+      skill: promptSkill,
+      projectId: projectId || null,
+      homeDir,
+      engine,
+      permissionMode,
+    });
+    if (res.ok) {
+      setPrompt("");
+      setPromptSkill(null);
     }
   };
 
@@ -331,7 +288,12 @@ export function CommandCenterPage({
       <div className="rounded-xl border border-line bg-raised p-3 sm:p-4">
         <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 text-caption font-medium text-fg-muted">
           <div className="flex min-w-0 flex-col gap-1.5">
-            <span id="home-prompt-label" className="text-body font-semibold text-fg">Ask an agent or run a skill</span>
+            <div className="flex items-center gap-2">
+              <span id="home-prompt-label" className="text-body font-semibold text-fg">Ask an agent or run a skill</span>
+              <span className="hidden items-center gap-1 text-caption font-normal text-fg-muted sm:inline-flex">
+                <ShortcutKbd id="quickprompt.open" /> anywhere
+              </span>
+            </div>
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <span className={`min-w-0 ${homeDir ? "opacity-50" : ""}`}>
                 <ProjectLabel />

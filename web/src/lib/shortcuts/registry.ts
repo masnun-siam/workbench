@@ -25,6 +25,7 @@ export interface ShortcutDef {
 const def = (d: ShortcutDef) => d;
 
 const GLOBAL: ShortcutDef[] = [
+  def({ id: "quickprompt.open", group: "Anywhere", description: "Ask an agent or run a skill", defaultKeys: ["mod+/"], scope: "global" }),
   def({ id: "frontdoor.toggle", group: "Anywhere", description: "Open or close Ask Workbench", defaultKeys: ["mod+k"], scope: "global" }),
   def({ id: "palette.toggle", group: "Anywhere", description: "Command palette", defaultKeys: ["shift+mod+k"], scope: "global" }),
   def({ id: "project.switch", group: "Anywhere", description: "Switch project", defaultKeys: ["mod+p"], scope: "global" }),
