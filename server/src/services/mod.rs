@@ -21,6 +21,7 @@ pub mod issue_readiness;
 pub mod jev;
 pub mod local_stt;
 pub mod make;
+pub mod mail_templates;
 pub mod mentions;
 pub mod notes;
 pub mod pr_jev;

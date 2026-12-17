@@ -2,6 +2,9 @@ import type {
   MakeJob,
   MakeSource,
   MakeTarget,
+  MailAccountsResp,
+  MailSendLog,
+  MailTemplate,
   MeetingInsights,
   DocCommentRecord,
   NoteEntry,
@@ -19,6 +22,29 @@ import { FIXED_TIME } from "./shell";
 export const skillsMeta = { blubird_version: "1.10.0", playbook_path: null };
 
 export const schedules: ScheduledRoutine[] = [];
+
+export const mailTemplates: MailTemplate[] = [
+  {
+    id: "mtpl-intro",
+    name: "Client intro",
+    category: "client",
+    account: "Google",
+    to_addrs: "{{email}}",
+    cc_addrs: "",
+    bcc_addrs: "",
+    subject: "Hello {{client_name}}",
+    body_template: "Hi {{client_name}},\n\nNice to meet you on {{date}}.",
+    sort_order: 10,
+    updated_at: FIXED_TIME,
+  },
+];
+
+export const mailAccounts: MailAccountsResp = {
+  accounts: [{ id: "acct-1", name: "Google", type: "imap", enabled: true, emails: ["dev@example.com"] }],
+  fetched_at: FIXED_TIME,
+};
+
+export const mailSends: MailSendLog[] = [];
 
 export const slackDirectory: SlackDirectory = {
   items: [
@@ -157,6 +183,9 @@ export const gitOverview = {
 export const pagesFixtures = {
   "GET /api/skills-meta": skillsMeta,
   "GET /api/schedules": schedules,
+  "GET /api/mail/templates": mailTemplates,
+  "GET /api/mail/accounts": mailAccounts,
+  "GET /api/mail/sends": mailSends,
   "GET /api/slack/directory": slackDirectory,
   "GET /api/slack/history": slackHistory,
   "GET /api/slack/sweep": slackSweep,

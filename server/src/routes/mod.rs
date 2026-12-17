@@ -6,6 +6,7 @@ pub mod frontdoor;
 pub mod git;
 pub mod jev;
 pub mod maintenance;
+pub mod mail;
 pub mod make;
 pub mod notes;
 pub mod ops;
@@ -245,6 +246,11 @@ pub fn build_router(state: AppState) -> Router {
             put(slack::update_template).delete(slack::delete_template),
         )
         .route("/api/slack/templates/{id}/draft", post(slack::draft_template))
+        .route("/api/mail/templates", get(mail::list_templates).post(mail::create_template))
+        .route("/api/mail/templates/{id}", put(mail::update_template).delete(mail::delete_template))
+        .route("/api/mail/accounts", get(mail::list_accounts))
+        .route("/api/mail/send", post(mail::send_mail))
+        .route("/api/mail/sends", get(mail::list_sends))
         .route("/api/slack/search", get(slack::search_slack))
         .route("/api/slack/search/messages", get(slack::search_slack_messages))
         .route("/api/slack/transcript", get(slack::get_transcript))

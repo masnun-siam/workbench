@@ -75,6 +75,11 @@ import type {
   SlackDirectory,
   SlackSearchResult,
   SlackSendLog,
+  MailTemplate,
+  MailTemplateInput,
+  MailAccountsResp,
+  MailSendLog,
+  SendMailRequest,
   SlackScheduledSend,
   SlackConversation,
   SlackMessageHit,
@@ -884,6 +889,17 @@ export const api = {
       `/api/slack/templates/${encodeURIComponent(id)}`,
       { method: "DELETE" }
     ),
+  listMailTemplates: () => req<MailTemplate[]>("/api/mail/templates"),
+  createMailTemplate: (body: MailTemplateInput) =>
+    req<MailTemplate>("/api/mail/templates", { method: "POST", body: JSON.stringify(body) }),
+  updateMailTemplate: (id: string, body: MailTemplateInput) =>
+    req<MailTemplate>(`/api/mail/templates/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteMailTemplate: (id: string) =>
+    req<{ deleted: boolean }>(`/api/mail/templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** The server caches the account list; `refresh` asks Mail again. */
+  mailAccounts: (refresh = false) => req<MailAccountsResp>(`/api/mail/accounts${refresh ? "?refresh=1" : ""}`),
+  sendMail: (body: SendMailRequest) => req<MailSendLog>("/api/mail/send", { method: "POST", body: JSON.stringify(body) }),
+  mailSends: (limit = 50) => req<MailSendLog[]>(`/api/mail/sends?limit=${limit}`),
   searchSlack: (kind: "channels" | "people", q: string) =>
     req<SlackSearchResult[]>(
       `/api/slack/search?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(q)}`

@@ -17,7 +17,7 @@ Playwright tests the last build: run `npm run build` after changing the app. Bro
 
 | Path | What |
 | :--- | :--- |
-| `tabs.ts` | the 14 tab ids; `src/test/tabs.test.ts` fails if they drift from `src/lib/deepLink.ts` |
+| `tabs.ts` | the 15 tab ids; `src/test/tabs.test.ts` fails if they drift from `src/lib/deepLink.ts` |
 | `support/matrix.ts` | `VIEWPORTS` (390×844, 768×1024, 1440×900), `THEMES`, `VIEWPORT_1023`, `SMOKE`, `cellTags(theme)` |
 | `support/mockApi.ts` | `mockApi(page, overrides?, options?)`, `respond()` |
 | `support/checks.ts` | `openTab`, `expectNoOverflow`, `expectTouchTargets`, `expectNoAxeViolations` |
