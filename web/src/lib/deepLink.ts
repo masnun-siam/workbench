@@ -23,6 +23,8 @@ export const TAB_ALIASES: Record<string, string> = {
   flows: "flows",
   skills: "skills",
   slack: "slack",
+  mail: "mail",
+  email: "mail",
   vibexp: "vibexp",
   make: "make",
   settings: "settings",

@@ -48,7 +48,7 @@ pub const VAULT_RAG_TOOL: &str = "notes_search";
 
 /// Email tools: hidden from Hermes unless `mail_hermes` is on, since its free-tier providers
 /// would see the user's mail.
-const MAIL_TOOLS: &[&str] = &["mail_read", "mail_organise", "mail_send"];
+const MAIL_TOOLS: &[&str] = &["mail_read", "mail_organise", "mail_send", "mail_templates_list", "mail_templates_write"];
 
 /// Private-data tool groups the owner has let the Hermes front door (free cloud models) use.
 #[derive(Debug, Clone, Copy, Default)]

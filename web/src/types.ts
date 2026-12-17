@@ -744,6 +744,73 @@ export interface SlackTemplate {
   updated_at: string;
 }
 
+export interface MailTemplate {
+  id: string;
+  name: string;
+  category: string;
+  /** Default sending account name. */
+  account: string | null;
+  /** Comma-separated; may contain {{vars}}. */
+  to_addrs: string;
+  cc_addrs: string;
+  bcc_addrs: string;
+  subject: string;
+  body_template: string;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface MailTemplateInput {
+  name: string;
+  category: string;
+  account: string | null;
+  to_addrs: string;
+  cc_addrs: string;
+  bcc_addrs: string;
+  subject: string;
+  body_template: string;
+  sort_order?: number;
+}
+
+export interface MailAccount {
+  id?: string;
+  name: string;
+  type?: string;
+  enabled?: boolean;
+  emails?: string[];
+}
+
+export interface MailAccountsResp {
+  accounts: MailAccount[];
+  fetched_at: string;
+}
+
+export interface MailSendLog {
+  id: string;
+  request_id?: string | null;
+  template_id?: string | null;
+  account?: string | null;
+  to_addrs: string;
+  cc_addrs: string;
+  bcc_addrs: string;
+  subject: string;
+  status: "sent" | "drafted" | "failed";
+  error?: string | null;
+  created_at: string;
+}
+
+export interface SendMailRequest {
+  request_id: string;
+  template_id?: string | null;
+  account?: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  mode: "send" | "draft";
+}
+
 export interface SlackSearchResult {
   id: string;
   label: string;

@@ -13,7 +13,7 @@ use crate::{
     error::AppResult,
     models::{SlackTemplateRecord, WorkbenchSettings},
     routes::{attention, make, notes, ops, projects, prs, quick_notes, runs, schedules, skills, slack, system},
-    services::coordinator_proxy,
+    services::{coordinator_proxy, mail_templates as mail_tpl},
     state::AppState,
 };
 
@@ -185,6 +185,10 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             Some(id) => serde_json::to_value(get_template(state, &id).await?).map_err(|e| e.to_string())?,
             None => js(slack::list_templates(State(state.clone())).await)?,
         },
+        "mail_templates_list" => match str_arg(args, "id") {
+            Some(id) => serde_json::to_value(mail_tpl::get_template(&state.pool, &id).await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
+            None => serde_json::to_value(mail_tpl::list_templates(&state.pool).await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
+        },
         "vibexp_find" => vibexp_find(state, args).await?,
         "web_search" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(6) as usize;
@@ -221,6 +225,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "tasks_list" => tasks_list(state, args).await?,
         "mail_read" => crate::services::amail::run(crate::services::amail::read_args(args)?).await?,
         "mail_organise" => crate::services::amail::run(crate::services::amail::organise_args(args)?).await?,
+        "mail_templates_write" => mail_templates_write(state, args).await?,
         "mail_send" => crate::services::amail::run(crate::services::amail::send_args(args)?).await?,
         "coordinator_status" => json!({
             "runs": coordinator_runs_with_proxy(state).await?,
@@ -349,6 +354,43 @@ async fn get_template(state: &AppState, id: &str) -> Result<SlackTemplateRecord,
         .ok_or_else(|| format!("Slack template '{id}' not found"))
 }
 
+async fn mail_templates_write(state: &AppState, args: &Value) -> R {
+    let action = req_str(args, "action")?;
+    let fields = ["name", "category", "account", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "body_template", "sort_order"];
+    let ser = |r: Result<crate::models::MailTemplateRecord, crate::error::AppError>| -> R {
+        serde_json::to_value(r.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    };
+    match action.as_str() {
+        "create" => {
+            let mut a = json!({});
+            for k in fields {
+                if let Some(v) = args.get(k) {
+                    a[k] = v.clone();
+                }
+            }
+            ser(mail_tpl::create_template(&state.pool, de(&a)?).await)
+        }
+        "update" => {
+            // Partial update: fields not given keep their current value.
+            let id = req_str(args, "id")?;
+            let mut merged = serde_json::to_value(mail_tpl::get_template(&state.pool, &id).await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            for k in fields {
+                if let Some(v) = args.get(k) {
+                    merged[k] = v.clone();
+                }
+            }
+            ser(mail_tpl::update_template(&state.pool, &id, de(&merged)?).await)
+        }
+        "delete" => {
+            let id = req_str(args, "id")?;
+            mail_tpl::get_template(&state.pool, &id).await.map_err(|e| e.to_string())?;
+            mail_tpl::delete_template(&state.pool, &id).await.map_err(|e| e.to_string())?;
+            Ok(json!({ "deleted": true }))
+        }
+        a => Err(format!("unknown action '{a}'")),
+    }
+}
+
 async fn slack_templates_write(state: &AppState, args: &Value) -> R {
     let action = req_str(args, "action")?;
     if action == "create" {
@@ -424,6 +466,9 @@ pub async fn prepare(state: &AppState, name: &str, args: Value) -> Result<Value,
     if name == "run_start" {
         return prepare_run_start(state, args).await;
     }
+    if name == "mail_send" {
+        return prepare_mail_send(state, args).await;
+    }
     if name != "slack_send" {
         return Ok(args);
     }
@@ -452,6 +497,43 @@ pub async fn prepare(state: &AppState, name: &str, args: Value) -> Result<Value,
     }
     if str_arg(&a, "body").is_none() {
         return Err("'body' or 'template_id' is required".into());
+    }
+    Ok(a)
+}
+
+/// `mail_send` with a `template_id`: fills the template into concrete to/cc/bcc/subject/body/account
+/// so the confirmation card shows the final email. Arguments given explicitly win over the template.
+async fn prepare_mail_send(state: &AppState, args: Value) -> Result<Value, String> {
+    let mut a = args;
+    let tid = str_arg(&a, "template_id");
+    let vars = a.get("vars").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Value::Object(m) = &mut a {
+        m.remove("vars");
+        m.remove("template_id");
+    }
+    let Some(tid) = tid else { return Ok(a) };
+    let action = str_arg(&a, "action").unwrap_or_else(|| "send".into());
+    if action != "send" {
+        return Err("template_id only applies to action=send".into());
+    }
+    let tpl = mail_tpl::get_template(&state.pool, &tid).await.map_err(|e| e.to_string())?;
+    let f = mail_tpl::fill_template_record(&tpl, &vars)?;
+    a["action"] = json!(action);
+    for (k, v) in [("to", f.to), ("cc", f.cc), ("bcc", f.bcc)] {
+        if a.get(k).map_or(true, |x| x.is_null() || x.as_array().is_some_and(|l| l.is_empty()) || x.as_str().is_some_and(|s| s.trim().is_empty())) {
+            a[k] = json!(v);
+        }
+    }
+    if str_arg(&a, "subject").is_none() {
+        a["subject"] = json!(f.subject);
+    }
+    if str_arg(&a, "body").is_none() {
+        a["body"] = json!(f.body);
+    }
+    if str_arg(&a, "account").is_none() {
+        if let Some(acc) = f.account {
+            a["account"] = json!(acc);
+        }
     }
     Ok(a)
 }

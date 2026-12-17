@@ -96,6 +96,7 @@ const ProjectsIssuesPage = lazy(() => import("./pages/ProjectsIssuesPage").then(
 const RunsPage = lazy(() => import("./pages/RunsPage").then((m) => ({ default: m.RunsPage })));
 const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const SkillsPage = lazy(() => import("./pages/SkillsPage").then((m) => ({ default: m.SkillsPage })));
+const MailPage = lazy(() => import("./pages/MailPage").then((m) => ({ default: m.MailPage })));
 const SlackPage = lazy(() => import("./pages/SlackPage").then((m) => ({ default: m.SlackPage })));
 const TasksPage = lazy(() => import("./pages/TasksPage").then((m) => ({ default: m.TasksPage })));
 const AskPage = lazy(() => import("./pages/AskPage").then((m) => ({ default: m.AskPage })));
@@ -1159,6 +1160,10 @@ function AppShell() {
               }}
               onSelectToRun={(skill) => setModalSkill(skill)}
             />
+        </TabPanel>
+
+        <TabPanel id="mail" active={tab === "mail"} visited={visitedTabs.has("mail")}>
+            <MailPage />
         </TabPanel>
 
         <TabPanel id="slack" active={tab === "slack"} visited={visitedTabs.has("slack")} scroll>

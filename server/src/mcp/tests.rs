@@ -508,3 +508,45 @@ async fn slack_sweep_report_is_front_door_only_and_alerts_urgent_items() {
     assert_eq!(sweep.len(), 1, "only the urgent item alerts");
     assert!(sweep[0].notify);
 }
+
+#[tokio::test]
+async fn mail_templates_write_list_and_send_confirms_the_filled_email() {
+    let (_t, st) = app().await;
+    let created = match pipeline::invoke(&st, "external", "mail_templates_write", json!({
+        "action": "create", "name": "Intro", "category": "client", "account": "Google",
+        "to_addrs": "{{email}}", "subject": "Hello {{client|there}}", "body_template": "Hi {{client|there}}, {{date}}"
+    })).await {
+        Outcome::Ok(v) => v,
+        other => panic!("{other:?}"),
+    };
+    let id = created["id"].as_str().unwrap().to_string();
+    match pipeline::invoke(&st, "external", "mail_templates_write", json!({ "action": "update", "id": id, "category": "intro" })).await {
+        Outcome::Ok(v) => {
+            assert_eq!(v["category"], "intro");
+            assert_eq!(v["subject"], "Hello {{client|there}}", "update keeps fields not given");
+        }
+        other => panic!("{other:?}"),
+    }
+    match pipeline::invoke(&st, "external", "mail_templates_list", json!({})).await {
+        Outcome::Ok(v) => assert_eq!(v.as_array().unwrap().len(), 1),
+        other => panic!("{other:?}"),
+    }
+
+    let args = json!({ "action": "send", "template_id": id, "vars": { "email": "ann@example.com", "client": "Ann" } });
+    match pipeline::invoke(&st, "external", "mail_send", args).await {
+        Outcome::Needs { summary, .. } => assert!(summary.contains("Hello Ann"), "{summary}"),
+        other => panic!("{other:?}"),
+    }
+    let rows = confirm::list(&st.pool, None, Some("pending")).await.unwrap();
+    assert_eq!(rows[0].args["to"], json!(["ann@example.com"]));
+    assert_eq!(rows[0].args["account"], "Google");
+    assert!(rows[0].args.get("vars").is_none() && rows[0].args.get("template_id").is_none());
+
+    // a missing variable (no default) is an error before any confirmation
+    let e = pipeline::invoke(&st, "external", "mail_send", json!({ "action": "send", "template_id": id })).await;
+    assert!(matches!(e, Outcome::Err(m) if m.contains("email")));
+    assert_eq!(confirm::list(&st.pool, None, Some("pending")).await.unwrap().len(), 1);
+
+    assert!(matches!(pipeline::invoke(&st, "external", "mail_templates_write", json!({ "action": "delete", "id": id })).await, Outcome::Ok(_)));
+    assert!(matches!(pipeline::invoke(&st, "external", "mail_templates_list", json!({ "id": id })).await, Outcome::Err(_)));
+}

@@ -635,3 +635,33 @@ pub const PERMISSION_MODES: &[&str] = &["accept-edits", "auto", "plan", "bypass"
 pub fn is_valid_permission_mode(mode: &str) -> bool {
     PERMISSION_MODES.contains(&mode)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct MailTemplateRecord {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub account: Option<String>,
+    pub to_addrs: String,
+    pub cc_addrs: String,
+    pub bcc_addrs: String,
+    pub subject: String,
+    pub body_template: String,
+    pub sort_order: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct MailSendLogRecord {
+    pub id: String,
+    pub request_id: Option<String>,
+    pub template_id: Option<String>,
+    pub account: Option<String>,
+    pub to_addrs: String,
+    pub cc_addrs: String,
+    pub bcc_addrs: String,
+    pub subject: String,
+    pub status: String,
+    pub error: Option<String>,
+    pub created_at: String,
+}
