@@ -49,8 +49,49 @@ pub enum SkillDelivery {
 pub struct Capabilities {
     /// A subscription usage card exists for this agent (`/api/agents/usage`).
     pub usage: bool,
-    /// Runs can pick a model (`runs.model`), from the endpoints configured in Settings.
+    /// Runs can pick a model (`runs.model`).
     pub models: bool,
+    /// A model id outside the listed ones is accepted (free text).
+    pub custom_model: bool,
+    /// Reasoning-effort values the engine accepts (`runs.effort`); empty: no effort choice.
+    pub efforts: &'static [&'static str],
+}
+
+/// Efforts of Claude Code (`--effort`).
+pub const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+/// Efforts of Antigravity and Qwen Code.
+pub const AGY_EFFORTS: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
+/// Efforts of opencode (`#effort` model suffix).
+pub const OPENCODE_EFFORTS: &[&str] = &["low", "medium", "high"];
+
+/// True when an agy model id carries its effort (`gemini-4-neon-high`): `--effort` is then
+/// redundant and not passed.
+pub fn effort_in_model_id(id: &str) -> bool {
+    const SUFFIXES: [&str; 6] = ["-none", "-low", "-medium", "-high", "-xhigh", "-max"];
+    SUFFIXES.iter().any(|s| id.ends_with(s))
+}
+
+/// The model and effort a launch uses: the run's own choice, else the Settings default of the
+/// engine. An effort the engine does not accept is dropped, and so is an agy effort when the
+/// model id already carries one.
+pub fn effective_choice(
+    settings: &crate::models::WorkbenchSettings,
+    engine: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let clean = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let model = clean(model).or_else(|| settings.default_model(engine).map(str::to_string));
+    let mut effort = clean(effort).or_else(|| settings.default_effort(engine).map(str::to_string));
+    if let (Some(a), Some(e)) = (get(engine), effort.as_deref()) {
+        if !a.capabilities().efforts.contains(&e) {
+            effort = None;
+        }
+    }
+    if engine == "agy" && model.as_deref().is_some_and(effort_in_model_id) {
+        effort = None;
+    }
+    (model, effort)
 }
 
 /// Starting a new interactive session.
@@ -58,10 +99,11 @@ pub struct LaunchReq<'a> {
     pub prompt: &'a str,
     pub permission_mode: &'a str,
     pub cwd: &'a str,
-    /// `<endpoint>/<model>` for adapters with `capabilities().models`. opencode applies it
-    /// through its inline config (see `extra_env`), not argv.
-    #[allow(dead_code)]
+    /// Effective model (see `effective_choice`): raw id, `<endpoint>/<model>` for opencode.
+    /// opencode applies it through its inline config (see `extra_env`), not argv.
     pub model: Option<&'a str>,
+    /// Effective reasoning effort; opencode and qwen apply it through `extra_env`.
+    pub effort: Option<&'a str>,
     /// Pre-assigned session id (only for adapters whose `assigns_session_id()` is true).
     pub session_id: Option<&'a str>,
     /// `~/.workbench/runs/<run id>`: where the adapter may keep launch artifacts (structured
@@ -74,8 +116,8 @@ pub struct ResumeReq<'a> {
     pub session_id: &'a str,
     pub permission_mode: &'a str,
     pub cwd: &'a str,
-    #[allow(dead_code)]
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     pub prompt: Option<&'a str>,
     /// `~/.workbench/runs/<run id>`; see `LaunchReq::run_dir`.
     pub run_dir: Option<&'a Path>,
@@ -228,5 +270,43 @@ mod tests {
         assert!(get("claude").unwrap().tool_preamble().is_empty());
         assert!(!get("agy").unwrap().tool_preamble().is_empty());
         assert!(!get("qwen").unwrap().tool_preamble().is_empty());
+    }
+
+    #[test]
+    fn effort_suffix_rule() {
+        for id in ["m-none", "m-low", "m-medium", "m-high", "m-xhigh", "m-max"] {
+            assert!(effort_in_model_id(id), "{id}");
+        }
+        for id in ["gemini-pro-orchestrator", "claude-opus-5-5", "high", "m-highest"] {
+            assert!(!effort_in_model_id(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn effective_choice_prefers_the_run_then_settings_and_drops_what_cannot_apply() {
+        use crate::models::{EngineDefault, WorkbenchSettings};
+        let mut s = WorkbenchSettings::default();
+        s.engine_defaults.insert("claude".into(), EngineDefault { model: Some("opus".into()), effort: Some("high".into()) });
+        s.engine_defaults.insert("agy".into(), EngineDefault { model: Some("m-high".into()), effort: Some("low".into()) });
+        s.engine_defaults.insert("opencode".into(), EngineDefault { model: None, effort: Some("max".into()) });
+        let owned = |m: Option<&str>, e: Option<&str>| (m.map(String::from), e.map(String::from));
+        assert_eq!(effective_choice(&s, "claude", None, None), owned(Some("opus"), Some("high")));
+        assert_eq!(effective_choice(&s, "claude", Some("haiku"), Some("low")), owned(Some("haiku"), Some("low")));
+        assert_eq!(effective_choice(&s, "claude", Some(" "), Some("")), owned(Some("opus"), Some("high")));
+        assert_eq!(effective_choice(&s, "qwen", None, None), owned(None, None));
+        // agy: the default model carries its effort, so no --effort.
+        assert_eq!(effective_choice(&s, "agy", None, None), owned(Some("m-high"), None));
+        assert_eq!(effective_choice(&s, "agy", Some("plain"), None), owned(Some("plain"), Some("low")));
+        // A stored default effort the engine does not accept is ignored.
+        assert_eq!(effective_choice(&s, "opencode", None, None), owned(None, None));
+    }
+
+    #[test]
+    fn agent_info_serializes_capabilities_for_the_web() {
+        let v = serde_json::to_value(infos()).unwrap();
+        assert_eq!(
+            v[0]["capabilities"],
+            serde_json::json!({ "usage": true, "models": true, "custom_model": true, "efforts": ["low", "medium", "high", "xhigh", "max"] })
+        );
     }
 }

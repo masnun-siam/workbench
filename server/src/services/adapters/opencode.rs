@@ -60,7 +60,7 @@ impl AgentAdapter for OpenCodeAdapter {
         "opencode"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { usage: false, models: true }
+        Capabilities { usage: false, models: true, custom_model: false, efforts: super::OPENCODE_EFFORTS }
     }
     fn skill_delivery(&self) -> SkillDelivery {
         SkillDelivery::Inline
@@ -117,8 +117,11 @@ impl AgentAdapter for OpenCodeAdapter {
     async fn extra_env(&self, ctx: &EnvCtx<'_>, run: &RunRecord) -> anyhow::Result<Vec<(String, String)>> {
         let keys = ctx.config.map(|c| c.agent_endpoint_api_keys()).unwrap_or_default();
         let endpoints = agent_endpoints::resolved(ctx.pool, &keys).await?;
-        let default_model = crate::db::get_settings(ctx.pool).await.map(|s| s.opencode_default_model).unwrap_or_default();
-        let (config, key_env) = build_env(&endpoints, run.model.as_deref(), &default_model, &run.permission_mode);
+        let settings = crate::db::get_settings(ctx.pool).await.unwrap_or_default();
+        let default_model = settings.default_model("opencode").unwrap_or_default();
+        let (_, effort) = super::effective_choice(&settings, "opencode", run.model.as_deref(), run.effort.as_deref());
+        let (config, key_env) =
+            build_env(&endpoints, run.model.as_deref(), default_model, effort.as_deref(), &run.permission_mode);
         let mut env = vec![
             ("OPENCODE_DISABLE_CLAUDE_CODE".to_string(), "1".to_string()),
             ("OPENCODE_CONFIG_CONTENT".to_string(), config.to_string()),
@@ -170,10 +173,13 @@ impl AgentAdapter for OpenCodeAdapter {
 /// The inline config JSON and the API-key environment for a launch. Only the selected
 /// endpoint's key is passed when a model is chosen. A run without a model uses
 /// `default_model` (the setting) when it still resolves to an existing endpoint and model.
+/// `effort` (low/medium/high) rides on the build and plan agents' model as `<model>#<effort>`,
+/// only when a model resolves; the top-level `model` stays plain.
 pub fn build_env(
     endpoints: &[agent_endpoints::ResolvedEndpoint],
     model: Option<&str>,
     default_model: &str,
+    effort: Option<&str>,
     permission_mode: &str,
 ) -> (Value, Vec<(String, String)>) {
     let mut config = json!({
@@ -186,6 +192,10 @@ pub fn build_env(
     let chosen = model.and_then(agent_endpoints::split_model).map(|(ep, _)| ep);
     if let Some(m) = model {
         config["model"] = json!(m);
+        if let Some(e) = effort.map(str::trim).filter(|e| !e.is_empty()) {
+            let with_effort = format!("{m}#{e}");
+            config["agent"] = json!({ "build": { "model": with_effort }, "plan": { "model": with_effort } });
+        }
     }
     let key_env = endpoints
         .iter()
@@ -499,14 +509,14 @@ mod tests {
     #[test]
     fn launch_and_resume_argv_map_permissions() {
         let a = OpenCodeAdapter;
-        let l = |mode| a.launch_argv(&LaunchReq { prompt: "do it", permission_mode: mode, cwd: "/w", model: None, session_id: None, run_dir: None });
-        let with_id = a.launch_argv(&LaunchReq { prompt: "p", permission_mode: "plan", cwd: "/w", model: None, session_id: Some("ses_x"), run_dir: None });
+        let l = |mode| a.launch_argv(&LaunchReq { prompt: "do it", permission_mode: mode, cwd: "/w", model: None, effort: None, session_id: None, run_dir: None });
+        let with_id = a.launch_argv(&LaunchReq { prompt: "p", permission_mode: "plan", cwd: "/w", model: None, effort: None, session_id: Some("ses_x"), run_dir: None });
         assert_eq!(with_id, ["opencode", "/w", "--standalone", "--session", "ses_x", "--prompt", "p"]);
         assert_eq!(l("plan"), ["opencode", "/w", "--standalone", "--prompt", "do it"]);
         assert_eq!(l("accept-edits"), ["opencode", "/w", "--standalone", "--prompt", "do it"]);
         assert_eq!(l("auto"), ["opencode", "/w", "--standalone", "--prompt", "do it", "--auto"]);
         assert_eq!(l("bypass").last().unwrap(), "--auto");
-        let r = a.resume_argv(&ResumeReq { session_id: "ses_1", permission_mode: "auto", cwd: "/w", model: None, prompt: Some("go on"), run_dir: None });
+        let r = a.resume_argv(&ResumeReq { session_id: "ses_1", permission_mode: "auto", cwd: "/w", model: None, effort: None, prompt: Some("go on"), run_dir: None });
         assert_eq!(r, ["opencode", "/w", "--standalone", "--session", "ses_1", "--prompt", "go on", "--auto"]);
         assert_eq!(agent_for("plan"), "plan");
         assert_eq!(agent_for("auto"), "build");
@@ -518,13 +528,13 @@ mod tests {
             ResolvedEndpoint { id: "a".into(), name: "A".into(), base_url: "http://a/v1".into(), models: vec!["m".into()], api_key: Some("sk-key-a".into()) },
             ResolvedEndpoint { id: "b".into(), name: "B".into(), base_url: "http://b/v1".into(), models: vec!["n".into()], api_key: Some("sk-key-b".into()) },
         ];
-        let (cfg, keys) = build_env(&eps, Some("a/m"), "", "plan");
+        let (cfg, keys) = build_env(&eps, Some("a/m"), "", None, "plan");
         assert_eq!(cfg["model"], "a/m");
         assert_eq!(cfg["default_agent"], "plan");
         assert!(cfg["providers"]["a"].is_object() && cfg["providers"]["b"].is_object());
         assert!(!cfg.to_string().contains("sk-key"));
         assert_eq!(keys, vec![("WORKBENCH_ENDPOINT_A_API_KEY".to_string(), "sk-key-a".to_string())]);
-        let (cfg, keys) = build_env(&eps, None, "", "auto");
+        let (cfg, keys) = build_env(&eps, None, "", None, "auto");
         assert!(cfg.get("model").is_none());
         assert_eq!(cfg["default_agent"], "build");
         assert_eq!(keys.len(), 2);
@@ -539,22 +549,39 @@ mod tests {
 
     #[test]
     fn default_model_used_when_run_has_none() {
-        let (cfg, keys) = build_env(&two_eps(), None, "b/n", "auto");
+        let (cfg, keys) = build_env(&two_eps(), None, "b/n", None, "auto");
         assert_eq!(cfg["model"], "b/n");
         assert_eq!(keys, vec![("WORKBENCH_ENDPOINT_B_API_KEY".to_string(), "kb".to_string())]);
     }
 
     #[test]
     fn run_model_overrides_default() {
-        let (cfg, keys) = build_env(&two_eps(), Some("a/m"), "b/n", "auto");
+        let (cfg, keys) = build_env(&two_eps(), Some("a/m"), "b/n", None, "auto");
         assert_eq!(cfg["model"], "a/m");
         assert_eq!(keys, vec![("WORKBENCH_ENDPOINT_A_API_KEY".to_string(), "ka".to_string())]);
     }
 
     #[test]
+    fn effort_rides_on_build_and_plan_models_only_when_a_model_resolves() {
+        let (cfg, _) = build_env(&two_eps(), Some("a/m"), "", Some("high"), "auto");
+        assert_eq!(cfg["model"], "a/m", "top-level model stays plain");
+        assert_eq!(cfg["agent"]["build"]["model"], "a/m#high");
+        assert_eq!(cfg["agent"]["plan"]["model"], "a/m#high");
+        // Default model + effort.
+        let (cfg, _) = build_env(&two_eps(), None, "b/n", Some("low"), "plan");
+        assert_eq!(cfg["agent"]["build"]["model"], "b/n#low");
+        // No model resolves: effort has nothing to attach to.
+        let (cfg, _) = build_env(&two_eps(), None, "gone/x", Some("high"), "auto");
+        assert!(cfg.get("agent").is_none() && cfg.get("model").is_none());
+        // No effort: no agent block.
+        let (cfg, _) = build_env(&two_eps(), Some("a/m"), "", None, "auto");
+        assert!(cfg.get("agent").is_none());
+    }
+
+    #[test]
     fn dangling_default_is_ignored() {
         for d in ["gone/n", "b/missing", "garbage", ""] {
-            let (cfg, keys) = build_env(&two_eps(), None, d, "auto");
+            let (cfg, keys) = build_env(&two_eps(), None, d, None, "auto");
             assert!(cfg.get("model").is_none(), "{d}");
             assert_eq!(keys.len(), 2);
         }

@@ -23,7 +23,7 @@ impl AgentAdapter for ClaudeAdapter {
         "claude"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { usage: true, models: false }
+        Capabilities { usage: true, models: true, custom_model: true, efforts: super::CLAUDE_EFFORTS }
     }
     fn skill_delivery(&self) -> SkillDelivery {
         SkillDelivery::Native
@@ -48,6 +48,7 @@ impl AgentAdapter for ClaudeAdapter {
             argv.push("--session-id".into());
             argv.push(sid.into());
         }
+        model_effort_args(&mut argv, req.model, req.effort);
         argv.push(req.prompt.into());
         argv
     }
@@ -60,6 +61,7 @@ impl AgentAdapter for ClaudeAdapter {
             "--permission-mode".into(),
             map_permission_mode(req.permission_mode).into(),
         ];
+        model_effort_args(&mut argv, req.model, req.effort);
         if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
             argv.push(p.into());
         }
@@ -101,6 +103,16 @@ impl AgentAdapter for ClaudeAdapter {
             }
         }
         Ok(Some(PollOutcome { session_id: None, events, cursor: cursor + complete.len() as i64 }))
+    }
+}
+
+/// `--model <id> --effort <v>` for whatever is set.
+fn model_effort_args(argv: &mut Vec<String>, model: Option<&str>, effort: Option<&str>) {
+    if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+        argv.extend(["--model".into(), m.into()]);
+    }
+    if let Some(e) = effort.filter(|e| !e.trim().is_empty()) {
+        argv.extend(["--effort".into(), e.into()]);
     }
 }
 
@@ -419,6 +431,28 @@ pub(crate) fn extract_ask_user_question(input: &Value) -> Option<PendingQuestion
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_and_effort_flags_go_before_the_prompt() {
+        let a = ClaudeAdapter;
+        let launch = |model, effort| {
+            a.launch_argv(&LaunchReq { prompt: "hi", permission_mode: "plan", cwd: "/w", model, effort, session_id: Some("s1"), run_dir: None })
+        };
+        let resume = |model, effort, prompt| {
+            a.resume_argv(&ResumeReq { session_id: "s1", permission_mode: "plan", cwd: "/w", model, effort, prompt, run_dir: None })
+        };
+        assert_eq!(launch(None, None), ["claude", "--permission-mode", "plan", "--session-id", "s1", "hi"]);
+        assert_eq!(
+            launch(Some("opus"), Some("xhigh")),
+            ["claude", "--permission-mode", "plan", "--session-id", "s1", "--model", "opus", "--effort", "xhigh", "hi"]
+        );
+        assert_eq!(launch(None, Some("low")), ["claude", "--permission-mode", "plan", "--session-id", "s1", "--effort", "low", "hi"]);
+        assert_eq!(resume(None, None, None), ["claude", "--resume", "s1", "--permission-mode", "plan"]);
+        assert_eq!(
+            resume(Some("claude-opus-5-5"), Some("max"), Some("go")),
+            ["claude", "--resume", "s1", "--permission-mode", "plan", "--model", "claude-opus-5-5", "--effort", "max", "go"]
+        );
+    }
 
     #[test]
     fn keeps_every_question_of_one_ask_user_question_call() {

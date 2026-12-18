@@ -4,9 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Play } from "lucide-react";
 import { api } from "../api";
 import { useAgentLaunch, openRun } from "../lib/agentLaunch";
-import { useAgents, type AgentChoice } from "../lib/agents";
+import { choiceFields, useAgents, type AgentChoice } from "../lib/agents";
 import type { PermissionMode, RunRecord } from "../types";
-import { AgentSelect } from "./AgentSelect";
+import { AgentPicker } from "./AgentPicker";
 import { Dialog } from "./ui/Dialog";
 import { Field } from "./ui/Field";
 import { PermissionModeSelect } from "./ui/PermissionModeSelect";
@@ -76,7 +76,7 @@ export function ContinueWithEngineModal({
         start: async () => {
           const next = await api.continueRunWithEngine(run.id, {
             engine: agent.engine,
-            model: agent.model,
+            ...choiceFields(agent),
             permission_mode: permissionMode,
             note: note.trim() || undefined,
             stop_source: isSourceLive ? stopSource : false,
@@ -130,14 +130,9 @@ export function ContinueWithEngineModal({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3">
           <Field label="Target engine">
-            <AgentSelect
-              value={agent}
-              onChange={setAgent}
-              withModels
-              className="control w-full rounded-lg border border-line bg-surface px-3 text-body text-fg focus:border-accent"
-            />
+            <AgentPicker value={agent} onChange={setAgent} />
           </Field>
 
           <Field label="Permission mode">

@@ -24,6 +24,8 @@ import type {
 } from "../types";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { mentionsFrontdoor } from "../lib/mentions";
+import { AgentPicker } from "../components/AgentPicker";
+import { choiceFields, type AgentChoice } from "../lib/agents";
 import { useQuickPromptLaunch } from "../lib/useQuickPromptLaunch";
 import { ShortcutKbd } from "../components/ui/Kbd";
 import { formatDuration, formatFullTime, formatTime } from "../lib/format";
@@ -48,7 +50,6 @@ import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
 import { ProjectLabel, useGlobalProject } from "../components/ui/ProjectScope";
 import { Switch } from "../components/ui/Switch";
 import { ErrorState } from "../components/ui/ListState";
-import { EngineSelect } from "../components/AgentSelect";
 
 interface CommandCenterPageProps {
   projects: ProjectRecord[];
@@ -125,7 +126,8 @@ export function CommandCenterPage({
   const toFrontdoor = mentionsFrontdoor(composedPrompt);
   const mentionProject = homeDir ? null : projectId || null;
   const mentionScope = useMemo(() => ({ projectId: mentionProject }), [mentionProject]);
-  const [engine, setEngine] = useState<Engine>(defaultEngine);
+  const [agent, setAgent] = useState<AgentChoice>({ engine: defaultEngine });
+  const engine = agent.engine;
   const [permissionMode, setPermissionMode] =
     useState<PermissionMode>(defaultPermissionMode);
   const { launching, launchError, launchPrompt } = useQuickPromptLaunch(projects);
@@ -134,7 +136,7 @@ export function CommandCenterPage({
 
   useEffect(() => {
     if (!userTouchedEngineRef.current) {
-      setEngine(defaultEngine);
+      setAgent({ engine: defaultEngine });
     }
   }, [defaultEngine]);
 
@@ -164,6 +166,7 @@ export function CommandCenterPage({
       projectId: projectId || null,
       homeDir,
       engine,
+      ...choiceFields(agent),
       permissionMode,
     });
     if (res.ok) {
@@ -186,6 +189,7 @@ export function CommandCenterPage({
           skill_id: act.skill_id,
           prompt: act.default_args || "",
           engine: act.engine,
+          ...choiceFields(act),
           permission_mode: act.permission_mode,
           title: act.title,
         });
@@ -208,6 +212,7 @@ export function CommandCenterPage({
           title: act.title,
           skill_id: act.skill_id,
           engine: act.engine,
+          ...choiceFields(act),
           project_id: act.project_id,
           permission_mode: act.permission_mode,
           default_args: act.default_args ?? undefined,
@@ -302,14 +307,13 @@ export function CommandCenterPage({
             </div>
           </div>
           <div className="flex w-full flex-wrap items-end gap-2 sm:w-auto">
-            <Field label="Engine" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
-              <EngineSelect
-                value={engine}
-                onChange={(v) => {
+            <Field label="Agent" className="min-w-0 basis-full sm:basis-auto sm:w-[28rem]">
+              <AgentPicker
+                value={agent}
+                onChange={(c) => {
                   userTouchedEngineRef.current = true;
-                  setEngine(v);
+                  setAgent(c);
                 }}
-                className="w-full min-w-0 rounded-md border border-line bg-surface px-2 text-caption text-fg outline-none"
               />
             </Field>
             <Field label="Permission mode" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">

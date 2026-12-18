@@ -18,6 +18,8 @@ export interface QuickPromptLaunchInput {
   projectId: string | null;
   homeDir: boolean;
   engine: Engine;
+  model?: string;
+  effort?: string;
   permissionMode: PermissionMode;
   context?: PagePromptContext | null;
   attachContext?: boolean;
@@ -108,6 +110,8 @@ export function useQuickPromptLaunch(projects: ProjectRecord[]) {
                 project_id: effectiveProjectId,
                 prompt: composedPrompt,
                 engine: input.engine,
+                ...(input.model ? { model: input.model } : {}),
+                ...(input.effort ? { effort: input.effort } : {}),
                 permission_mode: input.permissionMode,
               });
               await qc.invalidateQueries({ queryKey: ["runs"] });

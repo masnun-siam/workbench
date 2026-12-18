@@ -30,6 +30,7 @@ import { ContinueWithEngineModal } from "./ContinueWithEngineModal";
 import { openRun } from "../lib/agentLaunch";
 import { pinToDock } from "../lib/dockStore";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
+import { ModelEffortChip } from "./ModelEffortChip";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
 import { mentionedFiles, mentionsFrontdoor } from "../lib/mentions";
 import { loadEngine, loadModel } from "./FrontdoorModel";
@@ -551,6 +552,7 @@ export function RunDetailView({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <EngineBadge engine={run.engine} />
+              <ModelEffortChip model={run.model} effort={run.effort} />
               <StatusBadge status={run.status} activity={run.activity} hasPendingQuestion={Boolean(run.pending_question_json)} />
               <RunHealthBadge run={run} />
               {run.issue_number && (

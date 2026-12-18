@@ -29,8 +29,8 @@ import { useAgentLaunch } from "../lib/agentLaunch";
 import { useConfirm } from "../lib/confirm";
 import { formatTime } from "../lib/format";
 import { useToast } from "../lib/toast";
-import { AgentSelect } from "./AgentSelect";
-import { agentLabel, useAgents } from "../lib/agents";
+import { AgentPicker } from "./AgentPicker";
+import { agentLabel, choiceSummary, useAgents } from "../lib/agents";
 import type {
   Engine,
   PermissionMode,
@@ -214,6 +214,7 @@ export function ScheduledRoutinesSection({
   const [projectId, setProjectId] = useState("");
   const [engine, setEngine] = useState<Engine | "hermes">(defaultEngine);
   const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
   const [perm, setPerm] = useState<PermissionMode>(defaultPermissionMode);
   const [preset, setPreset] = useState<Preset>("weekdays");
   const [time, setTime] = useState("18:30");
@@ -287,6 +288,8 @@ export function ScheduledRoutinesSection({
     setMakeTarget("");
     setProjectId("");
     setEngine(defaultEngine);
+    setModel("");
+    setEffort("");
     setPerm(defaultPermissionMode);
     setPreset("weekdays");
     setTime("09:00");
@@ -311,6 +314,7 @@ export function ScheduledRoutinesSection({
     setProjectId(s.project_id || "");
     setEngine(s.engine);
     setModel(s.model || "");
+    setEffort(s.effort || "");
     setPerm(s.permission_mode);
     setPreset(s.schedule_preset);
     const parsed = parseTimeFromCron(s.cron_expr);
@@ -454,6 +458,7 @@ export function ScheduledRoutinesSection({
           project_id: projectId || null,
           engine,
           model: engine === "hermes" ? "" : model,
+          effort: engine === "hermes" ? "" : effort,
           permission_mode: perm,
           schedule_preset: preset,
           cron_expr,
@@ -471,6 +476,7 @@ export function ScheduledRoutinesSection({
           project_id: projectId || null,
           engine,
           model: engine === "hermes" || !model ? null : model,
+          effort: engine === "hermes" || !effort ? null : effort,
           permission_mode: perm,
           schedule_preset: preset,
           cron_expr,
@@ -608,7 +614,7 @@ export function ScheduledRoutinesSection({
                     )}
                     {s.kind !== "make" && (
                       <span>
-                        {s.engine === "hermes" ? "Hermes" : s.model ? `${agentLabel(agents, s.engine)} · ${s.model}` : agentLabel(agents, s.engine)}
+                        {s.engine === "hermes" ? "Hermes" : s.model || s.effort ? `${agentLabel(agents, s.engine)} · ${choiceSummary(s)}` : agentLabel(agents, s.engine)}
                       </span>
                     )}
                   </div>
@@ -735,6 +741,7 @@ export function ScheduledRoutinesSection({
                         else if (engine === "hermes") {
                           setEngine(defaultEngine);
                           setModel("");
+                          setEffort("");
                         }
                       }}
                       className={`hit-target inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-caption font-medium transition ${
@@ -849,14 +856,13 @@ export function ScheduledRoutinesSection({
                         <option value="claude">Claude</option>
                       </Select>
                     ) : (
-                      <AgentSelect
-                        value={{ engine, model: model || undefined }}
+                      <AgentPicker
+                        value={{ engine, model: model || undefined, effort: effort || undefined }}
                         onChange={(c) => {
                           setEngine(c.engine);
                           setModel(c.model ?? "");
+                          setEffort(c.effort ?? "");
                         }}
-                        withModels
-                        className={SELECT_CLS}
                       />
                     )}
                   </div>

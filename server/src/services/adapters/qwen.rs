@@ -32,6 +32,38 @@ You are running a skill written for Claude Code. Some of its tools are named dif
 pub struct QwenAdapter;
 
 /// The dual-output events file of a launch (`--json-file`).
+/// `-m <id>` when a model is set (launch and resume).
+fn model_args(argv: &mut Vec<String>, model: Option<&str>) {
+    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        argv.extend(["-m".into(), m.into()]);
+    }
+}
+
+/// Where qwen reads machine-wide settings (they rank above the user's, so a file there must
+/// not lose its content to ours).
+fn system_settings_paths() -> [&'static str; 2] {
+    ["/Library/Application Support/QwenCode/settings.json", "/etc/qwen-code/settings.json"]
+}
+
+/// The system settings JSON carrying `model.reasoningEffort`, on top of `base` (an existing
+/// system settings file's content) when it parses as a JSON object.
+pub fn system_settings_json(base: Option<&str>, effort: &str) -> Value {
+    let mut v = base.and_then(|b| serde_json::from_str::<Value>(b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    if !v.get("model").is_some_and(Value::is_object) {
+        v["model"] = json!({});
+    }
+    v["model"]["reasoningEffort"] = json!(effort);
+    v
+}
+
+/// Writes `qwen-system-settings.json` into the run dir and returns its path.
+fn write_system_settings(run_dir: &Path, base: Option<&str>, effort: &str) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(run_dir)?;
+    let path = run_dir.join("qwen-system-settings.json");
+    std::fs::write(&path, serde_json::to_vec_pretty(&system_settings_json(base, effort))?)?;
+    Ok(path)
+}
+
 pub fn events_file(run_dir: &Path) -> PathBuf {
     run_dir.join("qwen-events.jsonl")
 }
@@ -102,7 +134,7 @@ impl AgentAdapter for QwenAdapter {
         "qwen"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { usage: false, models: false }
+        Capabilities { usage: false, models: true, custom_model: true, efforts: super::AGY_EFFORTS }
     }
     fn skill_delivery(&self) -> SkillDelivery {
         SkillDelivery::Inline
@@ -135,6 +167,7 @@ impl AgentAdapter for QwenAdapter {
             v.extend(["--session-id".into(), sid.into()]);
         }
         v.extend(["--approval-mode".into(), map_approval_mode(req.permission_mode).into()]);
+        model_args(&mut v, req.model);
         if let Some(dir) = req.run_dir {
             v.extend(["--json-file".into(), events_file(dir).to_string_lossy().into_owned()]);
             v.extend(["--input-file".into(), input_file(dir).to_string_lossy().into_owned()]);
@@ -151,6 +184,7 @@ impl AgentAdapter for QwenAdapter {
             "--approval-mode".into(),
             map_approval_mode(req.permission_mode).into(),
         ];
+        model_args(&mut v, req.model);
         if let Some(dir) = req.run_dir {
             v.extend(["--json-file".into(), events_file(dir).to_string_lossy().into_owned()]);
             v.extend(["--input-file".into(), input_file(dir).to_string_lossy().into_owned()]);
@@ -161,12 +195,21 @@ impl AgentAdapter for QwenAdapter {
         v
     }
 
-    async fn extra_env(&self, _ctx: &super::EnvCtx<'_>, run: &crate::models::RunRecord) -> anyhow::Result<Vec<(String, String)>> {
+    async fn extra_env(&self, ctx: &super::EnvCtx<'_>, run: &crate::models::RunRecord) -> anyhow::Result<Vec<(String, String)>> {
+        let mut env = Vec::new();
         // `-y`/yolo prints a stderr warning without this; keep the transcript clean.
         if matches!(run.permission_mode.as_str(), "bypass" | "bypassPermissions") {
-            return Ok(vec![("QWEN_CODE_SUPPRESS_YOLO_WARNING".to_string(), "1".to_string())]);
+            env.push(("QWEN_CODE_SUPPRESS_YOLO_WARNING".to_string(), "1".to_string()));
         }
-        Ok(Vec::new())
+        // Reasoning effort has no flag: a system settings file deep-merges over the user's.
+        let settings = crate::db::get_settings(ctx.pool).await.unwrap_or_default();
+        let (_, effort) = super::effective_choice(&settings, "qwen", run.model.as_deref(), run.effort.as_deref());
+        if let (Some(effort), Some(dir)) = (effort, super::run_dir(&run.id)) {
+            let base = system_settings_paths().iter().find_map(|p| std::fs::read_to_string(p).ok());
+            let path = write_system_settings(&dir, base.as_deref(), &effort)?;
+            env.push(("QWEN_CODE_SYSTEM_SETTINGS_PATH".to_string(), path.to_string_lossy().into_owned()));
+        }
+        Ok(env)
     }
 
     async fn prepare_launch(&self, run_dir: &Path) -> anyhow::Result<()> {
@@ -603,6 +646,7 @@ mod tests {
             permission_mode: "bypass",
             cwd: "/repo",
             model: None,
+            effort: None,
             session_id: Some("550e8400-e29b-41d4-a716-446655440000"),
             run_dir: Some(dir),
         });
@@ -627,10 +671,52 @@ mod tests {
             permission_mode: "auto",
             cwd: "/repo",
             model: None,
+            effort: None,
             prompt: Some("next"),
             run_dir: None,
         });
         assert_eq!(resume, vec!["qwen", "--resume", "s1", "--approval-mode", "auto", "-i", "next"]);
+    }
+
+    #[test]
+    fn model_flag_on_launch_and_resume_effort_stays_out_of_argv() {
+        let a = QwenAdapter;
+        let launch = a.launch_argv(&LaunchReq {
+            prompt: "p",
+            permission_mode: "plan",
+            cwd: "/repo",
+            model: Some("qwen3-coder-plus"),
+            effort: Some("high"),
+            session_id: None,
+            run_dir: None,
+        });
+        assert_eq!(launch, vec!["qwen", "--approval-mode", "plan", "-m", "qwen3-coder-plus", "-i", "p"]);
+        let resume = a.resume_argv(&ResumeReq {
+            session_id: "s1",
+            permission_mode: "plan",
+            cwd: "/repo",
+            model: Some("m"),
+            effort: Some("low"),
+            prompt: None,
+            run_dir: None,
+        });
+        assert_eq!(resume, vec!["qwen", "--resume", "s1", "--approval-mode", "plan", "-m", "m"]);
+    }
+
+    #[test]
+    fn system_settings_carry_the_effort_over_an_existing_file() {
+        assert_eq!(system_settings_json(None, "high"), json!({ "model": { "reasoningEffort": "high" } }));
+        let base = r#"{"theme":"x","model":{"name":"a","reasoningEffort":"low"}}"#;
+        assert_eq!(
+            system_settings_json(Some(base), "max"),
+            json!({ "theme": "x", "model": { "name": "a", "reasoningEffort": "max" } })
+        );
+        assert_eq!(system_settings_json(Some("not json"), "low"), json!({ "model": { "reasoningEffort": "low" } }));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = write_system_settings(dir.path(), None, "medium").unwrap();
+        assert!(path.ends_with("qwen-system-settings.json"));
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(written["model"]["reasoningEffort"], "medium");
     }
 
     #[test]

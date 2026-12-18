@@ -17,7 +17,7 @@ use crate::{
     services::{
         coordinator_control,
         coordinator_monitor::{self, CoordinatorRunSummary},
-        agent_endpoints, coordinator_proxy,
+        coordinator_proxy,
         github, handoff, issue_readiness, jev, projects, question_hint,
         runner::make_run_record,
     },
@@ -32,8 +32,10 @@ pub struct CreateRunReq {
     pub title: Option<String>,
     pub prompt: String,
     pub engine: Option<String>,
-    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    /// Raw model id (`<endpoint>/<model>` for opencode). Empty/absent: the engine's default.
     pub model: Option<String>,
+    /// Reasoning effort (see `GET /api/agents` capabilities.efforts). Empty/absent: default.
+    pub effort: Option<String>,
     pub permission_mode: Option<String>,
     pub issue_number: Option<i64>,
     pub github_repo: Option<String>,
@@ -58,8 +60,10 @@ pub struct ReplyRunReq {
 #[derive(Debug, Deserialize)]
 pub struct ContinueWithEngineReq {
     pub engine: String,
-    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    /// Raw model id (`<endpoint>/<model>` for opencode). Empty/absent: the engine's default.
     pub model: Option<String>,
+    /// Reasoning effort (see `GET /api/agents` capabilities.efforts). Empty/absent: default.
+    pub effort: Option<String>,
     pub permission_mode: Option<String>,
     /// Optional extra instruction appended to the handoff prompt.
     pub note: Option<String>,
@@ -80,6 +84,7 @@ pub struct BatchDispatchReq {
     pub skill_id: String,
     pub engine: Option<String>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub permission_mode: Option<String>,
     pub max_parallel: Option<i64>,
     pub issues: Vec<BatchIssueItem>,
@@ -204,7 +209,7 @@ pub async fn create_run(
 
     let engine = req.engine.unwrap_or(settings.default_engine);
     crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
-    let model = agent_endpoints::validate_model(&state.pool, &engine, req.model.as_deref())
+    let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;
     let permission_mode = req
@@ -261,6 +266,7 @@ pub async fn create_run(
     );
     record.mode = mode;
     record.model = model;
+    record.effort = effort;
     record.pr_number = req.pr_number.filter(|n| *n > 0);
 
     let saved = state
@@ -532,7 +538,7 @@ pub async fn continue_run_with_engine(
     }
 
     crate::services::adapters::require(&req.engine).map_err(AppError::BadRequest)?;
-    let model = agent_endpoints::validate_model(&state.pool, &req.engine, req.model.as_deref())
+    let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &req.engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;
     let permission_mode = req
@@ -588,6 +594,7 @@ pub async fn continue_run_with_engine(
     record.prompt = prepared.prompt;
     record.sent_prompt = prepared.sent_prompt;
     record.model = model;
+    record.effort = effort;
     record.pr_number = source.pr_number;
     record.parent_run_id = Some(source.id.clone());
 
@@ -644,7 +651,7 @@ pub async fn dispatch_batch(
     let settings = db::get_settings(&state.pool).await?;
     let engine = req.engine.unwrap_or(settings.default_engine);
     crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
-    let model = agent_endpoints::validate_model(&state.pool, &engine, req.model.as_deref())
+    let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;
     let permission_mode = req
@@ -690,8 +697,8 @@ pub async fn dispatch_batch(
     let now = Utc::now().to_rfc3339();
 
     sqlx::query(
-        "INSERT INTO dispatch_batches (id, project_id, skill_id, engine, permission_mode, max_parallel, status, created_at, model)
-         VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)",
+        "INSERT INTO dispatch_batches (id, project_id, skill_id, engine, permission_mode, max_parallel, status, created_at, model, effort)
+         VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)",
     )
     .bind(&batch_id)
     .bind(&req.project_id)
@@ -701,6 +708,7 @@ pub async fn dispatch_batch(
     .bind(max_parallel)
     .bind(&now)
     .bind(&model)
+    .bind(&effort)
     .execute(&state.pool)
     .await?;
 
@@ -742,6 +750,7 @@ pub async fn dispatch_batch(
         let mut rec = rec;
         rec.mode = batch_mode.clone();
         rec.model = model.clone();
+        rec.effort = effort.clone();
         let saved = state.runner.create_and_maybe_start(rec, false).await?;
         created_runs.push(saved);
     }

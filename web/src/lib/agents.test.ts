@@ -1,55 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { agentLabel, agentOptions, choiceValue, FALLBACK_AGENTS, parseChoiceValue, resolveDefaultModel } from "./agents";
-import type { AgentEndpoint, AgentInfo } from "../types";
+import { agentLabel, agentOptions, choiceFields, choiceSummary, defaultChoice, FALLBACK_AGENTS, supportsEffort } from "./agents";
 
-const agents: AgentInfo[] = [
-  ...FALLBACK_AGENTS,
-  { id: "opencode", label: "opencode", skill_delivery: "inline", capabilities: { usage: false, models: true } },
-];
-const endpoints: AgentEndpoint[] = [
-  { id: "local", name: "Local", base_url: "http://x/v1", models: ["gemma:7b", "qwen"], api_key_set: true },
-];
+const claude = FALLBACK_AGENTS.find((a) => a.id === "claude");
+const agy = FALLBACK_AGENTS.find((a) => a.id === "agy");
 
 describe("agent choices", () => {
-  it("round-trips an engine and a model with colons", () => {
-    expect(parseChoiceValue("claude")).toEqual({ engine: "claude" });
-    const v = choiceValue({ engine: "opencode", model: "local/gemma:7b" });
-    expect(parseChoiceValue(v)).toEqual({ engine: "opencode", model: "local/gemma:7b" });
-  });
-
-  it("lists one option per endpoint/model for engines with model choice", () => {
-    const opts = agentOptions(agents, endpoints, { withModels: true });
-    expect(opts.map((o) => o.label)).toEqual([
-      "Claude Code",
-      "Antigravity",
-      "Qwen Code",
-      "opencode · default model",
-      "opencode · local/gemma:7b",
-      "opencode · local/qwen",
-    ]);
-  });
-
-  it("names the default model on the plain model-engine option", () => {
-    const opts = agentOptions(agents, endpoints, { withModels: true, defaultModel: "local/qwen" });
-    expect(opts[3].label).toBe("opencode · default (local/qwen)");
-    expect(opts[3].model).toBeUndefined();
-  });
-
-  it("treats a dangling default as unset", () => {
-    expect(resolveDefaultModel(endpoints, "local/qwen")).toBe("local/qwen");
-    expect(resolveDefaultModel(endpoints, "gone/x")).toBe("");
-    expect(resolveDefaultModel(endpoints, "local/missing")).toBe("");
-    expect(resolveDefaultModel(endpoints, undefined)).toBe("");
-  });
-
-  it("is one option per engine without models", () => {
-    expect(agentOptions(agents, endpoints).map((o) => o.value)).toEqual(["claude", "agy", "qwen", "opencode"]);
+  it("is one option per engine, opencode included", () => {
+    expect(agentOptions(FALLBACK_AGENTS).map((o) => o.value)).toEqual(["claude", "agy", "qwen", "opencode"]);
   });
 
   it("keeps a current value the daemon no longer offers", () => {
-    const opts = agentOptions(FALLBACK_AGENTS, [], { current: { engine: "gone" } });
+    const opts = agentOptions(FALLBACK_AGENTS, { current: { engine: "gone" } });
     expect(opts.at(-1)).toMatchObject({ value: "gone", label: "gone" });
-    expect(agentLabel(agents, "agy")).toBe("Antigravity");
-    expect(agentLabel(agents, "gone")).toBe("gone");
+    expect(agentLabel(FALLBACK_AGENTS, "agy")).toBe("Antigravity");
+    expect(agentLabel(FALLBACK_AGENTS, "gone")).toBe("gone");
+  });
+
+  it("starts an engine on Default model and effort", () => {
+    expect(defaultChoice("claude")).toEqual({ engine: "claude" });
+  });
+
+  it("sends only the parts that were chosen", () => {
+    expect(choiceFields({ model: " opus ", effort: "high" })).toEqual({ model: "opus", effort: "high" });
+    expect(choiceFields({ model: "", effort: undefined })).toEqual({});
+    expect(choiceFields(undefined)).toEqual({});
+    expect(choiceSummary({ model: "opus", effort: "high" })).toBe("opus · high");
+    expect(choiceSummary({ effort: "low" })).toBe("low");
+    expect(choiceSummary({ model: null, effort: null })).toBe("");
+  });
+
+  it("has no effort when the engine lists none or the agy model carries its own", () => {
+    expect(supportsEffort(claude, "opus", [])).toBe(true);
+    expect(supportsEffort(undefined, undefined)).toBe(false);
+    expect(supportsEffort({ ...claude!, capabilities: { usage: true, models: true, efforts: [] } }, undefined)).toBe(false);
+    const models = [{ id: "gemini-high", label: "Gemini High", effort_in_id: true }, { id: "gemini", label: "Gemini" }];
+    expect(supportsEffort(agy, "gemini-high", models)).toBe(false);
+    expect(supportsEffort(agy, "gemini", models)).toBe(true);
   });
 });

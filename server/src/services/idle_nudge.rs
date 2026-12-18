@@ -142,6 +142,7 @@ mod tests {
             auto_end_checked_at: None,
             idle_nudges: nudges,
             model: None,
+            effort: None,
             skill_path: None,
             sent_prompt: None,
             parent_run_id: None,

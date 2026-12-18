@@ -151,6 +151,7 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("GET /api/coordinator-runs/{repo_dir}/{id}/proxy", "UI-only proxy decision log (MCP coordinator_status carries a summary)"),
     ("DELETE /api/coordinator-proxies/{proxy_id}", "UI-only: deletes a proxy attachment and its log"),
     ("GET /ws/pty/{id}", "PTY websocket"),
+    ("GET /api/engines/{engine}/models", "UI-only: Model picker list per engine (workbench_info reports engines)"),
     ("GET /api/agent-endpoints", "UI-only: opencode endpoint settings (API keys are write-only)"),
     ("POST /api/agent-endpoints", "UI-only: opencode endpoint settings (API keys are write-only)"),
     ("PATCH /api/agent-endpoints/{id}", "UI-only: opencode endpoint settings (API keys are write-only)"),

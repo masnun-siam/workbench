@@ -137,6 +137,10 @@ impl RunManager {
         }
 
         let adapter = adapters::require(&run.engine).map_err(|e| anyhow::anyhow!(e))?;
+        // The run's own choice, else the Settings default of its engine (resolved at every
+        // launch and resume, never frozen into the run).
+        let settings = crate::db::get_settings(&self.pool).await.unwrap_or_default();
+        let (model, effort) = adapters::effective_choice(&settings, &run.engine, run.model.as_deref(), run.effort.as_deref());
         let run_dir = adapters::run_dir(&run.id);
         let fresh = run.started_at.is_none();
         let mut session_id = run.provider_session_id.clone().filter(|s| !s.is_empty());
@@ -170,7 +174,8 @@ impl RunManager {
                     prompt: &typed,
                     permission_mode: &run.permission_mode,
                     cwd: &run.repo_path,
-                    model: run.model.as_deref(),
+                    model: model.as_deref(),
+                    effort: effort.as_deref(),
                     session_id: session_id.as_deref(),
                     run_dir: run_dir.as_deref(),
                 }),
@@ -189,7 +194,8 @@ impl RunManager {
                     session_id: &sid,
                     permission_mode: &run.permission_mode,
                     cwd: &run.repo_path,
-                    model: run.model.as_deref(),
+                    model: model.as_deref(),
+                    effort: effort.as_deref(),
                     prompt,
                     run_dir: run_dir.as_deref(),
                 }),
@@ -499,8 +505,8 @@ impl RunManager {
         start_immediately: bool,
     ) -> anyhow::Result<RunRecord> {
         sqlx::query(
-            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model, sent_prompt, parent_run_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model, sent_prompt, parent_run_id, effort)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&run.id)
         .bind(&run.project_id)
@@ -525,6 +531,7 @@ impl RunManager {
         .bind(&run.model)
         .bind(&run.sent_prompt)
         .bind(&run.parent_run_id)
+        .bind(&run.effort)
         .execute(&self.pool)
         .await?;
 
@@ -913,6 +920,7 @@ pub fn make_run_record(
         auto_end_checked_at: None,
         idle_nudges: 0,
         model: None,
+        effort: None,
         skill_path: None,
         sent_prompt: None,
         parent_run_id: None,

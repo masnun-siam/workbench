@@ -27,7 +27,7 @@ impl AgentAdapter for AgyAdapter {
         "agy"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { usage: true, models: false }
+        Capabilities { usage: true, models: true, custom_model: false, efforts: super::AGY_EFFORTS }
     }
     fn skill_delivery(&self) -> SkillDelivery {
         SkillDelivery::Inline
@@ -48,6 +48,7 @@ impl AgentAdapter for AgyAdapter {
     fn launch_argv(&self, req: &LaunchReq) -> Vec<String> {
         let mut v: Vec<String> = vec!["agy".into()];
         v.extend(mode_args(req.permission_mode));
+        v.extend(model_effort_args(req.model, req.effort));
         v.extend(["-i".into(), req.prompt.into()]);
         v
     }
@@ -55,6 +56,7 @@ impl AgentAdapter for AgyAdapter {
     fn resume_argv(&self, req: &ResumeReq) -> Vec<String> {
         let mut v: Vec<String> = vec!["agy".into(), "--conversation".into(), req.session_id.into()];
         v.extend(mode_args(req.permission_mode));
+        v.extend(model_effort_args(req.model, req.effort));
         if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
             v.push("-i".into());
             v.push(p.into());
@@ -137,6 +139,21 @@ pub fn mode_args(mode: &str) -> Vec<String> {
     v
 }
 
+/// `--model <id>` and `--effort <v>`; no `--effort` when the model id already carries one.
+pub fn model_effort_args(model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let model = model.map(str::trim).filter(|m| !m.is_empty());
+    let mut v = Vec::new();
+    if let Some(m) = model {
+        v.extend(["--model".to_string(), m.to_string()]);
+    }
+    if let Some(e) = effort.map(str::trim).filter(|e| !e.is_empty()) {
+        if !model.is_some_and(super::effort_in_model_id) {
+            v.extend(["--effort".to_string(), e.to_string()]);
+        }
+    }
+    v
+}
+
 pub fn map_mode(mode: &str) -> &'static str {
     match mode {
         "auto" | "bypass" | "bypassPermissions" => "auto",
@@ -153,10 +170,10 @@ mod tests {
     fn builds_launch_and_resume_argv() {
         let a = AgyAdapter;
         let resume = |mode, prompt| {
-            a.resume_argv(&ResumeReq { session_id: "c-9", permission_mode: mode, cwd: "/w", model: None, prompt, run_dir: None })
+            a.resume_argv(&ResumeReq { session_id: "c-9", permission_mode: mode, cwd: "/w", model: None, effort: None, prompt, run_dir: None })
         };
         let launch = |mode, prompt| {
-            a.launch_argv(&LaunchReq { prompt, permission_mode: mode, cwd: "/w", model: None, session_id: None, run_dir: None })
+            a.launch_argv(&LaunchReq { prompt, permission_mode: mode, cwd: "/w", model: None, effort: None, session_id: None, run_dir: None })
         };
         assert_eq!(resume("auto", None), ["agy", "--conversation", "c-9", "--mode", "auto"]);
         assert_eq!(resume("auto", Some("next")), ["agy", "--conversation", "c-9", "--mode", "auto", "-i", "next"]);
@@ -166,5 +183,34 @@ mod tests {
         );
         assert_eq!(launch("bypass", "go"), ["agy", "--mode", "auto", "--dangerously-skip-permissions", "-i", "go"]);
         assert_eq!(launch("plan", "hi"), ["agy", "--mode", "plan", "-i", "hi"]);
+    }
+
+    #[test]
+    fn model_and_effort_flags_on_launch_and_resume() {
+        let a = AgyAdapter;
+        let launch = |model, effort| {
+            a.launch_argv(&LaunchReq { prompt: "go", permission_mode: "plan", cwd: "/w", model, effort, session_id: None, run_dir: None })
+        };
+        let resume = |model, effort| {
+            a.resume_argv(&ResumeReq { session_id: "c-9", permission_mode: "plan", cwd: "/w", model, effort, prompt: None, run_dir: None })
+        };
+        assert_eq!(
+            launch(Some("claude-opus-5-5"), Some("high")),
+            ["agy", "--mode", "plan", "--model", "claude-opus-5-5", "--effort", "high", "-i", "go"]
+        );
+        assert_eq!(launch(None, Some("max")), ["agy", "--mode", "plan", "--effort", "max", "-i", "go"]);
+        // The id already carries the effort: --effort is not passed.
+        assert_eq!(
+            launch(Some("gemini-4-neon-high"), Some("low")),
+            ["agy", "--mode", "plan", "--model", "gemini-4-neon-high", "-i", "go"]
+        );
+        assert_eq!(
+            resume(Some("gemini-4-neon-high"), Some("low")),
+            ["agy", "--conversation", "c-9", "--mode", "plan", "--model", "gemini-4-neon-high"]
+        );
+        assert_eq!(
+            resume(Some("m"), Some("none")),
+            ["agy", "--conversation", "c-9", "--mode", "plan", "--model", "m", "--effort", "none"]
+        );
     }
 }

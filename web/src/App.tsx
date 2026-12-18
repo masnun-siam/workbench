@@ -785,6 +785,8 @@ function AppShell() {
     skill_id?: string;
     prompt: string;
     engine: Engine;
+    model?: string;
+    effort?: string;
     permission_mode: PermissionMode;
     title?: string;
     repo_path?: string;

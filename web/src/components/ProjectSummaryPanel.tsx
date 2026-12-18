@@ -54,7 +54,8 @@ import { ListSkeleton, Skeleton } from "./ui/Skeleton";
 import { PermissionModeChip } from "./ui/PermissionModeChip";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { ProjectMaintenanceModal, SyncOutcomeBadge } from "./ProjectMaintenanceModal";
-import { EngineSelect } from "./AgentSelect";
+import { AgentPicker } from "./AgentPicker";
+import { choiceFields, type AgentChoice } from "../lib/agents";
 
 interface ProjectSummaryPanelProps {
   project: ProjectRecord;
@@ -1038,7 +1039,8 @@ function StartReleaseModal({
   const [headBranch, setHeadBranch] = useState(selectedRepo?.release_readiness?.head_branch || "staging");
   const [baseBranch, setBaseBranch] = useState(selectedRepo?.release_readiness?.base_branch || "master");
   const [notes, setNotes] = useState("");
-  const [engine, setEngine] = useState<Engine>(defaultEngine);
+  const [agent, setAgent] = useState<AgentChoice>({ engine: defaultEngine });
+  const engine = agent.engine;
   const [launching, setLaunching] = useState(false);
   const launch = useAgentLaunch();
 
@@ -1080,6 +1082,7 @@ function StartReleaseModal({
             skill_id: "release-pr",
             prompt,
             engine,
+            ...choiceFields(agent),
             permission_mode: defaultPermissionMode,
             title,
           }),
@@ -1163,12 +1166,8 @@ function StartReleaseModal({
             Dry run (`--dry-run`, no GitHub/Slack changes)
           </label>
 
-          <Field label="Engine">
-            <EngineSelect
-              value={engine}
-              onChange={setEngine}
-              className="rounded-lg border border-line bg-raised px-2 text-caption text-fg"
-            />
+          <Field label="Agent">
+            <AgentPicker value={agent} onChange={setAgent} />
           </Field>
         </div>
       </div>

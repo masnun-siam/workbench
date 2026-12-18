@@ -55,7 +55,8 @@ import { PermissionModeSelect } from "../components/ui/PermissionModeSelect";
 import { EmptyState, ErrorState, NoResults } from "../components/ui/ListState";
 import { ListSkeleton } from "../components/ui/Skeleton";
 import { Tabs } from "../components/ui/Tabs";
-import { EngineSelect } from "../components/AgentSelect";
+import { AgentPicker } from "../components/AgentPicker";
+import { choiceFields, type AgentChoice } from "../lib/agents";
 
 
 const GitPanel = lazy(() => import("./GitPanel").then((m) => ({ default: m.GitPanel })));
@@ -141,7 +142,8 @@ export function ProjectsIssuesPage({
 
   // Batch Dispatch Dialog state
   const [showDispatch, setShowDispatch] = useState(false);
-  const [dispatchEngine, setDispatchEngine] = useState<Engine>(defaultEngine);
+  const [dispatchAgent, setDispatchAgent] = useState<AgentChoice>({ engine: defaultEngine });
+  const dispatchEngine = dispatchAgent.engine;
   const [dispatchPerm, setDispatchPerm] =
     useState<PermissionMode>(defaultPermissionMode);
   const [dispatchSkill, setDispatchSkill] = useState("blubird:implement-issue");
@@ -157,7 +159,7 @@ export function ProjectsIssuesPage({
   const touchedParallelRef = useRef(false);
 
   useEffect(() => {
-    if (!touchedEngineRef.current) setDispatchEngine(defaultEngine);
+    if (!touchedEngineRef.current) setDispatchAgent({ engine: defaultEngine });
   }, [defaultEngine]);
 
   useEffect(() => {
@@ -428,6 +430,7 @@ export function ProjectsIssuesPage({
               skill_id: step.skill!,
               prompt: `#${issue.number}`,
               engine: dispatchEngine,
+              ...choiceFields(dispatchAgent),
               permission_mode: dispatchPerm,
               title: `${step.label} #${issue.number} · ${docsProject.name}`,
             });
@@ -436,6 +439,7 @@ export function ProjectsIssuesPage({
             project_id: selectedProject?.id,
             skill_id: step.skill!,
             engine: dispatchEngine,
+            ...choiceFields(dispatchAgent),
             permission_mode: dispatchPerm,
             max_parallel: 1,
             issues: [{ number: issue.number, title: issue.title, github_repo: issue.github_repo }],
@@ -467,6 +471,7 @@ export function ProjectsIssuesPage({
               project_id: selectedProject?.id,
               skill_id: dispatchSkill,
               engine: dispatchEngine,
+              ...choiceFields(dispatchAgent),
               permission_mode: dispatchPerm,
               max_parallel: dispatchParallel,
               issues: toDispatch.map((i) => ({
@@ -1138,17 +1143,16 @@ export function ProjectsIssuesPage({
             </Select>
           </Field>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Engine">
-              <EngineSelect
-                value={dispatchEngine}
-                onChange={(v) => {
-                  touchedEngineRef.current = true;
-                  setDispatchEngine(v);
-                }}
-                className="w-full rounded-lg border border-line bg-surface px-2.5 text-body text-fg"
-              />
-            </Field>
+          <Field label="Agent">
+            <AgentPicker
+              value={dispatchAgent}
+              onChange={(c) => {
+                touchedEngineRef.current = true;
+                setDispatchAgent(c);
+              }}
+            />
+          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Permissions">
               <PermissionModeSelect
                 value={dispatchPerm}
