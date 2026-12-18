@@ -343,13 +343,14 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
         repo: target.label,
         engine: defaultEngine,
         mode: defaultPermissionMode,
-        start: async () => {
+        start: async (override) => {
           const run = await api.createRun({
             project_id: target.project_id ?? null,
             repo_path: target.project_id ? undefined : target.repo_path,
             skill_id: skill,
             prompt: args,
-            engine: defaultEngine,
+            engine: override ? override.engine : defaultEngine,
+            ...(override?.model ? { model: override.model } : {}),
             permission_mode: defaultPermissionMode,
             title,
             ...(Number.isFinite(issueNo) && target.github_repo ? { issue_number: issueNo, github_repo: target.github_repo } : {}),

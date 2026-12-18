@@ -218,12 +218,13 @@ export function MakePage() {
       mode: agentMode,
       skillOrPrompt: prompt,
       repo: job.dir,
-      start: () =>
+      start: (override) =>
         api.createRun({
           project_id: proj,
           repo_path: proj ? undefined : job.dir,
           title: `Fix make ${job.target} (${job.source_name})`,
           prompt,
+          ...(override ? { engine: override.engine, ...(override.model ? { model: override.model } : {}) } : {}),
           permission_mode: agentMode,
         }),
     });

@@ -104,14 +104,17 @@ export function useQuickPromptLaunch(projects: ProjectRecord[]) {
           skillOrPrompt: composedPrompt,
           repo: repoName,
           engine: input.engine,
-          start: async () => {
+          start: async (override) => {
             try {
               const created = await api.createRun({
                 project_id: effectiveProjectId,
                 prompt: composedPrompt,
-                engine: input.engine,
-                ...(input.model ? { model: input.model } : {}),
-                ...(input.effort ? { effort: input.effort } : {}),
+                engine: override ? override.engine : input.engine,
+                ...(override
+                  ? override.model
+                    ? { model: override.model }
+                    : {}
+                  : { ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}) }),
                 permission_mode: input.permissionMode,
               });
               await qc.invalidateQueries({ queryKey: ["runs"] });

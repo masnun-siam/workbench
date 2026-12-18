@@ -216,10 +216,10 @@ export function ProjectMaintenanceModal({
       args: epics.map((e) => `${e.github_repo}#${e.number}`).join(", "),
       repo: project.name,
       engine: defaultEngine,
-      start: () =>
+      start: (override) =>
         api.projectCloseEpics(project.id, {
           epics: epics.map((e) => ({ github_repo: e.github_repo, number: e.number })),
-          engine: defaultEngine,
+          engine: override ? override.engine : defaultEngine,
           permission_mode: defaultPermissionMode,
         }),
     });

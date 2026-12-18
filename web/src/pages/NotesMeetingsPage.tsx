@@ -828,12 +828,13 @@ export function NotesMeetingsPage({
       skillOrPrompt: prompt,
       repo,
       engine: dispatchEngine,
-      start: async () => {
+      start: async (override) => {
         const run = await api.createRun({
           repo_path: repo,
           title: `Extract actions: ${selectedNote.meeting_title || selectedNote.name}`,
           prompt,
-          engine: dispatchEngine,
+          engine: override ? override.engine : dispatchEngine,
+          ...(override?.model ? { model: override.model } : {}),
           permission_mode: defaultPermissionMode,
         });
         qc.invalidateQueries({ queryKey: ["runs"] });

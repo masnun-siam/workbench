@@ -26,6 +26,7 @@ const projects: ProjectRecord[] = [
 const agents: AgentInfo[] = [
   { id: "claude", label: "Claude Code", skill_delivery: "native", capabilities: { usage: true, models: true, custom_model: true, efforts: ["low", "high"] } },
   { id: "agy", label: "Antigravity", skill_delivery: "inline", capabilities: { usage: true, models: true, custom_model: true, efforts: ["low", "high"] } },
+  { id: "qwen", label: "Qwen Code", skill_delivery: "inline", capabilities: { usage: false, models: true, custom_model: true, efforts: ["low", "high"] } },
 ];
 
 function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
@@ -141,6 +142,24 @@ describe("QuickPromptModal", () => {
 
     renderModal();
     expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("Half typed thought");
+  });
+
+  it("keeps the selected engine when the modal is closed and reopened", async () => {
+    const { unmount } = renderModal();
+    fireEvent.click(screen.getByRole("button", { name: /claude code/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent engine" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Qwen Code" }));
+    unmount();
+
+    renderModal();
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    fireEvent.change(input, { target: { value: "/grill-me Need support" } });
+    fireEvent.click(screen.getByRole("button", { name: /^launch$/i }));
+
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledTimes(1));
+    expect(api.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ engine: "qwen" }),
+    );
   });
 
   it("stays open with an inline error and keeps the prompt when launch fails", async () => {

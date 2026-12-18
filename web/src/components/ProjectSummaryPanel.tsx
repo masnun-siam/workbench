@@ -253,10 +253,10 @@ export function ProjectSummaryPanel({
       args: list.map((e) => `${e.github_repo}#${e.number}`).join(", "),
       repo: project.name,
       engine: defaultEngine,
-      start: () =>
+      start: (override) =>
         api.projectCloseEpics(project.id, {
           epics: list.map((e) => ({ github_repo: e.github_repo, number: e.number })),
-          engine: defaultEngine,
+          engine: override ? override.engine : defaultEngine,
           permission_mode: defaultPermissionMode,
         }),
     });
@@ -1075,14 +1075,14 @@ function StartReleaseModal({
         args: prompt || undefined,
         repo: selectedRepo?.name || project.name,
         engine,
-        start: () =>
+        start: (override) =>
           api.createRun({
             project_id: project.id,
             repo_path: repoPath,
             skill_id: "release-pr",
             prompt,
-            engine,
-            ...choiceFields(agent),
+            engine: override ? override.engine : engine,
+            ...(override ? { model: override.model } : choiceFields(agent)),
             permission_mode: defaultPermissionMode,
             title,
           }),

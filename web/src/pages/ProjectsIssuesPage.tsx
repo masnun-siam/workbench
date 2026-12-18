@@ -423,14 +423,16 @@ export function ProjectsIssuesPage({
         args: step.where === "docs" ? `#${issue.number}` : `${issue.github_repo}#${issue.number}`,
         repo: step.where === "docs" ? docsProject?.name : issue.github_repo,
         engine: dispatchEngine,
-        start: async (): Promise<RunRecord> => {
+        start: async (override): Promise<RunRecord> => {
+          const eng = override ? override.engine : dispatchEngine;
+          const model = override?.model;
           if (step.where === "docs" && docsProject) {
             return api.createRun({
               project_id: docsProject.id,
               skill_id: step.skill!,
               prompt: `#${issue.number}`,
-              engine: dispatchEngine,
-              ...choiceFields(dispatchAgent),
+              engine: eng,
+              ...(override ? { model } : choiceFields(dispatchAgent)),
               permission_mode: dispatchPerm,
               title: `${step.label} #${issue.number} · ${docsProject.name}`,
             });
@@ -438,8 +440,8 @@ export function ProjectsIssuesPage({
           const res = await api.dispatchBatch({
             project_id: selectedProject?.id,
             skill_id: step.skill!,
-            engine: dispatchEngine,
-            ...choiceFields(dispatchAgent),
+            engine: eng,
+            ...(override ? { model } : choiceFields(dispatchAgent)),
             permission_mode: dispatchPerm,
             max_parallel: 1,
             issues: [{ number: issue.number, title: issue.title, github_repo: issue.github_repo }],

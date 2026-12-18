@@ -601,7 +601,7 @@ pub async fn dispatch_comments(
         );
         let updated_run = state
             .runner
-            .reply_run(target_run_id, prompt, Vec::new())
+            .reply_run(target_run_id, prompt, Vec::new(), false)
             .await?;
 
         sqlx::query(

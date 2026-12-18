@@ -810,11 +810,12 @@ export function TasksPage({ projects, selectedProjectId, defaultEngine, defaultP
       skillOrPrompt: prompt,
       engine: defaultEngine,
       repo: proj?.path ?? t.project ?? undefined,
-      start: async () => {
+      start: async (override) => {
         const run = await api.createRun({
           project_id: proj?.id ?? null,
           prompt,
-          engine: defaultEngine,
+          engine: override ? override.engine : defaultEngine,
+          ...(override?.model ? { model: override.model } : {}),
           permission_mode: defaultPermissionMode,
           title,
         });

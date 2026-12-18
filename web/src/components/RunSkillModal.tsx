@@ -102,13 +102,14 @@ export function RunSkillModal({
         args: argsText.trim() || undefined,
         repo,
         engine: agent.engine,
-        start: async () => {
+        model: agent.model,
+        start: async (override) => {
           const created = await api.createRun({
             project_id: projectId,
             skill_id: skill.id,
             prompt: argsText,
-            engine: agent.engine,
-            ...choiceFields(agent),
+            engine: override ? override.engine : agent.engine,
+            ...(override ? { model: override.model } : choiceFields(agent)),
             permission_mode: permissionMode,
             title: argsText.trim() ? `${skill.command} ${argsText.trim()}` : skill.command,
           });

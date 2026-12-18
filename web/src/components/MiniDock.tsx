@@ -168,8 +168,10 @@ function MiniRunBody({
     }
   }, [effectiveRun?.pending_question_json]);
 
+  const [customAnswerText, setCustomAnswerText] = useState("");
   useEffect(() => {
     setMultiPicks([]);
+    setCustomAnswerText("");
   }, [pendingQuestion?.question, pendingQuestion?.current]);
 
   const displayItems = useMemo(() => buildDisplayItems(events), [events]);
@@ -191,14 +193,17 @@ function MiniRunBody({
     }
   }, [displayItems.length, currentActivity, showTerminal]);
 
-  const handleSend = async (textToSend?: string, optionIndices?: number[]) => {
+  const handleSend = async (textToSend?: string, optionIndices?: number[], customAnswer?: boolean) => {
     const text = (textToSend ?? reply).trim();
     if ((!text && !optionIndices?.length) || sending) return;
     setSending(true);
     try {
-      const updated = await api.replyRun(runId, text, optionIndices);
+      const updated = customAnswer
+        ? await api.replyRun(runId, text, optionIndices, true)
+        : await api.replyRun(runId, text, optionIndices);
       setRunDetail(updated);
       if (textToSend === undefined) setReply("");
+      if (customAnswer) setCustomAnswerText("");
       onToast("Reply sent");
     } catch (e) {
       onToast(e instanceof Error ? e.message : "Failed to send reply");
@@ -257,18 +262,64 @@ function MiniRunBody({
                   })}
                   {pendingQuestion.multi_select && inTerminal && (
                     <button
-                      disabled={sending || multiPicks.length === 0}
-                      onClick={() =>
-                        void handleSend(
-                          multiPicks.map((i) => pendingQuestion.options[i]?.label ?? "").join(", "),
-                          [...multiPicks].sort((a, b) => a - b)
-                        )
-                      }
+                      disabled={sending || (multiPicks.length === 0 && !customAnswerText.trim())}
+                      onClick={() => {
+                        const sortedPicks = [...multiPicks].sort((a, b) => a - b);
+                        if (customAnswerText.trim()) {
+                          void handleSend(
+                            customAnswerText,
+                            sortedPicks.length > 0 ? sortedPicks : undefined,
+                            true
+                          );
+                        } else {
+                          void handleSend(
+                            multiPicks.map((i) => pendingQuestion.options[i]?.label ?? "").join(", "),
+                            sortedPicks
+                          );
+                        }
+                      }}
                       className="control rounded-md border border-amber-300/60 bg-amber-500/25 px-2.5 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
                     >
                       Next
                     </button>
                   )}
+                </div>
+              )}
+              {pendingQuestion.source !== "qwen_approval" && (
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={customAnswerText}
+                    onChange={(e) => setCustomAnswerText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && customAnswerText.trim()) {
+                        e.preventDefault();
+                        const sortedPicks =
+                          pendingQuestion.multi_select && inTerminal && multiPicks.length > 0
+                            ? [...multiPicks].sort((a, b) => a - b)
+                            : undefined;
+                        void handleSend(customAnswerText, sortedPicks, true);
+                      }
+                    }}
+                    disabled={sending}
+                    aria-label="Custom answer"
+                    placeholder="Or type your own answer…"
+                    className="min-w-0 flex-1 rounded-md border border-amber-400/30 bg-zinc-900/90 px-2 py-1 text-caption text-zinc-100 placeholder-zinc-400 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={sending || !customAnswerText.trim()}
+                    onClick={() => {
+                      const sortedPicks =
+                        pendingQuestion.multi_select && inTerminal && multiPicks.length > 0
+                          ? [...multiPicks].sort((a, b) => a - b)
+                          : undefined;
+                      void handleSend(customAnswerText, sortedPicks, true);
+                    }}
+                    className="control shrink-0 rounded-md border border-amber-300/60 bg-amber-500/25 px-2 text-caption font-semibold text-amber-50 hover:bg-amber-500/35 disabled:opacity-40"
+                  >
+                    Send
+                  </button>
                 </div>
               )}
             </div>

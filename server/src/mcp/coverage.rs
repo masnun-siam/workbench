@@ -252,6 +252,7 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("POST /api/vault-rag/reindex", "UI-only: forces a full vault re-chunk and re-embed"),
     ("GET /api/pulse", "UI-only cross-project Home Pulse snapshot"),
     ("POST /api/pulse/refresh", "UI-only Home Pulse manual cache refresh"),
+    ("GET /api/agents/health", "UI pre-launch agent reachability check"),
 ];
 
 /// Every `"METHOD /path"` registered with `.route("/path", get(..).post(..))` in the router source.

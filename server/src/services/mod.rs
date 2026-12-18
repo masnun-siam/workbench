@@ -1,6 +1,7 @@
 pub mod adapters;
 pub mod agent_endpoints;
 pub mod engine_models;
+pub mod agent_health;
 pub mod agent_usage;
 pub mod amail;
 pub mod attention;

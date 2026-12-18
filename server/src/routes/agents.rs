@@ -2,7 +2,7 @@
 //! An endpoint's API key is write-only: responses only say whether one is set.
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json,
 };
 use chrono::Utc;
@@ -15,9 +15,16 @@ use crate::{
         adapters::{self, AgentInfo},
         agent_endpoints::{self, EndpointView},
         engine_models,
+        agent_health::{self, AgentHealthReport},
     },
     state::AppState,
 };
+
+#[derive(Debug, Deserialize)]
+pub struct AgentHealthQuery {
+    pub engine: Option<String>,
+    pub model: Option<String>,
+}
 
 pub async fn list_agents() -> Json<Vec<AgentInfo>> {
     Json(adapters::infos())
@@ -38,6 +45,21 @@ pub async fn list_engine_models(
 ) -> AppResult<Json<engine_models::ModelList>> {
     let refresh = q.refresh.as_deref().is_some_and(|v| matches!(v, "1" | "true"));
     Ok(Json(engine_models::list(&state.pool, &engine, refresh).await.map_err(AppError::BadRequest)?))
+}
+
+pub async fn agent_health(
+    State(state): State<AppState>,
+    Query(q): Query<AgentHealthQuery>,
+) -> AppResult<Json<AgentHealthReport>> {
+    let report = agent_health::check_all(
+        &state.pool,
+        &state.config,
+        q.engine.as_deref(),
+        q.model.as_deref(),
+    )
+    .await
+    .map_err(AppError::Internal)?;
+    Ok(Json(report))
 }
 
 pub async fn list_endpoints(State(state): State<AppState>) -> AppResult<Json<Vec<EndpointView>>> {

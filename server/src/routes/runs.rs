@@ -55,6 +55,9 @@ pub struct ReplyRunReq {
     /// Several picks, for a multi-select question (0-based).
     #[serde(default)]
     pub option_indices: Vec<usize>,
+    /// Answer the open question using `message` as custom free-text ("Other / Type something").
+    #[serde(default)]
+    pub custom_answer: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -490,7 +493,7 @@ pub async fn reply_run(
     }
     let updated = state
         .runner
-        .reply_run(&id, req.message, picks)
+        .reply_run(&id, req.message, picks, req.custom_answer)
         .await
         .map_err(|e| {
             let msg = e.to_string();

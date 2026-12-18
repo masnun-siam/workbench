@@ -387,12 +387,13 @@ export function PrReviewPage({
       args: prompt,
       repo: selectedPr.github_repo,
       engine: opts.engine,
-      start: async () => {
+      start: async (override) => {
         const run = await api.createRun({
           project_id: prProject?.id,
           skill_id: agent.skill_id,
           prompt,
-          engine: opts.engine,
+          engine: override ? override.engine : opts.engine,
+          ...(override?.model ? { model: override.model } : {}),
           permission_mode: opts.permission_mode,
           title,
           github_repo: selectedPr.github_repo,

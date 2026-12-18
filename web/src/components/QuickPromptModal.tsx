@@ -65,6 +65,27 @@ type QuickPickItem =
   | { kind: "pinned"; id: string; action: PinnedAction }
   | { kind: "recent"; id: string; recent: RecentPromptRecord };
 
+// The prompt draft restores on reopen; without this the engine silently snapped back to
+// the settings default, so a run could start on a different engine than the user picked.
+const ENGINE_KEY = "wb.quickprompt.engine";
+
+function loadSavedEngine(): Engine | null {
+  try {
+    const v = localStorage.getItem(ENGINE_KEY);
+    return v ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveEngine(engine: Engine): void {
+  try {
+    localStorage.setItem(ENGINE_KEY, engine);
+  } catch {
+    // Storage unavailable: the selection just won't persist.
+  }
+}
+
 function permissionTone(mode: PermissionMode): string {
   if (mode === "bypass") return "border-danger/40 bg-danger/10 text-danger hover:bg-danger/15";
   if (mode === "auto") return "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15";
@@ -97,7 +118,7 @@ export function QuickPromptModal({
   const [homeDir, setHomeDir] = useState(false);
   const [projectIdOverride, setProjectIdOverride] = useState<string | null | undefined>(undefined);
   const [attachContext, setAttachContext] = useState(false);
-  const [agent, setAgent] = useState<AgentChoice>({ engine: defaultEngine });
+  const [agent, setAgent] = useState<AgentChoice>(() => ({ engine: loadSavedEngine() ?? defaultEngine }));
   const engine = agent.engine;
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaultPermissionMode);
   const [recentPrompts, setRecentPrompts] = useState<RecentPromptRecord[]>([]);
@@ -125,7 +146,7 @@ export function QuickPromptModal({
     }
     setLaunchError("");
     setRecentPrompts(loadRecentPrompts());
-    setAgent({ engine: defaultEngine });
+    setAgent({ engine: loadSavedEngine() ?? defaultEngine });
     setPermissionMode(defaultPermissionMode);
     const saved = loadQuickPromptDraft();
     if (saved) {
@@ -262,13 +283,13 @@ export function QuickPromptModal({
       args: act.default_args || undefined,
       repo: repoName,
       engine: act.engine,
-      start: async () => {
+      start: async (override) => {
         const created = await api.createRun({
           project_id: act.project_id,
           skill_id: act.skill_id,
           prompt: act.default_args || "",
-          engine: act.engine,
-          ...choiceFields(act),
+          engine: override ? override.engine : act.engine,
+          ...(override ? { model: override.model } : choiceFields(act)),
           permission_mode: act.permission_mode,
           title: act.title,
         });
@@ -594,7 +615,14 @@ export function QuickPromptModal({
                   data-layer-popover=""
                   className="animate-pop absolute left-0 top-full z-50 mt-1.5 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-line bg-raised p-2.5 shadow-2xl shadow-black/60"
                 >
-                  <AgentPicker value={agent} onChange={setAgent} aria-label="Agent" />
+                  <AgentPicker
+                    value={agent}
+                    onChange={(c) => {
+                      if (c.engine !== agent.engine) saveEngine(c.engine);
+                      setAgent(c);
+                    }}
+                    aria-label="Agent"
+                  />
                 </div>
               )}
             </div>

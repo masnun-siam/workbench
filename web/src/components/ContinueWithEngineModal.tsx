@@ -73,10 +73,11 @@ export function ContinueWithEngineModal({
         args: note.trim() || undefined,
         repo: run.github_repo || run.repo_path,
         engine: agent.engine,
-        start: async () => {
+        model: agent.model,
+        start: async (override) => {
           const next = await api.continueRunWithEngine(run.id, {
-            engine: agent.engine,
-            ...choiceFields(agent),
+            engine: override ? override.engine : agent.engine,
+            ...(override ? { model: override.model } : choiceFields(agent)),
             permission_mode: permissionMode,
             note: note.trim() || undefined,
             stop_source: isSourceLive ? stopSource : false,

@@ -602,6 +602,7 @@ impl RunManager {
         run_id: &str,
         message: String,
         option_indices: Vec<usize>,
+        custom_answer: bool,
     ) -> anyhow::Result<RunRecord> {
         let run = self.load(run_id).await?;
         if matches!(run.status.as_str(), "queued") {
@@ -639,59 +640,36 @@ impl RunManager {
         }
 
         if !answered_via_control {
-            if let (false, true, Some(term)) = (option_indices.is_empty(), alive, run.pty_session_id.as_deref()) {
-                let pty = self.pty()?;
-                if run.engine == "claude" && option_indices.iter().all(|&i| i < 9) {
-                    // Claude's question picker selects (or, multi-select, toggles) an option by its
-                    // number; a multi-select tab is left with → once the picks are made.
-                    let multi = pending.as_ref().is_some_and(|pq| pq.multi_select);
-                    let picks = if multi { &option_indices[..] } else { &option_indices[..1] };
-                    let mut keys: Vec<String> = picks.iter().map(|i| (i + 1).to_string()).collect();
-                    if multi {
-                        keys.push("right".to_string());
-                    }
-                    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                    pty.send_keys(term, &keys).await?;
+            // Answer an open interactive question either via preset option picks, an explicit
+            // custom free-text answer, or a plain text reply while an AskUserQuestion picker is
+            // blocking the terminal.
+            let answering_question = !option_indices.is_empty()
+                || custom_answer
+                || (pending.as_ref().is_some_and(|pq| pq.source == "AskUserQuestion")
+                    && !message.trim().is_empty());
 
-                    let count = pending.as_ref().map_or(0, |pq| pq.questions.len());
-                    let mut pq = pending.filter(|pq| pq.questions.len() > 1);
-                    if pq.as_mut().is_some_and(PendingQuestion::advance) {
-                        still_open = pq;
-                    } else if let Some(key) = claude_submit_key(count, multi) {
-                        // Last (or only) question answered: confirm the picker's Submit step.
-                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-                        pty.send_keys(term, &[key]).await?;
-                    }
-                } else if run.engine == "qwen" && option_indices.iter().all(|&i| i < 9) {
-                    // qwen's picker selects by number too, but one key per read: a batched "1 "
-                    // would arrive as one sequence, so each key goes on its own after a render.
-                    let multi = pending.as_ref().is_some_and(|pq| pq.multi_select);
-                    for key in qwen_picker_keys(&option_indices, multi) {
-                        pty.send_keys(term, &[key.as_str()]).await?;
-                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-                    }
-                    if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
-                        if pq.advance() {
-                            still_open = Some(pq);
-                        } else {
-                            // Last question answered: the picker moves to its Submit tab, with
-                            // "Submit answers" highlighted.
-                            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-                            pty.send_keys(term, &["enter"]).await?;
+            if let (true, true, Some(term)) = (answering_question, alive, run.pty_session_id.as_deref()) {
+                let pty = self.pty()?;
+                let use_custom = (custom_answer || option_indices.is_empty()) && !message.trim().is_empty();
+                let (steps, next_open) = build_question_reply_steps(
+                    &run.engine,
+                    pending.as_ref(),
+                    &message,
+                    &option_indices,
+                    use_custom,
+                );
+                still_open = next_open;
+                for step in steps {
+                    match step {
+                        PickerStep::Keys(keys) => {
+                            let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+                            pty.send_keys(term, &refs).await?;
                         }
-                    }
-                } else {
-                    pty.send_text(term, &message, true).await?;
-                    if run.engine == "opencode" {
-                        // opencode's picker takes the typed answer and moves to the next question
-                        // of the call; after the last one it shows a Submit tab that needs Enter.
-                        if let Some(mut pq) = pending.filter(|pq| pq.questions.len() > 1) {
-                            if pq.advance() {
-                                still_open = Some(pq);
-                            } else {
-                                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-                                pty.send_keys(term, &["enter"]).await?;
-                            }
+                        PickerStep::Text(text) => {
+                            pty.send_text(term, &text, true).await?;
+                        }
+                        PickerStep::WaitMs(ms) => {
+                            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
                         }
                     }
                 }
@@ -840,6 +818,129 @@ fn first_tool_id(payload: &Value) -> Option<String> {
         .map(String::from)
 }
 
+/// One terminal step needed to answer an interactive question picker.
+#[derive(Debug, PartialEq, Eq)]
+enum PickerStep {
+    Keys(Vec<String>),
+    Text(String),
+    WaitMs(u64),
+}
+
+/// Keys that select the "Other / Type something" row that sits right after `option_count` options.
+fn other_option_keys(option_count: usize) -> Vec<String> {
+    if option_count == 0 {
+        Vec::new()
+    } else if option_count < 9 {
+        vec![(option_count + 1).to_string()]
+    } else {
+        vec!["down".to_string(); option_count]
+    }
+}
+
+/// Builds the terminal keystroke sequence for answering an open interactive question, plus the
+/// next `PendingQuestion` state if a multi-question call still has unanswered questions.
+fn build_question_reply_steps(
+    engine: &str,
+    pending: Option<&PendingQuestion>,
+    message: &str,
+    option_indices: &[usize],
+    use_custom: bool,
+) -> (Vec<PickerStep>, Option<PendingQuestion>) {
+    let mut steps = Vec::new();
+    let mut still_open = None;
+
+    if engine == "claude" && option_indices.iter().all(|&i| i < 9) {
+        let multi = pending.is_some_and(|pq| pq.multi_select);
+        if use_custom {
+            if multi && !option_indices.is_empty() {
+                steps.push(PickerStep::Keys(
+                    option_indices.iter().map(|i| (i + 1).to_string()).collect(),
+                ));
+                steps.push(PickerStep::WaitMs(80));
+            }
+            let other_keys = other_option_keys(pending.map_or(0, |pq| pq.options.len()));
+            if !other_keys.is_empty() {
+                steps.push(PickerStep::Keys(other_keys));
+                steps.push(PickerStep::WaitMs(80));
+            }
+            steps.push(PickerStep::Text(message.to_string()));
+            if multi {
+                steps.push(PickerStep::WaitMs(80));
+                steps.push(PickerStep::Keys(vec!["right".to_string()]));
+            }
+        } else {
+            // Claude's question picker selects (or, multi-select, toggles) an option by its
+            // number; a multi-select tab is left with → once the picks are made.
+            let picks = if multi { option_indices } else { &option_indices[..1] };
+            let mut keys: Vec<String> = picks.iter().map(|i| (i + 1).to_string()).collect();
+            if multi {
+                keys.push("right".to_string());
+            }
+            steps.push(PickerStep::Keys(keys));
+        }
+
+        let count = pending.map_or(0, |pq| pq.questions.len());
+        let mut pq = pending.cloned().filter(|pq| pq.questions.len() > 1);
+        if pq.as_mut().is_some_and(PendingQuestion::advance) {
+            still_open = pq;
+        } else if let Some(key) = claude_submit_key(count, multi) {
+            // Last (or only) question answered: confirm the picker's Submit step.
+            steps.push(PickerStep::WaitMs(400));
+            steps.push(PickerStep::Keys(vec![key.to_string()]));
+        }
+    } else if engine == "qwen" && option_indices.iter().all(|&i| i < 9) {
+        let multi = pending.is_some_and(|pq| pq.multi_select);
+        if use_custom {
+            if multi && !option_indices.is_empty() {
+                for i in option_indices {
+                    steps.push(PickerStep::Keys(vec![(i + 1).to_string()]));
+                    steps.push(PickerStep::WaitMs(80));
+                    steps.push(PickerStep::Keys(vec![" ".to_string()]));
+                    steps.push(PickerStep::WaitMs(80));
+                }
+            }
+            for key in other_option_keys(pending.map_or(0, |pq| pq.options.len())) {
+                steps.push(PickerStep::Keys(vec![key]));
+                steps.push(PickerStep::WaitMs(80));
+            }
+            steps.push(PickerStep::Text(message.to_string()));
+        } else {
+            // qwen's picker selects by number too, but one key per read: a batched "1 "
+            // would arrive as one sequence, so each key goes on its own after a render.
+            for key in qwen_picker_keys(option_indices, multi) {
+                steps.push(PickerStep::Keys(vec![key]));
+                steps.push(PickerStep::WaitMs(80));
+            }
+        }
+        if let Some(mut pq) = pending.cloned().filter(|pq| pq.questions.len() > 1) {
+            if pq.advance() {
+                still_open = Some(pq);
+            } else {
+                // Last question answered: the picker moves to its Submit tab, with
+                // "Submit answers" highlighted.
+                steps.push(PickerStep::WaitMs(400));
+                steps.push(PickerStep::Keys(vec!["enter".to_string()]));
+            }
+        }
+    } else {
+        steps.push(PickerStep::Text(message.to_string()));
+        if engine == "opencode" {
+            // opencode's picker takes the typed answer and moves to the next question
+            // of the call; after the last one it shows a Submit tab that needs Enter.
+            if let Some(mut pq) = pending.cloned().filter(|pq| pq.questions.len() > 1) {
+                if pq.advance() {
+                    still_open = Some(pq);
+                } else {
+                    steps.push(PickerStep::WaitMs(400));
+                    steps.push(PickerStep::Keys(vec!["enter".to_string()]));
+                }
+            }
+        }
+    }
+
+    (steps, still_open)
+}
+
 /// Keys that answer qwen's question picker. A number selects an option (and, single-select,
 /// confirms it); in a multi-select a number only moves the cursor, so each pick is toggled with
 /// space and Enter confirms the set.
@@ -951,6 +1052,130 @@ mod tests {
         assert_eq!(qwen_picker_keys(&[1], false), vec!["2"]);
         assert_eq!(qwen_picker_keys(&[0, 2], true), vec!["1", " ", "3", " ", "enter"]);
         assert!(qwen_picker_keys(&[], false).is_empty());
+    }
+
+    #[test]
+    fn build_question_reply_steps_handles_custom_free_text_for_claude_qwen_and_opencode() {
+        use crate::models::{QuestionItem, QuestionOption};
+
+        let single_pq = PendingQuestion {
+            source: "AskUserQuestion".to_string(),
+            question: "Which DB?".to_string(),
+            options: vec![
+                QuestionOption { label: "SQLite".into(), description: None },
+                QuestionOption { label: "Postgres".into(), description: None },
+            ],
+            raw: None,
+            questions: Vec::new(),
+            current: 0,
+            multi_select: false,
+        };
+
+        // Claude single-select custom answer selects option N+1 ("3"), waits, then types text.
+        let (steps, next) =
+            build_question_reply_steps("claude", Some(&single_pq), "DuckDB", &[], true);
+        assert_eq!(
+            steps,
+            vec![
+                PickerStep::Keys(vec!["3".into()]),
+                PickerStep::WaitMs(80),
+                PickerStep::Text("DuckDB".into()),
+            ]
+        );
+        assert!(next.is_none());
+
+        // Claude multi-select custom answer with a preset pick toggles the pick, selects N+1,
+        // types text, arrows right, and confirms Submit with enter.
+        let mut multi_pq = single_pq.clone();
+        multi_pq.multi_select = true;
+        let (steps, next) =
+            build_question_reply_steps("claude", Some(&multi_pq), "DuckDB", &[0], true);
+        assert_eq!(
+            steps,
+            vec![
+                PickerStep::Keys(vec!["1".into()]),
+                PickerStep::WaitMs(80),
+                PickerStep::Keys(vec!["3".into()]),
+                PickerStep::WaitMs(80),
+                PickerStep::Text("DuckDB".into()),
+                PickerStep::WaitMs(80),
+                PickerStep::Keys(vec!["right".into()]),
+                PickerStep::WaitMs(400),
+                PickerStep::Keys(vec!["enter".into()]),
+            ]
+        );
+        assert!(next.is_none());
+
+        // Claude multi-question custom answer advances to question 2 instead of submitting.
+        let multi_q_pq = PendingQuestion {
+            source: "AskUserQuestion".to_string(),
+            question: "Q1?".to_string(),
+            options: single_pq.options.clone(),
+            raw: None,
+            questions: vec![
+                QuestionItem {
+                    question: "Q1?".into(),
+                    header: Some("One".into()),
+                    options: single_pq.options.clone(),
+                    multi_select: false,
+                },
+                QuestionItem {
+                    question: "Q2?".into(),
+                    header: Some("Two".into()),
+                    options: single_pq.options.clone(),
+                    multi_select: false,
+                },
+            ],
+            current: 0,
+            multi_select: false,
+        };
+        let (steps, next) =
+            build_question_reply_steps("claude", Some(&multi_q_pq), "Custom Q1", &[], true);
+        assert_eq!(
+            steps,
+            vec![
+                PickerStep::Keys(vec!["3".into()]),
+                PickerStep::WaitMs(80),
+                PickerStep::Text("Custom Q1".into()),
+            ]
+        );
+        let next = next.expect("should advance to Q2");
+        assert_eq!(next.current, 1);
+        assert_eq!(next.question, "Q2?");
+
+        // Answering Q2 (the last question) with custom text confirms the review tab with "1".
+        let (steps, next2) =
+            build_question_reply_steps("claude", Some(&next), "Custom Q2", &[], true);
+        assert_eq!(
+            steps,
+            vec![
+                PickerStep::Keys(vec!["3".into()]),
+                PickerStep::WaitMs(80),
+                PickerStep::Text("Custom Q2".into()),
+                PickerStep::WaitMs(400),
+                PickerStep::Keys(vec!["1".into()]),
+            ]
+        );
+        assert!(next2.is_none());
+
+        // Qwen single-select custom answer selects N+1 then sends text.
+        let (steps, next) =
+            build_question_reply_steps("qwen", Some(&single_pq), "DuckDB", &[], true);
+        assert_eq!(
+            steps,
+            vec![
+                PickerStep::Keys(vec!["3".into()]),
+                PickerStep::WaitMs(80),
+                PickerStep::Text("DuckDB".into()),
+            ]
+        );
+        assert!(next.is_none());
+
+        // OpenCode custom answer sends text directly and advances multi-question calls.
+        let (steps, next) =
+            build_question_reply_steps("opencode", Some(&multi_q_pq), "Custom Q1", &[], true);
+        assert_eq!(steps, vec![PickerStep::Text("Custom Q1".into())]);
+        assert_eq!(next.unwrap().current, 1);
     }
 
     #[tokio::test]

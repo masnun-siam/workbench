@@ -183,13 +183,13 @@ export function CommandCenterPage({
       args: act.default_args || undefined,
       repo: projectName(act.project_id),
       engine: act.engine,
-      start: async () => {
+      start: async (override) => {
         const created = await api.createRun({
           project_id: act.project_id,
           skill_id: act.skill_id,
           prompt: act.default_args || "",
-          engine: act.engine,
-          ...choiceFields(act),
+          engine: override ? override.engine : act.engine,
+          ...(override ? { model: override.model } : choiceFields(act)),
           permission_mode: act.permission_mode,
           title: act.title,
         });

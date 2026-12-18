@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  Check,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -195,6 +196,21 @@ export function AttentionDrawer({
       onSnapshotChange(next);
     } catch (e) {
       onToast(e instanceof Error ? e.message : "Failed to send reply");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleConfirmation = async (item: AttentionItem, decision: "approve" | "deny") => {
+    if (!item.token) return;
+    setBusyKey(item.key);
+    try {
+      if (decision === "approve") await api.mcpApprove(item.token);
+      else await api.mcpDeny(item.token);
+      onToast(decision === "approve" ? "Approved" : "Denied");
+      onSnapshotChange(await api.refreshAttention());
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : `Failed to ${decision}`);
     } finally {
       setBusyKey(null);
     }
@@ -413,6 +429,27 @@ export function AttentionDrawer({
                         <MessageSquare className="h-3 w-3" />
                         {isReplyOpen ? "Cancel" : "Quick reply"}
                       </button>
+                    )}
+
+                    {item.kind === "mcp_confirmation" && item.token && (
+                      <>
+                        <button
+                          onClick={() => void handleConfirmation(item, "approve")}
+                          disabled={isBusy}
+                          className="control inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2 font-medium text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-50"
+                        >
+                          <Check className="h-3 w-3" aria-hidden />
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => void handleConfirmation(item, "deny")}
+                          disabled={isBusy}
+                          className="control inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 font-medium text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
+                        >
+                          <X className="h-3 w-3" aria-hidden />
+                          Deny
+                        </button>
+                      </>
                     )}
 
                     {item.kind === "pr_failing_ci" && item.project_id && item.pr_number && (

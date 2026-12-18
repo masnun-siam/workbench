@@ -235,11 +235,12 @@ export function SlackPage({ templates, onTemplatesChanged, onTriggerSend }: Slac
         skillOrPrompt: "/release-note",
         args: url,
         engine: "claude",
-        start: async () => {
+        start: async (override) => {
           const created = await api.createRun({
             skill_id: "workflow:release-note",
             prompt: url,
-            engine: "claude",
+            engine: override ? override.engine : "claude",
+            ...(override?.model ? { model: override.model } : {}),
             permission_mode: "auto",
             title: `Release note: ${url}`,
           });

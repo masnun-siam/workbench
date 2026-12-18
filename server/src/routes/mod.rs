@@ -84,6 +84,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ws/dictate", get(dictation::ws_dictate))
         .route("/api/jev/usage", get(system::jev_usage))
         .route("/api/agents/usage", get(system::agents_usage))
+        .route("/api/agents/health", get(agents::agent_health))
         .route("/api/agents", get(agents::list_agents))
         .route("/api/engines/{engine}/models", get(agents::list_engine_models))
         .route(

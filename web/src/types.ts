@@ -46,6 +46,40 @@ export interface AgentEndpoint {
   models: string[];
   api_key_set: boolean;
 }
+
+export interface EndpointHealth {
+  id: string;
+  name: string;
+  base_url: string;
+  models: string[];
+  healthy: boolean;
+  latency_ms?: number | null;
+  reason?: string | null;
+}
+
+export interface AgentHealthItem {
+  id: string;
+  label: string;
+  healthy: boolean;
+  binary_ok: boolean;
+  reachable: boolean;
+  latency_ms?: number | null;
+  reason?: string | null;
+  endpoints?: EndpointHealth[];
+}
+
+export interface TargetHealth {
+  engine: string;
+  model?: string | null;
+  healthy: boolean;
+  reason?: string | null;
+}
+
+export interface AgentHealthReport {
+  agents: AgentHealthItem[];
+  checked_at: string;
+  target?: TargetHealth | null;
+}
 export type PermissionMode = "accept-edits" | "auto" | "plan" | "bypass";
 
 export interface CliToolStatus {

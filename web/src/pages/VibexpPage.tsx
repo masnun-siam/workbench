@@ -231,12 +231,13 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
   };
 
   const runTitle = (skill: string) => `/${skill}${wbProject ? ` · ${wbProject.name}` : ""}`;
-  const startRun = async (skill: string) => {
+  const startRun = async (skill: string, override?: { engine: string; model?: string }) => {
     const run = await api.createRun({
       project_id: wbProjectId || null,
       skill_id: skill,
       prompt: "",
-      engine: defaultEngine,
+      engine: override ? override.engine : defaultEngine,
+      ...(override?.model ? { model: override.model } : {}),
       permission_mode: defaultPermissionMode,
       title: runTitle(skill),
     });
@@ -267,7 +268,7 @@ export function VibexpPage({ projects, selectedProjectId, defaultEngine, default
       skillOrPrompt: `/${skill}`,
       repo: wbProject?.name,
       engine: defaultEngine,
-      start: () => startRun(skill),
+      start: (override) => startRun(skill, override),
     });
   };
 

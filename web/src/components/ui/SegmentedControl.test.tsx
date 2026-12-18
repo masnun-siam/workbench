@@ -48,4 +48,15 @@ describe("SegmentedControl", () => {
     fireEvent.click(dark);
     expect(dark).toHaveAttribute("aria-pressed", "false");
   });
+
+  it("hideCheck omits the tick icon while keeping radiogroup selection", () => {
+    function Compact() {
+      const [v, setV] = useState("system");
+      return <SegmentedControl label="Theme" stretch hideCheck options={OPTIONS} value={v} onChange={setV} />;
+    }
+    render(<Compact />);
+    const system = screen.getByRole("radio", { name: "System" });
+    expect(system).toHaveAttribute("aria-checked", "true");
+    expect(system.querySelector("svg")).toBeNull();
+  });
 });

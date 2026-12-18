@@ -28,6 +28,7 @@ import type {
   MakeTarget,
   DocCommentRecord,
   AgentEndpoint,
+  AgentHealthReport,
   AgentInfo,
   EngineModelsResponse,
   Engine,
@@ -218,6 +219,13 @@ export const api = {
   listAgents: () => req<AgentInfo[]>("/api/agents"),
   engineModels: (engine: string, refresh = false) =>
     req<EngineModelsResponse>(`/api/engines/${encodeURIComponent(engine)}/models${refresh ? "?refresh=1" : ""}`),
+  agentHealth: (engine?: string, model?: string) => {
+    const params = new URLSearchParams();
+    if (engine) params.set("engine", engine);
+    if (model) params.set("model", model);
+    const qs = params.toString();
+    return req<AgentHealthReport>(`/api/agents/health${qs ? `?${qs}` : ""}`);
+  },
   listAgentEndpoints: () => req<AgentEndpoint[]>("/api/agent-endpoints"),
   createAgentEndpoint: (body: { name: string; id?: string; base_url: string; models: string[]; api_key?: string }) =>
     req<AgentEndpoint>("/api/agent-endpoints", { method: "POST", body: JSON.stringify(body) }),
@@ -750,11 +758,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  /** Types into the run's terminal (or resumes it). `optionIndex` picks an option of the open question. */
-  replyRun: (id: string, message: string, optionIndices?: number[]) =>
+  /** Types into the run's terminal (or resumes it). `optionIndices` picks options of the open question; `customAnswer` submits free text for the question's "Other" input. */
+  replyRun: (id: string, message: string, optionIndices?: number[], customAnswer?: boolean) =>
     req<RunRecord>(`/api/runs/${encodeURIComponent(id)}/reply`, {
       method: "POST",
-      body: JSON.stringify({ message, option_indices: optionIndices ?? [] }),
+      body: JSON.stringify({
+        message,
+        option_indices: optionIndices ?? [],
+        ...(customAnswer ? { custom_answer: true } : {}),
+      }),
     }),
   openRunTerminal: (id: string) =>
     req<RunRecord>(`/api/runs/${encodeURIComponent(id)}/open-terminal`, {

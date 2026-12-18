@@ -350,7 +350,7 @@ export function RunsPage({
     const end = r.finished_at ? Date.parse(r.finished_at) : Date.now();
     const start = Date.parse(r.started_at ?? r.created_at);
     return (
-      <li key={r.id} {...rowProps(r.id)}>
+      <li key={r.id} className="rounded-lg" {...rowProps(r.id)}>
         <button
           type="button"
           onClick={() => selectRun(r.id)}
@@ -388,11 +388,12 @@ export function RunsPage({
   };
 
   const runsList = (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
-      <div className="flex flex-wrap items-center gap-1">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 space-y-1.5 border-b border-line p-2">
         <SegmentedControl
           label="Filter runs"
           stretch
+          hideCheck
           value={runFilter}
           onChange={(v) => setRunFilter(v as RunViewId)}
           options={RUN_VIEWS.map((f) => ({
@@ -402,17 +403,23 @@ export function RunsPage({
           }))}
         />
         {endableCount > 0 && (
-          <Tooltip content={`Ask jev which of the ${endableCount} idle/done terminal sessions are really finished, then end them`}>
-            <button
-              type="button"
-              onClick={() => setShowEndDone(true)}
-              className="control ml-auto inline-flex items-center gap-1 rounded-md px-2 text-caption font-medium text-fg-muted hover:bg-line hover:text-fg"
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden /> Clean up {endableCount}
-            </button>
-          </Tooltip>
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <span className="text-caption text-fg-muted">
+              {endableCount} idle {endableCount === 1 ? "session" : "sessions"}
+            </span>
+            <Tooltip content={`Ask jev which of the ${endableCount} idle/done terminal sessions are really finished, then end them`}>
+              <button
+                type="button"
+                onClick={() => setShowEndDone(true)}
+                className="control inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 text-caption font-medium text-fg-muted hover:bg-raised hover:text-fg"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden /> Clean up
+              </button>
+            </Tooltip>
+          </div>
         )}
       </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
       {pinnedRows.length > 0 && (
         <section aria-labelledby="runs-pinned-heading" className="rounded-xl border border-line bg-raised p-1">
           <h3
@@ -454,6 +461,7 @@ export function RunsPage({
           <NoResults query={RUN_VIEWS.find((f) => f.id === runFilter)?.label ?? ""} onClear={() => setRunFilter("all")} />
         ))
       )}
+      </div>
     </div>
   );
 

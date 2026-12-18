@@ -275,10 +275,12 @@ export function RunDetailView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, hintKey]);
 
-  // Picks toggled on a multi-select question; cleared whenever the asked question changes.
+  // Picks toggled on a multi-select question and free-text "Other" input; cleared whenever the asked question changes.
   const [multiPicks, setMultiPicks] = useState<number[]>([]);
+  const [customAnswerText, setCustomAnswerText] = useState("");
   useEffect(() => {
     setMultiPicks([]);
+    setCustomAnswerText("");
   }, [pendingQuestion?.question, pendingQuestion?.current]);
 
   const displayItems = useMemo(
@@ -317,10 +319,10 @@ export function RunDetailView({
     if (near) setBehind(false);
   };
 
-  const handleReply = async (textToSend: string, optionIndices?: number[]) => {
+  const handleReply = async (textToSend: string, optionIndices?: number[], customAnswer?: boolean) => {
     if ((!textToSend.trim() && !optionIndices?.length) || sendingReply) return;
     // @frontdoor goes to the front door, never to the agent (and works while the agent is busy).
-    if (!optionIndices?.length && mentionsFrontdoor(textToSend)) {
+    if (!optionIndices?.length && !customAnswer && mentionsFrontdoor(textToSend)) {
       setSendingReply(true);
       setError("");
       try {
@@ -345,11 +347,14 @@ export function RunDetailView({
     setSendingReply(true);
     setError("");
     try {
-      const updated = await api.replyRun(runId, textToSend.trim(), optionIndices);
+      const updated = customAnswer
+        ? await api.replyRun(runId, textToSend.trim(), optionIndices, true)
+        : await api.replyRun(runId, textToSend.trim(), optionIndices);
       if (runIdRef.current !== runId) return;
       setRun(updated);
       setReplyText("");
       setReplySkill(null);
+      setCustomAnswerText("");
       onRunUpdated();
     } catch (e) {
       if (runIdRef.current === runId) setError(e instanceof Error ? e.message : "Failed to send reply");
@@ -749,18 +754,69 @@ export function RunDetailView({
                   })}
                   {pendingQuestion.multi_select && inTerminal && (
                     <button
-                      disabled={sendingReply || multiPicks.length === 0}
-                      onClick={() =>
-                        handleReply(
-                          multiPicks.map((i) => pendingQuestion.options[i]?.label ?? "").join(", "),
-                          [...multiPicks].sort((a, b) => a - b)
-                        )
-                      }
+                      disabled={sendingReply || (multiPicks.length === 0 && !customAnswerText.trim())}
+                      onClick={() => {
+                        const sortedPicks = [...multiPicks].sort((a, b) => a - b);
+                        if (customAnswerText.trim()) {
+                          void handleReply(
+                            customAnswerText,
+                            sortedPicks.length > 0 ? sortedPicks : undefined,
+                            true
+                          );
+                        } else {
+                          void handleReply(
+                            multiPicks.map((i) => pendingQuestion.options[i]?.label ?? "").join(", "),
+                            sortedPicks
+                          );
+                        }
+                      }}
                       className={`control ${hasOptionDescriptions ? "self-start" : ""} rounded-lg border border-warning/60 bg-warning/25 px-3 text-caption font-semibold text-warning hover:bg-warning/35 disabled:opacity-40`}
                     >
                       Next
                     </button>
                   )}
+                </div>
+              )}
+              {pendingQuestion.source !== "qwen_approval" && (
+                <div className="mt-2.5 flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={customAnswerText}
+                    onChange={(e) => setCustomAnswerText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && customAnswerText.trim()) {
+                        e.preventDefault();
+                        const sortedPicks =
+                          pendingQuestion.multi_select && inTerminal && multiPicks.length > 0
+                            ? [...multiPicks].sort((a, b) => a - b)
+                            : undefined;
+                        void handleReply(customAnswerText, sortedPicks, true);
+                      }
+                    }}
+                    disabled={sendingReply}
+                    aria-label="Custom answer"
+                    placeholder={
+                      pendingQuestion.multi_select && inTerminal
+                        ? "Or add your own answer…"
+                        : "Or type your own answer…"
+                    }
+                    className="min-w-0 flex-1 rounded-lg border border-warning/30 bg-surface/90 px-3 py-1.5 text-caption text-fg placeholder-fg-muted focus:border-warning focus:outline-none disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={sendingReply || !customAnswerText.trim()}
+                    onClick={() => {
+                      const sortedPicks =
+                        pendingQuestion.multi_select && inTerminal && multiPicks.length > 0
+                          ? [...multiPicks].sort((a, b) => a - b)
+                          : undefined;
+                      void handleReply(customAnswerText, sortedPicks, true);
+                    }}
+                    className="control inline-flex shrink-0 items-center gap-1 rounded-lg border border-warning/60 bg-warning/25 px-3 text-caption font-semibold text-warning hover:bg-warning/35 disabled:opacity-40"
+                  >
+                    <Send className="h-3 w-3" />
+                    Send
+                  </button>
                 </div>
               )}
             </div>
