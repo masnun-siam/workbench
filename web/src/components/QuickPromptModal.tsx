@@ -27,7 +27,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
-import { agentLabel, useAgents } from "../lib/agents";
+import { agentLabel, choiceFields, choiceSummary, useAgents, type AgentChoice } from "../lib/agents";
+import { AgentPicker } from "./AgentPicker";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { mentionsFrontdoor } from "../lib/mentions";
 import { PERMISSION_MODES, permissionModeInfo } from "../lib/permissionMode";
@@ -96,7 +97,8 @@ export function QuickPromptModal({
   const [homeDir, setHomeDir] = useState(false);
   const [projectIdOverride, setProjectIdOverride] = useState<string | null | undefined>(undefined);
   const [attachContext, setAttachContext] = useState(false);
-  const [engine, setEngine] = useState<Engine>(defaultEngine);
+  const [agent, setAgent] = useState<AgentChoice>({ engine: defaultEngine });
+  const engine = agent.engine;
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaultPermissionMode);
   const [recentPrompts, setRecentPrompts] = useState<RecentPromptRecord[]>([]);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -123,7 +125,7 @@ export function QuickPromptModal({
     }
     setLaunchError("");
     setRecentPrompts(loadRecentPrompts());
-    setEngine(defaultEngine);
+    setAgent({ engine: defaultEngine });
     setPermissionMode(defaultPermissionMode);
     const saved = loadQuickPromptDraft();
     if (saved) {
@@ -159,7 +161,9 @@ export function QuickPromptModal({
   useEffect(() => {
     if (!openMenu) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+      const t = e.target as Element;
+      if (t.closest?.("[data-layer-popover]")) return;
+      if (menuContainerRef.current && !menuContainerRef.current.contains(t)) {
         setOpenMenu(null);
       }
     };
@@ -234,6 +238,7 @@ export function QuickPromptModal({
       projectId: effectiveProjectId,
       homeDir,
       engine,
+      ...choiceFields(agent),
       permissionMode,
       context: pageContext,
       attachContext,
@@ -263,6 +268,7 @@ export function QuickPromptModal({
           skill_id: act.skill_id,
           prompt: act.default_args || "",
           engine: act.engine,
+          ...choiceFields(act),
           permission_mode: act.permission_mode,
           title: act.title,
         });
@@ -576,39 +582,19 @@ export function QuickPromptModal({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-caption font-medium text-fg transition-colors hover:border-fg-muted/40 hover:bg-line/40"
               >
                 <Bot className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
-                <span>{agentLabel(agents, engine)}</span>
+                <span className="max-w-[14rem] truncate">
+                  {agentLabel(agents, engine)}
+                  {choiceSummary(agent) && <span className="font-mono font-normal text-fg-muted"> · {choiceSummary(agent)}</span>}
+                </span>
                 <ChevronDown className="h-3 w-3 shrink-0 text-fg-muted" aria-hidden />
               </button>
 
               {openMenu === "engine" && (
                 <div
-                  role="listbox"
-                  aria-label="Select engine"
                   data-layer-popover=""
-                  className="animate-pop absolute left-0 top-full z-50 mt-1.5 w-52 overflow-hidden rounded-xl border border-line bg-raised p-1.5 shadow-2xl shadow-black/60"
+                  className="animate-pop absolute left-0 top-full z-50 mt-1.5 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-line bg-raised p-2.5 shadow-2xl shadow-black/60"
                 >
-                  {agents.map((a) => {
-                    const selected = a.id === engine;
-                    return (
-                      <button
-                        key={a.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => {
-                          setEngine(a.id);
-                          setOpenMenu(null);
-                          inputRef.current?.focus();
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-caption font-medium transition-colors ${
-                          selected ? "bg-accent/15 text-fg" : "text-fg hover:bg-line/60"
-                        }`}
-                      >
-                        <span className="truncate">{a.label}</span>
-                        {selected && <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />}
-                      </button>
-                    );
-                  })}
+                  <AgentPicker value={agent} onChange={setAgent} aria-label="Agent" />
                 </div>
               )}
             </div>

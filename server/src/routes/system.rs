@@ -315,12 +315,15 @@ pub async fn update_settings(
         return Err(AppError::BadRequest("idle_nudge_prompt cannot be empty".to_string()));
     }
     let mut payload = payload;
-    payload.opencode_default_model = payload.opencode_default_model.trim().to_string();
-    if !payload.opencode_default_model.is_empty() {
-        crate::services::agent_endpoints::validate_model(&state.pool, "opencode", Some(&payload.opencode_default_model))
-            .await
-            .map_err(|e| AppError::BadRequest(format!("Invalid opencode_default_model: {e}")))?;
+    // The legacy field is read for migration only (see `WorkbenchSettings::migrate_legacy`);
+    // defaults are written to `engine_defaults`.
+    if !payload.engine_defaults.contains_key("opencode") {
+        payload.migrate_legacy();
     }
+    payload.opencode_default_model = String::new();
+    payload.engine_defaults = crate::services::engine_models::validate_defaults(&state.pool, &payload.engine_defaults)
+        .await
+        .map_err(AppError::BadRequest)?;
     if !matches!(
         payload.dictation.provider.as_str(),
         "deepgram" | "openai_compatible" | "local"

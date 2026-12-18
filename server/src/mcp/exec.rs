@@ -863,7 +863,20 @@ async fn settings_update(state: &AppState, args: &Value) -> R {
     let mut merged = serde_json::to_value(&current).map_err(|e| e.to_string())?;
     if let Value::Object(m) = &mut merged {
         for (k, v) in patch {
-            m.insert(k.clone(), v.clone());
+            if k == "engine_defaults" {
+                // Merged per engine: an engine not named keeps its default; null removes one.
+                let mut defaults = m.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+                for (engine, d) in v.as_object().ok_or("'engine_defaults' must be an object keyed by engine id")? {
+                    if d.is_null() {
+                        defaults.remove(engine);
+                    } else {
+                        defaults.insert(engine.clone(), d.clone());
+                    }
+                }
+                m.insert(k.clone(), Value::Object(defaults));
+            } else {
+                m.insert(k.clone(), v.clone());
+            }
         }
     }
     let new: WorkbenchSettings = de(&merged)?;

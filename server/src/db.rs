@@ -43,7 +43,8 @@ pub async fn get_settings(pool: &SqlitePool) -> anyhow::Result<WorkbenchSettings
             .await?;
 
     if let Some((json_str,)) = row {
-        if let Ok(parsed) = serde_json::from_str::<WorkbenchSettings>(&json_str) {
+        if let Ok(mut parsed) = serde_json::from_str::<WorkbenchSettings>(&json_str) {
+            parsed.migrate_legacy();
             return Ok(parsed);
         }
     }
@@ -107,5 +108,30 @@ mod tests {
         assert!(loaded.workspace_roots.is_empty());
         assert_eq!(loaded.default_engine, "agy");
         assert_eq!(loaded.max_parallel, 3);
+    }
+
+    #[tokio::test]
+    async fn legacy_opencode_default_model_moves_into_engine_defaults() {
+        let tmp = TempDir::new().unwrap();
+        let pool = init_pool(&tmp.path().join("settings.db")).await.unwrap();
+        let mut s = WorkbenchSettings::default();
+        s.opencode_default_model = " ep/m ".to_string();
+        save_settings(&pool, &s).await.unwrap();
+        let loaded = get_settings(&pool).await.unwrap();
+        assert_eq!(loaded.default_model("opencode"), Some("ep/m"));
+
+        // An existing engine_defaults model wins over the legacy field.
+        let mut s = loaded;
+        s.engine_defaults.get_mut("opencode").unwrap().model = Some("ep/other".into());
+        save_settings(&pool, &s).await.unwrap();
+        assert_eq!(get_settings(&pool).await.unwrap().default_model("opencode"), Some("ep/other"));
+
+        // Old stored JSON without the field still loads.
+        sqlx::query("UPDATE settings SET value_json = json_remove(value_json, '$.engine_defaults') WHERE key = 'app_settings'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let loaded = get_settings(&pool).await.unwrap();
+        assert_eq!(loaded.default_model("opencode"), Some("ep/m"));
     }
 }

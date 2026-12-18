@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, Pin, Play } from "lucide-react";
 import { api } from "../api";
-import { AgentSelect } from "./AgentSelect";
+import { AgentPicker } from "./AgentPicker";
 import { VoiceTextarea } from "./DictationControls";
 import { Dialog } from "./ui/Dialog";
 import { Field } from "./ui/Field";
@@ -12,7 +12,7 @@ import { PermissionModeSelect } from "./ui/PermissionModeSelect";
 import { Switch } from "./ui/Switch";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { ProjectLabel } from "./ui/ProjectScope";
-import type { AgentChoice } from "../lib/agents";
+import { choiceFields, type AgentChoice } from "../lib/agents";
 import type { Engine, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 
 interface RunSkillModalProps {
@@ -30,6 +30,7 @@ interface RunSkillModalProps {
     prompt: string;
     engine: Engine;
     model?: string;
+    effort?: string;
     permission_mode: PermissionMode;
     title: string;
   }) => Promise<void>;
@@ -38,6 +39,7 @@ interface RunSkillModalProps {
     skill_id: string;
     engine: Engine;
     model?: string;
+    effort?: string;
     project_id?: string | null;
     permission_mode: PermissionMode;
     default_args: string;
@@ -106,7 +108,7 @@ export function RunSkillModal({
             skill_id: skill.id,
             prompt: argsText,
             engine: agent.engine,
-            model: agent.model,
+            ...choiceFields(agent),
             permission_mode: permissionMode,
             title: argsText.trim() ? `${skill.command} ${argsText.trim()}` : skill.command,
           });
@@ -129,7 +131,7 @@ export function RunSkillModal({
         title: pinTitle.trim() || skill.name,
         skill_id: skill.id,
         engine: agent.engine,
-        model: agent.model,
+        ...choiceFields(agent),
         project_id: projectId,
         permission_mode: permissionMode,
         default_args: argsText,
@@ -188,7 +190,7 @@ export function RunSkillModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Agent engine">
-              <AgentSelect value={agent} onChange={setAgent} withModels className={fieldCls} />
+              <AgentPicker value={agent} onChange={setAgent} />
             </Field>
             <Field label="Permission mode">
               <PermissionModeSelect value={permissionMode} onChange={setPermissionMode} className={fieldCls} />

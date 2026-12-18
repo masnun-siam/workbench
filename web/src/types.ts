@@ -6,7 +6,36 @@ export interface AgentInfo {
   label: string;
   /** "native": the agent expands slash skills itself; "inline": Workbench hands it a skill.md. */
   skill_delivery: "native" | "inline";
-  capabilities: { usage: boolean; models: boolean };
+  capabilities: {
+    usage: boolean;
+    /** The engine supports a per-run model choice. */
+    models: boolean;
+    /** A free-text model id is accepted (claude, qwen). */
+    custom_model?: boolean;
+    /** Reasoning-effort values the engine accepts; empty = no effort choice. */
+    efforts?: string[];
+  };
+}
+
+/** One entry of `GET /api/engines/{engine}/models`. */
+export interface EngineModel {
+  id: string;
+  label: string;
+  /** agy: the id already carries an effort suffix, so `--effort` is not passed. */
+  effort_in_id?: boolean;
+}
+
+export interface EngineModelsResponse {
+  models: EngineModel[];
+  /** A free-text model id is accepted. */
+  custom: boolean;
+  error?: string | null;
+}
+
+/** Settings default model and effort for one engine; empty/absent = the CLI's own config decides. */
+export interface EngineDefault {
+  model?: string | null;
+  effort?: string | null;
 }
 
 /** An OpenAI-compatible endpoint opencode runs against. The API key is never returned. */
@@ -99,7 +128,10 @@ export interface WorkbenchSettings {
   slack_workspace?: string;
   auto_end_idle_minutes?: number;
   /** `<endpoint>/<model>` opencode runs use when the run picks no model; empty = opencode's own default. */
+  /** Legacy; superseded by `engine_defaults.opencode.model`. Not sent or shown any more. */
   opencode_default_model?: string;
+  /** Per-engine default model and effort, keyed by engine id. */
+  engine_defaults?: Record<string, EngineDefault>;
   /** Type `idle_nudge_prompt` (Antigravity: `idle_nudge_prompt_agy`) into interactive sessions idle for `idle_nudge_minutes` that are not finished or waiting on the user. */
   idle_nudge_enabled?: boolean;
   idle_nudge_minutes?: number;
@@ -343,6 +375,7 @@ export interface PinnedAction {
   engine: Engine;
   /** "<endpoint>/<model>" for engines with model choice (opencode). */
   model?: string | null;
+  effort?: string | null;
   project_id?: string | null;
   permission_mode: PermissionMode;
   prompt_template?: string | null;
@@ -478,6 +511,7 @@ export interface RunRecord {
   engine: Engine;
   /** "<endpoint>/<model>" for engines with model choice (opencode). */
   model?: string | null;
+  effort?: string | null;
   /** The skill.md Workbench wrote for an inline-skill engine. */
   skill_path?: string | null;
   /** Source run id when continued from another run with a different engine. */
@@ -1787,6 +1821,7 @@ export interface ScheduledRoutine {
   project_id?: string | null;
   engine: Engine | "hermes";
   model?: string | null;
+  effort?: string | null;
   permission_mode: PermissionMode;
   schedule_preset: "daily" | "weekdays" | "weekly" | "monthly" | "cron";
   cron_expr: string;

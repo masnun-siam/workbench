@@ -25,6 +25,7 @@ import { RunDetailView } from "../components/RunDetailView";
 import { CoordinatorRunView, CoordinatorStatusBadge } from "../components/CoordinatorRunView";
 import { CoordinatorRunControls, NewCoordinatorModal } from "../components/CoordinatorControls";
 import { engineLabel, StatusBadge } from "../components/StatusBadge";
+import { ModelEffortChip } from "../components/ModelEffortChip";
 import { EndDoneModal } from "../components/EndDoneModal";
 import { RunHealthBadge } from "../components/RunHealthBadge";
 import type { ProjectRecord, PtySessionInfo, RunRecord } from "../types";
@@ -374,6 +375,7 @@ export function RunsPage({
           </div>
           <div className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-muted">
             <span className="font-medium text-fg">{engineLabel(r.engine)}</span>
+            <ModelEffortChip model={r.model} effort={r.effort} />
             <span aria-hidden>·</span>
             {/* Not <Time>: its focusable element would nest inside the row button. */}
             <span title={formatFullTime(r.started_at ?? r.created_at)}>{formatTime(r.started_at ?? r.created_at)}</span>

@@ -24,8 +24,8 @@ const projects: ProjectRecord[] = [
 ];
 
 const agents: AgentInfo[] = [
-  { id: "claude", label: "Claude Code", skill_delivery: "native", capabilities: { usage: true, models: false } },
-  { id: "agy", label: "Antigravity", skill_delivery: "inline", capabilities: { usage: true, models: false } },
+  { id: "claude", label: "Claude Code", skill_delivery: "native", capabilities: { usage: true, models: true, custom_model: true, efforts: ["low", "high"] } },
+  { id: "agy", label: "Antigravity", skill_delivery: "inline", capabilities: { usage: true, models: true, custom_model: true, efforts: ["low", "high"] } },
 ];
 
 function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {

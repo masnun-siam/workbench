@@ -29,6 +29,7 @@ import type {
   DocCommentRecord,
   AgentEndpoint,
   AgentInfo,
+  EngineModelsResponse,
   Engine,
   GitHubIssue,
   GitHubIssueDetail,
@@ -215,6 +216,8 @@ export const api = {
   getSettings: () => req<WorkbenchSettings>("/api/settings"),
   jevUsage: () => req<JevUsage>("/api/jev/usage"),
   listAgents: () => req<AgentInfo[]>("/api/agents"),
+  engineModels: (engine: string, refresh = false) =>
+    req<EngineModelsResponse>(`/api/engines/${encodeURIComponent(engine)}/models${refresh ? "?refresh=1" : ""}`),
   listAgentEndpoints: () => req<AgentEndpoint[]>("/api/agent-endpoints"),
   createAgentEndpoint: (body: { name: string; id?: string; base_url: string; models: string[]; api_key?: string }) =>
     req<AgentEndpoint>("/api/agent-endpoints", { method: "POST", body: JSON.stringify(body) }),
@@ -693,6 +696,7 @@ export const api = {
     skill_id: string;
     engine: Engine;
     model?: string;
+    effort?: string;
     project_id?: string | null;
     permission_mode?: PermissionMode;
     default_args?: string;
@@ -733,8 +737,10 @@ export const api = {
     title?: string;
     prompt: string;
     engine?: Engine | "hermes";
-    /** "<endpoint>/<model>" (opencode). */
+    /** Engine model id; opencode "<endpoint>/<model>". Omitted = Default. */
     model?: string;
+    /** Reasoning effort; omitted = Default. */
+    effort?: string;
     permission_mode?: PermissionMode;
     issue_number?: number;
     github_repo?: string;
@@ -763,6 +769,7 @@ export const api = {
     body: {
       engine: Engine;
       model?: string;
+      effort?: string;
       permission_mode?: PermissionMode;
       note?: string;
       stop_source?: boolean;
@@ -783,6 +790,7 @@ export const api = {
     skill_id: string;
     engine: Engine;
     model?: string;
+    effort?: string;
     permission_mode: PermissionMode;
     max_parallel: number;
     issues: { number: number; title?: string; github_repo: string }[];
@@ -1229,6 +1237,7 @@ export const api = {
     project_id?: string | null;
     engine?: Engine | "hermes";
     model?: string | null;
+    effort?: string | null;
     permission_mode?: PermissionMode;
     schedule_preset?: string;
     cron_expr: string;
@@ -1255,6 +1264,8 @@ export const api = {
       engine: Engine | "hermes";
       /** "" clears it. */
       model: string;
+      /** "" clears it. */
+      effort: string;
       permission_mode: PermissionMode;
       schedule_preset: string;
       cron_expr: string;

@@ -14,12 +14,30 @@ use crate::{
     services::{
         adapters::{self, AgentInfo},
         agent_endpoints::{self, EndpointView},
+        engine_models,
     },
     state::AppState,
 };
 
 pub async fn list_agents() -> Json<Vec<AgentInfo>> {
     Json(adapters::infos())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EngineModelsQuery {
+    /// `1`/`true`: bypass the in-memory cache (agy).
+    pub refresh: Option<String>,
+}
+
+/// `GET /api/engines/{engine}/models`: what the Model picker offers for an engine. A list that
+/// cannot be fetched is an empty `models` with `error` set, not an HTTP error.
+pub async fn list_engine_models(
+    State(state): State<AppState>,
+    Path(engine): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<EngineModelsQuery>,
+) -> AppResult<Json<engine_models::ModelList>> {
+    let refresh = q.refresh.as_deref().is_some_and(|v| matches!(v, "1" | "true"));
+    Ok(Json(engine_models::list(&state.pool, &engine, refresh).await.map_err(AppError::BadRequest)?))
 }
 
 pub async fn list_endpoints(State(state): State<AppState>) -> AppResult<Json<Vec<EndpointView>>> {

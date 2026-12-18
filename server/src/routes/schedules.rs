@@ -38,8 +38,10 @@ pub struct CreateScheduleReq {
     pub slack_template_id: Option<String>,
     pub slack_recipient_id: Option<String>,
     pub slack_recipient_label: Option<String>,
-    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    /// Raw model id (`<endpoint>/<model>` for opencode). Empty/absent: the engine's default.
     pub model: Option<String>,
+    /// Reasoning effort. Empty/absent: the engine's default.
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,8 +62,10 @@ pub struct UpdateScheduleReq {
     pub slack_template_id: Option<String>,
     pub slack_recipient_id: Option<String>,
     pub slack_recipient_label: Option<String>,
-    /// `<endpoint>/<model>`; an empty string clears it.
+    /// An empty string clears it.
     pub model: Option<String>,
+    /// An empty string clears it.
+    pub effort: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -112,6 +116,14 @@ pub async fn create_schedule(
         return Err(AppError::BadRequest("A front-door schedule needs a prompt".to_string()));
     }
     let opt = |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    // Engines outside the adapters (e.g. hermes front-door briefs) keep their own model strings.
+    let (model, effort) = if crate::services::adapters::get(&req.engine).is_some() {
+        crate::services::engine_models::validate_choice(&state.pool, &req.engine, req.model.as_deref(), req.effort.as_deref())
+            .await
+            .map_err(AppError::BadRequest)?
+    } else {
+        (opt(&req.model), None)
+    };
 
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
@@ -119,8 +131,8 @@ pub async fn create_schedule(
         "INSERT INTO scheduled_routines
          (id, name, description, kind, skill_id, prompt, make_source, make_target, project_id,
           engine, permission_mode, schedule_preset, cron_expr, enabled, builtin, created_at, updated_at,
-          slack_template_id, slack_recipient_id, slack_recipient_label, model)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+          slack_template_id, slack_recipient_id, slack_recipient_label, model, effort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(req.name.trim())
@@ -141,7 +153,8 @@ pub async fn create_schedule(
     .bind(opt(&req.slack_template_id))
     .bind(opt(&req.slack_recipient_id))
     .bind(opt(&req.slack_recipient_label))
-    .bind(opt(&req.model))
+    .bind(&model)
+    .bind(&effort)
     .execute(&state.pool)
     .await?;
 
@@ -189,6 +202,7 @@ pub async fn update_schedule(
     if let Some(pid) = req.project_id {
         existing.project_id = pid.filter(|s| !s.is_empty());
     }
+    let engine_changed = req.engine.as_deref().is_some_and(|e| e != existing.engine);
     if let Some(engine) = req.engine {
         existing.engine = engine;
     }
@@ -213,8 +227,24 @@ pub async fn update_schedule(
     if let Some(v) = req.slack_recipient_label {
         existing.slack_recipient_label = opt(v);
     }
+    let choice_touched = req.model.is_some() || req.effort.is_some() || engine_changed;
     if let Some(v) = req.model {
         existing.model = opt(v);
+    }
+    if let Some(v) = req.effort {
+        existing.effort = opt(v);
+    }
+    if choice_touched && crate::services::adapters::get(&existing.engine).is_some() {
+        let (m, e) = crate::services::engine_models::validate_choice(
+            &state.pool,
+            &existing.engine,
+            existing.model.as_deref(),
+            existing.effort.as_deref(),
+        )
+        .await
+        .map_err(AppError::BadRequest)?;
+        existing.model = m;
+        existing.effort = e;
     }
     if let Some(enabled) = req.enabled {
         existing.enabled = if enabled { 1 } else { 0 };
@@ -228,7 +258,7 @@ pub async fn update_schedule(
              make_source = ?, make_target = ?, project_id = ?, engine = ?,
              permission_mode = ?, schedule_preset = ?, cron_expr = ?,
              enabled = ?, updated_at = ?,
-             slack_template_id = ?, slack_recipient_id = ?, slack_recipient_label = ?, model = ?
+             slack_template_id = ?, slack_recipient_id = ?, slack_recipient_label = ?, model = ?, effort = ?
          WHERE id = ?",
     )
     .bind(&existing.name)
@@ -249,6 +279,7 @@ pub async fn update_schedule(
     .bind(&existing.slack_recipient_id)
     .bind(&existing.slack_recipient_label)
     .bind(&existing.model)
+    .bind(&existing.effort)
     .bind(&id)
     .execute(&state.pool)
     .await?;

@@ -85,6 +85,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/jev/usage", get(system::jev_usage))
         .route("/api/agents/usage", get(system::agents_usage))
         .route("/api/agents", get(agents::list_agents))
+        .route("/api/engines/{engine}/models", get(agents::list_engine_models))
         .route(
             "/api/agent-endpoints",
             get(agents::list_endpoints).post(agents::create_endpoint),

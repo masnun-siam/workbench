@@ -762,3 +762,107 @@ async fn project_issues_route_has_no_truncation_header_for_untruncated_list() {
         other => panic!("expected [], got {other:?}"),
     }
 }
+
+// ---- per-run model + effort ----
+
+#[tokio::test]
+async fn agents_report_model_and_effort_capabilities() {
+    let (_tmp, _state, app) = test_app(None).await;
+    let (st, v) = get_json(&app, "/api/agents", None).await;
+    assert_eq!(st, StatusCode::OK);
+    let caps = |id: &str| v.as_array().unwrap().iter().find(|a| a["id"] == id).unwrap()["capabilities"].clone();
+    assert_eq!(caps("claude"), json!({ "usage": true, "models": true, "custom_model": true, "efforts": ["low", "medium", "high", "xhigh", "max"] }));
+    assert_eq!(caps("agy"), json!({ "usage": true, "models": true, "custom_model": false, "efforts": ["none", "low", "medium", "high", "xhigh", "max"] }));
+    assert_eq!(caps("opencode"), json!({ "usage": false, "models": true, "custom_model": false, "efforts": ["low", "medium", "high"] }));
+    assert_eq!(caps("qwen"), json!({ "usage": false, "models": true, "custom_model": true, "efforts": ["none", "low", "medium", "high", "xhigh", "max"] }));
+}
+
+#[tokio::test]
+async fn engine_models_route_lists_and_rejects_unknown_engines() {
+    let (_tmp, state, app) = test_app(None).await;
+    let (st, v) = get_json(&app, "/api/engines/claude/models?refresh=1", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["custom"], true);
+    assert_eq!(v["error"], Value::Null);
+    assert_eq!(v["models"][0], json!({ "id": "fable", "label": "Fable" }));
+    assert_eq!(v["models"].as_array().unwrap().len(), 4);
+
+    sqlx::query("INSERT INTO agent_endpoints (id, name, base_url, models_json, created_at, updated_at) VALUES ('ep', 'EP', 'http://x/v1', '[\"m1\"]', 'n', 'n')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (_, v) = get_json(&app, "/api/engines/opencode/models", None).await;
+    assert_eq!(v, json!({ "models": [{ "id": "ep/m1", "label": "ep/m1" }], "custom": false, "error": null }));
+
+    let (st, _) = get_json(&app, "/api/engines/bogus/models", None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn invalid_effort_is_rejected_on_every_write_path() {
+    let (_tmp, _state, app) = test_app(None).await;
+    let res = send(&app, Method::POST, "/api/runs", None, Some(json!({ "prompt": "x", "repo_path": "/tmp", "engine": "opencode", "effort": "max" }))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body = json_body(res).await.to_string();
+    assert!(body.contains("Invalid effort 'max' for opencode: must be one of low, medium, high"), "{body}");
+
+    let res = send(&app, Method::POST, "/api/pinned-actions", None, Some(json!({ "title": "t", "skill_id": "s", "engine": "claude", "effort": "none" }))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let res = send(&app, Method::POST, "/api/pinned-actions", None, Some(json!({ "title": "t", "skill_id": "s", "engine": "claude", "model": "opus", "effort": "high" }))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = json_body(res).await;
+    assert_eq!((v["model"].as_str(), v["effort"].as_str()), (Some("opus"), Some("high")));
+    let res = send(&app, Method::POST, "/api/pinned-actions", None, Some(json!({ "title": "t", "skill_id": "s", "engine": "claude", "model": " ", "effort": "" }))).await;
+    let v = json_body(res).await;
+    assert_eq!((v["model"].clone(), v["effort"].clone()), (Value::Null, Value::Null));
+
+    let sched = |effort: &str| json!({ "name": "n", "cron_expr": "0 9 * * *", "engine": "claude", "model": "sonnet", "effort": effort });
+    let res = send(&app, Method::POST, "/api/schedules", None, Some(sched("nope"))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let res = send(&app, Method::POST, "/api/schedules", None, Some(sched("xhigh"))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = json_body(res).await;
+    assert_eq!((v["model"].as_str(), v["effort"].as_str()), (Some("sonnet"), Some("xhigh")));
+    let id = v["id"].as_str().unwrap().to_string();
+    let res = send(&app, Method::PATCH, &format!("/api/schedules/{id}"), None, Some(json!({ "effort": "" }))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_body(res).await["effort"], Value::Null);
+    let res = send(&app, Method::PATCH, &format!("/api/schedules/{id}"), None, Some(json!({ "effort": "none" }))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    let res = send(&app, Method::POST, "/api/dispatch/batch", None, Some(json!({ "skill_id": "s", "engine": "qwen", "effort": "ultra", "issues": [{ "number": 1, "github_repo": "o/r" }] }))).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn settings_engine_defaults_validate_and_migrate_the_legacy_opencode_model() {
+    let (_tmp, state, app) = test_app(None).await;
+    sqlx::query("INSERT INTO agent_endpoints (id, name, base_url, models_json, created_at, updated_at) VALUES ('ep', 'EP', 'http://x/v1', '[\"m1\"]', 'n', 'n')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    // Legacy stored value: copied into engine_defaults when loaded.
+    let mut s = crate::db::get_settings(&state.pool).await.unwrap();
+    s.opencode_default_model = "ep/m1".into();
+    crate::db::save_settings(&state.pool, &s).await.unwrap();
+    let (_, v) = get_json(&app, "/api/settings", None).await;
+    assert_eq!(v["engine_defaults"]["opencode"]["model"], "ep/m1");
+
+    // Writing goes to engine_defaults; the legacy field is reset so a cleared default stays cleared.
+    let mut body = v.clone();
+    body["engine_defaults"] = json!({ "claude": { "model": "opus", "effort": "high" }, "opencode": { "model": null, "effort": null } });
+    body["opencode_default_model"] = json!("ep/m1");
+    let res = send(&app, Method::PUT, "/api/settings", None, Some(body.clone())).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let (_, v) = get_json(&app, "/api/settings", None).await;
+    assert_eq!(v["engine_defaults"], json!({ "claude": { "model": "opus", "effort": "high" } }));
+    assert_eq!(v["opencode_default_model"], "");
+
+    body["engine_defaults"] = json!({ "claude": { "effort": "none" } });
+    let res = send(&app, Method::PUT, "/api/settings", None, Some(body.clone())).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    body["engine_defaults"] = json!({ "opencode": { "model": "ep/zzz" } });
+    let res = send(&app, Method::PUT, "/api/settings", None, Some(body)).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}

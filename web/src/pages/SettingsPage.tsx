@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
 import { AgentEndpointsCard } from "../components/AgentEndpointsCard";
-import { DefaultOpencodeModelCard } from "../components/DefaultOpencodeModelCard";
+import { EngineDefaultsCard } from "../components/EngineDefaultsCard";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
 import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
@@ -130,14 +130,14 @@ const SECTIONS: SectionDef[] = [
     label: "General",
     icon: SlidersHorizontal,
     description: "Agent defaults and the folders Workbench scans for projects.",
-    keys: ["default_engine", "default_permission_mode", "max_parallel", "workspace_roots"],
+    keys: ["default_engine", "default_permission_mode", "max_parallel", "workspace_roots", "engine_defaults"],
   },
   {
     id: "agents",
     label: "Agents",
     icon: Bot,
     description: "OpenAI-compatible endpoints and models for the opencode agent.",
-    keys: ["opencode_default_model"],
+    keys: [],
   },
   {
     id: "dictation",
@@ -752,6 +752,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               <SaveHint mode="bar" />
             </Card>
 
+            <EngineDefaultsCard form={form} setForm={setForm} />
+
             <Card title="Workspace scan roots" description="Folders searched for git repositories on the Projects page.">
               {form.workspace_roots.length > 0 ? (
                 <ul className="space-y-2">
@@ -806,7 +808,6 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
         return (
           <>
             <AgentEndpointsCard />
-            <DefaultOpencodeModelCard form={form} setForm={setForm} />
           </>
         );
       case "dictation":

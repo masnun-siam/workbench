@@ -50,6 +50,8 @@ pub struct ScheduledRoutine {
     /// `<endpoint>/<model>` for engines with model choice (opencode).
     #[sqlx(default)]
     pub model: Option<String>,
+    #[sqlx(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -414,6 +416,7 @@ pub async fn execute_schedule(
         false,
     );
     record.model = sched.model.clone().filter(|m| !m.trim().is_empty());
+    record.effort = sched.effort.clone().filter(|m| !m.trim().is_empty());
 
     let saved = state.runner.create_and_maybe_start(record, true).await?;
     sqlx::query(
@@ -654,6 +657,7 @@ mod tests {
             slack_recipient_id: None,
             slack_recipient_label: None,
             model: None,
+            effort: None,
         };
 
         let err = execute_schedule(&state, &sched, false)

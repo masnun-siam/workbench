@@ -115,14 +115,8 @@ pub async fn resolved(pool: &SqlitePool, keys: &BTreeMap<String, String>) -> any
         .collect())
 }
 
-/// Checks a run's `model` against the engine: engines without model choice reject one, opencode
-/// needs a configured `<endpoint>/<model>`. Empty means "the agent's own default".
-pub async fn validate_model(pool: &SqlitePool, engine: &str, model: Option<&str>) -> Result<Option<String>, String> {
-    let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) else { return Ok(None) };
-    let adapter = crate::services::adapters::require(engine)?;
-    if !adapter.capabilities().models {
-        return Err(format!("{} does not support choosing a model", adapter.label()));
-    }
+/// Checks an opencode `<endpoint>/<model>` against the configured endpoints.
+pub async fn validate_endpoint_model(pool: &SqlitePool, model: &str) -> Result<(), String> {
     let (ep, m) = split_model(model).ok_or_else(|| format!("Invalid model '{model}': expected <endpoint>/<model>"))?;
     let row: Option<(String,)> = sqlx::query_as("SELECT models_json FROM agent_endpoints WHERE id = ?")
         .bind(ep)
@@ -135,7 +129,7 @@ pub async fn validate_model(pool: &SqlitePool, engine: &str, model: Option<&str>
     if !parse_models(&models_json).iter().any(|x| x == m) {
         return Err(format!("Endpoint '{ep}' has no model '{m}'"));
     }
-    Ok(Some(model.to_string()))
+    Ok(())
 }
 
 /// The settings' default opencode model if it still names an existing endpoint and model.
@@ -145,14 +139,16 @@ pub fn resolve_default<'a>(endpoints: &[ResolvedEndpoint], default: &'a str) -> 
     endpoints.iter().any(|e| e.id == ep && e.models.iter().any(|x| x == m)).then_some(default)
 }
 
-/// Clears `opencode_default_model` when its endpoint or model no longer exists.
+/// Clears the opencode default model (`engine_defaults["opencode"].model`) when its endpoint or
+/// model no longer exists.
 pub async fn clear_dangling_default(pool: &SqlitePool) -> anyhow::Result<()> {
     let mut settings = crate::db::get_settings(pool).await?;
-    if settings.opencode_default_model.trim().is_empty() {
-        return Ok(());
-    }
+    let Some(default) = settings.default_model("opencode").map(str::to_string) else { return Ok(()) };
     let eps = resolved(pool, &BTreeMap::new()).await?;
-    if resolve_default(&eps, &settings.opencode_default_model).is_none() {
+    if resolve_default(&eps, &default).is_none() {
+        if let Some(d) = settings.engine_defaults.get_mut("opencode") {
+            d.model = None;
+        }
         settings.opencode_default_model = String::new();
         crate::db::save_settings(pool, &settings).await?;
     }
@@ -221,18 +217,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn validate_model_checks_engine_and_endpoint() {
+    async fn validate_endpoint_model_checks_endpoint_and_model() {
         let tmp = tempfile::TempDir::new().unwrap();
         let pool = crate::db::init_pool(&tmp.path().join("t.db")).await.unwrap();
         sqlx::query("INSERT INTO agent_endpoints (id, name, base_url, models_json, created_at, updated_at) VALUES ('ep', 'EP', 'http://x/v1', '[\"m1\"]', 'n', 'n')")
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(validate_model(&pool, "claude", None).await.unwrap(), None);
-        assert!(validate_model(&pool, "claude", Some("ep/m1")).await.is_err());
-        assert_eq!(validate_model(&pool, "opencode", Some("ep/m1")).await.unwrap().as_deref(), Some("ep/m1"));
-        assert!(validate_model(&pool, "opencode", Some("ep/zzz")).await.is_err());
-        assert!(validate_model(&pool, "opencode", Some("nope/m1")).await.is_err());
-        assert!(validate_model(&pool, "opencode", Some("bad")).await.is_err());
+        assert!(validate_endpoint_model(&pool, "ep/m1").await.is_ok());
+        assert!(validate_endpoint_model(&pool, "ep/zzz").await.is_err());
+        assert!(validate_endpoint_model(&pool, "nope/m1").await.is_err());
+        assert!(validate_endpoint_model(&pool, "bad").await.is_err());
     }
 }

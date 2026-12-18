@@ -1,50 +1,10 @@
 // @ui-tokens
-import { agentOptions, choiceValue, parseChoiceValue, useAgentEndpoints, useAgents, useDefaultOpencodeModel, type AgentChoice } from "../lib/agents";
+import { useAgents } from "../lib/agents";
 import Select from "./Select";
 
 /**
- * Picks the agent for a run: the adapters from `GET /api/agents`, and with `withModels` one
- * option per endpoint/model of the engines that take a model (opencode).
- */
-export function AgentSelect({
-  value,
-  onChange,
-  withModels = false,
-  className,
-  id,
-  "aria-label": ariaLabel,
-}: {
-  value: AgentChoice;
-  onChange: (choice: AgentChoice) => void;
-  withModels?: boolean;
-  className?: string;
-  id?: string;
-  "aria-label"?: string;
-}) {
-  const agents = useAgents();
-  const { data: endpoints = [] } = useAgentEndpoints();
-  const defaultModel = useDefaultOpencodeModel();
-  const options = agentOptions(agents, withModels ? endpoints : [], { withModels, current: value, defaultModel });
-  return (
-    <Select
-      id={id}
-      aria-label={ariaLabel}
-      value={choiceValue(value)}
-      onChange={(e) => onChange(parseChoiceValue(e.target.value))}
-      className={className}
-    >
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </Select>
-  );
-}
-
-/**
  * Engine-only variant: the value is the adapter id. `extra` options (e.g. a plain "shell") come
- * first. A model engine uses the agent's own default model.
+ * first. Model and effort are Default; pickers that choose them use `AgentPicker`.
  */
 export function EngineSelect({
   value,

@@ -1,4 +1,6 @@
 import type {
+  AgentInfo,
+  EngineModelsResponse,
   AttentionSnapshot,
   AttentionStreamEvent,
   DictationStatusResponse,
@@ -52,6 +54,7 @@ export const settings: WorkbenchSettings = {
   vault_rag_exclude: [],
   vault_rag_hermes: false,
   mail_hermes: false,
+  engine_defaults: {},
 };
 
 export const projects: ProjectRecord[] = [
@@ -231,10 +234,36 @@ export const frontdoorChats: RunRecord[] = [];
 
 const attentionEvents: AttentionStreamEvent[] = [{ type: "snapshot", snapshot: attentionSnapshot }];
 
+export const agents: AgentInfo[] = [
+  {
+    id: "claude",
+    label: "Claude Code",
+    skill_delivery: "native",
+    capabilities: { usage: true, models: true, custom_model: true, efforts: ["low", "medium", "high", "xhigh", "max"] },
+  },
+  {
+    id: "agy",
+    label: "Antigravity",
+    skill_delivery: "inline",
+    capabilities: { usage: true, models: true, custom_model: false, efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
+  },
+];
+
+export const engineModels: EngineModelsResponse = {
+  models: [
+    { id: "opus", label: "Opus" },
+    { id: "sonnet", label: "Sonnet" },
+  ],
+  custom: true,
+  error: null,
+};
+
 /** `"METHOD /api/path"` → response, for `mockApi`. */
 export const shellFixtures = {
   "GET /api/health": health,
   "GET /api/settings": settings,
+  "GET /api/agents": agents,
+  "GET /api/engines/*/models": engineModels,
   "GET /api/projects": projects,
   "GET /api/skills": skills,
   "GET /api/pinned-actions": pinnedActions,

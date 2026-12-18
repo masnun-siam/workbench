@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,9 +35,12 @@ pub struct PinnedActionRecord {
     pub default_args: Option<String>,
     pub sort_order: i64,
     pub created_at: String,
-    /// `<endpoint>/<model>` for engines with model choice (opencode).
+    /// Raw model id (`<endpoint>/<model>` for opencode). None: the engine's default.
     #[sqlx(default)]
     pub model: Option<String>,
+    /// Reasoning effort chosen for this action. None: the engine's default.
+    #[sqlx(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -50,6 +55,8 @@ pub struct DispatchBatchRecord {
     pub created_at: String,
     #[sqlx(default)]
     pub model: Option<String>,
+    #[sqlx(default)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -93,9 +100,13 @@ pub struct RunRecord {
     /// Nudges typed into this idle session since the user last wrote to it; see idle_nudge.rs.
     #[sqlx(default)]
     pub idle_nudges: i64,
-    /// `<endpoint>/<model>` for engines with model choice (opencode); reused on resume.
+    /// Model the caller chose: raw id (`<endpoint>/<model>` for opencode). None: the engine's
+    /// default (Settings `engine_defaults` or the CLI's own); reused on resume.
     #[sqlx(default)]
     pub model: Option<String>,
+    /// Reasoning effort the caller chose. None: default, resolved at launch like `model`.
+    #[sqlx(default)]
+    pub effort: Option<String>,
     /// `skill.md` Workbench wrote for an engine with inline skill delivery (audit).
     #[sqlx(default)]
     pub skill_path: Option<String>,
@@ -207,10 +218,13 @@ pub struct WorkbenchSettings {
     /// Empty falls back to `default_idle_nudge_prompt_agy`.
     #[serde(default = "default_idle_nudge_prompt_agy")]
     pub idle_nudge_prompt_agy: String,
-    /// `<endpoint>/<model>` opencode runs use when the run picks no model. Empty: opencode's own
-    /// default. A dangling value (endpoint or model deleted) is ignored at launch.
+    /// Legacy: moved into `engine_defaults["opencode"].model` on load (see `migrate_legacy`).
+    /// Still readable, no longer used or written.
     #[serde(default)]
     pub opencode_default_model: String,
+    /// Per-engine default model/effort for runs that pick none, keyed by engine id.
+    #[serde(default)]
+    pub engine_defaults: BTreeMap<String, EngineDefault>,
     /// Relative folder inside the Obsidian vault where Quick Notes are exported (default "Inbox").
     #[serde(default = "default_quick_notes_obsidian_inbox")]
     pub quick_notes_obsidian_inbox: String,
@@ -242,6 +256,40 @@ pub struct WorkbenchSettings {
     /// `mail_organise`, `mail_send`). Off by default: message contents would leave the machine.
     #[serde(default)]
     pub mail_hermes: bool,
+}
+
+/// Default model/effort of one engine (Settings). Empty/absent = the CLI's own default.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineDefault {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+impl WorkbenchSettings {
+    /// Copies the legacy `opencode_default_model` into `engine_defaults` when the latter has no
+    /// opencode model yet.
+    pub fn migrate_legacy(&mut self) {
+        let legacy = self.opencode_default_model.trim().to_string();
+        if legacy.is_empty() {
+            return;
+        }
+        let entry = self.engine_defaults.entry("opencode".to_string()).or_default();
+        if entry.model.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            entry.model = Some(legacy);
+        }
+    }
+
+    /// Default model for `engine` (trimmed, non-empty).
+    pub fn default_model(&self, engine: &str) -> Option<&str> {
+        self.engine_defaults.get(engine)?.model.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// Default effort for `engine` (trimmed, non-empty).
+    pub fn default_effort(&self, engine: &str) -> Option<&str> {
+        self.engine_defaults.get(engine)?.effort.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
 }
 
 pub fn default_vault_rag_model() -> String {
@@ -453,6 +501,7 @@ impl Default for WorkbenchSettings {
             idle_nudge_prompt: default_idle_nudge_prompt(),
             idle_nudge_prompt_agy: default_idle_nudge_prompt_agy(),
             opencode_default_model: String::new(),
+            engine_defaults: BTreeMap::new(),
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
             dictation: DictationSettings::default(),
             vault_rag_enabled: true,
