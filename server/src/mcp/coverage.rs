@@ -18,6 +18,10 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
     ("POST /api/skills/refresh", "skills_refresh"),
     ("GET /api/skills/{id}", "skills_list"),
     ("GET /api/projects", "projects_list"),
+    ("GET /api/projects/{id}", "project_get"),
+    ("GET /api/hosts", "workbench_info"),
+    ("POST /api/hosts/{id}/health", "workbench_info"),
+    ("POST /api/hosts/{id}/scan", "projects_scan"),
     ("POST /api/projects", "projects_scan"),
     ("POST /api/projects/scan", "projects_scan"),
     ("GET /api/projects/{id}/git-status", "project_get"),
@@ -144,6 +148,10 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
 /// Routes deliberately not exposed over MCP, each with the reason.
 pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("GET /api/ping", "Lightweight mobile route-probing ping"),
+    ("PATCH /api/hosts/{id}", "UI-only machine settings (Settings > Machines): enable, workspace roots, parallel limit, default engine"),
+    ("GET /api/projects/{id}/git/overview", "UI-only git panel (hub-local)"),
+    ("GET /api/projects/{id}/git/diff", "UI-only git panel (hub-local)"),
+    ("POST /api/projects/{id}/git/op", "UI-only git panel actions (hub-local)"),
     ("GET /api/connection-info", "UI-only mobile QR pairing routes and bearer token"),
     ("GET /api/slack/workspaces", "UI-only Settings workspace picker"),
     ("GET /api/slack/directory", "UI-only Slack recipient picker cache"),
