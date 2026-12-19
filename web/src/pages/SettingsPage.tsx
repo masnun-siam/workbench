@@ -5,6 +5,7 @@ import Select from "../components/Select";
 import { AgentEndpointsCard } from "../components/AgentEndpointsCard";
 import { EngineDefaultsCard } from "../components/EngineDefaultsCard";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
+import { MachinesCard } from "../components/settings/MachinesCard";
 import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
 import {
@@ -21,6 +22,7 @@ import {
   NotebookPen,
   Plus,
   RefreshCw,
+  Server,
   Save,
   SlidersHorizontal,
   Smartphone,
@@ -106,6 +108,7 @@ function formatMb(bytes: number): string {
 type SectionId =
   | "general"
   | "agents"
+  | "machines"
   | "notes"
   | "assistant"
   | "automation"
@@ -137,6 +140,13 @@ const SECTIONS: SectionDef[] = [
     label: "Agents",
     icon: Bot,
     description: "OpenAI-compatible endpoints and models for the opencode agent.",
+    keys: [],
+  },
+  {
+    id: "machines",
+    label: "Machines",
+    icon: Server,
+    description: "Other computers that can run agents: health, folders to scan, parallel limit.",
     keys: [],
   },
   {
@@ -1354,6 +1364,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           </>
         );
       }
+
+      case "machines":
+        return <MachinesCard />;
 
       case "app-updates":
         return <AndroidUpdatesCard />;
