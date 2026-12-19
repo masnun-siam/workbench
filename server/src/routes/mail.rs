@@ -42,7 +42,17 @@ pub struct AccountsQuery {
 
 pub async fn list_accounts(Query(q): Query<AccountsQuery>) -> AppResult<Json<serde_json::Value>> {
     let refresh = q.refresh.as_deref().is_some_and(|v| !matches!(v, "" | "0" | "false"));
-    Ok(Json(svc::accounts(refresh).await?))
+    if !crate::services::amail::available() {
+        return Ok(Json(serde_json::json!({
+            "accounts": [], "fetched_at": null,
+            "available": false, "reason": crate::services::amail::MACOS_ONLY,
+        })));
+    }
+    let mut out = svc::accounts(refresh).await?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("available".into(), serde_json::json!(true));
+    }
+    Ok(Json(out))
 }
 
 pub async fn send_mail(State(state): State<AppState>, Json(req): Json<SendMailReq>) -> AppResult<Json<MailSendLogRecord>> {

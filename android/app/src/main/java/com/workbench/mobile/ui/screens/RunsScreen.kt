@@ -588,6 +588,7 @@ private fun SessionListCard(
                     if (repoName.isNotBlank()) {
                         MetaTag(text = repoName, color = Zinc400)
                     }
+                    run.hostName?.let { MetaTag(if (run.hostState == "offline") "$it (offline)" else it, if (run.hostState == "offline") Amber400 else Cyan400) }
                     run.issueNumber?.let { MetaTag("#$it", Emerald400) }
                     run.prNumber?.let { MetaTag("PR #$it", Indigo400) }
                 }
@@ -769,6 +770,7 @@ private fun RunDetailNativeView(
                             MetaTag(r.engine, when (r.engine) { "claude" -> Indigo400; "qwen" -> Cyan400; else -> Sky400 })
                             val repo = r.githubRepo?.substringAfterLast('/') ?: r.repoPath.substringAfterLast('/')
                             if (repo.isNotBlank()) MetaTag(repo, Zinc400)
+                            r.hostName?.let { MetaTag(if (r.hostState == "offline") "$it (offline)" else it, if (r.hostState == "offline") Amber400 else Cyan400) }
                         }
                     }
                 }

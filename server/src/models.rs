@@ -467,7 +467,13 @@ pub fn detect_obsidian_vault_path() -> String {
     let Some(home) = dirs::home_dir() else {
         return String::new();
     };
-    let obs_json = home.join("Library/Application Support/obsidian/obsidian.json");
+    let obs_json = [
+        home.join("Library/Application Support/obsidian/obsidian.json"),
+        home.join(".config/obsidian/obsidian.json"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .unwrap_or_default();
     let Ok(raw) = std::fs::read_to_string(obs_json) else {
         return String::new();
     };
@@ -600,6 +606,9 @@ pub struct CliToolStatus {
     /// Set when the binary was installed by Homebrew (resolved from its PATH symlink).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brew: Option<BrewPackage>,
+    /// Why the tool is unavailable on this host (e.g. "macOS only"); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
