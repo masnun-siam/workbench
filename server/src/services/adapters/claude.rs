@@ -6,6 +6,7 @@ use crate::{
     services::transcript,
 };
 
+use crate::services::hosts::{self, HostCtx};
 use super::{AgentAdapter, Capabilities, LaunchReq, NormalizedEvent, PollCtx, PollOutcome, ResumeReq, SkillDelivery};
 
 /// Claude Code: runs skills natively and appends JSONL to `~/.claude/projects/...`.
@@ -68,7 +69,11 @@ impl AgentAdapter for ClaudeAdapter {
         argv
     }
 
-    async fn transcript_end(&self, cwd: &str, session_id: &str) -> i64 {
+    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&HostCtx>) -> i64 {
+        if let Some(h) = host {
+            let path = transcript::claude_remote_transcript_path(&h.home, cwd, session_id);
+            return hosts::remote_file_len(&h.name, &path).await.map(|n| n as i64).unwrap_or(0);
+        }
         transcript::claude_transcript_path(cwd, session_id)
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len() as i64)
@@ -80,30 +85,49 @@ impl AgentAdapter for ClaudeAdapter {
         let run = ctx.run;
         let cursor = ctx.cursor;
         let Some(sid) = run.provider_session_id.as_deref() else { return Ok(None) };
-        let Some(path) = transcript::claude_transcript_path(&run.repo_path, sid) else { return Ok(None) };
-        let len = tokio::fs::metadata(&path).await?.len() as i64;
-        if len <= cursor {
-            return Ok(None);
-        }
-        use tokio::io::{AsyncReadExt, AsyncSeekExt};
-        let mut f = tokio::fs::File::open(&path).await?;
-        f.seek(std::io::SeekFrom::Start(cursor as u64)).await?;
-        let mut buf = Vec::with_capacity((len - cursor) as usize);
-        f.take((len - cursor) as u64).read_to_end(&mut buf).await?;
-        let Some(last_nl) = buf.iter().rposition(|b| *b == b'\n') else { return Ok(None) };
-        let complete = &buf[..=last_nl];
-        let mut events = Vec::new();
-        for line in complete.split(|b| *b == b'\n') {
-            let Ok(line) = std::str::from_utf8(line) else { continue };
-            if line.trim().is_empty() {
-                continue;
+        let buf = if let Some(h) = ctx.host {
+            let path = transcript::claude_remote_transcript_path(&h.home, &run.repo_path, sid);
+            match hosts::remote_read_bytes_from(&h.name, &path, cursor.max(0) as u64, REMOTE_READ_MAX).await {
+                Ok(b) => b,
+                // No file yet (the session has not written), or the machine is unreachable.
+                Err(_) => return Ok(None),
             }
-            if let Some(ev) = transcript::map_claude_line(line, ctx.sent_prompt) {
-                events.push((ev, Some(line.to_string())));
+        } else {
+            let Some(path) = transcript::claude_transcript_path(&run.repo_path, sid) else { return Ok(None) };
+            let len = tokio::fs::metadata(&path).await?.len() as i64;
+            if len <= cursor {
+                return Ok(None);
             }
-        }
-        Ok(Some(PollOutcome { session_id: None, events, cursor: cursor + complete.len() as i64 }))
+            use tokio::io::{AsyncReadExt, AsyncSeekExt};
+            let mut f = tokio::fs::File::open(&path).await?;
+            f.seek(std::io::SeekFrom::Start(cursor as u64)).await?;
+            let mut buf = Vec::with_capacity((len - cursor) as usize);
+            f.take((len - cursor) as u64).read_to_end(&mut buf).await?;
+            buf
+        };
+        Ok(outcome_from_bytes(&buf, cursor, ctx.sent_prompt))
     }
+}
+
+/// Most bytes read from a remote transcript per poll.
+const REMOTE_READ_MAX: usize = 4 * 1024 * 1024;
+
+/// Whole lines of `buf` (read from byte `cursor`) as events; the cursor moves past the last
+/// complete line only.
+fn outcome_from_bytes(buf: &[u8], cursor: i64, sent_prompt: &str) -> Option<PollOutcome> {
+    let last_nl = buf.iter().rposition(|b| *b == b'\n')?;
+    let complete = &buf[..=last_nl];
+    let mut events = Vec::new();
+    for line in complete.split(|b| *b == b'\n') {
+        let Ok(line) = std::str::from_utf8(line) else { continue };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(ev) = transcript::map_claude_line(line, sent_prompt) {
+            events.push((ev, Some(line.to_string())));
+        }
+    }
+    Some(PollOutcome { session_id: None, events, cursor: cursor + complete.len() as i64 })
 }
 
 /// `--model <id> --effort <v>` for whatever is set.
@@ -431,6 +455,40 @@ pub(crate) fn extract_ask_user_question(input: &Value) -> Option<PendingQuestion
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::hc_stub;
+
+    /// A run on a machine: new transcript bytes come over `hc exec`, only whole lines count, and
+    /// the cursor stops before a half-written line.
+    #[tokio::test]
+    async fn remote_poll_reads_whole_lines_through_hc() {
+        let _g = hc_stub::lock().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_string_lossy().to_string();
+        let repo = "/srv/code/app";
+        let file = std::path::PathBuf::from(transcript::claude_remote_transcript_path(&home, repo, "sid1"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let l1 = r#"{"type":"user","message":{"role":"user","content":"please add a test"}}"#;
+        let l2 = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#;
+        std::fs::write(&file, format!("{l1}\n{l2}\n{{\"type\":\"user\",\"mess")).unwrap();
+
+        let mut run = crate::services::runner::make_run_record(None, repo.into(), None, "t".into(), "p".into(), "claude".into(), "plan".into(), None, None, None, false);
+        run.provider_session_id = Some("sid1".into());
+        let host = HostCtx { id: "h1".into(), name: "testbox".into(), home };
+        let ctx = PollCtx { run: &run, cursor: 0, claimed: &[], sent_prompt: "p", host: Some(&host) };
+        let out = ClaudeAdapter.poll(&ctx).await.unwrap().unwrap();
+        assert_eq!(out.events.len(), 2);
+        assert_eq!(out.events[0].0.event_type, "user_reply");
+        assert_eq!(out.cursor, (l1.len() + l2.len() + 2) as i64);
+        // Nothing new: no outcome. The end of the file is where a resumed run starts.
+        let ctx = PollCtx { cursor: out.cursor, ..ctx };
+        assert!(ClaudeAdapter.poll(&ctx).await.unwrap().is_none());
+        let end = ClaudeAdapter.transcript_end(repo, "sid1", Some(&host)).await;
+        assert_eq!(end, std::fs::metadata(&file).unwrap().len() as i64);
+        // Other engines have no remote reader: terminal-only.
+        let q = crate::services::adapters::get("qwen").unwrap();
+        assert!(q.poll(&ctx).await.unwrap().is_none());
+        assert_eq!(q.transcript_end(repo, "s", Some(&host)).await, 0);
+    }
 
     #[test]
     fn model_and_effort_flags_go_before_the_prompt() {

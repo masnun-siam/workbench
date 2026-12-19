@@ -237,7 +237,10 @@ impl AgentAdapter for QwenAdapter {
 
     /// The session JSONL is the durable transcript: a resumed old run only adds what happens
     /// from here on (the events file of a new launch starts empty anyway).
-    async fn transcript_end(&self, cwd: &str, session_id: &str) -> i64 {
+    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
+        if host.is_some() {
+            return 0;
+        }
         session_transcript_path(cwd, session_id)
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len() as i64)
@@ -245,6 +248,9 @@ impl AgentAdapter for QwenAdapter {
     }
 
     async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>> {
+        if ctx.host.is_some() {
+            return Ok(None);
+        }
         let run = ctx.run;
         // Live channel: the dual-output events file of this launch. While it exists, it is the
         // single source: the session JSONL records the same turns, so reading both would

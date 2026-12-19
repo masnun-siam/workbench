@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -84,7 +84,7 @@ fn sh_quote(s: &str) -> String {
 }
 
 /// Writes `<dir>/launch.sh` (dir 0700, file 0700) that exports `env` and `exec`s `argv`.
-fn write_launch_script(dir: &Path, env: &[(String, String)], argv: &[String]) -> anyhow::Result<PathBuf> {
+pub fn write_launch_script(dir: &Path, env: &[(String, String)], argv: &[String]) -> anyhow::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
@@ -126,6 +126,12 @@ struct LocalPtySession {
     history: Arc<Mutex<Vec<u8>>>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A stub hc for the current test thread (see `services::hc_stub`); keeps other tests off it.
+    pub(crate) static TEST_HC: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 pub struct PtyManager {
     local_sessions: DashMap<String, Arc<LocalPtySession>>,
 }
@@ -138,6 +144,14 @@ impl PtyManager {
     }
 
     pub fn hc_bin() -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(p) = TEST_HC.with(|c| c.borrow().clone()) {
+            return Some(p);
+        }
+        // Tests (and unusual installs) point this at a stub or a specific hc.
+        if let Some(p) = std::env::var_os("WORKBENCH_HC_BIN").filter(|p| !p.is_empty()) {
+            return Some(PathBuf::from(p));
+        }
         if let Ok(out) = std::process::Command::new("which").arg("hc").output() {
             if out.status.success() {
                 let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -156,6 +170,12 @@ impl PtyManager {
     }
 
     pub async fn list_sessions(&self) -> Vec<PtySessionInfo> {
+        self.list_sessions_with_machines().await.0
+    }
+
+    /// Sessions of every machine (one `hc ls`: remote addresses are `<machine>/tN`) plus the
+    /// `machines` array of that response (`name -> state`); empty when hc could not be asked.
+    pub async fn list_sessions_with_machines(&self) -> (Vec<PtySessionInfo>, HashMap<String, String>) {
         if let Some(hc) = Self::hc_bin() {
             let all_fut = Command::new(&hc).args(["ls", "--json"]).output();
             let wb_fut = Command::new(&hc)
@@ -178,7 +198,7 @@ impl PtyManager {
                         for e in self.local_sessions.iter() {
                             list.push(e.value().info.clone());
                         }
-                        return list;
+                        return (list, parse_hc_ls_machines(&stdout));
                     }
                 }
             }
@@ -190,7 +210,7 @@ impl PtyManager {
             .map(|e| e.value().info.clone())
             .collect();
         items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        items
+        (items, HashMap::new())
     }
 
     pub async fn create_session(
@@ -201,9 +221,12 @@ impl PtyManager {
         cols: u16,
         rows: u16,
     ) -> anyhow::Result<PtySessionInfo> {
-        self.launch(cwd, PtyLaunch::for_command(command), name, cols, rows).await
+        self.launch(cwd, PtyLaunch::for_command(command), name, cols, rows, None).await
     }
 
+    /// Opens a terminal. `on`: the hc machine name to open it on (`hc run --on`); then `cwd` is
+    /// a path on that machine, and `launch.env` must be empty (the caller ships a launcher
+    /// script as the argv). A remote launch never falls back to a local PTY.
     pub async fn launch(
         &self,
         cwd: &str,
@@ -211,16 +234,22 @@ impl PtyManager {
         name: Option<&str>,
         cols: u16,
         rows: u16,
+        on: Option<&str>,
     ) -> anyhow::Result<PtySessionInfo> {
+        if on.is_some() && Self::hc_bin().is_none() {
+            anyhow::bail!("hc CLI not found: cannot launch on a remote machine");
+        }
         if let Some(hc) = Self::hc_bin() {
             let mut args = vec![
                 "run".to_string(),
                 "--bg".to_string(),
                 "--no-parent".to_string(),
                 "--outlive-parent".to_string(),
-                "--label".to_string(),
-                "workbench=true".to_string(),
             ];
+            if let Some(machine) = on {
+                args.extend(["--on".to_string(), machine.to_string()]);
+            }
+            args.extend(["--label".to_string(), "workbench=true".to_string()]);
             for (k, v) in &launch.labels {
                 args.push("--label".to_string());
                 args.push(format!("{k}={v}"));
@@ -236,7 +265,12 @@ impl PtyManager {
             if !launch.argv.is_empty() {
                 // `--` so flags in the agent's argv are not read as hc flags.
                 args.push("--".to_string());
-                args.extend(launch.argv_with_env()?);
+                if on.is_some() {
+                    anyhow::ensure!(launch.env.is_empty(), "a remote launch carries its environment in a launcher script");
+                    args.extend(launch.argv.clone());
+                } else {
+                    args.extend(launch.argv_with_env()?);
+                }
             }
 
             let out = Command::new(&hc).args(&args).output().await?;
@@ -618,6 +652,19 @@ fn extract_hc_addresses(stdout: &str) -> HashSet<String> {
         }
     }
     set
+}
+
+/// `name -> state` of the `machines` array of `hc ls --json`.
+pub fn parse_hc_ls_machines(stdout: &str) -> HashMap<String, String> {
+    serde_json::from_str::<Value>(stdout.trim())
+        .ok()
+        .and_then(|v| v.get("machines").and_then(|m| m.as_array()).cloned())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| Some((m.get("name")?.as_str()?.to_string(), m.get("state")?.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn parse_hc_ls_json(

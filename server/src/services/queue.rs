@@ -54,61 +54,90 @@ pub fn spawn_transcript_watcher(runner: Arc<RunManager>) {
     });
 }
 
+/// The first queued run (oldest first) that may start now: its machine has a free slot (the
+/// hub's limit is `settings.max_parallel`, a remote machine's `hosts.max_parallel`), a remote
+/// machine is enabled and connected, and its batch (if any) is under the batch cap.
+/// Candidates in `skip` (failed to start this tick) are passed over.
+pub(crate) async fn next_eligible(
+    pool: &SqlitePool,
+    runner: &Arc<RunManager>,
+    skip: &std::collections::HashSet<String>,
+) -> anyhow::Result<Option<RunRecord>> {
+    let settings = db::get_settings(pool).await?;
+    let local_cap = settings.max_parallel.max(1);
+    let queued: Vec<RunRecord> =
+        sqlx::query_as("SELECT * FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 100")
+            .fetch_all(pool)
+            .await?;
+    // Per machine: Some(cap) when it can take runs, None when it cannot (full or offline).
+    let mut slots: std::collections::HashMap<Option<String>, bool> = std::collections::HashMap::new();
+    for candidate in queued {
+        if skip.contains(&candidate.id) {
+            continue;
+        }
+        let has_slot = match slots.get(&candidate.host_id) {
+            Some(v) => *v,
+            None => {
+                let v = match candidate.host_id.as_deref() {
+                    None => runner.active_count_for(None).await < local_cap,
+                    Some(id) => match super::hosts::get_host(pool, id).await? {
+                        Some(h)
+                            if h.enabled != 0
+                                && super::hosts::host_view(Some(id)).1.as_deref() == Some("connected") =>
+                        {
+                            runner.active_count_for(Some(id)).await < h.max_parallel.max(1)
+                        }
+                        _ => false,
+                    },
+                };
+                slots.insert(candidate.host_id.clone(), v);
+                v
+            }
+        };
+        if !has_slot {
+            continue;
+        }
+        if let Some(batch_id) = candidate.batch_id.as_deref() {
+            let batch_cap: Option<(i64,)> =
+                sqlx::query_as("SELECT max_parallel FROM dispatch_batches WHERE id = ?")
+                    .bind(batch_id)
+                    .fetch_optional(pool)
+                    .await?;
+            let batch_running: (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM runs WHERE batch_id = ? AND mode NOT IN ('coordinator', 'proxy') AND (status = 'running'
+                 OR (status = 'interactive' AND COALESCE(activity, 'working') NOT IN ('done', 'idle')))",
+            )
+            .bind(batch_id)
+            .fetch_one(pool)
+            .await?;
+            if let Some((cap,)) = batch_cap {
+                if batch_running.0 >= cap.max(1) {
+                    continue;
+                }
+            }
+        }
+        return Ok(Some(candidate));
+    }
+    Ok(None)
+}
+
 pub async fn dispatch_next_eligible(
     pool: &SqlitePool,
     runner: &Arc<RunManager>,
 ) -> anyhow::Result<usize> {
-    let settings = db::get_settings(pool).await?;
-    let global_cap = settings.max_parallel.max(1);
     let mut started = 0usize;
+    let mut skip = std::collections::HashSet::new();
 
-    loop {
-        let active = runner.active_count().await;
-        if active >= global_cap {
-            break;
-        }
-
-        let queued: Vec<RunRecord> = sqlx::query_as(
-            "SELECT * FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10",
-        )
-        .fetch_all(pool)
-        .await?;
-
-        if queued.is_empty() {
-            break;
-        }
-
-        let mut picked_id: Option<String> = None;
-        for candidate in queued {
-            if let Some(batch_id) = candidate.batch_id.as_deref() {
-                let batch_cap: Option<(i64,)> =
-                    sqlx::query_as("SELECT max_parallel FROM dispatch_batches WHERE id = ?")
-                        .bind(batch_id)
-                        .fetch_optional(pool)
-                        .await?;
-                let batch_running: (i64,) = sqlx::query_as(
-                    "SELECT COUNT(*) FROM runs WHERE batch_id = ? AND mode NOT IN ('coordinator', 'proxy') AND (status = 'running'
-                     OR (status = 'interactive' AND COALESCE(activity, 'working') NOT IN ('done', 'idle')))",
-                )
-                .bind(batch_id)
-                .fetch_one(pool)
-                .await?;
-                if let Some((cap,)) = batch_cap {
-                    if batch_running.0 >= cap.max(1) {
-                        continue;
-                    }
-                }
+    while let Some(run) = next_eligible(pool, runner, &skip).await? {
+        match runner.start_run(&run.id).await {
+            Ok(()) => started += 1,
+            Err(err) => {
+                // A machine can drop between the check and the launch: leave the run queued
+                // for the next tick and let the others through.
+                tracing::warn!(run = %run.id, error = ?err, "queued run failed to start");
+                skip.insert(run.id);
             }
-            picked_id = Some(candidate.id);
-            break;
         }
-
-        let Some(run_id) = picked_id else {
-            break;
-        };
-
-        runner.start_run(&run_id).await?;
-        started += 1;
     }
 
     // Update dispatch_batches statuses from child run states

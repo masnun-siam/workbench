@@ -21,6 +21,9 @@ pub struct ProjectRecord {
     pub vibexp_project_id: Option<String>,
     #[sqlx(default)]
     pub cleanup_config_json: Option<String>,
+    /// Machine last used to launch a run of this project (hc machine id). None: the hub.
+    #[sqlx(default)]
+    pub default_host_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -59,7 +62,9 @@ pub struct DispatchBatchRecord {
     pub effort: Option<String>,
 }
 
+/// Serialized through the `Serialize` impl below, which adds `host_name` / `host_state`.
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(remote = "Self")]
 pub struct RunRecord {
     pub id: String,
     pub project_id: Option<String>,
@@ -119,6 +124,63 @@ pub struct RunRecord {
     /// 1 when the user pinned this run to keep it in the Active list and skip auto-end/cleanup.
     #[sqlx(default)]
     pub pinned: i64,
+    /// hc machine id the run lives on. None: the hub itself (`repo_path` is then a local path,
+    /// else a path on that machine).
+    #[sqlx(default)]
+    pub host_id: Option<String>,
+}
+
+impl Serialize for RunRecord {
+    /// The record plus `host_name` (null = hub) and `host_state` (`connected` | `offline`,
+    /// null = hub), resolved from the in-memory host table.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error;
+        let mut v = RunRecord::serialize(self, serde_json::value::Serializer).map_err(S::Error::custom)?;
+        let (name, state) = crate::services::hosts::host_view(self.host_id.as_deref());
+        if let Value::Object(m) = &mut v {
+            m.insert("host_name".into(), name.map(Value::String).unwrap_or(Value::Null));
+            m.insert("host_state".into(), state.map(Value::String).unwrap_or(Value::Null));
+        }
+        v.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RunRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RunRecord::deserialize(deserializer)
+    }
+}
+
+/// A machine the hub can run on (an hc machine). The hub itself is not a row.
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct HostRecord {
+    pub id: String,
+    pub name: String,
+    pub enabled: i64,
+    pub workspace_roots_json: String,
+    pub max_parallel: i64,
+    pub default_engine: Option<String>,
+    pub home: Option<String>,
+    pub os: Option<String>,
+    pub health_json: Option<String>,
+    pub last_seen_at: Option<String>,
+    pub last_scanned_at: Option<String>,
+    pub created_at: String,
+}
+
+impl HostRecord {
+    pub fn workspace_roots(&self) -> Vec<String> {
+        serde_json::from_str(&self.workspace_roots_json).unwrap_or_default()
+    }
+}
+
+/// Where a project lives on a machine (`path` is canonical, on that machine).
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ProjectLocation {
+    pub project_id: String,
+    pub host_id: String,
+    pub path: String,
+    pub last_scanned_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
