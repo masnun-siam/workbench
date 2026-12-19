@@ -28,6 +28,7 @@ async fn repo_for(state: &AppState, id: &str, requested: Option<&str>) -> AppRes
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    crate::services::projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
     project_summary::validate_repo_path(&proj, requested).map_err(|e| AppError::BadRequest(e.to_string()))
 }
 

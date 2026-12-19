@@ -214,6 +214,8 @@ pub struct HandoffReq {
     pub extra_instructions: Option<String>,
     #[serde(default)]
     pub launch: bool,
+    /// Machine to run on (id, hc name or `local`).
+    pub host: Option<String>,
 }
 
 pub async fn handoff_to_run(
@@ -241,6 +243,7 @@ pub async fn handoff_to_run(
         pr_number: None,
         queue: None,
         mode: None,
+        host: req.host,
     };
     let Json(run) = crate::routes::runs::create_run(State(state), Json(create_req)).await?;
     Ok(Json(json!({ "run": run })))
@@ -458,5 +461,9 @@ pub async fn mention_files(
         Some(r) => crate::services::mentions::suggest(r, &q.q, q.limit).await,
         None => Vec::new(),
     };
-    Ok(Json(json!({ "root": root.map(|r| r.to_string_lossy().to_string()), "files": files })))
+    Ok(Json(json!({
+        "root": root.as_ref().map(|r| r.display()),
+        "host_name": root.as_ref().and_then(|r| r.host_name()),
+        "files": files,
+    })))
 }

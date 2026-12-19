@@ -146,7 +146,7 @@ impl AttentionHub {
     /// Recomputes attention items (optionally forcing a passive refresh) and broadcasts updates.
     pub async fn refresh(&self, pool: &SqlitePool, force_passive: bool) -> anyhow::Result<AttentionSnapshot> {
         let projects: Vec<ProjectRecord> =
-            sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, name ASC")
+            sqlx::query_as("SELECT * FROM projects WHERE path NOT LIKE 'hc://%' ORDER BY pinned DESC, name ASC")
                 .fetch_all(pool)
                 .await
                 .unwrap_or_default();
@@ -264,7 +264,7 @@ impl AttentionHub {
 
     pub async fn list_with_snoozed(&self, pool: &SqlitePool) -> anyhow::Result<Vec<AttentionItem>> {
         let projects: Vec<ProjectRecord> =
-            sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, name ASC")
+            sqlx::query_as("SELECT * FROM projects WHERE path NOT LIKE 'hc://%' ORDER BY pinned DESC, name ASC")
                 .fetch_all(pool)
                 .await
                 .unwrap_or_default();

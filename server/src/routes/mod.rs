@@ -4,6 +4,7 @@ pub mod attention;
 pub mod dictation;
 pub mod frontdoor;
 pub mod git;
+pub mod hosts;
 pub mod jev;
 pub mod maintenance;
 pub mod mail;
@@ -106,8 +107,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/projects/scan", post(projects::scan_projects))
         .route(
             "/api/projects/{id}",
-            patch(projects::update_project).delete(projects::delete_project),
+            get(projects::get_project).patch(projects::update_project).delete(projects::delete_project),
         )
+        .route("/api/hosts", get(hosts::list_hosts))
+        .route("/api/hosts/{id}", patch(hosts::update_host))
+        .route("/api/hosts/{id}/health", post(hosts::check_host_health))
+        .route("/api/hosts/{id}/scan", post(hosts::scan_host))
         .route("/api/projects/{id}/git-status", get(projects::project_git_status))
         .route("/api/projects/{id}/summary", get(projects::project_summary))
         .route("/api/projects/{id}/epics", get(projects::project_epics))
@@ -398,6 +403,9 @@ fn decode_percent(input: &str) -> Option<String> {
 
 #[cfg(test)]
 mod api_change_tests;
+
+#[cfg(test)]
+mod multi_host_tests;
 
 #[cfg(test)]
 mod tests {

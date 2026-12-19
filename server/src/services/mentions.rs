@@ -18,7 +18,7 @@ use tokio::process::Command;
 use crate::{
     error::{AppError, AppResult},
     models::{ProjectRecord, RunRecord},
-    services::frontdoor,
+    services::{frontdoor, hosts::{self, HostCtx}},
     state::AppState,
 };
 
@@ -61,16 +61,64 @@ async fn load_project(state: &AppState, id: &str) -> AppResult<ProjectRecord> {
         .ok_or_else(|| AppError::NotFound("Project not found".into()))
 }
 
+/// Where `@` looks for files: a folder on the hub, or one on a machine.
+#[derive(Debug, Clone)]
+pub enum MentionRoot {
+    Local(PathBuf),
+    Remote { host: HostCtx, path: String },
+}
+
+impl MentionRoot {
+    /// The folder as shown to the UI (`root` of `GET /api/mentions/files`).
+    pub fn display(&self) -> String {
+        match self {
+            MentionRoot::Local(p) => p.to_string_lossy().into_owned(),
+            MentionRoot::Remote { path, .. } => path.clone(),
+        }
+    }
+    pub fn host_name(&self) -> Option<String> {
+        match self {
+            MentionRoot::Local(_) => None,
+            MentionRoot::Remote { host, .. } => Some(host.name.clone()),
+        }
+    }
+}
+
+/// The root of a run or project: a run on a machine searches there; a project searches its
+/// hub checkout, else (remote-only) its default / first machine location. A hub folder that is
+/// not there gives no root.
+async fn root_of(state: &AppState, run: Option<&RunRecord>, project: Option<&ProjectRecord>) -> Option<MentionRoot> {
+    if let Some(r) = run {
+        return match hosts::ctx_for(&state.pool, r.host_id.as_deref()).await {
+            Some(host) => Some(MentionRoot::Remote { host, path: r.repo_path.clone() }),
+            None if r.host_id.is_some() => None,
+            None => Some(PathBuf::from(&r.repo_path)).filter(|p| p.is_dir()).map(MentionRoot::Local),
+        };
+    }
+    let p = project?;
+    if !super::projects::is_remote_only(p) {
+        return Some(PathBuf::from(&p.path)).filter(|p| p.is_dir()).map(MentionRoot::Local);
+    }
+    let locs = hosts::project_locations(&state.pool, &p.id).await.ok()?;
+    let loc = locs
+        .iter()
+        .find(|l| p.default_host_id.as_deref() == Some(l.host_id.as_str()))
+        .or_else(|| locs.first())?;
+    let host = hosts::ctx_for(&state.pool, Some(&loc.host_id)).await?;
+    Some(MentionRoot::Remote { host, path: loc.path.clone() })
+}
+
 /// The folder `@` searches: the run's working directory, else the project's folder.
-pub async fn resolve_root(state: &AppState, run_id: Option<&str>, project_id: Option<&str>) -> AppResult<Option<PathBuf>> {
-    let dir = if let Some(id) = run_id.filter(|s| !s.is_empty()) {
-        Some(load_run(state, id).await?.repo_path)
-    } else if let Some(id) = project_id.filter(|s| !s.is_empty()) {
-        Some(load_project(state, id).await?.path)
-    } else {
-        None
-    };
-    Ok(dir.map(PathBuf::from).filter(|p| p.is_dir()))
+pub async fn resolve_root(state: &AppState, run_id: Option<&str>, project_id: Option<&str>) -> AppResult<Option<MentionRoot>> {
+    if let Some(id) = run_id.filter(|s| !s.is_empty()) {
+        let run = load_run(state, id).await?;
+        return Ok(root_of(state, Some(&run), None).await);
+    }
+    if let Some(id) = project_id.filter(|s| !s.is_empty()) {
+        let proj = load_project(state, id).await?;
+        return Ok(root_of(state, None, Some(&proj)).await);
+    }
+    Ok(None)
 }
 
 // ---------------------------------------------------------------------------
@@ -215,9 +263,51 @@ pub fn rank(entries: Vec<MentionFile>, query: &str, limit: usize) -> Vec<Mention
     scored.into_iter().take(limit).map(|(_, e)| e).collect()
 }
 
-pub async fn suggest(root: &Path, query: &str, limit: Option<usize>) -> Vec<MentionFile> {
-    let all = with_dirs(list_all(root).await);
-    rank(all, query, limit.unwrap_or(MAX_RESULTS).clamp(1, 200))
+pub async fn suggest(root: &MentionRoot, query: &str, limit: Option<usize>) -> Vec<MentionFile> {
+    let files = match root {
+        MentionRoot::Local(p) => list_all(p).await,
+        MentionRoot::Remote { host, path } => list_remote(host, path).await,
+    };
+    rank(with_dirs(files), query, limit.unwrap_or(MAX_RESULTS).clamp(1, 200))
+}
+
+/// How long a machine's file list is reused (one SSH round trip per listing).
+const REMOTE_LIST_TTL: Duration = Duration::from_secs(30);
+
+fn remote_cache() -> &'static dashmap::DashMap<(String, String), (std::time::Instant, Vec<String>)> {
+    static C: std::sync::OnceLock<dashmap::DashMap<(String, String), (std::time::Instant, Vec<String>)>> = std::sync::OnceLock::new();
+    C.get_or_init(dashmap::DashMap::new)
+}
+
+/// Files of a folder on a machine: `git ls-files`, else a shallow `find`; cached 30s per
+/// (machine, folder).
+async fn list_remote(host: &HostCtx, path: &str) -> Vec<String> {
+    let key = (host.id.clone(), path.to_string());
+    if let Some(hit) = remote_cache().get(&key) {
+        if hit.0.elapsed() < REMOTE_LIST_TTL {
+            return hit.1.clone();
+        }
+    }
+    let git = hosts::remote_exec(&host.name, Some(path), &["git", "ls-files"], 20).await;
+    let text = match git {
+        Ok(o) if o.ok() => Some(o.text()),
+        _ => hosts::remote_exec(&host.name, Some(path), &["find", ".", "-maxdepth", "4", "-type", "f"], 20)
+            .await
+            .ok()
+            .filter(|o| o.ok())
+            .map(|o| o.text()),
+    };
+    let mut files: Vec<String> = text
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().trim_start_matches("./").to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    files.sort();
+    files.dedup();
+    files.truncate(MAX_LISTED);
+    remote_cache().insert(key, (std::time::Instant::now(), files.clone()));
+    files
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +519,87 @@ pub fn file_blocks(root: &Path, files: &[String]) -> AppResult<String> {
     Ok(out.trim_end().to_string())
 }
 
+/// `rel` as a path under a remote root: no absolute paths, no `..`.
+fn remote_rel(rel: &str) -> AppResult<String> {
+    let rel = rel.trim().trim_start_matches("./").trim_end_matches('/');
+    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|c| c == "..") {
+        return Err(AppError::BadRequest(format!("Invalid file reference '{rel}'")));
+    }
+    Ok(rel.to_string())
+}
+
+/// Referenced files of a folder on a machine as text blocks (same caps as `file_blocks`),
+/// read with `hc file read`.
+pub async fn file_blocks_remote(host: &HostCtx, root: &str, files: &[String]) -> AppResult<String> {
+    let mut out = String::new();
+    let mut total = 0usize;
+    let mut seen = std::collections::HashSet::new();
+    for raw in files {
+        let rel = remote_rel(raw)?;
+        if !seen.insert(rel.clone()) {
+            continue;
+        }
+        let full = format!("{}/{rel}", root.trim_end_matches('/'));
+        // D<newline>listing for a folder, F for a file, N for nothing.
+        let probe = "if [ -d \"$1\" ]; then echo D; ls -1Ap -- \"$1\"; elif [ -f \"$1\" ]; then echo F; else echo N; fi";
+        let kind = hosts::remote_exec(&host.name, Some(root), &["sh", "-c", probe, "sh", &rel], 20)
+            .await
+            .map_err(|e| AppError::BadGateway(e.to_string()))?
+            .text();
+        let mut lines = kind.lines();
+        match lines.next() {
+            Some("D") => {
+                let mut names: Vec<String> = lines.map(String::from).collect();
+                names.sort();
+                let more = names.len().saturating_sub(MAX_DIR_ENTRIES);
+                names.truncate(MAX_DIR_ENTRIES);
+                out.push_str(&format!("--- folder: {rel}/ ---\n{}\n", names.join("\n")));
+                if more > 0 {
+                    out.push_str(&format!("[… {more} more entries]\n"));
+                }
+                out.push_str("--- end folder ---\n\n");
+            }
+            Some("F") => {
+                let budget = MAX_FILE_BYTES.min(MAX_FILES_BYTES.saturating_sub(total));
+                if budget == 0 {
+                    out.push_str(&format!("--- file: {rel} (left out: total size cap reached) ---\n\n"));
+                    continue;
+                }
+                let bytes = hosts::remote_read_file(&host.name, &full, budget + 1)
+                    .await
+                    .map_err(|e| AppError::BadGateway(e.to_string()))?;
+                out.push_str(&render_file_block(&rel, &bytes, budget, &mut total));
+            }
+            _ => out.push_str(&format!("--- @{rel}: no such file in the project (maybe not a file reference) ---\n\n")),
+        }
+    }
+    Ok(out.trim_end().to_string())
+}
+
+/// One `--- file: … ---` block of `bytes` within `budget`; adds the bytes used to `total`.
+fn render_file_block(rel: &str, bytes: &[u8], budget: usize, total: &mut usize) -> String {
+    if bytes.iter().take(8000).any(|b| *b == 0) {
+        return format!("--- file: {rel} (binary, {} bytes; contents left out) ---\n\n", bytes.len());
+    }
+    let cut = bytes.len() > budget;
+    let mut end = bytes.len().min(budget);
+    while end > 0 && end < bytes.len() && (bytes[end] & 0xC0) == 0x80 {
+        end -= 1;
+    }
+    let text = String::from_utf8_lossy(&bytes[..end]);
+    *total += end;
+    let note = if cut { format!(" (cut to the first {end} bytes)") } else { String::new() };
+    format!("--- file: {rel}{note} ---\n{text}\n--- end file ---\n\n")
+}
+
+/// Referenced files of any root as text blocks.
+pub async fn file_blocks_for(root: &MentionRoot, files: &[String]) -> AppResult<String> {
+    match root {
+        MentionRoot::Local(p) => file_blocks(p, files),
+        MentionRoot::Remote { host, path } => file_blocks_remote(host, path, files).await,
+    }
+}
+
 /// What frontdoor receives on top of the user's words.
 fn build_extra(run: Option<&RunRecord>, project: Option<&ProjectRecord>, output: &str, files: &str) -> String {
     let mut s = String::new();
@@ -482,12 +653,15 @@ pub async fn send_to_frontdoor(state: &AppState, req: FrontdoorMentionReq) -> Ap
         None => None,
     };
     let root = match &run {
-        Some(r) => Some(PathBuf::from(&r.repo_path)),
-        None => project.as_ref().map(|p| PathBuf::from(&p.path)),
+        Some(r) => root_of(state, Some(r), None).await,
+        None => match project.as_ref() {
+            Some(p) => root_of(state, None, Some(p)).await,
+            None => None,
+        },
     };
     let files = match (&root, req.files.is_empty()) {
         (_, true) => String::new(),
-        (Some(root), false) => file_blocks(root, &req.files)?,
+        (Some(root), false) => file_blocks_for(root, &req.files).await?,
         (None, false) => return Err(AppError::BadRequest("Pick a project to reference files".into())),
     };
     let output = match &run {

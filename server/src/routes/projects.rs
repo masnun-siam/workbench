@@ -43,6 +43,9 @@ pub struct UpdateProjectReq {
 #[derive(Debug, Deserialize)]
 pub struct ScanReq {
     pub roots: Option<Vec<String>>,
+    /// Also scan the workspace roots of every enabled, connected machine.
+    #[serde(default)]
+    pub include_hosts: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,32 +79,53 @@ pub struct ProjectView {
     /// Id of another project on the same GitHub repository (FR-21).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duplicate_of: Option<String>,
+    /// Where the project exists: the hub first (unless remote-only), then each machine.
+    pub locations: Vec<crate::services::hosts::LocationView>,
 }
 
 pub async fn list_projects(State(state): State<AppState>) -> AppResult<Json<Vec<ProjectView>>> {
     let rows = projects::list_projects(&state.pool).await?;
     let mut dups = projects::duplicate_map(&rows);
-    Ok(Json(
-        rows.into_iter()
-            .map(|p| {
-                let duplicate_of = dups.remove(&p.id);
-                ProjectView { project: p, duplicate_of }
-            })
-            .collect(),
-    ))
+    let mut out = Vec::with_capacity(rows.len());
+    for p in rows {
+        let duplicate_of = dups.remove(&p.id);
+        let locations = crate::services::hosts::locations_view(&state.pool, &p).await;
+        out.push(ProjectView { project: p, duplicate_of, locations });
+    }
+    Ok(Json(out))
+}
+
+/// One project with its `locations` (the list item shape).
+pub async fn get_project(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<ProjectView>> {
+    let rows = projects::list_projects(&state.pool).await?;
+    let mut dups = projects::duplicate_map(&rows);
+    let p = rows.into_iter().find(|p| p.id == id).ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    let duplicate_of = dups.remove(&p.id);
+    let locations = crate::services::hosts::locations_view(&state.pool, &p).await;
+    Ok(Json(ProjectView { project: p, duplicate_of, locations }))
 }
 
 pub async fn scan_projects(
     State(state): State<AppState>,
     body: Option<Json<ScanReq>>,
 ) -> AppResult<Json<Vec<ProjectRecord>>> {
-    let roots = match body.and_then(|b| b.0.roots) {
+    let (req_roots, include_hosts) = match body {
+        Some(Json(b)) => (b.roots, b.include_hosts),
+        None => (None, false),
+    };
+    let roots = match req_roots {
         Some(r) if !r.is_empty() => r,
         _ => db::get_settings(&state.pool).await?.workspace_roots,
     };
 
     let discovered = projects::scan_workspace_roots(&roots);
-    let rows = projects::upsert_discovered_projects(&state.pool, discovered).await?;
+    let mut rows = projects::upsert_discovered_projects(&state.pool, discovered).await?;
+    if include_hosts {
+        crate::routes::hosts::scan_all_hosts(&state.pool).await;
+        rows = sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, LOWER(name) ASC")
+            .fetch_all(&state.pool)
+            .await?;
+    }
     Ok(Json(rows))
 }
 
@@ -227,6 +251,7 @@ pub async fn project_git_status(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
 
     let path = PathBuf::from(&proj.path);
     if !path.is_dir() {
@@ -456,6 +481,7 @@ pub async fn project_flow_context(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
     // Re-read the map from disk: onboarding may have rewritten it since the last scan.
     let path = PathBuf::from(&proj.path);
     let live = std::fs::read_to_string(path.join(".blubird/repos.json")).ok();
@@ -558,6 +584,7 @@ pub async fn project_summary(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
 
     let resolved = project_summary::resolve_project_repos(&proj);
     let repo_paths: Vec<String> = resolved.iter().map(|r| r.path.clone()).collect();
@@ -685,6 +712,7 @@ pub async fn project_git_action(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
 
     let repo_path = project_summary::validate_repo_path(&proj, req.repo_path.as_deref())
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
@@ -725,6 +753,7 @@ pub async fn project_cleanup_preview(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
 
     let preview = project_summary::preview_cleanup(&proj).await;
     Ok(Json(preview))
@@ -740,6 +769,7 @@ pub async fn project_cleanup_run(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
 
     let res = project_summary::run_cleanup(&proj, req).await;
     Ok(Json(res))
@@ -776,6 +806,7 @@ mod tests {
             vibexp_team_id: None,
             vibexp_project_id: None,
             cleanup_config_json: None,
+            default_host_id: None,
         }
     }
 

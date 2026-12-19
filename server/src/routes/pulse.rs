@@ -135,7 +135,7 @@ async fn compute_pulse(
     let project_id = project_id.map(str::trim).filter(|p| !p.is_empty());
 
     let all_projects: Vec<ProjectRecord> =
-        sqlx::query_as("SELECT * FROM projects ORDER BY pinned DESC, name ASC")
+        sqlx::query_as("SELECT * FROM projects WHERE path NOT LIKE 'hc://%' ORDER BY pinned DESC, name ASC")
             .fetch_all(&state.pool)
             .await?;
     let proj_names: HashMap<String, String> = all_projects
