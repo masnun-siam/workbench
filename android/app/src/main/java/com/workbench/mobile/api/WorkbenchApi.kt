@@ -783,7 +783,9 @@ data class RunRecord(
     @SerialName("exit_code") val exitCode: Int? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("pty_session_id") val ptySessionId: String? = null,
-    val activity: String? = null
+    val activity: String? = null,
+    @SerialName("host_name") val hostName: String? = null,
+    @SerialName("host_state") val hostState: String? = null
 )
 
 @Serializable
