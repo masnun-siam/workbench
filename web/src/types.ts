@@ -87,6 +87,8 @@ export interface CliToolStatus {
   available: boolean;
   path?: string | null;
   version?: string | null;
+  /** Why the tool cannot be used on this hub, e.g. "macOS only" (not counted as missing). */
+  reason?: string | null;
   /** Present when Homebrew installed the binary. */
   brew?: BrewPackage | null;
 }
@@ -908,7 +910,10 @@ export interface MailAccount {
 
 export interface MailAccountsResp {
   accounts: MailAccount[];
-  fetched_at: string;
+  fetched_at: string | null;
+  /** false on a hub where Apple Mail cannot run (non-macOS); `reason` says why. */
+  available?: boolean;
+  reason?: string | null;
 }
 
 export interface MailSendLog {

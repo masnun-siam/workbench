@@ -1435,6 +1435,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                               </span>
                             ) : t.available ? (
                               version && <span className="font-mono text-fg-muted">{version}</span>
+                            ) : t.reason ? (
+                              <span className="text-fg-muted">{t.reason}</span>
                             ) : (
                               <span className="text-danger">Missing</span>
                             )}
