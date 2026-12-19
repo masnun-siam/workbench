@@ -42,6 +42,8 @@ import {
   type RecentPromptRecord,
 } from "../lib/quickPromptDraft";
 import { useQuickPromptLaunch } from "../lib/useQuickPromptLaunch";
+import { useLaunchHost } from "../lib/hosts";
+import { HostPicker } from "./HostPicker";
 import type { Engine, PermissionMode, PinnedAction, ProjectRecord, SkillSummary } from "../types";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
 import { Dialog, useDialogLayer } from "./ui/Dialog";
@@ -198,6 +200,7 @@ export function QuickPromptModal({
     () => projects.find((p) => p.id === effectiveProjectId) ?? null,
     [projects, effectiveProjectId],
   );
+  const launchHost = useLaunchHost(homeDir ? null : activeProject, agent.engine);
   const isOverridden =
     !homeDir && projectIdOverride !== undefined && projectIdOverride !== (globalProjectId || null);
 
@@ -258,6 +261,7 @@ export function QuickPromptModal({
       skill,
       projectId: effectiveProjectId,
       homeDir,
+      host: launchHost.host,
       engine,
       ...choiceFields(agent),
       permissionMode,
@@ -626,6 +630,8 @@ export function QuickPromptModal({
                 </div>
               )}
             </div>
+
+            <HostPicker launch={launchHost} compact />
 
             {/* Permission mode pill */}
             <div className="relative">

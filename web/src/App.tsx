@@ -1640,6 +1640,7 @@ function AppShell() {
         onOpenRunsTab={() => setTab("runs")}
         onOpenSlack={() => setTab("slack")}
         onToast={showGlobalToast}
+        runs={runs}
       />
 
       <ConnectMobileModal

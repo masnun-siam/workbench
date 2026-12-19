@@ -25,6 +25,8 @@ import type {
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { mentionsFrontdoor } from "../lib/mentions";
 import { AgentPicker } from "../components/AgentPicker";
+import { HostPicker } from "../components/HostPicker";
+import { useLaunchHost } from "../lib/hosts";
 import { choiceFields, type AgentChoice } from "../lib/agents";
 import { useQuickPromptLaunch } from "../lib/useQuickPromptLaunch";
 import { ShortcutKbd } from "../components/ui/Kbd";
@@ -131,6 +133,7 @@ export function CommandCenterPage({
   const [permissionMode, setPermissionMode] =
     useState<PermissionMode>(defaultPermissionMode);
   const { launching, launchError, launchPrompt } = useQuickPromptLaunch(projects);
+  const launchHost = useLaunchHost(homeDir ? null : projects.find((p) => p.id === projectId), engine);
   const userTouchedEngineRef = useRef(false);
   const userTouchedPermRef = useRef(false);
 
@@ -165,6 +168,7 @@ export function CommandCenterPage({
       skill: promptSkill,
       projectId: projectId || null,
       homeDir,
+      host: launchHost.host,
       engine,
       ...choiceFields(agent),
       permissionMode,
@@ -316,6 +320,7 @@ export function CommandCenterPage({
                 }}
               />
             </Field>
+            <HostPicker launch={launchHost} className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto" />
             <Field label="Permission mode" className="min-w-0 basis-[calc(50%-0.25rem)] sm:basis-auto">
               <PermissionModeSelect
                 aria-label={`Permission mode: ${permissionModeInfo(permissionMode)?.label ?? permissionMode}`}

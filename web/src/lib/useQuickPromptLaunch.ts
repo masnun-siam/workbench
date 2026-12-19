@@ -17,6 +17,8 @@ export interface QuickPromptLaunchInput {
   skill: SkillSummary | null;
   projectId: string | null;
   homeDir: boolean;
+  /** Machine id; omitted = the project default. */
+  host?: string;
   engine: Engine;
   model?: string;
   effort?: string;
@@ -116,6 +118,7 @@ export function useQuickPromptLaunch(projects: ProjectRecord[]) {
                     : {}
                   : { ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}) }),
                 permission_mode: input.permissionMode,
+                ...(input.host && !input.homeDir ? { host: input.host } : {}),
               });
               await qc.invalidateQueries({ queryKey: ["runs"] });
               return created;
