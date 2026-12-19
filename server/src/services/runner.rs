@@ -145,6 +145,10 @@ impl RunManager {
         use crate::services::hosts;
         let Some(id) = run.host_id.as_deref().filter(|s| !s.is_empty()) else { return Ok(None) };
         let rec = hosts::get_host(&self.pool, id).await?.ok_or_else(|| anyhow::anyhow!("The machine of this run is no longer known"))?;
+        // A terminal on an offline machine is out of sight, not gone: never relaunch over it.
+        if hosts::host_view(Some(id)).1.as_deref() != Some("connected") {
+            anyhow::bail!("{} is offline", rec.name);
+        }
         let mut home = rec.home.clone().unwrap_or_default();
         if home.is_empty() {
             home = hosts::refresh_health(&self.pool, &rec, "connected").await.home.unwrap_or_default();
