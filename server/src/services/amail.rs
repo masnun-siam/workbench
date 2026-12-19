@@ -217,8 +217,19 @@ fn check_schema(v: Value) -> R<Value> {
     }
 }
 
+/// Why Apple Mail is off on this host (reported as `reason` next to `available: false`).
+pub const MACOS_ONLY: &str = "macOS only";
+
+/// Apple Mail (osascript) exists only on macOS.
+pub fn available() -> bool {
+    cfg!(target_os = "macos")
+}
+
 /// Runs `amail <args> --json`.
 pub async fn run(args: Vec<String>) -> R<Value> {
+    if !available() {
+        return Err(format!("Apple Mail is unavailable: {MACOS_ONLY}"));
+    }
     run_program("amail", args).await
 }
 

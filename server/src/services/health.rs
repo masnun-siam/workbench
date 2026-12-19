@@ -168,6 +168,16 @@ fn brew_package(canonical: &str) -> Option<BrewPackage> {
 }
 
 async fn probe_tool(name: &str) -> CliToolStatus {
+    if name == "amail" && !super::amail::available() {
+        return CliToolStatus {
+            name: name.to_string(),
+            available: false,
+            path: None,
+            version: None,
+            brew: None,
+            reason: Some(super::amail::MACOS_ONLY.to_string()),
+        };
+    }
     let which_out = Command::new("which").arg(name).output().await;
     let path = match which_out {
         Ok(o) if o.status.success() => {
@@ -188,6 +198,7 @@ async fn probe_tool(name: &str) -> CliToolStatus {
             path: None,
             version: None,
             brew: None,
+            reason: None,
         };
     };
 
@@ -216,6 +227,7 @@ async fn probe_tool(name: &str) -> CliToolStatus {
         path: Some(path),
         version,
         brew,
+        reason: None,
     }
 }
 
