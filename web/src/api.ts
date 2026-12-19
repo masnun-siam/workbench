@@ -1,4 +1,7 @@
 import type {
+  HostRecord,
+  HostHealth,
+  HostScanResult,
   SlackSweepResp,
   AttentionSnapshot,
   GlobalSearchResult,
@@ -391,7 +394,7 @@ export const api = {
     const sp = new URLSearchParams({ q });
     if (scope.run_id) sp.set("run_id", scope.run_id);
     if (scope.project_id) sp.set("project_id", scope.project_id);
-    return req<{ root: string | null; files: MentionFile[] }>(`/api/mentions/files?${sp}`, { signal });
+    return req<{ root: string | null; host_name?: string | null; files: MentionFile[] }>(`/api/mentions/files?${sp}`, { signal });
   },
   frontdoorCancel: (id: string) =>
     req<unknown>(`/api/frontdoor/chats/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
@@ -491,11 +494,21 @@ export const api = {
   },
 
   listProjects: () => req<ProjectRecord[]>("/api/projects"),
-  scanProjects: (roots?: string[]) =>
+  scanProjects: (roots?: string[], opts?: { includeHosts?: boolean }) =>
     req<ProjectRecord[]>("/api/projects/scan", {
       method: "POST",
-      body: JSON.stringify({ roots }),
+      body: JSON.stringify({ roots, ...(opts?.includeHosts ? { include_hosts: true } : {}) }),
     }),
+  listHosts: () => req<HostRecord[]>("/api/hosts"),
+  updateHost: (
+    id: string,
+    body: { enabled?: boolean; workspace_roots?: string[]; max_parallel?: number; default_engine?: string },
+  ) =>
+    req<HostRecord>(`/api/hosts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  checkHostHealth: (id: string) =>
+    req<HostHealth>(`/api/hosts/${encodeURIComponent(id)}/health`, { method: "POST" }),
+  scanHost: (id: string) =>
+    req<HostScanResult>(`/api/hosts/${encodeURIComponent(id)}/scan`, { method: "POST" }),
   createProject: (body: { name?: string; path: string; github_repo?: string }) =>
     req<ProjectRecord>("/api/projects", {
       method: "POST",
@@ -718,9 +731,12 @@ export const api = {
       method: "DELETE",
     }),
 
-  listRuns: (status?: string) => {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
-    return req<RunRecord[]>(`/api/runs${qs}`);
+  listRuns: (status?: string, host?: string) => {
+    const sp = new URLSearchParams();
+    if (status) sp.set("status", status);
+    if (host) sp.set("host", host);
+    const qs = sp.toString();
+    return req<RunRecord[]>(`/api/runs${qs ? `?${qs}` : ""}`);
   },
   /** Runs launched for PRs of one repo (optionally one PR). */
   listPrRuns: (githubRepo: string, prNumber?: number) => {
@@ -753,6 +769,8 @@ export const api = {
     issue_number?: number;
     github_repo?: string;
     pr_number?: number;
+    /** Machine id, hc name or "local". Omitted = the project's default. */
+    host?: string;
   }) =>
     req<RunRecord>("/api/runs", {
       method: "POST",
@@ -808,6 +826,8 @@ export const api = {
     issues: { number: number; title?: string; github_repo: string }[];
     /** Skip the jev readiness gate for implement-issue. */
     force?: boolean;
+    /** Machine id, hc name or "local". */
+    host?: string;
   }) =>
     req<{ batch_id: string; runs: RunRecord[] }>("/api/dispatch/batch", {
       method: "POST",

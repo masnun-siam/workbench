@@ -5,6 +5,7 @@ import type {
   AttentionStreamEvent,
   DictationStatusResponse,
   HealthResponse,
+  HostRecord,
   PinnedAction,
   ProjectRecord,
   PtySessionInfo,
@@ -69,6 +70,8 @@ export const projects: ProjectRecord[] = [
     discovered_auto: 1,
     pinned: 1,
     created_at: FIXED_TIME,
+    locations: [{ host_id: "local", host_name: null, path: "/home/dev/projects/workbench", last_scanned_at: FIXED_TIME }],
+    default_host_id: null,
   },
   {
     id: "proj-api",
@@ -81,6 +84,55 @@ export const projects: ProjectRecord[] = [
     discovered_auto: 1,
     pinned: 0,
     created_at: FIXED_TIME,
+    // On the hub and on homelab: the launch surfaces show the machine picker for it.
+    locations: [
+      { host_id: "local", host_name: null, path: "/home/dev/projects/api-service", last_scanned_at: FIXED_TIME },
+      { host_id: "host-homelab", host_name: "homelab", path: "/home/dev/api-service", last_scanned_at: FIXED_TIME },
+    ],
+    default_host_id: "local",
+  },
+];
+
+/** `GET /api/hosts`: the hub first, then one healthy machine. */
+export const hosts: HostRecord[] = [
+  {
+    id: "local",
+    name: "This machine",
+    state: "connected",
+    enabled: true,
+    workspace_roots: ["/home/dev/projects"],
+    max_parallel: 3,
+    default_engine: null,
+    os: "darwin",
+    home: "/home/dev",
+    health: null,
+    last_seen_at: null,
+    last_scanned_at: null,
+    removed: false,
+  },
+  {
+    id: "host-homelab",
+    name: "homelab",
+    state: "connected",
+    enabled: true,
+    workspace_roots: ["/home/dev"],
+    max_parallel: 2,
+    default_engine: "claude",
+    os: "linux",
+    home: "/home/dev",
+    health: {
+      state: "connected",
+      reachable: true,
+      home: "/home/dev",
+      os: "linux",
+      tools: { claude: true, gh: false, git: true, opencode: false, agy: false, qwen: false, hc: true },
+      claude_logged_in: true,
+      skills_dir: true,
+      checked_at: FIXED_TIME,
+    },
+    last_seen_at: FIXED_TIME,
+    last_scanned_at: FIXED_TIME,
+    removed: false,
   },
 ];
 
@@ -138,6 +190,9 @@ const baseRun = {
   activity: null,
   pr_number: null,
   jev_health: null,
+  host_id: null,
+  host_name: null,
+  host_state: null,
 } as const;
 
 export const runs: RunRecord[] = [
@@ -265,6 +320,7 @@ export const shellFixtures = {
   "GET /api/agents": agents,
   "GET /api/engines/*/models": engineModels,
   "GET /api/projects": projects,
+  "GET /api/hosts": hosts,
   "GET /api/skills": skills,
   "GET /api/pinned-actions": pinnedActions,
   "GET /api/runs": runs,
