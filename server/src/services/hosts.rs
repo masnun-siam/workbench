@@ -642,7 +642,13 @@ pub fn match_hit<'a>(projects: &'a [ProjectRecord], hit: &ScanHit) -> Option<&'a
             })
             .collect(),
     };
-    candidates.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+    // A project with a real local checkout beats a remote-only (`hc://`) one, then earliest.
+    candidates.sort_by(|a, b| {
+        a.path.starts_with("hc://")
+            .cmp(&b.path.starts_with("hc://"))
+            .then_with(|| a.created_at.cmp(&b.created_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
     candidates.into_iter().next()
 }
 
@@ -697,12 +703,25 @@ pub async fn apply_scan(pool: &SqlitePool, host: &HostRecord, hits: &[ScanHit], 
         sqlx::query_as("SELECT * FROM project_locations WHERE host_id = ?").bind(&host.id).fetch_all(pool).await?;
     let mut summary = ScanSummary { roots, found: hits.len(), ..Default::default() };
     let mut seen: HashSet<String> = HashSet::new();
+    let mut folded: HashSet<String> = HashSet::new();
     for hit in hits {
         let by_path = known.iter().find(|l| l.path == hit.path).map(|l| l.project_id.clone());
         let synthetic = remote_only_path(&host.id, &hit.path);
-        let project_id = match by_path.or_else(|| projects.iter().find(|p| p.path == synthetic).map(|p| p.id.clone())) {
-            Some(id) => Some(id),
-            None => match_hit(&projects, hit).map(|p| p.id.clone()),
+        let current = by_path.or_else(|| projects.iter().find(|p| p.path == synthetic).map(|p| p.id.clone()));
+        let matched = match_hit(&projects, hit).map(|p| (p.id.clone(), p.path.starts_with("hc://")));
+        let current_is_remote_only =
+            current.as_deref().is_some_and(|id| projects.iter().any(|p| p.id == id && p.path.starts_with("hc://")));
+        let project_id = match (current, matched) {
+            // A remote-only project whose repo now also has a real checkout (e.g. the hub scanned
+            // after the machine): fold it into that project, runs included.
+            (Some(cur), Some((real, false))) if current_is_remote_only && cur != real => {
+                sqlx::query("UPDATE runs SET project_id = ? WHERE project_id = ?").bind(&real).bind(&cur).execute(pool).await?;
+                sqlx::query("DELETE FROM project_locations WHERE project_id = ? AND host_id = ?").bind(&cur).bind(&host.id).execute(pool).await?;
+                folded.insert(cur);
+                Some(real)
+            }
+            (Some(cur), _) => Some(cur),
+            (None, m) => m.map(|(id, _)| id),
         };
         let project_id = match project_id {
             Some(id) if !seen.contains(&id) => {
@@ -744,7 +763,7 @@ pub async fn apply_scan(pool: &SqlitePool, host: &HostRecord, hits: &[ScanHit], 
         .await?;
     }
     for l in known {
-        if !seen.contains(&l.project_id) {
+        if !seen.contains(&l.project_id) && !folded.contains(&l.project_id) {
             sqlx::query("DELETE FROM project_locations WHERE project_id = ? AND host_id = ?")
                 .bind(&l.project_id)
                 .bind(&host.id)
@@ -1065,5 +1084,34 @@ mod tests {
         assert_eq!(n.0, 0);
         let n: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM project_locations").fetch_one(&pool).await.unwrap();
         assert_eq!(n.0, 1);
+    }
+    #[tokio::test]
+    async fn a_remote_only_project_folds_into_a_later_local_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pool = crate::db::init_pool(&tmp.path().join("t.db")).await.unwrap();
+        sqlx::query("INSERT INTO hosts (id, name, created_at) VALUES ('h1', 'homelab', 'now')").execute(&pool).await.unwrap();
+        let h = host(1);
+        let hits = parse_scan_output("D\t/home/siam/app\trepo\thttps://github.com/acme/app.git\n");
+        let s = apply_scan(&pool, &h, &hits, 1).await.unwrap();
+        assert_eq!(s.created, 1);
+        let (ro,): (String,) = sqlx::query_as("SELECT id FROM projects WHERE path LIKE 'hc://%'").fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO runs (id, project_id, repo_path, title, prompt, engine, mode, permission_mode, status, created_at, host_id) VALUES ('r1', ?, '/home/siam/app', 't', 'p', 'claude', 'interactive', 'default', 'completed', 'now', 'h1')")
+            .bind(&ro)
+            .execute(&pool)
+            .await
+            .unwrap();
+        // The hub later finds its own checkout of the same repo.
+        sqlx::query("INSERT INTO projects (id, name, path, kind, github_repo, discovered_auto, pinned, created_at) VALUES ('p1', 'app', '/Users/me/app', 'repo', 'acme/app', 1, 0, '2027-01-01')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let s = apply_scan(&pool, &h, &hits, 1).await.unwrap();
+        assert_eq!((s.matched, s.created, s.removed), (1, 0, 0));
+        let locs = project_locations(&pool, "p1").await.unwrap();
+        assert_eq!(locs.len(), 1);
+        let n: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM projects WHERE path LIKE 'hc://%'").fetch_one(&pool).await.unwrap();
+        assert_eq!(n.0, 0);
+        let (pid,): (String,) = sqlx::query_as("SELECT project_id FROM runs WHERE id = 'r1'").fetch_one(&pool).await.unwrap();
+        assert_eq!(pid, "p1");
     }
 }
