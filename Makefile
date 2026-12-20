@@ -15,12 +15,13 @@ TS_HTTPS_PORT ?= 443
 PYTHON ?= $(shell for p in python3.14 python3.13 python3.12 python3.11 python3; do if command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then echo $$p; break; fi; done)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish
+.PHONY: help setup sync-skills up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish
 
 help:
 	@echo "Workbench Commands (make <target>)"
 	@echo ""
 	@echo "  setup     One-time setup: toolchains, deps, build, CLIs, API keys, then start (macOS/Linux/WSL)"
+	@echo "  sync-skills  Copy ~/.claude skills + plugins from this machine to every hc machine (MACHINE=name, DRY_RUN=1)"
 	@echo "  up        Start Workbench daemon in background (default HOST=$(HOST), PORT=$(PORT))"
 	@echo "  down      Stop Workbench daemon"
 	@echo "  restart   Stop and restart Workbench daemon"
@@ -43,6 +44,9 @@ help:
 
 setup:
 	@bash "$(CURDIR)/scripts/setup.sh"
+
+sync-skills:
+	@MACHINE="$(MACHINE)" DRY_RUN="$(DRY_RUN)" bash "$(CURDIR)/scripts/sync-skills.sh"
 
 up:
 	@mkdir -p "$(STATE_DIR)"
