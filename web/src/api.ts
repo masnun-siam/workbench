@@ -836,7 +836,7 @@ export const api = {
   listCoordinatorRuns: () =>
     req<CoordinatorRunSummary[]>("/api/coordinator-runs"),
   coordinatorDefaults: () =>
-    req<{ installed: boolean; default_terminal?: string | null }>("/api/coordinator-runs/defaults"),
+    req<{ installed: boolean; default_terminal?: string | null; engines?: string[] }>("/api/coordinator-runs/defaults"),
   createCoordinatorRun: (body: CreateCoordinatorRequest) =>
     req<CreateCoordinatorResponse>("/api/coordinator-runs", { method: "POST", body: JSON.stringify(body) }),
   /** `next`: stop the loop only. `all`: stop the loop and interrupt (Esc) every open session. */

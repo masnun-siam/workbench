@@ -1335,6 +1335,10 @@ export interface CreateCoordinatorRequest {
   start?: boolean;
   terminal?: CoordinatorTerminal;
   attach_proxy?: boolean;
+  /** Agent for implement panes (an id from the defaults' `engines`); omitted: claude. */
+  engine?: string;
+  /** Model id for that agent; omitted: its default. */
+  engine_model?: string;
 }
 
 export interface CreateCoordinatorResponse {

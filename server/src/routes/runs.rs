@@ -1278,5 +1278,8 @@ pub async fn coordinator_defaults() -> AppResult<Json<serde_json::Value>> {
         "default_terminal": tokio::task::spawn_blocking(coordinator_control::default_terminal)
             .await
             .unwrap_or(None),
+        "engines": tokio::task::spawn_blocking(coordinator_control::supported_engines)
+            .await
+            .unwrap_or_default(),
     })))
 }

@@ -254,6 +254,10 @@ pub struct InitOptions {
     pub round_robin: bool,
     #[serde(default)]
     pub dry_run: bool,
+    /// Agent CLI for implement panes (`--engine`); one of `supported_engines()`. None: the script's default (claude).
+    pub engine: Option<String>,
+    /// Model id for that agent (`--engine-model`); None: the agent's own default.
+    pub engine_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -326,10 +330,37 @@ pub fn init_args(o: &InitOptions) -> anyhow::Result<Vec<String>> {
             a.push("--round-robin".into());
         }
     }
+    if let Some(e) = o.engine.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+        if !e.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+            bail!("invalid engine id");
+        }
+        a.extend(["--engine".into(), e.into()]);
+        if let Some(m) = o.engine_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+            if m.starts_with('-') || !m.chars().all(|c| c.is_ascii_alphanumeric() || "-_:./@[]".contains(c)) {
+                bail!("invalid engine model");
+            }
+            a.extend(["--engine-model".into(), m.into()]);
+        }
+    }
     if o.dry_run {
         a.push("--dry-run".into());
     }
     Ok(a)
+}
+
+/// Agent ids the installed coordinator can run implement panes with (`coordinator.sh engines`).
+/// An older script without that subcommand runs Claude only.
+pub fn supported_engines() -> Vec<String> {
+    let Ok(script) = script() else { return Vec::new() };
+    std::process::Command::new(script)
+        .arg("engines")
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().map(str::to_string).collect::<Vec<_>>())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec!["claude".to_string()])
 }
 
 /// `coordinator.sh init` in the project folder. Does not start the loop.
@@ -408,6 +439,27 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--merge-gate", "either"]));
         assert!(a.contains(&"--round-robin".to_string()));
         assert!(!a.contains(&"--dry-run".to_string()));
+        assert!(!a.contains(&"--engine".to_string()));
+    }
+
+    #[test]
+    fn passes_engine_and_model() {
+        let o = InitOptions {
+            source: "5".into(),
+            engine: Some("qwen".into()),
+            engine_model: Some("Qwen4-35B-A3B".into()),
+            ..Default::default()
+        };
+        let a = init_args(&o).unwrap();
+        assert!(a.windows(2).any(|w| w == ["--engine", "qwen"]));
+        assert!(a.windows(2).any(|w| w == ["--engine-model", "Qwen4-35B-A3B"]));
+        // A model alone (no engine) is not passed.
+        let o = InitOptions { source: "5".into(), engine_model: Some("x".into()), ..Default::default() };
+        assert!(!init_args(&o).unwrap().contains(&"--engine-model".to_string()));
+        let o = InitOptions { source: "5".into(), engine: Some("qwen; rm".into()), ..Default::default() };
+        assert!(init_args(&o).is_err());
+        let o = InitOptions { source: "5".into(), engine: Some("qwen".into()), engine_model: Some("--dry-run".into()), ..Default::default() };
+        assert!(init_args(&o).is_err());
     }
 
     #[test]

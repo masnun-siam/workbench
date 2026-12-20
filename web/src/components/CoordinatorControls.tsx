@@ -7,6 +7,7 @@ import { api } from "../api";
 import { Dialog } from "./ui/Dialog";
 import { useConfirm } from "../lib/confirm";
 import { PermissionModeChip } from "./ui/PermissionModeChip";
+import { useAgents } from "../lib/agents";
 import type {
   CoordinatorRunSummary,
   CoordinatorTerminal,
@@ -200,6 +201,10 @@ export function NewCoordinatorModal({
   const [terminal, setTerminal] = useState<CoordinatorTerminal>("herdr");
   const [defaultTerminal, setDefaultTerminal] = useState<string | null>(null);
   const [attachProxy, setAttachProxy] = useState(false);
+  const [engine, setEngine] = useState("claude");
+  const [engineModel, setEngineModel] = useState("");
+  const [engines, setEngines] = useState<string[]>(["claude"]);
+  const agents = useAgents();
   const [busy, setBusy] = useState<"" | "plan" | "create">("");
   const [error, setError] = useState("");
   const [result, setResult] = useState<CreateCoordinatorResponse | null>(null);
@@ -212,12 +217,16 @@ export function NewCoordinatorModal({
         if (!d.installed) setError("coordinator-plus is not installed (~/.claude/skills/coordinator-plus).");
         setDefaultTerminal(d.default_terminal ?? null);
         setTerminal((d.default_terminal as CoordinatorTerminal) || "auto");
+        if (d.engines?.length) setEngines(d.engines);
       })
       .catch(() => {});
   }, []);
 
   // Any change invalidates the plan shown.
-  useEffect(() => setPlanned(false), [projectId, source, destination, max, grind, autoMerge, gate, upToDate, push]);
+  useEffect(
+    () => setPlanned(false),
+    [projectId, source, destination, max, grind, autoMerge, gate, upToDate, push, engine, engineModel],
+  );
 
   const proxyEligible = terminal === "herdr" || (terminal === "auto" && defaultTerminal === "herdr");
   const proxyOn = attachProxy && proxyEligible;
@@ -238,6 +247,8 @@ export function NewCoordinatorModal({
     start: !dry,
     terminal,
     attach_proxy: proxyOn,
+    engine,
+    engine_model: engineModel.trim() || undefined,
   });
 
   const submit = async (dry: boolean) => {
@@ -367,6 +378,36 @@ export function NewCoordinatorModal({
               </Select>
             </label>
           </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="text-fg-muted">Agent for implement sessions</span>
+              <Select value={engine} onChange={(e) => setEngine(e.target.value)} className={inputCls}>
+                {agents.map((a) => {
+                  const ok = engines.includes(a.id);
+                  return (
+                    <option key={a.id} value={a.id} disabled={!ok}>
+                      {a.label}
+                      {ok ? "" : " (coordinator support not added yet)"}
+                    </option>
+                  );
+                })}
+              </Select>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-fg-muted">Model</span>
+              <input
+                value={engineModel}
+                onChange={(e) => setEngineModel(e.target.value)}
+                placeholder="Agent default"
+                className={inputCls}
+              />
+            </label>
+          </div>
+          {engine !== "claude" && (
+            <div className="text-caption text-fg-muted">
+              Implement sessions run in this agent; pr-grind sessions and the coordinator session stay on Claude.
+            </div>
+          )}
           {autoMerge && (
             <label className="flex items-center gap-2 text-fg">
               <input type="checkbox" checked={upToDate} onChange={(e) => setUpToDate(e.target.checked)} />
