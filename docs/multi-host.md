@@ -244,3 +244,66 @@ The server must `cargo build` and run on Linux:
 3. Routes: hosts API, create_run host resolution + checks, project locations + remote scan,
    mentions; MCP.
 4. Web UI. 5. Android badge. 6. Linux build gating.
+
+## Project transfer (copy / move to another machine)
+
+Approved 2026-12-20. Per project, in the Projects tab: "Copy / move to machine…".
+
+Decisions:
+- **Method**: git clone from the project's remote on the target, check out the same branch, then carry
+  local work: commits not on any remote (git bundle), uncommitted changes (binary diff vs HEAD,
+  applied unstaged), and untracked + ignored files. No remote → full copy of the working tree
+  including `.git`.
+- **Ignored files**: copied, except generated folders anywhere in the tree: `node_modules target dist
+  build out .next .nuxt .svelte-kit .turbo .cache .parcel-cache coverage .venv venv __pycache__
+  .pytest_cache .mypy_cache .gradle .dart_tool .expo Pods DerivedData .worktrees`.
+- **Directions**: any → any (hub↔machine, machine↔machine streamed through the hub). Default
+  destination = source path relative to the source machine's matching workspace root, placed under
+  the target's first workspace root (fallback `<target home>/<folder name>`); editable.
+- **Move** = copy + verify + set `projects.default_host_id` to the target, then *offer* to delete the
+  original. Delete is refused while the original has commits on no remote
+  (`git rev-list HEAD --not --remotes` non-empty) or active runs; the copy is never auto-deleted.
+
+Rules:
+- Refuse to start when the destination exists and is non-empty, when the source location has active
+  runs (`status` running/interactive/handed_off with activity not done/idle) and mode is move, or when a
+  machine is offline / not reached over plain ssh (`hc machine ls` `via` set or no `target`).
+- Bulk bytes go over **ssh** to the machine's hc `target` (like `scripts/sync-skills.sh`), as tar
+  streams (`tar -czf - … | ssh target 'tar -xzf - -C D'`); hub-local ends run tar locally. Small
+  commands may use `hc exec`. macOS tar: `COPYFILE_DISABLE=1 tar --no-xattrs`.
+- Clone on the target uses its own git credentials; if `git clone` fails (auth), fall back to the
+  full-copy path and record a warning in the transfer log.
+- Verify: target `git rev-parse HEAD` equals the source HEAD, and target `git status --porcelain`
+  count equals the source's (warn, not fail, on a count mismatch).
+- Register: upsert `project_locations` for a remote target. A hub-local target of a remote-only
+  (`hc://`) project replaces `projects.path` with the real local path. Deleting a hub-local original
+  of a project that still has remote locations turns `projects.path` into the `hc://` form of its
+  default host's location. Deleting a remote original removes that `project_locations` row.
+- Delete safety: only a path that is exactly a recorded location of this project, absolute, not `/`,
+  not a home dir, not a workspace root, and containing `.git` (or `.blubird/repos.json`).
+
+Data — migration `0032_project_transfers.sql`:
+`project_transfers(id, project_id, from_host_id NULL=hub, to_host_id NULL=hub, source_path, dest_path,
+mode copy|move, status queued|running|done|failed, step, log TEXT, warnings_json, error,
+source_head, source_deletable INTEGER, source_deleted INTEGER, created_at, finished_at)`.
+Transfers run as background tokio tasks; at most one running transfer per project.
+
+API:
+- `GET /api/projects/{id}/transfer-preview?from=<host|local>&to=<host|local>` →
+  `{source_path, dest_path, has_remote, remote_url, branch, head, dirty_files, untracked_files,
+  unpushed_commits, active_runs, blockers: [string]}`.
+- `POST /api/projects/{id}/transfers` `{from, to, dest_path?, mode}` → transfer record (202).
+- `GET /api/projects/{id}/transfers` (latest first), `GET /api/transfers/{id}`.
+- `POST /api/transfers/{id}/delete-source` → refuses unless done, mode move, `source_deletable`.
+- All UI-only: list them as exclusions in `mcp/coverage.rs`.
+
+Web: project actions menu/button "Copy / move to machine…" → dialog: from (project locations), to
+(machines without a location for this project, connected and enabled), destination path (prefilled
+from preview), preview summary (branch, dirty/untracked/unpushed counts, blockers), Copy and Move
+buttons; then live step/log polling (`GET /api/transfers/{id}` every 1.5s) and, after a verified
+move, "Delete original at <path>" (disabled with the reason when not deletable). Recent transfers
+listed under the project's Locations.
+
+Tests: dest-path derivation, ignored-folder exclusion filter, delete-safety guard, blockers,
+registration rules (hub↔remote, remote-only), and a stub-hc/ssh transfer flow where possible
+(make the ssh/tar runner injectable like `hc_stub`).
