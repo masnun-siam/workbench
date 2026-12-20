@@ -266,7 +266,7 @@ impl Endpoint {
                     remote.push_str(&sh_quote(a));
                 }
                 let mut c = Command::new(ssh_bin());
-                c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", t, &remote]);
+                c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", t, &remote]);
                 c
             }
         }
@@ -443,7 +443,11 @@ pub async fn resolve_endpoint(pool: &SqlitePool, host_id: Option<&str>) -> Resul
     let Some(id) = host_id else {
         let settings = crate::db::get_settings(pool).await.map_err(|e| e.to_string())?;
         let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
-        return Ok(Endpoint { label: "this machine".into(), target: None, home, roots: settings.workspace_roots });
+        // Project paths are canonical, so a root behind a symlink (/tmp on macOS) matches as well.
+        let mut roots = settings.workspace_roots.clone();
+        roots.extend(settings.workspace_roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).map(|p| p.to_string_lossy().into_owned()));
+        roots.dedup();
+        return Ok(Endpoint { label: "this machine".into(), target: None, home, roots });
     };
     let host = hosts::get_host(pool, id).await.map_err(|e| e.to_string())?.ok_or_else(|| "Unknown machine".to_string())?;
     let name = host.name.clone();
@@ -820,6 +824,14 @@ async fn clone_path(pool: &SqlitePool, id: &str, src: &Endpoint, dst: &Endpoint,
             if !a.ok() {
                 return Err(format!("git apply failed: {}", short(&a.stderr, "")));
             }
+        }
+    }
+    // `.git/info/exclude` is the repo's own ignore list; a clone does not have it.
+    let ex = src.capture("cd \"$1\" && [ -f .git/info/exclude ] && cat .git/info/exclude; exit 0", &[&t.source_path], None, STEP_TIMEOUT).await?;
+    if !ex.stdout.is_empty() {
+        let w = dst.capture("mkdir -p \"$1/.git/info\" && cat > \"$1/.git/info/exclude\"", &[&t.dest_path], Some(&ex.stdout), 60).await?;
+        if !w.ok() {
+            return Err(format!("cannot write .git/info/exclude: {}", short(&w.stderr, "")));
         }
     }
     carry_others(pool, id, src, dst, t).await

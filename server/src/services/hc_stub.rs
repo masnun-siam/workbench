@@ -31,7 +31,7 @@ esac
 /// A stand-in `ssh`: skips `-o X` options and the target, runs the command string locally.
 const SSH_SCRIPT: &str = r#"#!/bin/sh
 D="@DIR@"
-while [ "$1" = "-o" ]; do shift; shift; done
+while [ "$1" = "-o" ]; do shift; shift; done  # options come in pairs
 echo "ssh $1" >> "$D/calls.log"
 shift
 exec sh -c "$*"

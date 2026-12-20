@@ -64,6 +64,9 @@ fn make_repo(root: &Path, name: &str, origin: Option<&str>, unpushed: bool) -> s
     write(&dir.join(".env"), "SECRET=1\n");
     write(&dir.join("node_modules/pkg/index.js"), "x\n");
     write(&dir.join("sub/target/out.o"), "x\n");
+    // Ignored through the repo's private exclude file, which a clone does not have.
+    write(&dir.join(".git/info/exclude"), "private.txt\n");
+    write(&dir.join("private.txt"), "mine\n");
     dir
 }
 
@@ -123,6 +126,8 @@ fn assert_copy(src: &Path, dst: &Path) {
     assert_eq!(std::fs::read_to_string(dst.join("a.txt")).unwrap(), "one\nuncommitted\n", "uncommitted change");
     assert_eq!(std::fs::read_to_string(dst.join("u.txt")).unwrap(), "untracked\n");
     assert_eq!(std::fs::read_to_string(dst.join(".env")).unwrap(), "SECRET=1\n", "ignored .env");
+    assert_eq!(std::fs::read_to_string(dst.join("private.txt")).unwrap(), "mine\n");
+    assert!(!git(dst, &["status", "--porcelain"]).contains("private.txt"), ".git/info/exclude must travel");
     assert!(!dst.join("node_modules").exists(), "node_modules must not travel");
     assert!(!dst.join("sub/target").exists(), "nested target must not travel");
     assert_eq!(std::fs::read_to_string(dst.join("build/keep.txt")).unwrap(), "tracked in build\n");
