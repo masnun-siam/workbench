@@ -170,6 +170,21 @@ fn validate_slug(s: &str) -> Option<String> {
     Some(format!("{owner}/{repo}"))
 }
 
+/// A project that exists only on a machine: its `path` is the synthetic `hc://<host id><path>`.
+/// Local-path consumers (git status, make, summary, mentions on the hub) must skip these.
+pub fn is_remote_only(p: &ProjectRecord) -> bool {
+    p.path.starts_with("hc://")
+}
+
+/// 400-able reason when a hub-local feature is asked of a remote-only project.
+pub fn ensure_local(p: &ProjectRecord) -> Result<(), String> {
+    if is_remote_only(p) {
+        Err(format!("{} exists only on a remote machine; this is not available for remote projects", p.name))
+    } else {
+        Ok(())
+    }
+}
+
 pub async fn upsert_discovered_projects(
     pool: &SqlitePool,
     discovered: Vec<DiscoveredProject>,
@@ -227,6 +242,10 @@ pub async fn prune_removed_projects(pool: &SqlitePool) -> anyhow::Result<()> {
         .fetch_all(pool)
         .await?;
     for (id, path) in rows {
+        // Remote-only projects live and die with their scan (`hosts::apply_scan`).
+        if path.starts_with("hc://") {
+            continue;
+        }
         if folder_was_removed(Path::new(&path)) {
             sqlx::query("DELETE FROM projects WHERE id = ?")
                 .bind(&id)
@@ -709,6 +728,7 @@ mod tests {
             vibexp_team_id: None,
             vibexp_project_id: None,
             cleanup_config_json: None,
+            default_host_id: None,
         };
         let list = vec![
             p("c", Some("org/repo"), "2026-03-01"),

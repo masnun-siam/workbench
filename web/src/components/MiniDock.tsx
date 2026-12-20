@@ -21,6 +21,7 @@ import {
   ToolGroup,
 } from "./RunTranscript";
 import { StatusBadge } from "./StatusBadge";
+import { HostBadge } from "./HostBadge";
 import { IconButton } from "./ui/IconButton";
 import type { DockTab } from "../lib/dockStore";
 import { formatBinding, keysFor, useShortcut } from "../lib/shortcuts";
@@ -532,6 +533,7 @@ export function MiniDock({
                     <Terminal className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden />
                   )}
                   <span className="truncate">{t.title}</span>
+                  <HostBadge hostName={runObj?.host_name} hostState={runObj?.host_state} className="shrink-0" />
                   {needsAttention && (
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" role="img" aria-label="Needs attention" />
                   )}

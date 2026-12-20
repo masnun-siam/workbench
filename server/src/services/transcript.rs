@@ -13,6 +13,21 @@ use super::adapters::{claude, NormalizedEvent};
 
 // ---------------------------------------------------------------- Claude ---------
 
+/// Claude's folder name for a working directory: every non-alphanumeric char as `-`.
+pub fn claude_project_dir_name(cwd: &str) -> String {
+    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+/// Transcript of a run on another machine: `<home>/.claude/projects/<repo_path encoded>/<sid>.jsonl`.
+/// No canonicalizing: a remote `repo_path` is already the `realpath` of the scan.
+pub fn claude_remote_transcript_path(home: &str, repo_path: &str, session_id: &str) -> String {
+    format!(
+        "{}/.claude/projects/{}/{session_id}.jsonl",
+        home.trim_end_matches('/'),
+        claude_project_dir_name(repo_path)
+    )
+}
+
 /// `~/.claude/projects/<canonical cwd with every non-alphanumeric char as '-'>/<sid>.jsonl`,
 /// falling back to a scan of every project folder for `<sid>.jsonl`.
 pub fn claude_transcript_path(cwd: &str, session_id: &str) -> Option<PathBuf> {
@@ -688,6 +703,15 @@ pub mod pb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_claude_transcript_path_encodes_the_repo_path_without_canonicalizing() {
+        assert_eq!(
+            claude_remote_transcript_path("/home/siam/", "/home/siam/code/my.app_v2", "abc-123"),
+            "/home/siam/.claude/projects/-home-siam-code-my-app-v2/abc-123.jsonl"
+        );
+        assert_eq!(claude_project_dir_name("/a b/c"), "-a-b-c");
+    }
 
     fn varint(mut n: u64, out: &mut Vec<u8>) {
         while n >= 0x80 {

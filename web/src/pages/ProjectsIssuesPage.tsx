@@ -1,6 +1,9 @@
 // @ui-tokens
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
+import { ProjectLocations } from "../components/ProjectLocations";
+import { HostNote, HostPicker } from "../components/HostPicker";
+import { isRemoteOnlyProject, useLaunchHost } from "../lib/hosts";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -175,6 +178,8 @@ export function ProjectsIssuesPage({
     [projects, selectedProjectId]
   );
 
+  const launchHost = useLaunchHost(selectedProject, dispatchEngine);
+
   const productRepos = useMemo(
     () => extractProductRepoSlugs(selectedProject?.repos_json),
     [selectedProject?.repos_json]
@@ -201,7 +206,7 @@ export function ProjectsIssuesPage({
   const { data: gitStatus } = useQuery({
     queryKey: ["project-git-status", selectedProject?.id],
     queryFn: () => api.projectGitStatus(selectedProject!.id),
-    enabled: Boolean(selectedProject),
+    enabled: Boolean(selectedProject) && !isRemoteOnlyProject(selectedProject),
   });
 
   const hasRemoteRepo = Boolean(
@@ -275,7 +280,7 @@ export function ProjectsIssuesPage({
     setScanning(true);
     setActionError("");
     try {
-      await api.scanProjects();
+      await api.scanProjects(undefined, { includeHosts: true });
       onProjectsChanged();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Failed to scan workspace roots");
@@ -445,6 +450,7 @@ export function ProjectsIssuesPage({
             permission_mode: dispatchPerm,
             max_parallel: 1,
             issues: [{ number: issue.number, title: issue.title, github_repo: issue.github_repo }],
+            host: launchHost.host,
           });
           return res.runs[0];
         },
@@ -482,6 +488,7 @@ export function ProjectsIssuesPage({
                 github_repo: i.github_repo,
               })),
               force: force || undefined,
+              host: launchHost.host,
             });
             return res.runs[0];
           } catch (e) {
@@ -878,6 +885,11 @@ export function ProjectsIssuesPage({
               {selectedProject.kind === "product_docs" && (
                 <span className={CHIP_AMBER}>Product Docs (.blubird/repos.json)</span>
               )}
+              {isRemoteOnlyProject(selectedProject) && (
+                <span className={CHIP_NEUTRAL} title="This project only exists on another machine">
+                  remote
+                </span>
+              )}
               {gitStatus && (
                 <span className={`${CHIP_NEUTRAL} font-mono`}>
                   <GitBranch className="h-3 w-3 shrink-0 text-accent" aria-hidden />
@@ -894,6 +906,7 @@ export function ProjectsIssuesPage({
             <p className="mt-0.5 truncate font-mono text-caption text-fg-muted" title={selectedProject.path}>
               {selectedProject.path}
             </p>
+            <ProjectLocations project={selectedProject} />
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
@@ -962,7 +975,7 @@ export function ProjectsIssuesPage({
                 </span>
               ),
             },
-            { id: "git", label: "Git" },
+            ...(isRemoteOnlyProject(selectedProject) ? [] : [{ id: "git", label: "Git" }]),
           ]}
           className="px-3 sm:px-6"
         >
@@ -971,6 +984,13 @@ export function ProjectsIssuesPage({
               <Suspense fallback={<ListSkeleton rows={6} />}>
                 <GitPanel />
               </Suspense>
+            </div>
+          ) : rightTab === "summary" && isRemoteOnlyProject(selectedProject) ? (
+            <div className="px-4 py-6 md:px-6">
+              <EmptyState
+                title="Summary, Git and Make are not available for remote projects"
+                body="This project only exists on another machine. You can still run agents on it and browse its issues."
+              />
             </div>
           ) : rightTab === "summary" ? (
             <ProjectSummaryPanel
@@ -1144,6 +1164,9 @@ export function ProjectsIssuesPage({
                 ))}
             </Select>
           </Field>
+
+          <HostPicker launch={launchHost} />
+          <HostNote launch={launchHost} />
 
           <Field label="Agent">
             <AgentPicker

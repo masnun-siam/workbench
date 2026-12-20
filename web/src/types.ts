@@ -87,6 +87,8 @@ export interface CliToolStatus {
   available: boolean;
   path?: string | null;
   version?: string | null;
+  /** Why the tool cannot be used on this hub, e.g. "macOS only" (not counted as missing). */
+  reason?: string | null;
   /** Present when Homebrew installed the binary. */
   brew?: BrewPackage | null;
 }
@@ -375,6 +377,59 @@ export interface ProjectRecord {
   created_at: string;
   /** Another project with the same primary GitHub repository (epic #1 D5), for the "Same repo as" badge. */
   duplicate_of?: string | null;
+  /** Machines the project exists on (list and detail responses). */
+  locations?: ProjectLocation[];
+  /** Machine id the launch picker preselects; null/absent = automatic. */
+  default_host_id?: string | null;
+}
+
+/** The hub's id in `locations`, `GET /api/hosts` and the `host` request fields. */
+export const LOCAL_HOST_ID = "local";
+
+export interface ProjectLocation {
+  /** "local" for the hub. */
+  host_id: string;
+  /** null for the hub. */
+  host_name: string | null;
+  path: string;
+  last_scanned_at?: string | null;
+}
+
+export interface HostHealth {
+  state: string;
+  reachable: boolean;
+  home?: string | null;
+  os?: string | null;
+  tools: Record<string, boolean>;
+  claude_logged_in: boolean;
+  skills_dir: boolean;
+  checked_at: string;
+}
+
+/** A machine from `GET /api/hosts`; the first entry is the hub (`id: "local"`). */
+export interface HostRecord {
+  id: string;
+  name: string;
+  /** Raw hc state (connected, unreachable, ...) or "removed". */
+  state: string;
+  enabled: boolean;
+  workspace_roots: string[];
+  max_parallel: number;
+  default_engine?: string | null;
+  os?: string | null;
+  home?: string | null;
+  health?: HostHealth | null;
+  last_seen_at?: string | null;
+  last_scanned_at?: string | null;
+  removed: boolean;
+}
+
+export interface HostScanResult {
+  roots: number;
+  found: number;
+  matched: number;
+  created: number;
+  removed: number;
 }
 
 export interface GitStatusInfo {
@@ -572,6 +627,11 @@ export interface RunRecord {
   jev_health?: string | null;
   /** 1 when pinned to stay in the Active run list and skip auto-end/cleanup. */
   pinned?: number;
+  /** Machine the run is on; null = the hub. */
+  host_id?: string | null;
+  host_name?: string | null;
+  /** "connected" | "offline"; null for the hub. */
+  host_state?: "connected" | "offline" | null;
 }
 
 /** jev's guess for the pending question's option (advisory). */
@@ -850,7 +910,10 @@ export interface MailAccount {
 
 export interface MailAccountsResp {
   accounts: MailAccount[];
-  fetched_at: string;
+  fetched_at: string | null;
+  /** false on a hub where Apple Mail cannot run (non-macOS); `reason` says why. */
+  available?: boolean;
+  reason?: string | null;
 }
 
 export interface MailSendLog {

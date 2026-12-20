@@ -28,7 +28,7 @@ export function upgradeAllCommand(tools: CliToolStatus[]): string | null {
 
 /** Sidebar dot: red when anything is missing, amber when anything is outdated, green otherwise. */
 export function cliHealthState(tools: CliToolStatus[]): { missing: number; outdated: number; tone: "danger" | "warning" | "ok" } {
-  const missing = tools.filter((t) => !t.available).length;
+  const missing = tools.filter((t) => !t.available && !t.reason).length;
   const outdated = tools.filter(isOutdated).length;
   return { missing, outdated, tone: missing ? "danger" : outdated ? "warning" : "ok" };
 }

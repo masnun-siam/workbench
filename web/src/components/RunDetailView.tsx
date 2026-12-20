@@ -30,6 +30,7 @@ import { ContinueWithEngineModal } from "./ContinueWithEngineModal";
 import { openRun } from "../lib/agentLaunch";
 import { pinToDock } from "../lib/dockStore";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
+import { HostBadge } from "./HostBadge";
 import { ModelEffortChip } from "./ModelEffortChip";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
 import { mentionedFiles, mentionsFrontdoor } from "../lib/mentions";
@@ -560,6 +561,7 @@ export function RunDetailView({
               <ModelEffortChip model={run.model} effort={run.effort} />
               <StatusBadge status={run.status} activity={run.activity} hasPendingQuestion={Boolean(run.pending_question_json)} />
               <RunHealthBadge run={run} />
+              <HostBadge hostName={run.host_name} hostState={run.host_state} />
               {run.issue_number && (
                 <span className="font-mono text-caption text-fg-muted">
                   {run.github_repo}#{run.issue_number}

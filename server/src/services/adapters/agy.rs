@@ -64,7 +64,10 @@ impl AgentAdapter for AgyAdapter {
         v
     }
 
-    async fn transcript_end(&self, _cwd: &str, session_id: &str) -> i64 {
+    async fn transcript_end(&self, _cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
+        if host.is_some() {
+            return 0;
+        }
         match transcript::agy_conversations_dir() {
             Some(dir) => transcript::agy_max_idx(&dir.join(format!("{session_id}.db"))).await,
             None => -1,
@@ -72,6 +75,9 @@ impl AgentAdapter for AgyAdapter {
     }
 
     async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>> {
+        if ctx.host.is_some() {
+            return Ok(None);
+        }
         let Some(dir) = transcript::agy_conversations_dir() else { return Ok(None) };
         let run = ctx.run;
         let (conv_id, discovered) = match run.provider_session_id.clone().filter(|s| !s.is_empty()) {

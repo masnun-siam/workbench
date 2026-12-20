@@ -398,6 +398,7 @@ mod tests {
             sent_prompt: None,
             parent_run_id: None,
             pinned: 0,
+            host_id: None,
         }
     }
 

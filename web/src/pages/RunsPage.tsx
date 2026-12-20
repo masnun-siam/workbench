@@ -28,8 +28,11 @@ import { engineLabel, StatusBadge } from "../components/StatusBadge";
 import { ModelEffortChip } from "../components/ModelEffortChip";
 import { EndDoneModal } from "../components/EndDoneModal";
 import { RunHealthBadge } from "../components/RunHealthBadge";
+import { HostBadge } from "../components/HostBadge";
+import { useHosts } from "../lib/hosts";
 import type { ProjectRecord, PtySessionInfo, RunRecord } from "../types";
 import SearchableSelect from "../components/SearchableSelect";
+import Select from "../components/Select";
 import { AppLink } from "../components/ui/AppLink";
 import { Field } from "../components/ui/Field";
 import { IconButton } from "../components/ui/IconButton";
@@ -98,6 +101,10 @@ export function RunsPage({
   const [, setRunParam] = useUrlParam("run");
   const view: View = viewParam === "coordinator" || viewParam === "terminal" ? viewParam : "runs";
   const [runFilter, setRunFilter] = useState<RunViewId>("active");
+  // "" = all machines, "local" = the hub, else a machine id.
+  const [hostFilter, setHostFilter] = useState("");
+  const { data: hosts = [] } = useHosts();
+  const remoteHosts = hosts.filter((h) => h.id !== "local" && !h.removed);
   const [activePtyId, setActivePtyId] = useState<string | null>(null);
   // Terminal folder follows the global project; "Home Directory" is a local-only override.
   const globalPath = projects.find((p) => p.id === selectedProjectId)?.path ?? "";
@@ -236,10 +243,13 @@ export function RunsPage({
     }
   };
 
-  const filterCounts = runViewCounts(runs);
+  const scopedRuns = hostFilter
+    ? runs.filter((r) => (hostFilter === "local" ? !r.host_id : r.host_id === hostFilter))
+    : runs;
+  const filterCounts = runViewCounts(scopedRuns);
   // /api/runs returns the newest RUNS_FETCH_LIMIT runs; a full page means there are more.
   const capped = runs.length >= RUNS_FETCH_LIMIT;
-  const visibleRuns = filterRunsByView(sortRuns(runs), runFilter);
+  const visibleRuns = filterRunsByView(sortRuns(scopedRuns), runFilter);
   // A coordinator-mode run takes its coordinator's one status.
   const coordOf = (runId: string) => coordRuns.find((c) => c.coordinator_session?.run_id === runId);
 
@@ -381,6 +391,7 @@ export function RunsPage({
             <span title={formatFullTime(r.started_at ?? r.created_at)}>{formatTime(r.started_at ?? r.created_at)}</span>
             <span aria-hidden>·</span>
             <span>{formatDuration(end - start)}</span>
+            <HostBadge hostName={r.host_name} hostState={r.host_state} className="ml-auto" />
           </div>
         </button>
       </li>
@@ -402,6 +413,23 @@ export function RunsPage({
             count: runViewCountLabel(f.id, filterCounts[f.id], capped),
           }))}
         />
+        {(remoteHosts.length > 0 || runs.some((r) => r.host_id)) && (
+          <Select
+            aria-label="Filter by machine"
+            value={hostFilter}
+            onChange={(e) => setHostFilter(e.target.value)}
+            className="w-full rounded-lg border border-line bg-surface px-3 text-caption text-fg"
+          >
+            <option value="">All machines</option>
+            <option value="local">This machine</option>
+            {remoteHosts.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+                {h.state === "connected" ? "" : " (offline)"}
+              </option>
+            ))}
+          </Select>
+        )}
         {endableCount > 0 && (
           <div className="flex items-center justify-between gap-2 px-0.5">
             <span className="text-caption text-fg-muted">

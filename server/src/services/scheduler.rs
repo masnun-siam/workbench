@@ -361,23 +361,28 @@ pub async fn execute_schedule(
         return Ok(job.id);
     }
 
-    // Skill or prompt run.
+    // Skill or prompt run. The machine follows the project (default machine, else the hub's
+    // checkout, else its only remote location); a folder that does not resolve keeps the old
+    // behaviour (the run fails to start).
+    let home = || dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")).to_string_lossy().to_string();
+    let mut run_host: Option<String> = None;
     let repo_path = if let Some(ref pid) = sched.project_id {
         let proj: Option<ProjectRecord> = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
             .bind(pid)
             .fetch_optional(&state.pool)
             .await?;
-        proj.map(|p| p.path).unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(|| PathBuf::from("/"))
-                .to_string_lossy()
-                .to_string()
-        })
+        match crate::routes::runs::resolve_launch_target(state, None, Some(pid), None, &sched.engine).await {
+            Ok(t) => {
+                run_host = t.host.map(|h| h.id);
+                t.repo_path
+            }
+            Err(e) if proj.as_ref().is_some_and(crate::services::projects::is_remote_only) => {
+                bail!("{e}")
+            }
+            Err(_) => proj.map(|p| p.path).unwrap_or_else(home),
+        }
     } else {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("/"))
-            .to_string_lossy()
-            .to_string()
+        home()
     };
 
     let full_prompt = if let Some(skill_id) = sched.skill_id.as_deref().filter(|s| !s.is_empty()) {
@@ -417,6 +422,7 @@ pub async fn execute_schedule(
     );
     record.model = sched.model.clone().filter(|m| !m.trim().is_empty());
     record.effort = sched.effort.clone().filter(|m| !m.trim().is_empty());
+    record.host_id = run_host;
 
     let saved = state.runner.create_and_maybe_start(record, true).await?;
     sqlx::query(

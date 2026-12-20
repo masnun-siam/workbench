@@ -59,6 +59,8 @@ pub struct TskDispatchReq {
     #[serde(default)]
     pub again: bool,
     pub base: Option<String>,
+    /// tsk creates a worktree: local-only. Any machine but `local` is refused.
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,6 +181,7 @@ pub async fn set_tsk_check(Path(id): Path<String>, Json(req): Json<TskCheckReq>)
 
 pub async fn dispatch_tsk_task(Path(id): Path<String>, Json(req): Json<TskDispatchReq>) -> AppResult<Json<Value>> {
     require_id(&id)?;
+    crate::services::hosts::ensure_local_only(req.host.as_deref(), "tsk").map_err(AppError::BadRequest)?;
     let out = tsk::dispatch(&id, req.again, req.base.as_deref()).await.map_err(tsk_err)?;
     let task = tsk::get_task(&id).await.ok();
     Ok(Json(serde_json::json!({ "ok": true, "output": out, "task": task })))

@@ -255,6 +255,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "pinned_actions": js(projects::list_pinned_actions(State(state.clone())).await)?,
             "agent_usage": crate::services::agent_usage::get(false).await,
             "agents": crate::services::adapters::infos(),
+            "machines": machines_summary(state, args.get("refresh_machines").and_then(Value::as_bool).unwrap_or(false)).await?,
         }),
         // ---- local ----
         "notes_write" => notes_write(state, args).await?,
@@ -275,7 +276,13 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
         "projects_scan" => match req_str(args, "action")?.as_str() {
             "scan" => {
                 let body: projects::ScanReq = de(args)?;
-                js(projects::scan_projects(State(state.clone()), Some(Json(body))).await)?
+                match str_arg(args, "host") {
+                    // One machine's workspace roots only.
+                    Some(h) if !h.eq_ignore_ascii_case("local") => {
+                        js(crate::routes::hosts::scan_host(State(state.clone()), Path(h)).await)?
+                    }
+                    _ => js(projects::scan_projects(State(state.clone()), Some(Json(body))).await)?,
+                }
             }
             "add" => js(projects::create_project(State(state.clone()), Json(de(args)?)).await)?,
             a => return Err(format!("unknown action '{a}'")),
@@ -550,14 +557,41 @@ async fn project_get(state: &AppState, args: &Value) -> R {
         .unwrap_or_else(|e| json!({ "error": e }));
     let flow = js(projects::project_flow_context(State(state.clone()), Path(pid.clone())).await)
         .unwrap_or_else(|e| json!({ "error": e }));
+    let locations = crate::services::hosts::locations_view(&state.pool, &proj).await;
     Ok(json!({
         "project": {
             "id": proj.id, "name": proj.name, "path": proj.path, "kind": proj.kind,
             "github_repo": proj.github_repo, "link": link_project(&pid),
+            "default_host_id": proj.default_host_id, "locations": locations,
         },
         "git_status": git,
         "flow_context": flow,
     }))
+}
+
+/// Machines for `workbench_info`: the hub and every hc machine with state, parallel limit and a
+/// health summary (tools present, Claude login).
+async fn machines_summary(state: &AppState, refresh: bool) -> Result<Value, String> {
+    use crate::services::hosts;
+    let mut entries = hosts::sync_machines(&state.pool).await.map_err(|e| e.to_string())?;
+    if refresh {
+        for e in entries.iter().filter(|e| e.state == "connected" && e.record.enabled != 0) {
+            hosts::refresh_health(&state.pool, &e.record, &e.state).await;
+        }
+        entries = hosts::sync_machines(&state.pool).await.map_err(|e| e.to_string())?;
+    }
+    let settings = crate::db::get_settings(&state.pool).await.map_err(|e| e.to_string())?;
+    let mut out = vec![json!({ "id": "local", "name": "This machine", "state": "connected", "max_parallel": settings.max_parallel })];
+    for e in &entries {
+        let h = hosts::stored_health(&e.record);
+        out.push(json!({
+            "id": e.record.id, "name": e.record.name, "state": e.state, "enabled": e.record.enabled != 0,
+            "max_parallel": e.record.max_parallel, "default_engine": e.record.default_engine, "os": e.record.os,
+            "tools": h.as_ref().map(|h| json!(h.tools)), "claude_logged_in": h.as_ref().map(|h| h.claude_logged_in),
+            "health_checked_at": h.as_ref().map(|h| h.checked_at.clone()),
+        }));
+    }
+    Ok(Value::Array(out))
 }
 
 async fn runs_list(state: &AppState, args: &Value) -> R {
@@ -967,9 +1001,10 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "slack_react" => format!("React :{}: to Slack message {} in {}", s("emoji").trim_matches(':'), s("ts"), s("channel")),
         "dispatch" => match s("kind").as_str() {
             "batch" => format!(
-                "Dispatch skill {} for {} issue(s) as a batch",
+                "Dispatch skill {} for {} issue(s) as a batch{}",
                 s("skill_id"),
-                args.get("issues").and_then(Value::as_array).map(Vec::len).unwrap_or(0)
+                args.get("issues").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
+                str_arg(args, "host").map(|h| format!(" on machine {h}")).unwrap_or_default()
             ),
             "tsk" => format!("Dispatch tsk task {}", s("task_id")),
             "comments" => format!("Dispatch an agent to revise {} from its open comments", s("file_path")),
@@ -1001,7 +1036,8 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "run_start" => format!(
             "Start an agent run with permission mode '{}' in {}: \"{}\"",
             s("permission_mode"),
-            str_arg(args, "repo_path").or_else(|| str_arg(args, "project_id")).unwrap_or_else(|| "home".into()),
+            str_arg(args, "repo_path").or_else(|| str_arg(args, "project_id")).unwrap_or_else(|| "home".into())
+                + &str_arg(args, "host").map(|h| format!(" on machine {h}")).unwrap_or_default(),
             clip(s("prompt"))
         ),
         other => format!("Run {other}"),

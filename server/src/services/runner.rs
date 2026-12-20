@@ -49,6 +49,22 @@ pub struct RunManager {
     ingest_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
     /// App config (set once at startup): adapters read endpoint API keys from it.
     config: std::sync::OnceLock<crate::config::AppConfig>,
+    /// Last transcript poll of runs on other machines (they are polled at most every 3s).
+    remote_polled: DashMap<String, std::time::Instant>,
+}
+
+/// Minimum time between transcript polls of one remote run (each poll is an SSH round trip).
+const REMOTE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether a run on `host_name` can be observed now: the hub always, a machine only while
+/// `hc ls` reports it connected.
+pub fn host_observable(machines: &HashMap<String, String>, host_id: Option<&str>) -> bool {
+    match host_id.filter(|s| !s.is_empty()) {
+        None => true,
+        Some(id) => crate::services::hosts::host_view(Some(id))
+            .0
+            .is_some_and(|name| machines.get(&name).map(String::as_str) == Some("connected")),
+    }
 }
 
 impl RunManager {
@@ -60,6 +76,7 @@ impl RunManager {
             pty: std::sync::OnceLock::new(),
             ingest_locks: DashMap::new(),
             config: std::sync::OnceLock::new(),
+            remote_polled: DashMap::new(),
         })
     }
 
@@ -123,6 +140,23 @@ impl RunManager {
         Ok(())
     }
 
+    /// The machine a run lives on, ready to launch on (home known); None for hub runs.
+    async fn launch_host(&self, run: &RunRecord) -> anyhow::Result<Option<crate::services::hosts::HostCtx>> {
+        use crate::services::hosts;
+        let Some(id) = run.host_id.as_deref().filter(|s| !s.is_empty()) else { return Ok(None) };
+        let rec = hosts::get_host(&self.pool, id).await?.ok_or_else(|| anyhow::anyhow!("The machine of this run is no longer known"))?;
+        // A terminal on an offline machine is out of sight, not gone: never relaunch over it.
+        if hosts::host_view(Some(id)).1.as_deref() != Some("connected") {
+            anyhow::bail!("{} is offline", rec.name);
+        }
+        let mut home = rec.home.clone().unwrap_or_default();
+        if home.is_empty() {
+            home = hosts::refresh_health(&self.pool, &rec, "connected").await.home.unwrap_or_default();
+        }
+        anyhow::ensure!(!home.is_empty(), "Cannot reach {} to launch the run", rec.name);
+        Ok(Some(hosts::HostCtx { id: rec.id, name: rec.name, home }))
+    }
+
     async fn open_terminal_with(self: &Arc<Self>, run_id: &str, prompt: Option<&str>) -> anyhow::Result<RunRecord> {
         use crate::services::adapters::{self, EnvCtx, LaunchReq, ResumeReq, SkillDelivery};
         use crate::services::pty::PtyLaunch;
@@ -142,6 +176,7 @@ impl RunManager {
         let settings = crate::db::get_settings(&self.pool).await.unwrap_or_default();
         let (model, effort) = adapters::effective_choice(&settings, &run.engine, run.model.as_deref(), run.effort.as_deref());
         let run_dir = adapters::run_dir(&run.id);
+        let host = self.launch_host(&run).await?;
         let fresh = run.started_at.is_none();
         let mut session_id = run.provider_session_id.clone().filter(|s| !s.is_empty());
         let mut cursor = run.transcript_cursor;
@@ -187,7 +222,7 @@ impl RunManager {
             };
             if cursor.is_none() {
                 // An old headless run: its history is already in the timeline.
-                cursor = Some(adapter.transcript_end(&run.repo_path, &sid).await);
+                cursor = Some(adapter.transcript_end(&run.repo_path, &sid, host.as_ref()).await);
             }
             (
                 adapter.resume_argv(&ResumeReq {
@@ -203,13 +238,37 @@ impl RunManager {
             )
         };
 
-        let env = adapter
+        let mut env = adapter
             .extra_env(&EnvCtx { pool: &self.pool, config: self.config.get() }, &run)
             .await?;
         if let Some(dir) = run_dir.as_deref() {
             adapter.prepare_launch(dir).await?;
         }
         let pty = self.pty()?;
+        let mut argv = argv;
+        let mut remote_script: Option<(String, String)> = None;
+        if let Some(h) = &host {
+            // The run dir (inline skill, structured transcript/control files, spilled handoff)
+            // is written on the hub; the agent reads it on its machine, so mirror it and point
+            // argv and env at the copy.
+            let local_dir = run_dir.clone().ok_or_else(|| anyhow::anyhow!("no home directory for the run dir"))?;
+            tokio::fs::create_dir_all(&local_dir).await?;
+            let remote_dir = crate::services::hosts::remote_run_dir(&h.home, &run.id);
+            let rw = |s: &str| crate::services::hosts::rewrite_run_dir(s, &local_dir, &remote_dir);
+            argv = argv.iter().map(|a| rw(a)).collect();
+            env = env.into_iter().map(|(k, v)| (k, rw(&v))).collect();
+            if !env.is_empty() && !argv.is_empty() {
+                // Secrets stay out of argv (`ps`, hc state): a 0700 launcher script `exec`s the agent.
+                crate::services::pty::write_launch_script(&local_dir, &env, &argv)?;
+                argv = vec![format!("{remote_dir}/launch.sh")];
+                env = Vec::new();
+                remote_script = Some((h.name.clone(), argv[0].clone()));
+            }
+            crate::services::hosts::mirror_run_dir(h, &local_dir, &remote_dir).await?;
+            if remote_script.is_some() {
+                let _ = tokio::fs::remove_file(local_dir.join("launch.sh")).await;
+            }
+        }
         let launch = PtyLaunch {
             argv,
             command_label: run.engine.clone(),
@@ -217,7 +276,14 @@ impl RunManager {
             env,
         };
         let name = format!("wb-{}", &run.id[..8.min(run.id.len())]);
-        let info = pty.launch(&run.repo_path, launch, Some(&name), 120, 32).await?;
+        let info = pty
+            .launch(&run.repo_path, launch, Some(&name), 120, 32, host.as_ref().map(|h| h.name.as_str()))
+            .await;
+        if let Some((machine, path)) = remote_script {
+            // The script `exec`s the agent; give the shell a moment to read it, then drop the secrets.
+            crate::services::hosts::delete_remote_launch_script_later(machine, path);
+        }
+        let info = info?;
 
         let now = Utc::now().to_rfc3339();
         sqlx::query(
@@ -256,9 +322,8 @@ impl RunManager {
             return Ok(0);
         }
         let Some(pty) = self.pty.get() else { return Ok(0) };
-        let live: std::collections::HashSet<String> = pty
-            .list_sessions()
-            .await
+        let (sessions, machines) = pty.list_sessions_with_machines().await;
+        let live: std::collections::HashSet<String> = sessions
             .into_iter()
             .filter(|s| s.state != "exited" && s.state != "dead")
             .map(|s| s.id)
@@ -266,6 +331,10 @@ impl RunManager {
         let now = Utc::now().to_rfc3339();
         let mut closed = 0;
         for run in rows {
+            // A run on an offline machine is not gone, only out of sight: leave it alone.
+            if !host_observable(&machines, run.host_id.as_deref()) {
+                continue;
+            }
             if run.pty_session_id.as_deref().is_some_and(|s| live.contains(s)) {
                 continue;
             }
@@ -294,20 +363,25 @@ impl RunManager {
         if rows.is_empty() {
             return Ok(());
         }
-        let activity: HashMap<String, String> = match self.pty.get() {
-            Some(pty) => pty
-                .list_sessions()
-                .await
-                .into_iter()
-                .filter_map(|s| {
-                    let a = if s.backend == "local" { Some("working".to_string()) } else { s.status };
-                    a.map(|a| (s.id, a))
-                })
-                .collect(),
-            None => HashMap::new(),
+        let (activity, machines): (HashMap<String, String>, HashMap<String, String>) = match self.pty.get() {
+            Some(pty) => {
+                let (sessions, machines) = pty.list_sessions_with_machines().await;
+                let activity = sessions
+                    .into_iter()
+                    .filter_map(|s| {
+                        let a = if s.backend == "local" { Some("working".to_string()) } else { s.status };
+                        a.map(|a| (s.id, a))
+                    })
+                    .collect();
+                (activity, machines)
+            }
+            None => (HashMap::new(), HashMap::new()),
         };
         let mut freed_slot = false;
         for run in rows {
+            if !host_observable(&machines, run.host_id.as_deref()) {
+                continue; // offline machine: no completion, no activity change
+            }
             let reported = run.pty_session_id.as_deref().and_then(|id| activity.get(id));
             if let Some(a) = reported {
                 if run.activity.as_deref() != Some(a.as_str()) {
@@ -342,6 +416,15 @@ impl RunManager {
                     .bind(&run.id)
                     .execute(&self.pool)
                     .await?;
+            }
+            if run.host_id.is_some() {
+                // One SSH round trip per poll: remote runs are followed every ~3s, and only
+                // engines with a remote transcript reader (Claude) have anything to read.
+                let due = self.remote_polled.get(&run.id).is_none_or(|t| t.elapsed() >= REMOTE_POLL_INTERVAL);
+                if !due {
+                    continue;
+                }
+                self.remote_polled.insert(run.id.clone(), std::time::Instant::now());
             }
             if let Err(err) = self.ingest_transcript(&run).await {
                 tracing::debug!(run = %run.id, error = ?err, "transcript ingest");
@@ -385,7 +468,8 @@ impl RunManager {
             Vec::new()
         };
         let sent_prompt = run.sent_prompt.clone().unwrap_or_else(|| run.prompt.clone());
-        let ctx = super::adapters::PollCtx { run: &run, cursor, claimed: &claimed, sent_prompt: &sent_prompt };
+        let host = super::hosts::ctx_for(&self.pool, run.host_id.as_deref()).await;
+        let ctx = super::adapters::PollCtx { run: &run, cursor, claimed: &claimed, sent_prompt: &sent_prompt, host: host.as_ref() };
         let Some(outcome) = adapter.poll(&ctx).await? else { return Ok(()) };
         if let Some(id) = &outcome.session_id {
             sqlx::query("UPDATE runs SET provider_session_id = ? WHERE id = ?")
@@ -491,6 +575,19 @@ impl RunManager {
         row.0
     }
 
+    /// `active_count` of one machine: `None` for the hub, a host id for a remote machine.
+    pub async fn active_count_for(&self, host_id: Option<&str>) -> i64 {
+        let row: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM runs WHERE mode NOT IN ('frontdoor', 'coordinator', 'proxy') AND host_id IS ?
+             AND (status = 'running' OR (status = 'interactive' AND COALESCE(activity, 'working') NOT IN ('done', 'idle')))",
+        )
+        .bind(host_id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or((0,));
+        row.0
+    }
+
     /// Like `make_run_record` for a helper session of a coordinator run (`coordinator` or `proxy`): it never
     /// holds a dispatch slot.
     pub fn helper_run_record(mode: &str, repo_path: String, title: String, prompt: String, permission_mode: String) -> RunRecord {
@@ -505,8 +602,8 @@ impl RunManager {
         start_immediately: bool,
     ) -> anyhow::Result<RunRecord> {
         sqlx::query(
-            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model, sent_prompt, parent_run_id, effort)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO runs (id, project_id, repo_path, skill_id, title, prompt, engine, mode, permission_mode, status, provider_session_id, issue_number, github_repo, batch_id, pending_question_json, exit_code, created_at, started_at, finished_at, pr_number, model, sent_prompt, parent_run_id, effort, host_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&run.id)
         .bind(&run.project_id)
@@ -532,6 +629,7 @@ impl RunManager {
         .bind(&run.sent_prompt)
         .bind(&run.parent_run_id)
         .bind(&run.effort)
+        .bind(&run.host_id)
         .execute(&self.pool)
         .await?;
 
@@ -576,7 +674,11 @@ impl RunManager {
 
     pub async fn start_run(self: &Arc<Self>, run_id: &str) -> anyhow::Result<()> {
         let run = self.load(run_id).await?;
-        if !std::path::Path::new(&run.repo_path).is_dir() {
+        let host = super::hosts::ctx_for(&self.pool, run.host_id.as_deref()).await;
+        if run.host_id.is_some() && host.is_none() {
+            anyhow::bail!("The machine of this run is no longer known");
+        }
+        if !super::hosts::dir_exists(host.as_ref(), &run.repo_path).await {
             anyhow::bail!("Working directory does not exist: {}", run.repo_path);
         }
         let seq = self.next_seq(run_id).await;
@@ -619,7 +721,7 @@ impl RunManager {
         // appending a command to the control file of the run, not by typing into the terminal.
         // (Only while the terminal lives: a relaunch skips whatever the file already holds.)
         let mut answered_via_control = false;
-        if alive && !option_indices.is_empty() {
+        if alive && run.host_id.is_none() && !option_indices.is_empty() {
             if let (Some(pq), Some(adapter)) = (pending.as_ref(), crate::services::adapters::get(&run.engine)) {
                 if let Some((file, cmd)) = adapter.control_reply(pq, &option_indices) {
                     if let Some(dir) = crate::services::adapters::run_dir(run_id) {
@@ -1026,6 +1128,7 @@ pub fn make_run_record(
         sent_prompt: None,
         parent_run_id: None,
         pinned: 0,
+        host_id: None,
     }
 }
 

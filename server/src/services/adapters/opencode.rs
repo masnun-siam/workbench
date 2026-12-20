@@ -130,7 +130,10 @@ impl AgentAdapter for OpenCodeAdapter {
         Ok(env)
     }
 
-    async fn transcript_end(&self, cwd: &str, session_id: &str) -> i64 {
+    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
+        if host.is_some() {
+            return 0;
+        }
         match export_session(cwd, session_id).await {
             Some(v) => flatten(&v, "").len() as i64,
             None => 0,
@@ -138,6 +141,9 @@ impl AgentAdapter for OpenCodeAdapter {
     }
 
     async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>> {
+        if ctx.host.is_some() {
+            return Ok(None);
+        }
         let run = ctx.run;
         let (session_id, discovered) = match run.provider_session_id.clone().filter(|s| !s.is_empty()) {
             Some(id) => (id, None),

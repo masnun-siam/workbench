@@ -13,6 +13,8 @@ import { Switch } from "./ui/Switch";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { ProjectLabel } from "./ui/ProjectScope";
 import { choiceFields, type AgentChoice } from "../lib/agents";
+import { useLaunchHost } from "../lib/hosts";
+import { HostNote, HostPicker } from "./HostPicker";
 import type { Engine, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 
 interface RunSkillModalProps {
@@ -88,6 +90,7 @@ export function RunSkillModal({
 
   const project = projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
   const projectId = home ? null : (project?.id ?? null);
+  const launchHost = useLaunchHost(home ? null : project, agent.engine);
   const repo = home || !project ? "Home directory" : project.github_repo || project.path;
 
   const handleRun = async () => {
@@ -111,6 +114,7 @@ export function RunSkillModal({
             engine: override ? override.engine : agent.engine,
             ...(override ? { model: override.model } : choiceFields(agent)),
             permission_mode: permissionMode,
+            ...(launchHost.host ? { host: launchHost.host } : {}),
             title: argsText.trim() ? `${skill.command} ${argsText.trim()}` : skill.command,
           });
           await qc.invalidateQueries({ queryKey: ["runs"] });
@@ -188,6 +192,9 @@ export function RunSkillModal({
             )}
             <Switch label="Run in home directory" checked={home} onChange={setHome} />
           </div>
+
+          <HostPicker launch={launchHost} />
+          <HostNote launch={launchHost} />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Agent engine">

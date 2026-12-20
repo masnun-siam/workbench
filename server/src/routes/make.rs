@@ -43,6 +43,7 @@ async fn resolve_source(state: &AppState, id: &str) -> AppResult<MakeSource> {
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Project not found".into()))?;
+    crate::services::projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
     Ok(MakeSource { id: proj.id, name: proj.name, dir: proj.path, is_workbench: false })
 }
 
@@ -58,7 +59,7 @@ pub async fn list_sources(State(state): State<AppState>) -> AppResult<Json<Vec<M
             .await?;
     let wb_dir = out.first().map(|s| s.dir.clone());
     for p in projects {
-        if Some(&p.path) == wb_dir.as_ref() {
+        if Some(&p.path) == wb_dir.as_ref() || crate::services::projects::is_remote_only(&p) {
             continue;
         }
         if make::makefile_in(std::path::Path::new(&p.path)).is_some() {

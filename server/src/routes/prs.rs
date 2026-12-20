@@ -464,6 +464,7 @@ mod tests {
             github_repo: repo.map(String::from),
             pr_number: pr,
             has_pr,
+            host: None,
         };
         let ids = |rows: Vec<crate::models::RunRecord>| {
             let mut v: Vec<String> = rows.into_iter().map(|r| r.id).collect();

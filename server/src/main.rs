@@ -61,6 +61,8 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    services::hosts::load_view(&pool).await;
+    services::hosts::spawn_monitor(pool.clone());
     services::agent_usage::spawn_usage_loop();
     services::run_health::spawn_run_health_loop(pool.clone());
     services::auto_end::spawn_auto_end_loop(pool.clone(), state.runner.clone());

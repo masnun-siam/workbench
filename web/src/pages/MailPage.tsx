@@ -324,7 +324,7 @@ function TemplateEditor({
         <Field
           label="Default account"
           className="min-w-0 flex-1"
-          help={accountsQ.isError ? "Could not read Mail accounts. Refresh to retry; the default account is used until then." : undefined}
+          help={accountsQ.data?.available === false ? `Apple Mail is unavailable on this hub (${accountsQ.data.reason ?? "macOS only"}).` : accountsQ.isError ? "Could not read Mail accounts. Refresh to retry; the default account is used until then." : undefined}
         >
           <Select value={form.account ?? ""} onChange={(e) => set("account", e.target.value || null)} className={inputCls}>
             <option value="">Mail default</option>

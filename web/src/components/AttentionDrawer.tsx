@@ -28,7 +28,8 @@ import {
   saveNotificationPrefs,
   type NotificationPrefs,
 } from "../lib/notifications";
-import type { AttentionItem, AttentionSnapshot } from "../types";
+import { HostBadge } from "./HostBadge";
+import type { AttentionItem, AttentionSnapshot, RunRecord } from "../types";
 
 interface AttentionDrawerProps {
   open: boolean;
@@ -41,6 +42,8 @@ interface AttentionDrawerProps {
   onOpenRunsTab: () => void;
   onOpenSlack: () => void;
   onToast: (msg: string) => void;
+  /** Runs, to show the machine of an item that belongs to one. */
+  runs?: RunRecord[];
 }
 
 function relativeTime(iso: string): string {
@@ -96,6 +99,7 @@ export function AttentionDrawer({
   onOpenRunsTab,
   onOpenSlack,
   onToast,
+  runs,
 }: AttentionDrawerProps) {
   const [prefs, setPrefs] = useState<NotificationPrefs>(loadNotificationPrefs);
   const [perm, setPerm] = useState(notificationPermission);
@@ -371,6 +375,10 @@ export function AttentionDrawer({
                           <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
                         )}
                         <span className="font-medium text-zinc-300">{kindLabel(item.kind)}</span>
+                        {item.run_id && (() => {
+                          const r = runs?.find((x) => x.id === item.run_id);
+                          return <HostBadge hostName={r?.host_name} hostState={r?.host_state} className="shrink-0" />;
+                        })()}
                         {item.project_name && (
                           <span className="truncate rounded bg-zinc-800 px-1.5 py-0.5 text-caption text-zinc-400">
                             {item.project_name}

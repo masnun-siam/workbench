@@ -24,7 +24,7 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
 pub struct CreateRunReq {
     pub project_id: Option<String>,
     pub repo_path: Option<String>,
@@ -44,6 +44,9 @@ pub struct CreateRunReq {
     pub queue: Option<bool>,
     /// Accepted for compatibility; every run now starts in a terminal ("interactive").
     pub mode: Option<String>,
+    /// Machine to run on: an hc machine id or name, or `local`. Absent: the project's default
+    /// machine, else the hub's checkout, else the only machine that has the project.
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +95,8 @@ pub struct BatchDispatchReq {
     pub max_parallel: Option<i64>,
     pub issues: Vec<BatchIssueItem>,
     pub mode: Option<String>,
+    /// Machine to run on (id, hc name or `local`); see `CreateRunReq::host`.
+    pub host: Option<String>,
     /// Skip the jev readiness gate for `implement-issue`.
     #[serde(default)]
     pub force: bool,
@@ -107,6 +112,8 @@ pub struct ListRunsQuery {
     pub pr_number: Option<i64>,
     /// `true`: only runs tied to any PR.
     pub has_pr: Option<bool>,
+    /// Only runs of this machine (id or hc name); `local` for the hub's own.
+    pub host: Option<String>,
 }
 
 pub async fn list_runs(
@@ -129,6 +136,24 @@ pub async fn list_runs(
     if q.has_pr == Some(true) {
         where_sql.push_str(" AND pr_number IS NOT NULL");
     }
+    // `local` -> the hub's runs; otherwise a machine by id or name (unknown: matches nothing).
+    let host_filter: Option<Option<String>> = match q.host.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(h) if h.eq_ignore_ascii_case(crate::services::hosts::LOCAL_ID) => Some(None),
+        Some(h) => Some(Some(
+            crate::services::hosts::find_host(&state.pool, h)
+                .await
+                .ok()
+                .flatten()
+                .map(|r| r.id)
+                .unwrap_or_else(|| h.to_string()),
+        )),
+    };
+    match &host_filter {
+        Some(None) => where_sql.push_str(" AND host_id IS NULL"),
+        Some(Some(_)) => where_sql.push_str(" AND host_id = ?"),
+        None => {}
+    }
 
     let recent_sql = format!("SELECT * FROM runs WHERE {where_sql} ORDER BY created_at DESC LIMIT ?");
     let mut recent_query = sqlx::query_as::<_, RunRecord>(&recent_sql);
@@ -140,6 +165,9 @@ pub async fn list_runs(
     }
     if let Some(n) = q.pr_number {
         recent_query = recent_query.bind(n);
+    }
+    if let Some(Some(h)) = &host_filter {
+        recent_query = recent_query.bind(h);
     }
     let mut rows: Vec<RunRecord> = recent_query.bind(limit).fetch_all(&state.pool).await?;
 
@@ -156,6 +184,9 @@ pub async fn list_runs(
     }
     if let Some(n) = q.pr_number {
         pinned_query = pinned_query.bind(n);
+    }
+    if let Some(Some(h)) = &host_filter {
+        pinned_query = pinned_query.bind(h);
     }
     let pinned_rows: Vec<RunRecord> = pinned_query.fetch_all(&state.pool).await?;
     if !pinned_rows.is_empty() {
@@ -188,33 +219,21 @@ pub async fn create_run(
 
     let settings = db::get_settings(&state.pool).await?;
 
-    let repo_path = if let Some(rp) = req.repo_path.filter(|s| !s.trim().is_empty()) {
-        rp
-    } else if let Some(pid) = req.project_id.as_deref() {
-        let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
-            .bind(pid)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
-        proj.path
-    } else {
-        dirs::home_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from("/"))
-            .to_string_lossy()
-            .to_string()
-    };
-
-    if !std::path::Path::new(&repo_path).is_dir() {
-        return Err(AppError::BadRequest(format!(
-            "Working directory does not exist: {repo_path}"
-        )));
-    }
-
     let engine = req.engine.unwrap_or(settings.default_engine);
     crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
     let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;
+
+    let target = resolve_launch_target(
+        &state,
+        req.host.as_deref(),
+        req.project_id.as_deref(),
+        req.repo_path.as_deref().filter(|s| !s.trim().is_empty()),
+        &engine,
+    )
+    .await?;
+    let repo_path = target.repo_path.clone();
     let permission_mode = req
         .permission_mode
         .unwrap_or(settings.default_permission_mode);
@@ -271,12 +290,138 @@ pub async fn create_run(
     record.model = model;
     record.effort = effort;
     record.pr_number = req.pr_number.filter(|n| *n > 0);
+    record.host_id = target.host.as_ref().map(|h| h.id.clone());
 
     let saved = state
         .runner
         .create_and_maybe_start(record, !queued)
         .await?;
+    // The machine picked in the launch dialog becomes the project's default.
+    if target.explicit {
+        if let Some(pid) = saved.project_id.as_deref() {
+            let _ = sqlx::query("UPDATE projects SET default_host_id = ? WHERE id = ?")
+                .bind(&saved.host_id)
+                .bind(pid)
+                .execute(&state.pool)
+                .await;
+        }
+    }
     Ok(Json(saved))
+}
+
+/// Where a launch runs: the machine (None: the hub), the working directory on it, and whether
+/// the caller named the machine.
+pub struct LaunchTarget {
+    pub host: Option<crate::services::hosts::HostCtx>,
+    pub repo_path: String,
+    pub explicit: bool,
+}
+
+/// The machine of a launch and what is known about the project there.
+pub struct HostChoice {
+    /// None: the hub.
+    pub host: Option<crate::services::hosts::HostCtx>,
+    pub explicit: bool,
+    pub project: Option<ProjectRecord>,
+    pub locations: Vec<crate::models::ProjectLocation>,
+}
+
+/// Picks the machine of a launch (see `hosts::pick_host` for the order) and checks that it can
+/// run `engine` (enabled, connected, binary present, Claude logged in).
+pub async fn resolve_host_choice(
+    state: &AppState,
+    host: Option<&str>,
+    project_id: Option<&str>,
+    engine: &str,
+) -> AppResult<HostChoice> {
+    use crate::services::hosts;
+    let project: Option<ProjectRecord> = match project_id {
+        Some(pid) => Some(
+            sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+                .bind(pid)
+                .fetch_optional(&state.pool)
+                .await?
+                .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?,
+        ),
+        None => None,
+    };
+    let host = host.map(str::trim).filter(|s| !s.is_empty());
+    let explicit_host = match host {
+        Some(h) => Some(hosts::find_host(&state.pool, h).await.map_err(AppError::BadRequest)?),
+        None => None,
+    };
+    let locations = match &project {
+        Some(p) => hosts::project_locations(&state.pool, &p.id).await?,
+        None => Vec::new(),
+    };
+    let local_ok = project.as_ref().is_some_and(|p| !projects::is_remote_only(p) && std::path::Path::new(&p.path).is_dir());
+    let loc_ids: Vec<String> = locations.iter().map(|l| l.host_id.clone()).collect();
+    let picked = hosts::pick_host(
+        explicit_host.as_ref().map(|h| h.as_ref().map(|r| r.id.as_str())),
+        project.as_ref().and_then(|p| p.default_host_id.as_deref()),
+        &loc_ids,
+        local_ok,
+    );
+    let chosen = match (picked, &project) {
+        // No project (a bare repo_path or the home folder) runs on the hub unless a machine is named.
+        (Err(_), None) => None,
+        (r, _) => r.map_err(AppError::BadRequest)?,
+    };
+    let explicit = explicit_host.is_some();
+    let ctx = match chosen {
+        None => None,
+        Some(id) => {
+            let rec = hosts::get_host(&state.pool, &id)
+                .await?
+                .ok_or_else(|| AppError::BadRequest("Unknown machine".to_string()))?;
+            Some(hosts::launchable(&state.pool, &rec, engine).await.map_err(AppError::BadRequest)?)
+        }
+    };
+    Ok(HostChoice { host: ctx, explicit, project, locations })
+}
+
+/// Resolves the machine and directory of a single launch; the directory must exist there.
+pub async fn resolve_launch_target(
+    state: &AppState,
+    host: Option<&str>,
+    project_id: Option<&str>,
+    repo_path: Option<&str>,
+    engine: &str,
+) -> AppResult<LaunchTarget> {
+    use crate::services::hosts;
+    let choice = resolve_host_choice(state, host, project_id, engine).await?;
+    let (path, label) = match &choice.host {
+        None => {
+            let path = match (repo_path, &choice.project) {
+                (Some(rp), _) => rp.to_string(),
+                (None, Some(p)) if projects::is_remote_only(p) => {
+                    return Err(AppError::BadRequest(format!("{} has no checkout on this machine; pick a machine", p.name)));
+                }
+                (None, Some(p)) => p.path.clone(),
+                (None, None) => dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/")).to_string_lossy().to_string(),
+            };
+            (path, None)
+        }
+        Some(h) => {
+            let path = match (repo_path, choice.locations.iter().find(|l| l.host_id == h.id)) {
+                // An explicit repo_path with a machine is a path on that machine.
+                (Some(rp), _) => rp.to_string(),
+                (None, Some(l)) => l.path.clone(),
+                (None, None) if choice.project.is_some() => {
+                    return Err(AppError::BadRequest(format!("The project is not on {}; scan its projects first", h.name)));
+                }
+                (None, None) => h.home.clone(),
+            };
+            (path, Some(h.name.clone()))
+        }
+    };
+    if !hosts::dir_exists(choice.host.as_ref(), &path).await {
+        return Err(AppError::BadRequest(match label {
+            Some(n) => format!("Working directory does not exist on {n}: {path}"),
+            None => format!("Working directory does not exist: {path}"),
+        }));
+    }
+    Ok(LaunchTarget { host: choice.host, repo_path: path, explicit: choice.explicit })
 }
 
 /// Every run is a terminal session now; "headless" is still accepted from older clients.
@@ -554,7 +699,15 @@ pub async fn continue_run_with_engine(
         )));
     }
 
-    if !std::path::Path::new(&source.repo_path).is_dir() {
+    // The continuation runs where the source ran.
+    let source_host = crate::services::hosts::ctx_for(&state.pool, source.host_id.as_deref()).await;
+    if let Some(hid) = source.host_id.as_deref() {
+        let rec = crate::services::hosts::get_host(&state.pool, hid)
+            .await?
+            .ok_or_else(|| AppError::BadRequest("The machine of this run is no longer known".to_string()))?;
+        crate::services::hosts::launchable(&state.pool, &rec, &req.engine).await.map_err(AppError::BadRequest)?;
+    }
+    if !crate::services::hosts::dir_exists(source_host.as_ref(), &source.repo_path).await {
         return Err(AppError::BadRequest(format!(
             "Working directory does not exist: {}",
             source.repo_path
@@ -600,6 +753,7 @@ pub async fn continue_run_with_engine(
     record.effort = effort;
     record.pr_number = source.pr_number;
     record.parent_run_id = Some(source.id.clone());
+    record.host_id = source.host_id.clone();
 
     let saved = state.runner.create_and_maybe_start(record, true).await?;
 
@@ -667,6 +821,10 @@ pub async fn dispatch_batch(
     }
     let max_parallel = req.max_parallel.unwrap_or(settings.max_parallel).clamp(1, 8);
 
+    // A batch runs on one machine: the named one, else the project's default / only location.
+    let batch_host: Option<crate::services::hosts::HostCtx> =
+        resolve_host_choice(&state, req.host.as_deref(), req.project_id.as_deref(), &engine).await?.host;
+
     let proj: Option<ProjectRecord> = if let Some(pid) = req.project_id.as_deref() {
         sqlx::query_as("SELECT * FROM projects WHERE id = ?")
             .bind(pid)
@@ -724,11 +882,14 @@ pub async fn dispatch_batch(
 
     let mut created_runs = Vec::new();
     for issue in req.issues {
-        let repo_path = resolve_repo_path_for_issue(
-            &issue.github_repo,
-            proj.as_ref(),
-            &all_projects,
-        );
+        let repo_path = match &batch_host {
+            None => resolve_repo_path_for_issue(&issue.github_repo, proj.as_ref(), &all_projects),
+            Some(h) => {
+                resolve_remote_path_for_issue(&state.pool, &h.id, &issue.github_repo, proj.as_ref(), &all_projects)
+                    .await?
+                    .ok_or_else(|| AppError::BadRequest(format!("{} is not on {}; scan its projects first", issue.github_repo, h.name)))?
+            }
+        };
 
         let prompt = format!("{command} {}", issue.number);
         let title = format!(
@@ -751,6 +912,7 @@ pub async fn dispatch_batch(
             true,
         );
         let mut rec = rec;
+        rec.host_id = batch_host.as_ref().map(|h| h.id.clone());
         rec.mode = batch_mode.clone();
         rec.model = model.clone();
         rec.effort = effort.clone();
@@ -764,6 +926,27 @@ pub async fn dispatch_batch(
         "batch_id": batch_id,
         "runs": created_runs,
     })))
+}
+
+/// Folder on a machine for an issue's repository: the project on that GitHub repo, else the
+/// selected project, each by their location on the machine.
+async fn resolve_remote_path_for_issue(
+    pool: &sqlx::SqlitePool,
+    host_id: &str,
+    github_repo: &str,
+    selected_project: Option<&ProjectRecord>,
+    all_projects: &[ProjectRecord],
+) -> AppResult<Option<String>> {
+    let wanted = projects::normalize_repo(github_repo);
+    let by_repo = all_projects
+        .iter()
+        .find(|p| wanted.is_some() && p.github_repo.as_deref().and_then(projects::normalize_repo) == wanted);
+    for p in by_repo.into_iter().chain(selected_project) {
+        if let Some(l) = crate::services::hosts::project_locations(pool, &p.id).await?.into_iter().find(|l| l.host_id == host_id) {
+            return Ok(Some(l.path));
+        }
+    }
+    Ok(None)
 }
 
 fn resolve_repo_path_for_issue(
@@ -913,6 +1096,8 @@ pub struct CreateCoordinatorReq {
     /// Also attach a proxy owner once the coordinator session is up (Herdr only).
     #[serde(default)]
     pub attach_proxy: bool,
+    /// Coordinator runs are local-only: any machine but `local` is refused.
+    pub host: Option<String>,
 }
 
 pub async fn create_coordinator_run(
@@ -933,6 +1118,10 @@ pub async fn create_coordinator_run_with(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("project {}", req.project_id)))?;
+    crate::services::hosts::ensure_local_only(req.host.as_deref(), "coordinator").map_err(AppError::BadRequest)?;
+    if projects::is_remote_only(&proj) {
+        return Err(AppError::BadRequest("coordinator runs are local-only for now".to_string()));
+    }
     let launch = std::path::PathBuf::from(&proj.path);
     if !launch.is_dir() {
         return Err(AppError::BadRequest(format!("project folder not found: {}", proj.path)));

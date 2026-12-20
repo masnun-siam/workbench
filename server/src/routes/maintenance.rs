@@ -31,11 +31,13 @@ pub struct PreviewQuery {
 }
 
 async fn load_project(state: &AppState, id: &str) -> AppResult<ProjectRecord> {
-    sqlx::query_as("SELECT * FROM projects WHERE id = ?")
+    let proj: ProjectRecord = sqlx::query_as("SELECT * FROM projects WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
-        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))
+        .ok_or_else(|| AppError::NotFound("Project not found".to_string()))?;
+    crate::services::projects::ensure_local(&proj).map_err(AppError::BadRequest)?;
+    Ok(proj)
 }
 
 /// Paths an agent run or a terminal is working in right now: never sync under them.

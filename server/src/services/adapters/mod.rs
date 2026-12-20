@@ -138,6 +138,9 @@ pub struct PollCtx<'a> {
     pub claimed: &'a [String],
     /// The prompt actually typed into the agent (differs from `run.prompt` for inline skills).
     pub sent_prompt: &'a str,
+    /// The machine the run lives on; None for the hub. Adapters that cannot read a remote
+    /// transcript return `Ok(None)` (the run stays terminal-only).
+    pub host: Option<&'a crate::services::hosts::HostCtx>,
 }
 
 pub struct PollOutcome {
@@ -193,7 +196,8 @@ pub trait AgentAdapter: Send + Sync {
         None
     }
     /// Where a transcript ends now, so a resumed old run only adds what happens from here on.
-    async fn transcript_end(&self, cwd: &str, session_id: &str) -> i64;
+    /// `host`: the run's machine (None: the hub); adapters without remote support return 0.
+    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64;
     /// Reads transcript entries past `ctx.cursor`. `None`: nothing to do yet (no session
     /// found, no file).
     async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>>;
