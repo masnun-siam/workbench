@@ -183,6 +183,29 @@ pub struct ProjectLocation {
     pub last_scanned_at: String,
 }
 
+/// One copy / move of a project's checkout to another machine (`project_transfers`).
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct TransferRecord {
+    pub id: String,
+    pub project_id: String,
+    pub from_host_id: Option<String>,
+    pub to_host_id: Option<String>,
+    pub source_path: String,
+    pub dest_path: String,
+    pub mode: String,
+    pub status: String,
+    pub step: Option<String>,
+    pub log: String,
+    pub warnings_json: String,
+    pub error: Option<String>,
+    pub source_head: Option<String>,
+    pub source_deletable: i64,
+    pub delete_blocker: Option<String>,
+    pub source_deleted: i64,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct RunEventRecord {
     pub id: i64,

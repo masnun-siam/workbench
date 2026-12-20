@@ -217,6 +217,31 @@ pub struct HcMachine {
     pub name: String,
     #[serde(default)]
     pub state: String,
+    /// ssh target (`user@host`) of a machine hc reaches directly.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// Set (true or a name) when the machine is reached through another machine, not plain ssh.
+    #[serde(default)]
+    pub via: Value,
+}
+
+impl HcMachine {
+    pub fn via_set(&self) -> bool {
+        match &self.via {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::String(s) => !s.is_empty(),
+            _ => true,
+        }
+    }
+}
+
+/// `hc machine ls --json`, parsed (empty when hc is missing or fails).
+pub async fn hc_machines() -> Vec<HcMachine> {
+    match run_hc(&["machine".into(), "ls".into(), "--json".into()], None, Duration::from_secs(20)).await {
+        Ok(o) if o.ok() => parse_machines(&o.text()),
+        _ => Vec::new(),
+    }
 }
 
 pub fn parse_machines(stdout: &str) -> Vec<HcMachine> {

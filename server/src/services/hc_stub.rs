@@ -28,6 +28,15 @@ case "$1" in
 esac
 "#;
 
+/// A stand-in `ssh`: skips `-o X` options and the target, runs the command string locally.
+const SSH_SCRIPT: &str = r#"#!/bin/sh
+D="@DIR@"
+while [ "$1" = "-o" ]; do shift; shift; done
+echo "ssh $1" >> "$D/calls.log"
+shift
+exec sh -c "$*"
+"#;
+
 struct Installed {
     dir: PathBuf,
     _tmp: tempfile::TempDir,
@@ -42,6 +51,9 @@ fn installed() -> &'static Installed {
         let bin = dir.join("hc");
         std::fs::write(&bin, SCRIPT.replace("@DIR@", &dir.to_string_lossy())).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ssh = dir.join("ssh");
+        std::fs::write(&ssh, SSH_SCRIPT.replace("@DIR@", &dir.to_string_lossy())).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
         Installed { dir, _tmp: tmp }
     })
 }
@@ -53,6 +65,7 @@ pub struct Guard(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
 impl Drop for Guard {
     fn drop(&mut self) {
         crate::services::pty::TEST_HC.with(|c| *c.borrow_mut() = None);
+        crate::services::transfer::TEST_SSH.with(|c| *c.borrow_mut() = None);
     }
 }
 
@@ -66,6 +79,7 @@ pub async fn lock() -> Guard {
     }
     let bin = d.join("hc");
     crate::services::pty::TEST_HC.with(|c| *c.borrow_mut() = Some(bin));
+    crate::services::transfer::TEST_SSH.with(|c| *c.borrow_mut() = Some(d.join("ssh")));
     Guard(g)
 }
 
