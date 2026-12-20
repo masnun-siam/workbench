@@ -2,6 +2,9 @@ import type {
   HostRecord,
   HostHealth,
   HostScanResult,
+  ProjectTransfer,
+  TransferMode,
+  TransferPreview,
   SlackSweepResp,
   AttentionSnapshot,
   GlobalSearchResult,
@@ -509,6 +512,21 @@ export const api = {
     req<HostHealth>(`/api/hosts/${encodeURIComponent(id)}/health`, { method: "POST" }),
   scanHost: (id: string) =>
     req<HostScanResult>(`/api/hosts/${encodeURIComponent(id)}/scan`, { method: "POST" }),
+  transferPreview: (projectId: string, from: string, to: string, destPath?: string) => {
+    const qs = new URLSearchParams({ from, to });
+    if (destPath) qs.set("dest_path", destPath);
+    return req<TransferPreview>(`/api/projects/${encodeURIComponent(projectId)}/transfer-preview?${qs.toString()}`);
+  },
+  startTransfer: (projectId: string, body: { from: string; to: string; dest_path?: string; mode: TransferMode }) =>
+    req<ProjectTransfer>(`/api/projects/${encodeURIComponent(projectId)}/transfers`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listTransfers: (projectId: string) =>
+    req<ProjectTransfer[]>(`/api/projects/${encodeURIComponent(projectId)}/transfers`),
+  getTransfer: (id: string) => req<ProjectTransfer>(`/api/transfers/${encodeURIComponent(id)}`),
+  deleteTransferSource: (id: string) =>
+    req<ProjectTransfer>(`/api/transfers/${encodeURIComponent(id)}/delete-source`, { method: "POST" }),
   createProject: (body: { name?: string; path: string; github_repo?: string }) =>
     req<ProjectRecord>("/api/projects", {
       method: "POST",

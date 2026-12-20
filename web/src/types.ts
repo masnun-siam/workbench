@@ -424,6 +424,53 @@ export interface HostRecord {
   removed: boolean;
 }
 
+/** `GET /api/projects/{id}/transfer-preview`. */
+export interface TransferPreview {
+  from: string;
+  to: string;
+  source_path: string;
+  dest_path: string;
+  has_remote: boolean;
+  remote_url?: string | null;
+  branch?: string | null;
+  head?: string | null;
+  dirty_files: number;
+  untracked_files: number;
+  unpushed_commits: number;
+  active_runs: number;
+  /** Reasons the transfer cannot start at all. */
+  blockers: string[];
+  /** Extra reason a move (not a copy) cannot start. */
+  move_blocker?: string | null;
+}
+
+export type TransferMode = "copy" | "move";
+
+/** A copy / move of a project's checkout to another machine. */
+export interface ProjectTransfer {
+  id: string;
+  project_id: string;
+  from_host_id?: string | null;
+  from_host_name?: string | null;
+  to_host_id?: string | null;
+  to_host_name?: string | null;
+  source_path: string;
+  dest_path: string;
+  mode: TransferMode;
+  status: "queued" | "running" | "done" | "failed";
+  step?: string | null;
+  log: string;
+  warnings: string[];
+  error?: string | null;
+  source_head?: string | null;
+  source_deletable: boolean;
+  /** Why the original cannot be deleted (when `source_deletable` is false). */
+  delete_blocker?: string | null;
+  source_deleted: boolean;
+  created_at: string;
+  finished_at?: string | null;
+}
+
 export interface HostScanResult {
   roots: number;
   found: number;

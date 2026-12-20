@@ -1,5 +1,8 @@
 // @ui-tokens
+import { useQuery } from "@tanstack/react-query";
 import { MapPin } from "lucide-react";
+import { api } from "../api";
+import { transferFinished, transferSummary } from "../lib/transfer";
 import { HostBadge } from "./HostBadge";
 import { Time } from "./ui/Time";
 import { useHosts } from "../lib/hosts";
@@ -8,6 +11,11 @@ import { LOCAL_HOST_ID, type ProjectRecord } from "../types";
 /** Where a project exists: machine, path, last scan. */
 export function ProjectLocations({ project }: { project: ProjectRecord }) {
   const { data: hosts = [] } = useHosts();
+  const { data: transfers = [] } = useQuery({
+    queryKey: ["transfers", project.id],
+    queryFn: () => api.listTransfers(project.id),
+    refetchInterval: (q) => (q.state.data?.some((t) => !transferFinished(t)) ? 3000 : false),
+  });
   const locations = project.locations ?? [];
   if (locations.length === 0) return null;
   return (
@@ -39,6 +47,19 @@ export function ProjectLocations({ project }: { project: ProjectRecord }) {
           );
         })}
       </ul>
+      {transfers.length > 0 && (
+        <ul aria-label="Recent transfers" className="mt-1.5 space-y-0.5">
+          {transfers.slice(0, 3).map((t) => (
+            <li
+              key={t.id}
+              title={t.error ?? t.dest_path}
+              className={`truncate text-caption ${t.status === "failed" ? "text-danger" : "text-fg-muted"}`}
+            >
+              {transferSummary(t)} <Time value={t.created_at} />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
