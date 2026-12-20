@@ -25,6 +25,7 @@ import { MergeDialog, type MergeMethod } from "./MergeDialog";
 import {
   checkName,
   checkState,
+  dedupeChecks,
   checkUrl,
   KIND_CHIP,
   KIND_MIN_CONFIDENCE,
@@ -74,7 +75,7 @@ export function PrOverview({ projectId, prDetail, onChanged, onNotify, commentKi
   const confirm = useConfirm();
 
   const checks = useMemo(
-    () => [...(d.statusCheckRollup || [])].sort((a, b) => STATE_ORDER[checkState(a)] - STATE_ORDER[checkState(b)]),
+    () => dedupeChecks(d.statusCheckRollup || []).sort((a, b) => STATE_ORDER[checkState(a)] - STATE_ORDER[checkState(b)]),
     [d.statusCheckRollup]
   );
   const sum = summarizeChecks(checks);

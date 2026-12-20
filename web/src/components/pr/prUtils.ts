@@ -46,6 +46,27 @@ export function checkUrl(c: PrCheck): string | undefined {
   return c.detailsUrl || c.targetUrl || undefined;
 }
 
+/**
+ * GitHub shows only the latest run of each check name; a superseded (e.g. re-run)
+ * CANCELLED entry must not count against the PR. Latest = greatest startedAt/completedAt,
+ * array order breaking ties.
+ */
+export function dedupeChecks(checks: PrCheck[]): PrCheck[] {
+  const when = (c: PrCheck) => Date.parse(c.startedAt || c.completedAt || "") || 0;
+  const key = (c: PrCheck) => c.name || c.context || null;
+  const latest = new Map<string, PrCheck>();
+  for (const c of checks) {
+    const k = key(c);
+    if (k === null) continue;
+    const prev = latest.get(k);
+    if (!prev || when(c) >= when(prev)) latest.set(k, c);
+  }
+  return checks.filter((c) => {
+    const k = key(c);
+    return k === null || latest.get(k) === c;
+  });
+}
+
 export function checkState(c: PrCheck): CheckState {
   // StatusContext
   if (c.state && !c.status) {
@@ -73,7 +94,7 @@ export interface ChecksSummary {
 }
 
 export function summarizeChecks(checks?: PrCheck[] | null): ChecksSummary {
-  const list = checks || [];
+  const list = dedupeChecks(checks || []);
   const sum: ChecksSummary = { total: list.length, pass: 0, fail: 0, pending: 0, overall: "none" };
   for (const c of list) {
     const s = checkState(c);

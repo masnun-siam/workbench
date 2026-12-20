@@ -10,6 +10,7 @@ import {
   prAwaitingReview,
   prCiFailing,
   prReadyToMerge,
+  summarizeChecks,
   timeAgo,
 } from "./prUtils";
 
@@ -36,6 +37,31 @@ describe("mergeTickLabel", () => {
     expect(mergeTickLabel({ statusCheckRollup: [p, p] })).toBe("Merge with 2 pending checks");
     expect(mergeTickLabel({ statusCheckRollup: [f, p] })).toBe("Merge with 1 failing and 1 pending checks");
     expect(mergeTickLabel({ statusCheckRollup: [] })).toBeNull();
+  });
+});
+
+describe("summarizeChecks", () => {
+  // Real pattern from wasensi PR #1374: a re-run supersedes a cancelled run of the same check.
+  // GitHub shows the latest run per check name (green); the panel must not count the stale one.
+  const superseded = [
+    check({ name: "PR body - Issue reference", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-12-18T09:24:03Z", completedAt: "2026-12-18T09:24:15Z" }),
+    check({ name: "PR body - Issue reference", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-18T09:24:21Z", completedAt: "2026-12-18T09:24:33Z" }),
+    check({ name: "Gate 1 - Fast Guards", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-18T09:24:16Z", completedAt: "2026-12-18T09:25:02Z" }),
+  ];
+  it("ignores a cancelled check superseded by a newer run of the same name", () => {
+    const s = summarizeChecks(superseded);
+    expect(s.fail).toBe(0);
+    expect(s.overall).toBe("pass");
+  });
+
+  it("still fails when the latest run of a check failed", () => {
+    const latestFailed = [
+      check({ name: "CI", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-18T09:00:00Z", completedAt: "2026-12-18T09:01:00Z" }),
+      check({ name: "CI", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-12-18T09:10:00Z", completedAt: "2026-12-18T09:11:00Z" }),
+    ];
+    const s = summarizeChecks(latestFailed);
+    expect(s.fail).toBe(1);
+    expect(s.overall).toBe("fail");
   });
 });
 
