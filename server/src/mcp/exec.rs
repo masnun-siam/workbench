@@ -182,7 +182,12 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             serde_json::to_value(report).map_err(|e| e.to_string())?
         }
         "slack_templates_list" => match str_arg(args, "id") {
-            Some(id) => serde_json::to_value(get_template(state, &id).await?).map_err(|e| e.to_string())?,
+            Some(id) => {
+                let t = crate::services::slack_templates::get_evaluated_template(&state.pool, &id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_value(t).map_err(|e| e.to_string())?
+            }
             None => js(slack::list_templates(State(state.clone())).await)?,
         },
         "mail_templates_list" => match str_arg(args, "id") {
@@ -413,8 +418,11 @@ async fn slack_templates_write(state: &AppState, args: &Value) -> R {
     match action.as_str() {
         "update" => {
             // Partial update: fields not given keep their current value.
-            let mut merged = serde_json::to_value(get_template(state, &id).await?).map_err(|e| e.to_string())?;
-            for k in ["name", "category", "recipient_id", "recipient_label", "body_template", "ai_skill_id"] {
+            let current = crate::services::slack_templates::get_evaluated_template(&state.pool, &id)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut merged = serde_json::to_value(current).map_err(|e| e.to_string())?;
+            for k in ["name", "category", "recipient_id", "recipient_label", "body_template", "ai_skill_id", "rules"] {
                 if let Some(v) = args.get(k) {
                     merged[k] = v.clone();
                 }

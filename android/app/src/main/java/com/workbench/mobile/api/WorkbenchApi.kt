@@ -1222,13 +1222,25 @@ data class NoteFileResponse(
 )
 
 @Serializable
+data class SlackTemplateSuggestion(
+    val state: String = "suggested",
+    val visible: Boolean = true,
+    val reason: String? = null,
+    @SerialName("sends_today") val sendsToday: Int = 0,
+    @SerialName("triggered_by_id") val triggeredById: String? = null,
+    @SerialName("triggered_by_name") val triggeredByName: String? = null,
+    @SerialName("triggered_at") val triggeredAt: String? = null
+)
+
+@Serializable
 data class SlackTemplate(
     val id: String = "",
     val name: String = "",
     val category: String = "",
     @SerialName("recipient_id") val recipientId: String = "",
     @SerialName("recipient_label") val recipientLabel: String = "",
-    @SerialName("body_template") val bodyTemplate: String = ""
+    @SerialName("body_template") val bodyTemplate: String = "",
+    val suggestion: SlackTemplateSuggestion? = null
 )
 
 @Serializable
@@ -2041,10 +2053,19 @@ class WorkbenchApi(
     // ---- Slack ----
     suspend fun slackDirectory(): SlackDirectory = get("/api/slack/directory")
     suspend fun listSlackTemplates(): List<SlackTemplate> = get("/api/slack/templates")
+    suspend fun dismissSlackFollowup(templateId: String) {
+        rawRequest("POST", "/api/slack/templates/${enc(templateId)}/dismiss-followup", "{}")
+    }
     suspend fun slackHistory(): List<SlackSendLog> = get("/api/slack/history")
-    suspend fun sendSlack(recipientId: String, recipientLabel: String, body: String): SlackSendLog {
+    suspend fun sendSlack(
+        recipientId: String,
+        recipientLabel: String,
+        body: String,
+        templateId: String? = null
+    ): SlackSendLog {
         val payload = buildJsonObject {
             put("request_id", UUID.randomUUID().toString())
+            if (!templateId.isNullOrBlank()) put("template_id", templateId)
             put("recipient_id", recipientId)
             put("recipient_label", recipientLabel)
             put("body", body)

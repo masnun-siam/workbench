@@ -293,8 +293,17 @@ fun SlackScreen(
     var history by remember { mutableStateOf<List<SlackSendLog>>(emptyList()) }
     var recipientQuery by remember { mutableStateOf("") }
     var selectedRecipient by remember { mutableStateOf<SlackSearchResult?>(null) }
+    var selectedTemplateId by remember { mutableStateOf<String?>(null) }
     var body by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var showAllTemplates by remember { mutableStateOf(false) }
+    var dismissingId by remember { mutableStateOf<String?>(null) }
+
+    val visibleTemplates = remember(templates) {
+        templates.filter { it.suggestion?.visible != false }
+    }
+    val hiddenTemplateCount = templates.size - visibleTemplates.size
+    val displayedTemplates = if (showAllTemplates) templates else visibleTemplates
 
     fun load() {
         scope.launch {
@@ -333,7 +342,10 @@ fun SlackScreen(
                     horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
                 ) {
                     matchingRecipients.forEach { rec ->
-                        FilterChipPill(rec.label, selectedRecipient?.id == rec.id) { selectedRecipient = rec }
+                        FilterChipPill(rec.label, selectedRecipient?.id == rec.id) {
+                            selectedRecipient = rec
+                            selectedTemplateId = null
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(WbSpace.sm))
@@ -366,8 +378,13 @@ fun SlackScreen(
                             if (body.isBlank() || sending) return@Button
                             sending = true
                             scope.launch {
-                                runCatching { api.sendSlack(rec.id, rec.label, body.trim()) }
-                                    .onSuccess { body = ""; onToast("Sent to ${rec.label}"); load() }
+                                runCatching { api.sendSlack(rec.id, rec.label, body.trim(), selectedTemplateId) }
+                                    .onSuccess {
+                                        body = ""
+                                        selectedTemplateId = null
+                                        onToast("Sent to ${rec.label}")
+                                        load()
+                                    }
                                     .onFailure { onToast(it.message ?: "Send failed") }
                                 sending = false
                             }
@@ -384,24 +401,108 @@ fun SlackScreen(
         }
 
         if (templates.isNotEmpty()) {
-            item { SectionLabel("Templates") }
-            items(templates, key = { "tpl-${it.id}" }) { tpl ->
-                WbCard(onClick = {
-                    selectedRecipient = SlackSearchResult(tpl.recipientId, tpl.recipientLabel)
-                    body = tpl.bodyTemplate
-                    onToast("Loaded template: ${tpl.name}")
-                }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(tpl.name, color = Zinc100, fontSize = WbType.Body, fontWeight = WbType.Strong)
-                        Text(tpl.recipientLabel, color = Indigo400, fontSize = WbType.Caption)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SectionLabel(
+                        if (hiddenTemplateCount > 0 && !showAllTemplates)
+                            "Templates (${visibleTemplates.size} suggested)"
+                        else
+                            "Templates"
+                    )
+                    if (hiddenTemplateCount > 0) {
+                        TextButton(onClick = { showAllTemplates = !showAllTemplates }) {
+                            Text(
+                                if (showAllTemplates) "Suggested only" else "Show all (${templates.size})",
+                                color = Indigo400,
+                                fontSize = WbType.Caption
+                            )
+                        }
                     }
-                    if (tpl.bodyTemplate.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(WbSpace.xs))
-                        Text(tpl.bodyTemplate, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (displayedTemplates.isEmpty()) {
+                item {
+                    WbCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "No templates suggested right now.",
+                                color = Zinc400,
+                                fontSize = WbType.Caption,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { showAllTemplates = true }) {
+                                Text("Show all (${templates.size})", color = Indigo400, fontSize = WbType.Caption)
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(displayedTemplates, key = { "tpl-${it.id}" }) { tpl ->
+                    val isFollowUp = tpl.suggestion?.state == "follow_up"
+                    val isHidden = tpl.suggestion?.visible == false
+                    WbCard(onClick = {
+                        selectedRecipient = SlackSearchResult(tpl.recipientId, tpl.recipientLabel)
+                        selectedTemplateId = tpl.id
+                        body = tpl.bodyTemplate
+                        onToast("Loaded template: ${tpl.name}")
+                    }) {
+                        if (isFollowUp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tpl.suggestion?.triggeredByName?.let { "Follow-up · $it" } ?: "Follow-up",
+                                    color = Indigo400,
+                                    fontSize = WbType.Caption,
+                                    fontWeight = WbType.Strong
+                                )
+                                TextButton(
+                                    enabled = dismissingId != tpl.id,
+                                    onClick = {
+                                        dismissingId = tpl.id
+                                        scope.launch {
+                                            runCatching { api.dismissSlackFollowup(tpl.id) }
+                                                .onSuccess { load() }
+                                                .onFailure { onToast(it.message ?: "Dismiss failed") }
+                                            dismissingId = null
+                                        }
+                                    }
+                                ) {
+                                    Text("Dismiss", color = Zinc400, fontSize = WbType.Caption)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                tpl.name,
+                                color = if (isHidden) Zinc400 else Zinc100,
+                                fontSize = WbType.Body,
+                                fontWeight = WbType.Strong
+                            )
+                            Text(tpl.recipientLabel, color = Indigo400, fontSize = WbType.Caption)
+                        }
+                        if (isHidden && !tpl.suggestion?.reason.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
+                            Text(tpl.suggestion?.reason ?: "", color = Zinc500, fontSize = WbType.Caption)
+                        }
+                        if (tpl.bodyTemplate.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(WbSpace.xs))
+                            Text(tpl.bodyTemplate, color = Zinc400, fontSize = WbType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

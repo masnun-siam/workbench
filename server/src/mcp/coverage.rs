@@ -189,6 +189,7 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("POST /api/slack/sweep/{id}/regenerate", "UI-only; opens a front-door chat for a fresh draft"),
     ("POST /api/slack/precheck", "UI-only jev pre-send check"),
     ("POST /api/slack/templates/{id}/draft", "UI-only AI draft; MCP clients run the template's skill themselves"),
+    ("POST /api/slack/templates/{id}/dismiss-followup", "UI-only: dismisses an active Slack template follow-up suggestion"),
     ("POST /api/jev/route", "UI-only command palette intent routing"),
     ("POST /api/skills/suggest", "UI-only jev skill suggestion"),
     ("POST /api/tsk/suggest", "UI-only jev form suggestion"),
