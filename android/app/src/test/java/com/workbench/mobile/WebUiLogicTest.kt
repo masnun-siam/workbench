@@ -56,4 +56,16 @@ class WebUiLogicTest {
         assertNotEquals(k, WebUiLogic.ownerKey("p1", "t2"))
         assertFalse(k.contains("t1"))
     }
+
+    @Test fun paletteParamIsAddedOnlyForKnownViews() {
+        assertEquals("https://h/?palette=search", WebUiLogic.withPalette("https://h/", "search"))
+        assertEquals("https://h/?token=t&palette=agent", WebUiLogic.withPalette("https://h/?token=t", "agent"))
+        assertEquals("https://h/", WebUiLogic.withPalette("https://h/", "evil&x=1"))
+        assertEquals("https://h/", WebUiLogic.withPalette("https://h/", null))
+    }
+
+    @Test fun openPaletteScriptQuotesTheView() {
+        assertTrue(WebUiLogic.openPaletteScript("agent").contains("detail:\"agent\""))
+        assertTrue(WebUiLogic.openPaletteScript("x');alert(1)//").contains("detail:\"search\""))
+    }
 }

@@ -40,4 +40,6 @@ fun <T> matchProjectByRepo(projects: List<T>, ref: GithubIssueRef, repoOf: (T) -
 object LaunchActions {
     const val START_ISSUE = "start_issue"
     const val ASK_VOICE = "ask_voice"
+    /** Opens the web UI with its command palette (search and actions). */
+    const val WEB_PALETTE = "web_palette"
 }

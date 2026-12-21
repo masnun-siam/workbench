@@ -36,6 +36,9 @@ import { closeView, setParams, useUrlParam } from "../lib/urlState";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
+import { usePaletteActions, type PaletteCommand } from "../lib/paletteActions";
+import { openQuickPrompt } from "../lib/quickPromptDraft";
+import { openQuickCapture } from "../lib/quickNoteDraft";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { formatNumber } from "../lib/format";
 import { AppLink } from "../components/ui/AppLink";
@@ -945,6 +948,24 @@ export function NotesMeetingsPage({
 
   const isDirty = rawContent !== savedContent;
   const writable = !resolvedMeta || resolvedMeta.writable;
+
+  // Command palette: actions for the note on screen (⌘⇧K, "On this page").
+  const paletteCommands: PaletteCommand[] = [];
+  if (selectedNote) {
+    const name = selectedNote.path.split(/[\\/]/).pop() || selectedNote.path;
+    if (writable && viewMode !== "edit") {
+      paletteCommands.push({ id: "note-edit", label: "Edit this note", sub: name, icon: Save, keywords: "write change", run: () => setViewMode("edit") });
+    }
+    if (viewMode !== "review") {
+      paletteCommands.push({ id: "note-review", label: "Back to reading view", sub: name, icon: Search, run: () => setViewMode("review") });
+    }
+    paletteCommands.push(
+      { id: "note-ask", label: "Ask an agent about this note", sub: `Attaches ${name} as context`, icon: Sparkles, run: () => openQuickPrompt({ attachContext: true }) },
+      { id: "note-quick", label: "Quick note linked to this note", sub: "Capture a follow-up with this note as context", icon: MessageSquarePlus, run: () => openQuickCapture() },
+      { id: "note-copy", label: "Copy note path", sub: selectedNote.path, icon: Send, run: copyPath },
+    );
+  }
+  usePaletteActions("page", paletteCommands, isActive);
 
   /* ------------------------------ list pane ------------------------------ */
 

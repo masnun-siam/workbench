@@ -116,12 +116,21 @@ export function buildPromptBodyWithContext(
   return trimmed ? `${context.contextLine}\n\n${trimmed}` : context.contextLine;
 }
 
-export function openQuickPrompt(): void {
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT));
+/** What the agent composer starts with when opened from elsewhere (a page action, a link). */
+export interface QuickPromptOpenDetail {
+  prompt?: string;
+  skill?: SkillSummary | null;
+  attachContext?: boolean;
+  projectId?: string | null;
 }
 
-export function onQuickPrompt(handler: () => void): () => void {
-  const listener = () => handler();
+/** Opens the command palette in its agent composer. */
+export function openQuickPrompt(detail?: QuickPromptOpenDetail): void {
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail }));
+}
+
+export function onQuickPrompt(handler: (detail?: QuickPromptOpenDetail) => void): () => void {
+  const listener = (e: Event) => handler((e as CustomEvent<QuickPromptOpenDetail | undefined>).detail);
   window.addEventListener(OPEN_EVENT, listener);
   return () => window.removeEventListener(OPEN_EVENT, listener);
 }

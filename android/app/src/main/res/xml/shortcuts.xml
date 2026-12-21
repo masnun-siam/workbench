@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
+        android:shortcutId="search_actions"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search_actions">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.workbench.mobile.MainActivity"
+            android:targetPackage="com.workbench.mobile">
+            <extra android:name="extra_action" android:value="web_palette" />
+        </intent>
+    </shortcut>
+    <shortcut
         android:shortcutId="start_issue"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"

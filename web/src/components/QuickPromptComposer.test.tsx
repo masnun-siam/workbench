@@ -3,10 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { ConfirmProvider } from "../lib/confirm";
-import { clearQuickPromptDraft } from "../lib/quickPromptDraft";
+import { clearQuickPromptDraft, loadQuickPromptDraft, saveQuickPromptDraft } from "../lib/quickPromptDraft";
 import { ToastProvider } from "../lib/toast";
 import type { AgentInfo, ProjectRecord } from "../types";
-import { QuickPromptModal, type QuickPromptModalProps } from "./QuickPromptModal";
+import { QuickPromptComposer, type QuickPromptComposerProps } from "./QuickPromptComposer";
 
 vi.mock("../api", () => ({
   api: {
@@ -29,10 +29,10 @@ const agents: AgentInfo[] = [
   { id: "qwen", label: "Qwen Code", skill_delivery: "inline", capabilities: { usage: false, models: true, custom_model: true, efforts: ["low", "high"] } },
 ];
 
-function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
+function renderModal(overrides: Partial<QuickPromptComposerProps> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
-  const props: QuickPromptModalProps = {
+  const props: QuickPromptComposerProps = {
     open: true,
     onClose,
     projects,
@@ -47,7 +47,7 @@ function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <ConfirmProvider>
-          <QuickPromptModal {...props} />
+          <QuickPromptComposer {...props} />
         </ConfirmProvider>
       </ToastProvider>
     </QueryClientProvider>,
@@ -55,7 +55,7 @@ function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
   return { onClose, ...view };
 }
 
-describe("QuickPromptModal", () => {
+describe("QuickPromptComposer", () => {
   beforeEach(() => {
     localStorage.clear();
     clearQuickPromptDraft();
@@ -172,5 +172,43 @@ describe("QuickPromptModal", () => {
     expect(await screen.findByText(/could not start: daemon offline/i)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("Run checks");
+  });
+
+  it("starts from a seed: prompt, page context and project", async () => {
+    renderModal({
+      seed: { nonce: 1, prompt: "Summarise this", attachContext: true, projectId: "p2" },
+      pageContext: { kind: "pr", label: "PR #7", contextLine: "Context: PR #7 in workbench" },
+    });
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    expect(input).toHaveValue("Summarise this");
+    expect(screen.getByRole("button", { name: /PR #7/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /bop-bd/ })).toBeInTheDocument();
+  });
+
+  it("goes back to search on Backspace in an empty box", () => {
+    const onBack = vi.fn();
+    renderModal({ onBack });
+    fireEvent.keyDown(screen.getByPlaceholderText(/ask anything/i), { key: "Backspace" });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("a seeded open starts clean and leaves the saved draft alone until edited", () => {
+    const skill = { id: "s1", name: "grill-me", namespace: "", command: "/grill-me", description: "", argument_hint: "", category: "", source_path: "" };
+    saveQuickPromptDraft({ prompt: "old draft", skill, homeDir: true, projectIdOverride: undefined, attachContext: false });
+    renderModal({ seed: { nonce: 3, prompt: "fix lint" } });
+    const box = screen.getByPlaceholderText(/ask anything/i);
+    expect(box).toHaveValue("fix lint");
+    expect(screen.queryByText("/grill-me")).not.toBeInTheDocument();
+    expect(screen.queryByText("Home directory")).not.toBeInTheDocument();
+    expect(loadQuickPromptDraft()?.prompt).toBe("old draft");
+    fireEvent.change(box, { target: { value: "fix lint now" } });
+    expect(loadQuickPromptDraft()?.prompt).toBe("fix lint now");
+  });
+
+  it("a bare open still restores the saved draft", () => {
+    saveQuickPromptDraft({ prompt: "keep me", skill: null, homeDir: false, projectIdOverride: undefined, attachContext: false });
+    renderModal();
+    expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("keep me");
+    expect(loadQuickPromptDraft()?.prompt).toBe("keep me");
   });
 });

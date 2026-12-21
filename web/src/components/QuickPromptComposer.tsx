@@ -1,8 +1,8 @@
 // @ui-tokens
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   Bot,
   Check,
   ChevronDown,
@@ -26,10 +26,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api } from "../api";
 import { agentLabel, choiceFields, choiceSummary, useAgents, type AgentChoice } from "../lib/agents";
 import { AgentPicker } from "./AgentPicker";
-import { useAgentLaunch } from "../lib/agentLaunch";
 import { mentionsFrontdoor } from "../lib/mentions";
 import { PERMISSION_MODES, permissionModeInfo } from "../lib/permissionMode";
 import {
@@ -41,18 +39,31 @@ import {
   type PagePromptContext,
   type RecentPromptRecord,
 } from "../lib/quickPromptDraft";
-import { useQuickPromptLaunch } from "../lib/useQuickPromptLaunch";
+import { useLaunchPinnedAction, useQuickPromptLaunch } from "../lib/useQuickPromptLaunch";
 import { useLaunchHost } from "../lib/hosts";
 import { HostPicker } from "./HostPicker";
 import type { Engine, PermissionMode, PinnedAction, ProjectRecord, SkillSummary } from "../types";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
-import { Dialog, useDialogLayer } from "./ui/Dialog";
+import { useDialogLayer } from "./ui/Dialog";
 import { IconButton } from "./ui/IconButton";
 import { Kbd, ShortcutKbd } from "./ui/Kbd";
 
-export interface QuickPromptModalProps {
+/** Text, skill or page context to start the composer with (applied once per `nonce`). */
+export interface QuickPromptSeed {
+  nonce: number;
+  prompt?: string;
+  skill?: SkillSummary | null;
+  attachContext?: boolean;
+  projectId?: string | null;
+}
+
+export interface QuickPromptComposerProps {
+  /** True while the composer is shown; restores the draft each time it turns on. */
   open: boolean;
   onClose: () => void;
+  /** Back to the palette's search (Backspace in an empty box, or the back button). */
+  onBack?: () => void;
+  seed?: QuickPromptSeed | null;
   projects: ProjectRecord[];
   globalProjectId: string;
   pinnedActions: PinnedAction[];
@@ -100,19 +111,21 @@ function contextIcon(kind: PagePromptContext["kind"]) {
   return TerminalSquare;
 }
 
-export function QuickPromptModal({
+/** The agent composer of the command palette (formerly the ⌘/ Spotlight dialog). */
+export function QuickPromptComposer({
   open,
   onClose,
+  onBack,
+  seed,
   projects,
   globalProjectId,
   pinnedActions,
   defaultEngine,
   defaultPermissionMode,
   pageContext,
-}: QuickPromptModalProps) {
-  const qc = useQueryClient();
+}: QuickPromptComposerProps) {
   const agents = useAgents();
-  const launch = useAgentLaunch();
+  const launchPinned = useLaunchPinnedAction(projects);
   const { launching, launchError, setLaunchError, launchPrompt } = useQuickPromptLaunch(projects);
 
   const [prompt, setPrompt] = useState("");
@@ -130,6 +143,17 @@ export function QuickPromptModal({
   const [hadRestoredDraft, setHadRestoredDraft] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  // Which open/seed the state was last restored for; the draft is saved only after that render,
+  // so the restore pass (still holding the previous values) never overwrites the saved draft.
+  const restoreKey = open ? String(seed?.nonce ?? 0) : "";
+  const [hydratedKey, setHydratedKey] = useState("");
+  const seedSnapshot = useRef<{
+    prompt: string;
+    skill: SkillSummary | null;
+    homeDir: boolean;
+    projectIdOverride: string | null | undefined;
+    attachContext: boolean;
+  } | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Close open control popovers on Escape before closing the Spotlight dialog.
@@ -141,6 +165,7 @@ export function QuickPromptModal({
   // Restore draft + recents whenever the modal opens.
   useEffect(() => {
     if (!open) {
+      setHydratedKey("");
       setOpenMenu(null);
       setProjectSearch("");
       setSelectedPick(-1);
@@ -150,7 +175,13 @@ export function QuickPromptModal({
     setRecentPrompts(loadRecentPrompts());
     setAgent({ engine: loadSavedEngine() ?? defaultEngine });
     setPermissionMode(defaultPermissionMode);
-    const saved = loadQuickPromptDraft();
+    const seeded = Boolean(
+      seed && (seed.prompt !== undefined || seed.skill !== undefined || seed.attachContext !== undefined || seed.projectId !== undefined),
+    );
+    // A seeded open (page action, "?text", fallback row) starts clean: a saved draft's skill or
+    // folder must not ride along with a new prompt. Only a bare open restores the draft.
+    const saved = seeded ? null : loadQuickPromptDraft();
+    seedSnapshot.current = null;
     if (saved) {
       setPrompt(saved.prompt);
       setSkill(saved.skill);
@@ -159,18 +190,44 @@ export function QuickPromptModal({
       setAttachContext(Boolean(saved.attachContext && pageContext));
       setHadRestoredDraft(true);
     } else {
-      setPrompt("");
-      setSkill(null);
+      const projectId = seed?.projectId;
+      const next = {
+        prompt: seed?.prompt ?? "",
+        skill: seed?.skill ?? null,
+        attachContext: Boolean(seed?.attachContext && pageContext),
+        projectIdOverride: projectId === undefined || projectId === (globalProjectId || null) ? undefined : projectId,
+      };
+      setPrompt(next.prompt);
+      setSkill(next.skill);
       setHomeDir(false);
-      setProjectIdOverride(undefined);
-      setAttachContext(false);
+      setProjectIdOverride(next.projectIdOverride);
+      setAttachContext(next.attachContext);
       setHadRestoredDraft(false);
+      // Until the user edits the seeded prompt, keep their saved draft as it is.
+      if (seeded) seedSnapshot.current = { ...next, homeDir: false };
     }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    setHydratedKey(restoreKey);
+  }, [open, seed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Focus before paint: keys typed right after "?" in the palette must land in the box.
+  useLayoutEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open, seed?.nonce]);
 
   // Persist draft while open.
   useEffect(() => {
-    if (!open) return;
+    if (!open || hydratedKey !== restoreKey) return;
+    const snap = seedSnapshot.current;
+    if (snap) {
+      const untouched =
+        snap.prompt === prompt &&
+        snap.skill?.id === skill?.id &&
+        snap.homeDir === homeDir &&
+        snap.projectIdOverride === projectIdOverride &&
+        snap.attachContext === attachContext;
+      if (untouched) return;
+      seedSnapshot.current = null;
+    }
     saveQuickPromptDraft({
       prompt,
       skill,
@@ -178,7 +235,7 @@ export function QuickPromptModal({
       projectIdOverride,
       attachContext,
     });
-  }, [open, prompt, skill, homeDir, projectIdOverride, attachContext]);
+  }, [open, hydratedKey, restoreKey, prompt, skill, homeDir, projectIdOverride, attachContext]);
 
   // Close inline control popovers when clicking outside them.
   useEffect(() => {
@@ -279,28 +336,7 @@ export function QuickPromptModal({
   };
 
   const handleLaunchPinned = async (act: PinnedAction) => {
-    const repoName = projects.find((p) => p.id === act.project_id)?.name;
-    const run = await launch({
-      title: act.title,
-      mode: act.permission_mode,
-      skillOrPrompt: act.skill_id,
-      args: act.default_args || undefined,
-      repo: repoName,
-      engine: act.engine,
-      start: async (override) => {
-        const created = await api.createRun({
-          project_id: act.project_id,
-          skill_id: act.skill_id,
-          prompt: act.default_args || "",
-          engine: override ? override.engine : act.engine,
-          ...(override ? { model: override.model } : choiceFields(act)),
-          permission_mode: act.permission_mode,
-          title: act.title,
-        });
-        await qc.invalidateQueries({ queryKey: ["runs"] });
-        return created;
-      },
-    });
+    const run = await launchPinned(act);
     if (run) onClose();
   };
 
@@ -327,18 +363,15 @@ export function QuickPromptModal({
   const CtxIcon = pageContext ? contextIcon(pageContext.kind) : null;
 
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      label="Ask an agent or run a skill"
-      hideHeader
-      variant="spotlight"
-      initialFocusRef={inputRef}
-    >
-      <div ref={menuContainerRef} className="flex flex-col">
+      <div ref={menuContainerRef} className="flex flex-col" role="group" aria-label="Ask an agent or run a skill">
         {/* Top bar: identity, target project pill, opt-in page context chip, close */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 px-3.5 py-2.5 sm:px-4">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+            {onBack && (
+              <IconButton label="Back to search" onClick={onBack}>
+                <ArrowLeft className="h-4 w-4" aria-hidden />
+              </IconButton>
+            )}
             <span
               className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                 toFrontdoor
@@ -548,6 +581,11 @@ export function QuickPromptModal({
               placeholder="Ask anything, type / for a skill, or @ for files and @frontdoor…"
               className="min-h-16 w-full resize-none rounded-xl bg-transparent px-3.5 py-3 text-body text-fg placeholder-fg-muted outline-none"
               onKeyDown={(e) => {
+                if (onBack && e.key === "Backspace" && !prompt && !skill) {
+                  e.preventDefault();
+                  onBack();
+                  return;
+                }
                 if (quickPicks.length > 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
@@ -844,6 +882,5 @@ export function QuickPromptModal({
           </div>
         </div>
       </div>
-    </Dialog>
   );
 }

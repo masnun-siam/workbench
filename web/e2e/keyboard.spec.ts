@@ -24,6 +24,28 @@ test.describe("keyboard", { tag: SMOKE }, () => {
     await expect(page).toHaveURL(/run=/);
   });
 
+  test("⌘⇧K palette: fuzzy search, scope prefix, ? opens the composer, ⌘/ toggles it", async ({ page }) => {
+    await openTab(page, "home");
+    await page.locator("main").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("ControlOrMeta+Shift+K");
+    const box = page.getByRole("combobox", { name: "Search commands" });
+    await expect(box).toBeFocused();
+    await box.fill("stng");
+    await expect(page.getByRole("option").first()).toContainText("Settings");
+    await box.fill(">");
+    await expect(page.getByText("Commands", { exact: true })).toBeVisible();
+    await box.fill("");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("?why is CI red");
+    await expect(page.getByPlaceholder(/ask anything/i)).toHaveValue("why is CI red");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeHidden();
+    await page.keyboard.press("ControlOrMeta+/");
+    await expect(page.getByPlaceholder(/ask anything/i)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+/");
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeHidden();
+  });
+
   test("/ focuses search, and chords don't fire while typing", async ({ page }) => {
     await openTab(page, "quick-notes");
     await page.locator("main").click({ position: { x: 5, y: 5 } });

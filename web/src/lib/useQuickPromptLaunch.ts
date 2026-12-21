@@ -3,7 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { loadEngine, loadModel } from "../components/FrontdoorModel";
 import { composeSkillPrompt } from "../components/SkillPromptInput";
-import type { Engine, PermissionMode, ProjectRecord, SkillSummary } from "../types";
+import type { Engine, PermissionMode, PinnedAction, ProjectRecord, SkillSummary } from "../types";
+import { choiceFields } from "./agents";
 import { useAgentLaunch } from "./agentLaunch";
 import { mentionedFiles, mentionsFrontdoor, openFrontdoorChat } from "./mentions";
 import {
@@ -161,4 +162,37 @@ export function useQuickPromptLaunch(projects: ProjectRecord[]) {
     setLaunchError,
     launchPrompt,
   };
+}
+
+/** Starts a pinned action (skill + defaults) the same way from the composer and the palette. */
+export function useLaunchPinnedAction(projects: ProjectRecord[]) {
+  const qc = useQueryClient();
+  const launch = useAgentLaunch();
+  return useCallback(
+    async (act: PinnedAction) => {
+      const repoName = projects.find((p) => p.id === act.project_id)?.name;
+      return launch({
+        title: act.title,
+        mode: act.permission_mode,
+        skillOrPrompt: act.skill_id,
+        args: act.default_args || undefined,
+        repo: repoName,
+        engine: act.engine,
+        start: async (override) => {
+          const created = await api.createRun({
+            project_id: act.project_id,
+            skill_id: act.skill_id,
+            prompt: act.default_args || "",
+            engine: override ? override.engine : act.engine,
+            ...(override ? { model: override.model } : choiceFields(act)),
+            permission_mode: act.permission_mode,
+            title: act.title,
+          });
+          await qc.invalidateQueries({ queryKey: ["runs"] });
+          return created;
+        },
+      });
+    },
+    [launch, projects, qc],
+  );
 }

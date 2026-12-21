@@ -1,14 +1,16 @@
 // @ui-tokens
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ExternalLink, GitPullRequest, Keyboard, RefreshCw, X, AlertCircle } from "lucide-react";
+import { AlertCircle, Bot, CheckCircle2, Copy, ExternalLink, GitPullRequest, Keyboard, Play, RefreshCw, Sparkles, X } from "lucide-react";
 import { api, ApiError } from "../api";
 import { setPageContext } from "../lib/pageContext";
+import { usePaletteActions, type PaletteCommand } from "../lib/paletteActions";
+import { openQuickPrompt } from "../lib/quickPromptDraft";
 import { useAgentLaunch } from "../lib/agentLaunch";
 import { useShortcut } from "../lib/shortcuts";
 import { closeView, setParams, useUrlParam } from "../lib/urlState";
 import type { Engine, PermissionMode, ProjectRecord } from "../types";
-import { AgentMenu, type LaunchOptions, type PrAgent } from "../components/pr/AgentMenu";
+import { AgentMenu, PR_AGENTS, type LaunchOptions, type PrAgent } from "../components/pr/AgentMenu";
 import { PrAgents } from "../components/pr/PrAgents";
 import { PrFiles, type DraftInlineComment, type DraftReply } from "../components/pr/PrFiles";
 import { applyPrFilters, PrList, sortPrsByPriority, type PrFilters } from "../components/pr/PrList";
@@ -462,6 +464,90 @@ export function PrReviewPage({
   const queued = drafts.length + replies.length;
   const decision = reviewDecisionLabel(prDetail?.detail.reviewDecision);
   const isOwnPr = Boolean(viewer && prDetail?.detail.author?.login === viewer);
+
+  // Command palette: actions for the PR on screen (⌘⇧K, "On this page").
+  const prOpen = prDetail?.detail.state === "OPEN";
+  const paletteCommands: PaletteCommand[] = [];
+  if (selectedPr && activeProject) {
+    const n = selectedPr.number;
+    const pid = activeProject.id;
+    const repo = selectedPr.github_repo;
+    // No palette confirm here: useAgentLaunch already asks for Bypass/Auto runs, with the run's details.
+    const runAgent = (id: string) => {
+      const agent = PR_AGENTS.find((a) => a.id === id);
+      if (!agent) return;
+      return launchAgent(agent, { engine: defaultEngine, permission_mode: defaultPermissionMode, mode: "simple" });
+    };
+    if (prOpen && !isOwnPr) {
+      paletteCommands.push({
+        id: "pr-approve",
+        label: `Approve PR #${n}`,
+        sub: queued ? `Also posts ${queued} queued comment(s)` : repo,
+        icon: CheckCircle2,
+        keywords: "review lgtm accept",
+        confirm: `Approve PR #${n}`,
+        run: () => submitReview("APPROVE", ""),
+      });
+    }
+    paletteCommands.push(
+      {
+        id: "pr-rerun",
+        label: "Rerun failed checks",
+        sub: `CI on #${n}`,
+        icon: RefreshCw,
+        keywords: "ci github actions retry",
+        run: async () => {
+          const res = await api.rerunFailedChecks(pid, n, repo);
+          notify(res.errors.length ? "error" : "success", res.rerun.length ? `Rerunning ${res.rerun.length} check(s).` : "No failed checks to rerun.");
+        },
+      },
+      {
+        id: "pr-grind",
+        label: `Grind PR #${n}`,
+        sub: `/pr-grind with ${defaultEngine} · ${defaultPermissionMode}`,
+        icon: Play,
+        keywords: "reviewer loop slack approve",
+        run: () => runAgent("grind"),
+        actions: PR_AGENTS.map((a) => ({
+          id: a.id,
+          label: `${a.label} (${a.hint.split(" — ")[0]})`,
+          run: () => runAgent(a.id),
+        })),
+      },
+      {
+        id: "pr-review-agent",
+        label: `Review PR #${n} with an agent`,
+        sub: "/blubird:pr-review",
+        icon: Bot,
+        run: () => runAgent("review"),
+      },
+      {
+        id: "pr-ask",
+        label: "Ask an agent about this PR",
+        sub: `Attaches PR #${n} as context`,
+        icon: Sparkles,
+        run: () => openQuickPrompt({ attachContext: true }),
+      },
+      {
+        id: "pr-copy",
+        label: "Copy PR link",
+        sub: selectedPr.url,
+        icon: Copy,
+        run: async () => {
+          await navigator.clipboard.writeText(selectedPr.url);
+          notify("success", "Link copied.");
+        },
+      },
+      {
+        id: "pr-github",
+        label: "Open on GitHub",
+        sub: selectedPr.url,
+        icon: ExternalLink,
+        run: () => window.open(selectedPr.url, "_blank", "noopener,noreferrer"),
+      },
+    );
+  }
+  usePaletteActions("page", paletteCommands, isActive);
   const tabBtn = (id: PrTab, label: string, count?: number) => (
     <button
       key={id}

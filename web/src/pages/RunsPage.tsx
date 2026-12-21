@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   AlertCircle,
+  Copy,
   Hand,
   LogOut,
   Pin,
@@ -19,6 +20,8 @@ import {
 import { api } from "../api";
 import { PtyTerminal } from "../components/PtyTerminal";
 import { pinToDock } from "../lib/dockStore";
+import { usePaletteActions, type PaletteCommand } from "../lib/paletteActions";
+import { openQuickPrompt } from "../lib/quickPromptDraft";
 import { useListNav } from "../lib/shortcuts/useListNav";
 import { useShortcut } from "../lib/shortcuts/dispatcher";
 import { RunDetailView } from "../components/RunDetailView";
@@ -351,6 +354,93 @@ export function RunsPage({
     { enabled: listNavOn && !!selectedRun },
   );
   const activePty = ptySessions.find((s) => s.id === activePtyId);
+
+  // Command palette: actions for the run on screen (⌘⇧K, "On this page").
+  const paletteRun = runs.find((r) => r.id === selectedRunId);
+  const paletteCommands: PaletteCommand[] = [];
+  if (paletteRun) {
+    const r = paletteRun;
+    const name = r.title || `Run ${r.id.slice(0, 8)}`;
+    const inSession = Boolean(r.pty_session_id) && (r.status === "interactive" || r.status === "handed_off");
+    const live = r.status === "running" || r.status === "queued" || inSession;
+    const canResume = r.status !== "running" && r.status !== "queued" && (Boolean(r.provider_session_id) || r.mode === "interactive");
+    if (inSession) {
+      paletteCommands.push({
+        id: "run-terminal",
+        label: "Show its terminal",
+        sub: name,
+        icon: TerminalIcon,
+        run: () => {
+          refetchPty();
+          setActivePtyId(r.pty_session_id!);
+          setViewParam("terminal");
+        },
+      });
+    } else if (canResume) {
+      paletteCommands.push({
+        id: "run-resume",
+        label: "Resume in a terminal",
+        sub: name,
+        icon: TerminalIcon,
+        keywords: "continue open session",
+        run: async () => {
+          await api.openRunTerminal(r.id);
+          onRunsChanged();
+        },
+      });
+    }
+    if (live) {
+      paletteCommands.push({
+        id: "run-stop",
+        label: inSession ? "End this session" : "Stop this run",
+        sub: name,
+        icon: X,
+        keywords: "cancel kill",
+        confirm: inSession ? `End the session “${name}”` : `Stop “${name}”`,
+        run: async () => {
+          await api.cancelRun(r.id);
+          onRunsChanged();
+        },
+      });
+    }
+    paletteCommands.push(
+      {
+        id: "run-dock",
+        label: "Pin to the dock",
+        sub: "Keep it open at the bottom of every page",
+        icon: Pin,
+        run: () => pinToDock({ kind: "run", targetId: r.id, title: name }),
+      },
+      {
+        id: "run-pin",
+        label: isPinnedRun(r) ? "Unpin this run" : "Pin this run",
+        sub: name,
+        icon: Pin,
+        run: async () => {
+          await api.updateRun(r.id, { pinned: !isPinnedRun(r) });
+          onRunsChanged();
+        },
+      },
+      {
+        id: "run-ask",
+        label: "Ask an agent about this run",
+        sub: `Attaches ${name} as context`,
+        icon: Activity,
+        run: () => openQuickPrompt({ attachContext: true }),
+      },
+      {
+        id: "run-copy",
+        label: "Copy run id",
+        sub: r.id,
+        icon: Copy,
+        run: async () => {
+          await navigator.clipboard.writeText(r.id);
+          toast.info("Run id copied");
+        },
+      },
+    );
+  }
+  usePaletteActions("page", paletteCommands, active && view === "runs");
 
   // Pinned runs sit in their own tray at the top; the Pinned view is all pinned, so it needs none.
   const pinnedRows = runFilter === "pinned" ? [] : visibleRuns.filter(isPinnedRun);

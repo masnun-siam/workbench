@@ -45,6 +45,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +122,7 @@ object WebUiStorage {
 fun WebUiScreen(
     routeUrl: String,
     token: String,
+    palette: com.workbench.mobile.WebPaletteRequest? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -138,6 +140,12 @@ fun WebUiScreen(
     var progress by remember { mutableIntStateOf(0) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    // The palette request the first load carried in its URL; later ones go in as an event.
+    val firstPaletteNonce = remember { palette?.nonce }
+    LaunchedEffect(palette?.nonce) {
+        val p = palette ?: return@LaunchedEffect
+        if (p.nonce != firstPaletteNonce) webView?.evaluateJavascript(WebUiLogic.openPaletteScript(p.view), null)
+    }
     var pendingChooser by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
     val chooserLauncher = rememberLauncherForActivityResult(
@@ -307,9 +315,9 @@ fun WebUiScreen(
                                 WebUiLogic.bootstrapScript(token, dark),
                                 setOf(origin.rule())
                             )
-                            loadUrl(startUrl)
+                            loadUrl(WebUiLogic.withPalette(startUrl, palette?.view))
                         } else {
-                            loadUrl(WebUiLogic.fallbackUrl(startUrl, token))
+                            loadUrl(WebUiLogic.withPalette(WebUiLogic.fallbackUrl(startUrl, token), palette?.view))
                         }
                         webView = this
                     }
