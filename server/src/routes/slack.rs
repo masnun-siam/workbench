@@ -12,6 +12,10 @@ use crate::{
     services::{
         slack::{self as slack_svc, jev_checks, SlackConversation, SlackSearchResult, SlackService},
         slack_ops,
+        slack_templates::{
+            self, normalize_and_validate_rules, serialize_rules_json, SlackTemplateResponse,
+            SlackTemplateRules,
+        },
     },
     state::AppState,
 };
@@ -30,6 +34,8 @@ pub struct UpsertSlackTemplateReq {
     pub recipient_label: String,
     pub body_template: String,
     pub ai_skill_id: Option<String>,
+    #[serde(default)]
+    pub rules: Option<SlackTemplateRules>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,18 +51,15 @@ pub struct SendSlackReq {
 
 pub async fn list_templates(
     State(state): State<AppState>,
-) -> AppResult<Json<Vec<SlackTemplateRecord>>> {
-    let rows: Vec<SlackTemplateRecord> =
-        sqlx::query_as("SELECT * FROM slack_templates ORDER BY sort_order ASC, name ASC")
-            .fetch_all(&state.pool)
-            .await?;
-    Ok(Json(rows))
+) -> AppResult<Json<Vec<SlackTemplateResponse>>> {
+    let items = slack_templates::list_evaluated_templates(&state.pool).await?;
+    Ok(Json(items))
 }
 
 pub async fn create_template(
     State(state): State<AppState>,
     Json(req): Json<UpsertSlackTemplateReq>,
-) -> AppResult<Json<SlackTemplateRecord>> {
+) -> AppResult<Json<SlackTemplateResponse>> {
     if req.name.trim().is_empty() {
         return Err(AppError::BadRequest("Template name cannot be empty".to_string()));
     }
@@ -64,10 +67,12 @@ pub async fn create_template(
         return Err(AppError::BadRequest("Template body cannot be empty".to_string()));
     }
     let id = format!("tpl-{}", Uuid::new_v4());
+    let rules = normalize_and_validate_rules(req.rules, Some(&id))?;
+    let rules_json = serialize_rules_json(&rules)?;
     let now = Utc::now().to_rfc3339();
     sqlx::query(
-        "INSERT INTO slack_templates (id, name, category, recipient_id, recipient_label, body_template, ai_skill_id, sort_order, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 100, ?)",
+        "INSERT INTO slack_templates (id, name, category, recipient_id, recipient_label, body_template, ai_skill_id, sort_order, updated_at, rules_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 100, ?, ?)",
     )
     .bind(&id)
     .bind(req.name.trim())
@@ -77,13 +82,11 @@ pub async fn create_template(
     .bind(&req.body_template)
     .bind(&req.ai_skill_id)
     .bind(&now)
+    .bind(&rules_json)
     .execute(&state.pool)
     .await?;
 
-    let saved: SlackTemplateRecord = sqlx::query_as("SELECT * FROM slack_templates WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.pool)
-        .await?;
+    let saved = slack_templates::get_evaluated_template(&state.pool, &id).await?;
     Ok(Json(saved))
 }
 
@@ -91,16 +94,18 @@ pub async fn update_template(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<UpsertSlackTemplateReq>,
-) -> AppResult<Json<SlackTemplateRecord>> {
+) -> AppResult<Json<SlackTemplateResponse>> {
     if req.name.trim().is_empty() {
         return Err(AppError::BadRequest("Template name cannot be empty".to_string()));
     }
     if req.body_template.trim().is_empty() {
         return Err(AppError::BadRequest("Template body cannot be empty".to_string()));
     }
+    let rules = normalize_and_validate_rules(req.rules, Some(&id))?;
+    let rules_json = serialize_rules_json(&rules)?;
     let now = Utc::now().to_rfc3339();
     let res = sqlx::query(
-        "UPDATE slack_templates SET name = ?, category = ?, recipient_id = ?, recipient_label = ?, body_template = ?, ai_skill_id = ?, updated_at = ? WHERE id = ?",
+        "UPDATE slack_templates SET name = ?, category = ?, recipient_id = ?, recipient_label = ?, body_template = ?, ai_skill_id = ?, updated_at = ?, rules_json = ? WHERE id = ?",
     )
     .bind(req.name.trim())
     .bind(req.category.trim())
@@ -109,6 +114,7 @@ pub async fn update_template(
     .bind(&req.body_template)
     .bind(&req.ai_skill_id)
     .bind(&now)
+    .bind(&rules_json)
     .bind(&id)
     .execute(&state.pool)
     .await?;
@@ -117,10 +123,7 @@ pub async fn update_template(
         return Err(AppError::NotFound("Slack template not found".to_string()));
     }
 
-    let saved: SlackTemplateRecord = sqlx::query_as("SELECT * FROM slack_templates WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.pool)
-        .await?;
+    let saved = slack_templates::get_evaluated_template(&state.pool, &id).await?;
     Ok(Json(saved))
 }
 
@@ -132,7 +135,19 @@ pub async fn delete_template(
         .bind(&id)
         .execute(&state.pool)
         .await?;
+    let _ = sqlx::query("DELETE FROM slack_followup_dismissals WHERE template_id = ?")
+        .bind(&id)
+        .execute(&state.pool)
+        .await;
     Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+pub async fn dismiss_template_followup(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    slack_templates::dismiss_followup(&state.pool, &id).await?;
+    Ok(Json(serde_json::json!({ "dismissed": true })))
 }
 
 pub async fn search_slack(

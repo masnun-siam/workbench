@@ -258,6 +258,10 @@ pub fn build_router(state: AppState) -> Router {
             put(slack::update_template).delete(slack::delete_template),
         )
         .route("/api/slack/templates/{id}/draft", post(slack::draft_template))
+        .route(
+            "/api/slack/templates/{id}/dismiss-followup",
+            post(slack::dismiss_template_followup),
+        )
         .route("/api/mail/templates", get(mail::list_templates).post(mail::create_template))
         .route("/api/mail/templates/{id}", put(mail::update_template).delete(mail::delete_template))
         .route("/api/mail/accounts", get(mail::list_accounts))

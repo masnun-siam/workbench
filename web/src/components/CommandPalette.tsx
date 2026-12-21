@@ -235,11 +235,16 @@ export function CommandPalette({
       });
     }
     for (const tpl of slackTemplates) {
+      const baseSub = tpl.recipient_label || tpl.body_template.slice(0, 70);
+      const sub =
+        tpl.suggestion?.state === "follow_up"
+          ? `Follow-up${tpl.suggestion.triggered_by_name ? ` after ${tpl.suggestion.triggered_by_name}` : ""} · ${baseSub}`
+          : baseSub;
       list.push({
         id: `slack-${tpl.id}`,
         group: "Slack Action",
         label: tpl.name,
-        sub: tpl.recipient_label || tpl.body_template.slice(0, 70),
+        sub,
         icon: "slack",
         run: () => onSelectSlackTemplate(tpl),
       });

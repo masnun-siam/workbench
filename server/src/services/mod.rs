@@ -42,6 +42,7 @@ pub mod scheduler;
 pub mod skills;
 pub mod slack;
 pub mod slack_ops;
+pub mod slack_templates;
 pub mod transcript;
 pub mod transfer;
 pub mod slack_sweep;

@@ -35,6 +35,7 @@ import { permissionModeInfo } from "../lib/permissionMode";
 import { runDisplayState } from "../lib/runDisplayState";
 import { isPinnedRun, sortRuns } from "../lib/runList";
 import { fillDate } from "../lib/slackText";
+import { formatFollowUpLabel, isTemplateFollowUp, isTemplateVisible } from "../lib/slackTemplates";
 import { useToast } from "../lib/toast";
 import { EngineBadge, StatusBadge } from "../components/StatusBadge";
 import { HomePulseStrip } from "../components/HomePulseStrip";
@@ -263,7 +264,27 @@ export function CommandCenterPage({
     );
   };
 
-  const slackShown = slackTemplates.slice(0, SLACK_SHOWN);
+  const [showAllSlack, setShowAllSlack] = useState(false);
+  const [dismissingSlackId, setDismissingSlackId] = useState<string | null>(null);
+  const visibleSlackTemplates = useMemo(
+    () => slackTemplates.filter(isTemplateVisible),
+    [slackTemplates]
+  );
+  const hiddenSlackCount = slackTemplates.length - visibleSlackTemplates.length;
+  const activeSlackList = showAllSlack ? slackTemplates : visibleSlackTemplates;
+  const slackShown = activeSlackList.slice(0, SLACK_SHOWN);
+
+  const dismissSlackFollowup = async (tplId: string) => {
+    setDismissingSlackId(tplId);
+    try {
+      await api.dismissSlackFollowup(tplId);
+      await qc.invalidateQueries({ queryKey: ["slack-templates"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to dismiss follow-up");
+    } finally {
+      setDismissingSlackId(null);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-3 sm:space-y-6 sm:p-4 md:p-6">
@@ -540,36 +561,98 @@ export function CommandCenterPage({
 
       {/* Quick Slack Actions */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className={sectionTitle}>
             <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Quick Slack
           </h2>
-          <button type="button" onClick={() => onNavigate("slack")} className={sectionLink}>
-            Manage{slackTemplates.length > SLACK_SHOWN ? ` (${slackTemplates.length - SLACK_SHOWN} more)` : ""}
-          </button>
-        </div>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {slackShown.map((tpl) => (
-            <div key={tpl.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-raised p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-body font-medium text-fg">{tpl.name}</span>
-                {!tpl.recipient_label && (
-                  <span className="shrink-0 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-caption text-warning">
-                    No target
-                  </span>
-                )}
-              </div>
-              <SlackMrkdwnPreview text={fillDate(tpl.body_template)} className="line-clamp-3 flex-1 !text-caption" />
+          <div className="flex items-center gap-3">
+            {hiddenSlackCount > 0 && (
               <button
                 type="button"
-                onClick={() => onTriggerSlack(tpl)}
-                className="control inline-flex items-center justify-center gap-1.5 self-start rounded-lg border border-line px-3 text-caption font-medium text-fg hover:bg-line"
+                onClick={() => setShowAllSlack((v) => !v)}
+                className={sectionLink}
               >
-                Send to {tpl.recipient_label || "a target"}…
+                {showAllSlack ? "Suggested only" : `Show all (${slackTemplates.length})`}
               </button>
-            </div>
-          ))}
+            )}
+            <button type="button" onClick={() => onNavigate("slack")} className={sectionLink}>
+              Manage{activeSlackList.length > SLACK_SHOWN ? ` (${activeSlackList.length - SLACK_SHOWN} more)` : ""}
+            </button>
+          </div>
         </div>
+        {slackShown.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-raised px-4 py-3 text-caption text-fg-muted">
+            <span>No templates suggested right now.</span>
+            {slackTemplates.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllSlack(true)}
+                className="control rounded-lg border border-line px-2.5 text-caption font-medium text-fg hover:bg-line"
+              >
+                Show all ({slackTemplates.length})
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {slackShown.map((tpl) => {
+              const followUp = isTemplateFollowUp(tpl);
+              const followUpLabel = formatFollowUpLabel(tpl);
+              const hidden = !isTemplateVisible(tpl);
+              return (
+                <div
+                  key={tpl.id}
+                  className={`flex min-w-0 flex-col gap-2 rounded-xl border p-3.5 ${
+                    followUp
+                      ? "border-accent/50 bg-accent/5"
+                      : hidden
+                        ? "border-line bg-raised opacity-75"
+                        : "border-line bg-raised"
+                  }`}
+                >
+                  {followUpLabel && (
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-caption font-medium text-accent">
+                        {followUpLabel}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={dismissingSlackId === tpl.id}
+                        onClick={() => dismissSlackFollowup(tpl.id)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-caption text-fg-muted hover:bg-line hover:text-fg disabled:opacity-50"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-body font-medium text-fg">{tpl.name}</span>
+                    {!tpl.recipient_label && (
+                      <span className="shrink-0 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-caption text-warning">
+                        No target
+                      </span>
+                    )}
+                  </div>
+                  {hidden && tpl.suggestion?.reason && (
+                    <span className="text-caption text-fg-muted">{tpl.suggestion.reason}</span>
+                  )}
+                  <SlackMrkdwnPreview text={fillDate(tpl.body_template)} className="line-clamp-3 flex-1 !text-caption" />
+                  <button
+                    type="button"
+                    onClick={() => onTriggerSlack(tpl)}
+                    className={`control inline-flex items-center justify-center gap-1.5 self-start rounded-lg px-3 text-caption font-medium ${
+                      followUp
+                        ? "bg-accent font-semibold text-surface hover:bg-accent/90"
+                        : "border border-line text-fg hover:bg-line"
+                    }`}
+                  >
+                    Send to {tpl.recipient_label || "a target"}…
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -403,6 +403,7 @@ function AppShell() {
   const { data: slackTemplates = [] } = useQuery({
     queryKey: ["slack-templates"],
     queryFn: api.listSlackTemplates,
+    refetchInterval: 60_000,
     enabled: !isUnauthorized,
   });
 
@@ -1599,7 +1600,10 @@ function AppShell() {
         open={slackModal.open}
         template={slackModal.template}
         onClose={() => setSlackModal({ open: false, template: null })}
-        onSent={() => qc.invalidateQueries({ queryKey: ["slack-history"] })}
+        onSent={() => {
+          qc.invalidateQueries({ queryKey: ["slack-history"] });
+          qc.invalidateQueries({ queryKey: ["slack-templates"] });
+        }}
       />
 
       {quickPromptOpen && (

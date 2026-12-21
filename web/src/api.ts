@@ -97,6 +97,7 @@ import type {
   SlackCanvasContent,
   SlackWorkspace,
   SlackTemplate,
+  SlackTemplateRules,
   TskReminder,
   TskTask,
   VibexpStatus,
@@ -922,6 +923,7 @@ export const api = {
     recipient_label: string;
     body_template: string;
     ai_skill_id?: string | null;
+    rules?: SlackTemplateRules | null;
   }) =>
     req<SlackTemplate>("/api/slack/templates", {
       method: "POST",
@@ -936,6 +938,7 @@ export const api = {
       recipient_label: string;
       body_template: string;
       ai_skill_id?: string | null;
+      rules?: SlackTemplateRules | null;
     }
   ) =>
     req<SlackTemplate>(`/api/slack/templates/${encodeURIComponent(id)}`, {
@@ -946,6 +949,11 @@ export const api = {
     req<{ deleted: boolean }>(
       `/api/slack/templates/${encodeURIComponent(id)}`,
       { method: "DELETE" }
+    ),
+  dismissSlackFollowup: (id: string) =>
+    req<{ dismissed: boolean }>(
+      `/api/slack/templates/${encodeURIComponent(id)}/dismiss-followup`,
+      { method: "POST" }
     ),
   listMailTemplates: () => req<MailTemplate[]>("/api/mail/templates"),
   createMailTemplate: (body: MailTemplateInput) =>

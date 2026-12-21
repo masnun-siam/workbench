@@ -907,6 +907,33 @@ export interface PtySessionInfo {
   role?: "coordinator" | "proxy" | null;
 }
 
+export interface SlackTemplateTimeWindow {
+  start: string;
+  end: string;
+}
+
+export interface SlackTemplateRules {
+  time_windows?: SlackTemplateTimeWindow[];
+  days_of_week?: string[];
+  max_per_day?: number | null;
+  requires_template_ids?: string[];
+  hide_after_template_ids?: string[];
+  follow_up_template_id?: string | null;
+  follow_up_only?: boolean;
+}
+
+export type SlackTemplateSuggestionState = "follow_up" | "suggested" | "hidden";
+
+export interface SlackTemplateSuggestion {
+  state: SlackTemplateSuggestionState;
+  visible: boolean;
+  reason?: string | null;
+  sends_today: number;
+  triggered_by_id?: string | null;
+  triggered_by_name?: string | null;
+  triggered_at?: string | null;
+}
+
 export interface SlackTemplate {
   id: string;
   name: string;
@@ -917,6 +944,8 @@ export interface SlackTemplate {
   ai_skill_id?: string | null;
   sort_order: number;
   updated_at: string;
+  rules?: SlackTemplateRules | null;
+  suggestion?: SlackTemplateSuggestion;
 }
 
 export interface MailTemplate {

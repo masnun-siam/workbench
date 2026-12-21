@@ -228,6 +228,9 @@ pub struct SlackTemplateRecord {
     pub ai_skill_id: Option<String>,
     pub sort_order: i64,
     pub updated_at: String,
+    #[sqlx(default)]
+    #[serde(default)]
+    pub rules_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
