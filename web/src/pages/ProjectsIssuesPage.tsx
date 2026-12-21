@@ -2,6 +2,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Select from "../components/Select";
 import { ProjectLocations } from "../components/ProjectLocations";
+import { ProjectTransferDialog } from "../components/ProjectTransferDialog";
 import { HostNote, HostPicker } from "../components/HostPicker";
 import { isRemoteOnlyProject, useLaunchHost } from "../lib/hosts";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Rocket,
   Search,
+  Server,
   Sparkles,
   Trash2,
   Wrench,
@@ -122,6 +124,7 @@ export function ProjectsIssuesPage({
 
   const [epicFilter, setEpicFilter] = useState<ProjectEpicSummary | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [actionError, setActionError] = useState("");
   const [projectQuery, setProjectQuery] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -942,6 +945,11 @@ export function ProjectsIssuesPage({
               trigger={<MoreHorizontal className="h-4 w-4" aria-hidden />}
               items={[
                 {
+                  label: "Copy / move to machine…",
+                  icon: <Server className="h-3.5 w-3.5" aria-hidden />,
+                  onSelect: () => setTransferOpen(true),
+                },
+                {
                   label: "Remove…",
                   icon: <Trash2 className="h-3.5 w-3.5" aria-hidden />,
                   danger: true,
@@ -1056,6 +1064,15 @@ export function ProjectsIssuesPage({
           onRunNextStep={runNextStep}
           stepBusy={stepBusy !== null}
           mode={dispatchPerm}
+        />
+      )}
+
+      {selectedProject && (
+        <ProjectTransferDialog
+          project={selectedProject}
+          open={transferOpen}
+          onClose={() => setTransferOpen(false)}
+          onChanged={onProjectsChanged}
         />
       )}
 

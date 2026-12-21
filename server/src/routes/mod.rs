@@ -5,6 +5,7 @@ pub mod dictation;
 pub mod frontdoor;
 pub mod git;
 pub mod hosts;
+pub mod transfers;
 pub mod jev;
 pub mod maintenance;
 pub mod mail;
@@ -113,6 +114,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/hosts/{id}", patch(hosts::update_host))
         .route("/api/hosts/{id}/health", post(hosts::check_host_health))
         .route("/api/hosts/{id}/scan", post(hosts::scan_host))
+        .route("/api/projects/{id}/transfer-preview", get(transfers::preview))
+        .route("/api/projects/{id}/transfers", get(transfers::list).post(transfers::start))
+        .route("/api/transfers/{id}", get(transfers::get))
+        .route("/api/transfers/{id}/delete-source", post(transfers::delete_source))
         .route("/api/projects/{id}/git-status", get(projects::project_git_status))
         .route("/api/projects/{id}/summary", get(projects::project_summary))
         .route("/api/projects/{id}/epics", get(projects::project_epics))
@@ -406,6 +411,9 @@ mod api_change_tests;
 
 #[cfg(test)]
 mod multi_host_tests;
+
+#[cfg(test)]
+mod transfer_tests;
 
 #[cfg(test)]
 mod tests {

@@ -149,6 +149,11 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
 pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("GET /api/ping", "Lightweight mobile route-probing ping"),
     ("PATCH /api/hosts/{id}", "UI-only machine settings (Settings > Machines): enable, workspace roots, parallel limit, default engine"),
+    ("GET /api/projects/{id}/transfer-preview", "UI-only: copy / move of a checkout to another machine (Projects tab)"),
+    ("GET /api/projects/{id}/transfers", "UI-only: copy / move of a checkout to another machine (Projects tab)"),
+    ("POST /api/projects/{id}/transfers", "UI-only: copy / move of a checkout to another machine (Projects tab)"),
+    ("GET /api/transfers/{id}", "UI-only: copy / move of a checkout to another machine (Projects tab)"),
+    ("POST /api/transfers/{id}/delete-source", "UI-only: deletes the original after a verified move (needs the user's confirmation in the dialog)"),
     ("GET /api/projects/{id}/git/overview", "UI-only git panel (hub-local)"),
     ("GET /api/projects/{id}/git/diff", "UI-only git panel (hub-local)"),
     ("POST /api/projects/{id}/git/op", "UI-only git panel actions (hub-local)"),

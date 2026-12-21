@@ -43,6 +43,7 @@ pub mod skills;
 pub mod slack;
 pub mod slack_ops;
 pub mod transcript;
+pub mod transfer;
 pub mod slack_sweep;
 pub mod task_reminders;
 pub mod tsk;
