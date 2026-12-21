@@ -5,7 +5,7 @@
 //! `{{date}}` fills itself with today's date. Sends are validated BEFORE amail is called: Mail
 //! autosaves to Drafts on message creation, so a half-valid call would leave a stray draft.
 
-use std::{collections::HashSet, future::Future, sync::OnceLock};
+use std::{future::Future, sync::OnceLock};
 
 use chrono::Utc;
 use serde::Deserialize;
@@ -427,7 +427,7 @@ pub async fn list_sends(pool: &SqlitePool, limit: i64) -> AppResult<Vec<MailSend
 /// Distinct variable names in a template (not `date`), in order of first appearance.
 #[cfg(test)]
 pub fn extract_var_names(text: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(i) = rest.find("{{") {
