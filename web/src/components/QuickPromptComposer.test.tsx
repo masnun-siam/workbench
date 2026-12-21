@@ -6,7 +6,7 @@ import { ConfirmProvider } from "../lib/confirm";
 import { clearQuickPromptDraft } from "../lib/quickPromptDraft";
 import { ToastProvider } from "../lib/toast";
 import type { AgentInfo, ProjectRecord } from "../types";
-import { QuickPromptModal, type QuickPromptModalProps } from "./QuickPromptModal";
+import { QuickPromptComposer, type QuickPromptComposerProps } from "./QuickPromptComposer";
 
 vi.mock("../api", () => ({
   api: {
@@ -29,10 +29,10 @@ const agents: AgentInfo[] = [
   { id: "qwen", label: "Qwen Code", skill_delivery: "inline", capabilities: { usage: false, models: true, custom_model: true, efforts: ["low", "high"] } },
 ];
 
-function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
+function renderModal(overrides: Partial<QuickPromptComposerProps> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
-  const props: QuickPromptModalProps = {
+  const props: QuickPromptComposerProps = {
     open: true,
     onClose,
     projects,
@@ -47,7 +47,7 @@ function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <ConfirmProvider>
-          <QuickPromptModal {...props} />
+          <QuickPromptComposer {...props} />
         </ConfirmProvider>
       </ToastProvider>
     </QueryClientProvider>,
@@ -55,7 +55,7 @@ function renderModal(overrides: Partial<QuickPromptModalProps> = {}) {
   return { onClose, ...view };
 }
 
-describe("QuickPromptModal", () => {
+describe("QuickPromptComposer", () => {
   beforeEach(() => {
     localStorage.clear();
     clearQuickPromptDraft();
@@ -172,5 +172,23 @@ describe("QuickPromptModal", () => {
     expect(await screen.findByText(/could not start: daemon offline/i)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("Run checks");
+  });
+
+  it("starts from a seed: prompt, page context and project", async () => {
+    renderModal({
+      seed: { nonce: 1, prompt: "Summarise this", attachContext: true, projectId: "p2" },
+      pageContext: { kind: "pr", label: "PR #7", contextLine: "Context: PR #7 in workbench" },
+    });
+    const input = screen.getByPlaceholderText(/ask anything/i);
+    expect(input).toHaveValue("Summarise this");
+    expect(screen.getByRole("button", { name: /PR #7/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /bop-bd/ })).toBeInTheDocument();
+  });
+
+  it("goes back to search on Backspace in an empty box", () => {
+    const onBack = vi.fn();
+    renderModal({ onBack });
+    fireEvent.keyDown(screen.getByPlaceholderText(/ask anything/i), { key: "Backspace" });
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

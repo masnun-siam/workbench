@@ -36,6 +36,19 @@ object WebUiLogic {
     /** The web UI is served at the server root, whatever path the route URL carries. */
     fun startUrl(routeUrl: String): String? = originOf(routeUrl)?.let { it.rule() + "/" }
 
+    /** Views of the web UI's command palette that `?palette=` and the open-palette event accept (web/src/App.tsx). */
+    fun paletteView(view: String?): String? = view?.takeIf { it == "search" || it == "agent" }
+
+    /** [url] with `palette=<view>` added, so the web UI opens its command palette on load. */
+    fun withPalette(url: String, view: String?): String {
+        val v = paletteView(view) ?: return url
+        return url + (if ('?' in url) "&" else "?") + "palette=" + v
+    }
+
+    /** Opens the palette in an already loaded web UI. */
+    fun openPaletteScript(view: String): String =
+        "window.dispatchEvent(new CustomEvent('workbench:open-palette',{detail:${JsonPrimitive(paletteView(view) ?: "search")}}))"
+
     /** True when [url] may stay inside the WebView: same origin as the server and allowed by [UrlPolicy]. */
     fun staysInWebView(url: String, serverOrigin: Origin): Boolean {
         val o = originOf(url) ?: return false

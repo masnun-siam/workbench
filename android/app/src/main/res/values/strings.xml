@@ -3,6 +3,7 @@
     <string name="shortcut_start_issue">Start issue</string>
     <string name="shortcut_ask_frontdoor">Ask frontdoor</string>
     <string name="shortcut_voice_note">Voice note</string>
+    <string name="shortcut_search_actions">Search &amp; actions</string>
     <string name="widget_item_icon">Attention item type</string>
     <string name="widget_attention_desc">What needs you now, with Voice note and Ask</string>
     <string name="widget_count_desc">How many things need you, at a glance</string>

@@ -248,8 +248,13 @@ data class PendingLaunchAction(
     val startIssueDialog: Boolean = false,
     val askVoice: Boolean = false,
     val voiceNote: Boolean = false,
-    val openProjectId: String? = null
+    val openProjectId: String? = null,
+    /** "search" or "agent": open the web UI with its command palette. */
+    val webPalette: String? = null
 )
+
+/** One request to open the web UI's palette; [nonce] lets the same view be asked for twice. */
+data class WebPaletteRequest(val view: String, val nonce: Long)
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: ProfileStore
@@ -323,6 +328,8 @@ class MainActivity : ComponentActivity() {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ATTENTION)
                 } else if (action == LaunchActions.START_ISSUE) {
                     pendingLaunch.value = PendingLaunchAction(startIssueDialog = true)
+                } else if (action == LaunchActions.WEB_PALETTE) {
+                    pendingLaunch.value = PendingLaunchAction(webPalette = "search")
                 } else if (action == LaunchActions.ASK_VOICE) {
                     pendingLaunch.value = PendingLaunchAction(openTab = WbTab.ASK, askVoice = true)
                 } else if (action == AttentionNotificationService.ACTION_VOICE_NOTE) {
@@ -481,6 +488,7 @@ private fun WorkbenchNativeApp(
     var pairingError by remember { mutableStateOf<String?>(null) }
     var pendingDeleteProfile by remember { mutableStateOf<ServerProfile?>(null) }
     var showWebUi by remember { mutableStateOf(false) }
+    var webPaletteRequest by remember { mutableStateOf<WebPaletteRequest?>(null) }
 
     var currentTab by remember { mutableStateOf(WbTab.HOME) }
     var pendingNotePath by remember { mutableStateOf<String?>(null) }
@@ -531,6 +539,10 @@ private fun WorkbenchNativeApp(
         if (act.shareIssue != null) pendingIssueShare = act.shareIssue
         if (act.startIssueDialog) pendingIssueDialog = true
         if (act.askVoice) askVoicePending = true
+        if (act.webPalette != null) {
+            webPaletteRequest = WebPaletteRequest(act.webPalette, System.nanoTime())
+            showWebUi = true
+        }
         onConsumeLaunch()
     }
 
@@ -1278,7 +1290,11 @@ private fun WorkbenchNativeApp(
                 com.workbench.mobile.ui.screens.WebUiScreen(
                     routeUrl = currentRoute.route.url,
                     token = currentProfile.token,
-                    onClose = { showWebUi = false }
+                    palette = webPaletteRequest,
+                    onClose = {
+                        showWebUi = false
+                        webPaletteRequest = null
+                    }
                 )
             }
 

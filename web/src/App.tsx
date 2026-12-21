@@ -14,6 +14,9 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  Settings2,
+  TerminalSquare,
+  Workflow,
   Sparkles,
   StickyNote,
 } from "lucide-react";
@@ -30,8 +33,12 @@ import {
   saveDockCollapsed,
   saveDockHeight,
   saveDockTabs,
+  pinToDock,
   type DockTab,
 } from "./lib/dockStore";
+import { usePaletteActions, type PaletteCommand } from "./lib/paletteActions";
+import { useAgents } from "./lib/agents";
+import { PERMISSION_MODES } from "./lib/permissionMode";
 import {
   dispatchAlertNotification,
   isAppFocused,
@@ -44,7 +51,7 @@ import { getPageContext } from "./lib/pageContext";
 import { parseDeepLink, type DeepLink } from "./lib/deepLink";
 import { projectForRepo } from "./lib/projectRepos";
 import { interceptGithubLinkClick } from "./lib/githubLinkClick";
-import { CommandPalette } from "./components/CommandPalette";
+import { CommandPalette, type PaletteOpenRequest } from "./components/CommandPalette";
 import { cliHealthState } from "./lib/cliUpdate";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { RunSkillModal } from "./components/RunSkillModal";
@@ -60,7 +67,8 @@ import {
 import { onQuickPrompt, type PagePromptContext } from "./lib/quickPromptDraft";
 import { onOpenFrontdoorChat, openFrontdoorChat } from "./lib/mentions";
 import { useInstallPrompt } from "./lib/pwa";
-import type { AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, HealthResponse, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
+import type { ProjectRecord, WorkbenchSettings } from "./types";
+import type { AttentionItem, AttentionSnapshot, AttentionStreamEvent, Engine, FrontdoorEngine, FrontdoorModel, HealthResponse, OpenMarkdownTarget, PermissionMode, QuickNoteContext, SkillSummary, SlackTemplate } from "./types";
 import { ToastProvider, useToast } from "./lib/toast";
 import { ConfirmProvider } from "./lib/confirm";
 import { OPEN_RUN_EVENT, type OpenRunDetail } from "./lib/agentLaunch";
@@ -105,7 +113,6 @@ const AskPage = lazy(() => import("./pages/AskPage").then((m) => ({ default: m.A
 const FlowsPage = lazy(() => import("./pages/FlowsPage").then((m) => ({ default: m.FlowsPage })));
 const MakePage = lazy(() => import("./pages/MakePage").then((m) => ({ default: m.MakePage })));
 const VibexpPage = lazy(() => import("./pages/VibexpPage").then((m) => ({ default: m.VibexpPage })));
-const QuickPromptModal = lazy(() => import("./components/QuickPromptModal").then((m) => ({ default: m.QuickPromptModal })));
 
 const SIDEBAR_COLLAPSED_KEY = "wb.sidebar.collapsed";
 
@@ -332,7 +339,7 @@ function AppShell() {
     template: SlackTemplate | null;
   }>({ open: false, template: null });
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
-  const [quickPromptOpen, setQuickPromptOpen] = useState(false);
+  const [paletteRequest, setPaletteRequest] = useState<PaletteOpenRequest>({ nonce: 0, view: "search" });
   const [quickCaptureDetail, setQuickCaptureDetail] = useState<OpenQuickCaptureDetail | undefined>(undefined);
   const [focusPty, setFocusPty] = useState<{ id: string; nonce: number } | null>(null);
   const [focusCoordinatorNonce, setFocusCoordinatorNonce] = useState<number>(0);
@@ -415,6 +422,26 @@ function AppShell() {
   const onChooseProject = (id: string) => setProjectId(id);
 
   const setTab = (t: TabId) => navigate(t);
+  /** Where an Attention item leads (alert toasts and the palette's Needs-you rows). */
+  const openAttentionItem = (item: AttentionItem) => {
+    if (item.chat_id) {
+      openFrontdoorChat(item.chat_id);
+    } else if (item.run_id) {
+      navigate("runs", { run: item.run_id });
+    } else if (item.kind === "tsk_reminder" && item.task_id) {
+      navigate("tasks", { task: item.task_id });
+    } else if ((item.kind === "pr_failing_ci" || item.kind === "pr_needs_review") && item.project_id && item.pr_number) {
+      navigate("pr-review", { project: item.project_id, pr: String(item.pr_number) });
+    } else if (item.kind === "slack_sweep") {
+      navigate("slack");
+    } else {
+      setAttentionOpen(true);
+    }
+  };
+  const openPalette = (view: "search" | "agent", seed?: PaletteOpenRequest["seed"]) => {
+    setPaletteRequest({ nonce: Date.now(), view, seed });
+    setPaletteOpen(true);
+  };
   const openRun = (runId: string) => navigate("runs", { run: runId });
   const openQuickNote = (noteId?: string | null) => navigate("quick-notes", noteId ? { note: noteId } : undefined);
   const openPr = (projectId: string, prNumber: number) =>
@@ -452,35 +479,33 @@ function AppShell() {
   }, [qc]);
 
   // Global keys (lib/shortcuts/registry.ts; rebindable in Settings → Keyboard).
+  // ⌘/ opens the palette straight in the agent composer; pressed again it closes it.
   useShortcut("quickprompt.open", () => {
     setSwitcherOpen(false);
-    setPaletteOpen(false);
     setQuickCaptureOpen(false);
-    setQuickPromptOpen((v) => !v);
+    if (paletteOpen && paletteRequest.view === "agent") setPaletteOpen(false);
+    else openPalette("agent");
   });
   useShortcut("frontdoor.toggle", () => {
     setSwitcherOpen(false);
     setPaletteOpen(false);
-    setQuickPromptOpen(false);
     setChatOpen((v) => !v);
   });
   useShortcut("palette.toggle", () => {
     setSwitcherOpen(false);
     setChatOpen(false);
-    setQuickPromptOpen(false);
-    setPaletteOpen((v) => !v);
+    if (paletteOpen && paletteRequest.view === "search") setPaletteOpen(false);
+    else openPalette("search");
   });
   // Overrides the browser's print dialog.
   useShortcut("project.switch", () => {
     setPaletteOpen(false);
-    setQuickPromptOpen(false);
     setSwitcherOpen((v) => !v);
   });
   // Quick Note on every page, also over the ⌘K drawer (A-54).
   useShortcut("quicknote.capture", () => {
     setPaletteOpen(false);
     setSwitcherOpen(false);
-    setQuickPromptOpen(false);
     setQuickCaptureDetail(undefined);
     setQuickCaptureOpen((v) => !v);
   });
@@ -543,11 +568,16 @@ function AppShell() {
       setQuickCaptureDetail(detail);
       setQuickCaptureOpen(true);
     });
-    const offQuickPrompt = onQuickPrompt(() => {
-      setPaletteOpen(false);
+    const offQuickPrompt = onQuickPrompt((detail) => {
       setSwitcherOpen(false);
-      setQuickPromptOpen(true);
+      openPalette("agent", detail);
     });
+    // The Android app (WebView) and links open the palette with this event.
+    const onOpenPaletteEvent = (e: Event) => {
+      const v = (e as CustomEvent<string | undefined>).detail;
+      openPalette(v === "agent" ? "agent" : "search");
+    };
+    window.addEventListener("workbench:open-palette", onOpenPaletteEvent);
     const offFrontdoor = onFrontdoorPrompt(() => {
       setChatOpen(true);
     });
@@ -558,6 +588,7 @@ function AppShell() {
     return () => {
       offCapture();
       offQuickPrompt();
+      window.removeEventListener("workbench:open-palette", onOpenPaletteEvent);
       offFrontdoor();
       offOpenChat();
     };
@@ -578,6 +609,10 @@ function AppShell() {
       });
       setQuickCaptureOpen(true);
       stripParams(["share", "share_title", "share_text", "share_url"]);
+    } else if (sp.get("palette")) {
+      // Android launcher shortcuts and links: ?palette=search | ?palette=agent
+      openPalette(sp.get("palette") === "agent" ? "agent" : "search");
+      stripParams(["palette"]);
     } else if (sp.get("capture") === "1") {
       setQuickCaptureDetail(undefined);
       setQuickCaptureOpen(true);
@@ -599,19 +634,7 @@ function AppShell() {
             updateAppBadges(msg.snapshot.active_count);
           } else if (msg.type === "alert") {
             const prefs = loadNotificationPrefs();
-            const openItem = () => {
-              if (msg.item.chat_id) {
-                openFrontdoorChat(msg.item.chat_id);
-              } else if (msg.item.run_id) {
-                navigate("runs", { run: msg.item.run_id });
-              } else if (msg.item.kind === "tsk_reminder" && msg.item.task_id) {
-                navigate("tasks", { task: msg.item.task_id });
-              } else if (msg.item.kind === "slack_sweep") {
-                setTab("slack");
-              } else {
-                setAttentionOpen(true);
-              }
-            };
+            const openItem = () => openAttentionItem(msg.item);
             // Desktop notifications cover an unfocused tab; a toast covers the one you're looking at.
             if (prefs.toastEnabled && isAppFocused()) {
               const text = msg.item.subtitle ? `${msg.item.title} — ${msg.item.subtitle}` : msg.item.title;
@@ -781,6 +804,97 @@ function AppShell() {
   const defaultPerm: PermissionMode =
     settings?.default_permission_mode || "auto";
 
+  /** A new shell in the bottom dock, in `project`'s folder (palette: "Open a terminal"). */
+  const openTerminalIn = async (project: ProjectRecord | null) => {
+    const name = project ? `Terminal · ${project.name}` : "Terminal";
+    const session = await api.createPtySession({ command: "shell", name, ...(project?.path ? { cwd: project.path } : {}) });
+    pinToDock({ kind: "pty", targetId: session.id, title: name });
+  };
+
+  const agentInfos = useAgents();
+  const saveSettingsPatch = async (patch: Partial<WorkbenchSettings>, done: string) => {
+    if (!settings) throw new Error("Settings are not loaded yet");
+    await api.updateSettings({ ...settings, ...patch });
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+    toast.info(done);
+  };
+  // Workbench-wide palette commands (pages add their own while visible).
+  const globalPaletteCommands: PaletteCommand[] = [
+    {
+      id: "g-terminal",
+      label: "Open a terminal in the dock",
+      sub: selectedProject ? `In ${selectedProject.name}` : "In your home folder",
+      icon: TerminalSquare,
+      keywords: "shell pty console",
+      run: () => openTerminalIn(selectedProject ?? null),
+      alt: { label: "Open it in the home folder", run: () => openTerminalIn(null) },
+    },
+    {
+      id: "g-coordinator",
+      label: "Coordinator: start or watch issue runs",
+      sub: "Runs → Coordinator",
+      icon: Workflow,
+      keywords: "parallel issues epic fan out",
+      run: () => {
+        setFocusCoordinatorNonce((n) => n + 1);
+        setTab("runs");
+      },
+    },
+    {
+      id: "g-attention",
+      label: "Open the Needs-you inbox",
+      sub: `${attentionSnapshot.active_count} need you · ${attentionSnapshot.total_count} in total`,
+      icon: Bell,
+      keywords: "attention inbox notifications",
+      run: () => setAttentionOpen(true),
+    },
+    {
+      id: "g-attention-refresh",
+      label: "Refresh Needs-you",
+      sub: "Re-check PRs, runs, tasks and Slack now",
+      icon: RefreshCw,
+      keywords: "attention reload",
+      run: async () => {
+        const snap = await api.refreshAttention();
+        setAttentionSnapshot(snap);
+        toast.info(`Needs-you refreshed: ${snap.active_count} need you`);
+      },
+    },
+    {
+      id: "g-chat",
+      label: "Ask Workbench (chat)",
+      icon: Bot,
+      keywords: "frontdoor chat",
+      run: () => setChatOpen(true),
+    },
+    {
+      id: "g-switch-project",
+      label: "Switch project…",
+      icon: FolderGit2,
+      run: () => setSwitcherOpen(true),
+    },
+    ...agentInfos
+      .filter((a) => a.id !== defaultEngine)
+      .map<PaletteCommand>((a) => ({
+        id: `g-engine-${a.id}`,
+        label: `Default agent: ${a.label}`,
+        sub: `Now ${agentInfos.find((x) => x.id === defaultEngine)?.label ?? defaultEngine}`,
+        icon: Settings2,
+        keywords: "settings engine default model",
+        run: () => saveSettingsPatch({ default_engine: a.id }, `Default agent is now ${a.label}`),
+      })),
+    ...PERMISSION_MODES.filter((m) => m.value !== defaultPerm).map<PaletteCommand>((m) => ({
+      id: `g-perm-${m.value}`,
+      label: `Default permission: ${m.label}`,
+      sub: m.help,
+      icon: Settings2,
+      keywords: "settings permission mode default",
+      confirm: m.value === "bypass" ? "Make Bypass permissions the default for new runs" : undefined,
+      run: () => saveSettingsPatch({ default_permission_mode: m.value }, `New runs now default to ${m.label}`),
+    })),
+  ];
+  usePaletteActions("global", globalPaletteCommands);
+
   const launchRun = async (params: {
     project_id?: string | null;
     skill_id?: string;
@@ -846,8 +960,8 @@ function AppShell() {
           </>
         ),
       },
-      { label: "Ask an agent", id: "quickprompt.open", kbd: kbdFor("quickprompt.open"), icon: <Sparkles className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setQuickPromptOpen(true) },
-      { label: "Command Palette", id: "palette.toggle", kbd: kbdFor("palette.toggle"), icon: <Command className="h-4 w-4" aria-hidden />, onClick: () => setPaletteOpen(true) },
+      { label: "Ask an agent", id: "quickprompt.open", kbd: kbdFor("quickprompt.open"), icon: <Sparkles className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => openPalette("agent") },
+      { label: "Command Palette", id: "palette.toggle", kbd: kbdFor("palette.toggle"), icon: <Command className="h-4 w-4" aria-hidden />, onClick: () => openPalette("search") },
       { label: "Quick Note", id: "quicknote.capture", kbd: kbdFor("quicknote.capture"), icon: <StickyNote className="h-4 w-4 text-amber-300" aria-hidden />, onClick: openQuickCaptureModal },
       { label: "Ask Workbench", id: "frontdoor.toggle", kbd: kbdFor("frontdoor.toggle"), icon: <Bot className="h-4 w-4 text-indigo-300" aria-hidden />, onClick: () => setChatOpen(true) },
     ];
@@ -1032,6 +1146,14 @@ function AppShell() {
             >
               <FolderGit2 className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />
               <span className="truncate">{selectedProject?.name ?? "Project"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openPalette("search")}
+              aria-label="Search and actions"
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-zinc-300 active:bg-zinc-800"
+            >
+              <Search className="h-5 w-5" aria-hidden />
             </button>
             <button
               type="button"
@@ -1521,10 +1643,10 @@ function AppShell() {
         </nav>
         <div className="space-y-0.5 border-t border-zinc-800 p-2">
           {[
-            { label: "Ask an agent or run a skill", icon: <Sparkles className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => setQuickPromptOpen(true) },
+            { label: "Ask an agent or run a skill", icon: <Sparkles className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => openPalette("agent") },
             { label: "New quick note", icon: <StickyNote className="h-5 w-5 text-amber-300" aria-hidden />, run: openQuickCaptureModal },
             { label: "Ask Workbench", icon: <Bot className="h-5 w-5 text-indigo-300" aria-hidden />, run: () => setChatOpen(true) },
-            { label: "Search", icon: <Search className="h-5 w-5 text-zinc-300" aria-hidden />, run: () => setPaletteOpen(true) },
+            { label: "Search & actions", icon: <Search className="h-5 w-5 text-zinc-300" aria-hidden />, run: () => openPalette("search") },
             { label: "Connect Android", icon: <QrCode className="h-5 w-5 text-indigo-400" aria-hidden />, run: () => setConnectMobileOpen(true) },
             ...(install.canInstall
               ? [{ label: "Install Workbench app", icon: <Download className="h-5 w-5 text-indigo-300" aria-hidden />, run: install.prompt }]
@@ -1553,9 +1675,18 @@ function AppShell() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        request={paletteRequest}
         projects={projects}
         skills={skills}
         slackTemplates={slackTemplates}
+        pinnedActions={pinnedActions}
+        attentionItems={attentionSnapshot.items}
+        pageContext={paletteOpen ? getPagePromptContext() : null}
+        globalProjectId={selectedProjectId}
+        defaultEngine={defaultEngine}
+        defaultPermissionMode={defaultPerm}
+        onOpenAttentionItem={openAttentionItem}
+        onOpenTerminal={openTerminalIn}
         onNavigate={(t) => isTabId(t) && setTab(t)}
         onRunSkill={(s) => setModalSkill(s)}
         onSelectSlackTemplate={(tpl) =>
@@ -1606,20 +1737,6 @@ function AppShell() {
         }}
       />
 
-      {quickPromptOpen && (
-        <Suspense fallback={null}>
-          <QuickPromptModal
-            open={quickPromptOpen}
-            onClose={() => setQuickPromptOpen(false)}
-            projects={projects}
-            globalProjectId={selectedProjectId}
-            pinnedActions={pinnedActions}
-            defaultEngine={defaultEngine}
-            defaultPermissionMode={defaultPerm}
-            pageContext={getPagePromptContext()}
-          />
-        </Suspense>
-      )}
 
       <QuickCaptureModal
         open={quickCaptureOpen}
