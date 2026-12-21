@@ -472,12 +472,12 @@ export function PrReviewPage({
     const n = selectedPr.number;
     const pid = activeProject.id;
     const repo = selectedPr.github_repo;
+    // No palette confirm here: useAgentLaunch already asks for Bypass/Auto runs, with the run's details.
     const runAgent = (id: string) => {
       const agent = PR_AGENTS.find((a) => a.id === id);
       if (!agent) return;
       return launchAgent(agent, { engine: defaultEngine, permission_mode: defaultPermissionMode, mode: "simple" });
     };
-    const bypass = defaultPermissionMode === "bypass";
     if (prOpen && !isOwnPr) {
       paletteCommands.push({
         id: "pr-approve",
@@ -507,12 +507,10 @@ export function PrReviewPage({
         sub: `/pr-grind with ${defaultEngine} · ${defaultPermissionMode}`,
         icon: Play,
         keywords: "reviewer loop slack approve",
-        confirm: bypass ? `Start pr-grind on #${n} in Bypass mode` : undefined,
         run: () => runAgent("grind"),
         actions: PR_AGENTS.map((a) => ({
           id: a.id,
           label: `${a.label} (${a.hint.split(" — ")[0]})`,
-          confirm: bypass ? `Start ${a.label} on #${n} in Bypass mode` : undefined,
           run: () => runAgent(a.id),
         })),
       },
@@ -521,7 +519,6 @@ export function PrReviewPage({
         label: `Review PR #${n} with an agent`,
         sub: "/blubird:pr-review",
         icon: Bot,
-        confirm: bypass ? `Start a review of #${n} in Bypass mode` : undefined,
         run: () => runAgent("review"),
       },
       {

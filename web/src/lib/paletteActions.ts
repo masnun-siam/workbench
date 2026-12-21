@@ -11,6 +11,8 @@ export interface PaletteSubAction {
   label: string;
   /** When set the action is outward or destructive: the palette asks once more, showing this text. */
   confirm?: string;
+  /** The action changes the palette's own view (e.g. opens the agent composer), so it must not close it. */
+  stay?: boolean;
   run: () => unknown;
 }
 
@@ -27,7 +29,7 @@ export interface PaletteCommand {
   confirm?: string;
   run: () => unknown;
   /** ⌘↵ */
-  alt?: { label: string; run: () => unknown };
+  alt?: { label: string; run: () => unknown; stay?: boolean };
   /** Tab opens this list. */
   actions?: PaletteSubAction[];
 }

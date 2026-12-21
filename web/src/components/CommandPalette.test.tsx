@@ -6,7 +6,7 @@ import { ConfirmProvider } from "../lib/confirm";
 import { clearPaletteActions, usePaletteActions, type PaletteCommand } from "../lib/paletteActions";
 import { clearQuickPromptDraft } from "../lib/quickPromptDraft";
 import { ToastProvider } from "../lib/toast";
-import type { AttentionItem, ProjectRecord } from "../types";
+import type { AttentionItem, ProjectRecord, SkillSummary } from "../types";
 import { CommandPalette, type PaletteOpenRequest } from "./CommandPalette";
 
 vi.mock("../api", () => ({
@@ -45,7 +45,20 @@ function PageActions({ commands }: { commands: PaletteCommand[] }) {
   return null;
 }
 
-function renderPalette(opts: { request?: PaletteOpenRequest; commands?: PaletteCommand[]; attention?: AttentionItem[] } = {}) {
+const grill: SkillSummary = {
+  id: "s1",
+  name: "grill-me",
+  namespace: "",
+  command: "/grill-me",
+  description: "Interview the user",
+  argument_hint: "",
+  category: "",
+  source_path: "",
+};
+
+function renderPalette(
+  opts: { request?: PaletteOpenRequest; commands?: PaletteCommand[]; attention?: AttentionItem[]; onViewChange?: (v: "search" | "agent") => void } = {},
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
   const onNavigate = vi.fn();
@@ -60,7 +73,8 @@ function renderPalette(opts: { request?: PaletteOpenRequest; commands?: PaletteC
             onClose={onClose}
             request={opts.request ?? { nonce: 1, view: "search" }}
             projects={projects}
-            skills={[]}
+            skills={[grill]}
+            onViewChange={opts.onViewChange}
             slackTemplates={[]}
             pinnedActions={[]}
             attentionItems={opts.attention ?? []}
@@ -90,6 +104,12 @@ describe("CommandPalette", () => {
     clearPaletteActions();
     vi.clearAllMocks();
     Element.prototype.scrollIntoView = vi.fn();
+    // The composer's skill chip measures itself.
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
     vi.mocked(api.listAgents).mockResolvedValue([]);
     vi.mocked(api.listSkills).mockResolvedValue([]);
     vi.mocked(api.globalSearch).mockResolvedValue([]);
@@ -172,5 +192,34 @@ describe("CommandPalette", () => {
     expect(screen.getAllByRole("option")[0]).toHaveTextContent("workbench");
     fireEvent.keyDown(input(), { key: "Backspace" });
     expect(screen.queryByText("Projects")).not.toBeInTheDocument();
+  });
+
+  it("⌘↵ on a skill opens the composer with that skill, and keeps the palette open", () => {
+    const { onClose } = renderPalette();
+    fireEvent.change(input(), { target: { value: "/grill" } });
+    fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox", { name: "Search commands" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^launch$/i })).toBeInTheDocument();
+    expect(screen.getAllByText(/grill-me/).length).toBeGreaterThan(0);
+  });
+
+  it("Tab → Ask an agent in this project opens the composer for that project", () => {
+    const { onClose } = renderPalette();
+    fireEvent.change(input(), { target: { value: "@workbench" } });
+    fireEvent.keyDown(input(), { key: "Tab" });
+    const list = screen.getByRole("listbox", { name: /actions for workbench/i });
+    fireEvent.click(within(list).getByRole("option", { name: /ask an agent in this project/i }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText(/ask anything/i)).toBeInTheDocument();
+  });
+
+  it("reports the visible view, so ⌘/ and ⌘⇧K can toggle against it", () => {
+    const onViewChange = vi.fn();
+    renderPalette({ onViewChange });
+    fireEvent.change(input(), { target: { value: "?" } });
+    expect(onViewChange).toHaveBeenLastCalledWith("agent");
+    fireEvent.keyDown(screen.getByPlaceholderText(/ask anything/i), { key: "Backspace" });
+    expect(onViewChange).toHaveBeenLastCalledWith("search");
   });
 });

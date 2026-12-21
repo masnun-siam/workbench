@@ -1,5 +1,5 @@
 // @ui-tokens
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -143,6 +143,17 @@ export function QuickPromptComposer({
   const [hadRestoredDraft, setHadRestoredDraft] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  // Which open/seed the state was last restored for; the draft is saved only after that render,
+  // so the restore pass (still holding the previous values) never overwrites the saved draft.
+  const restoreKey = open ? String(seed?.nonce ?? 0) : "";
+  const [hydratedKey, setHydratedKey] = useState("");
+  const seedSnapshot = useRef<{
+    prompt: string;
+    skill: SkillSummary | null;
+    homeDir: boolean;
+    projectIdOverride: string | null | undefined;
+    attachContext: boolean;
+  } | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Close open control popovers on Escape before closing the Spotlight dialog.
@@ -154,6 +165,7 @@ export function QuickPromptComposer({
   // Restore draft + recents whenever the modal opens.
   useEffect(() => {
     if (!open) {
+      setHydratedKey("");
       setOpenMenu(null);
       setProjectSearch("");
       setSelectedPick(-1);
@@ -163,7 +175,13 @@ export function QuickPromptComposer({
     setRecentPrompts(loadRecentPrompts());
     setAgent({ engine: loadSavedEngine() ?? defaultEngine });
     setPermissionMode(defaultPermissionMode);
-    const saved = loadQuickPromptDraft();
+    const seeded = Boolean(
+      seed && (seed.prompt !== undefined || seed.skill !== undefined || seed.attachContext !== undefined || seed.projectId !== undefined),
+    );
+    // A seeded open (page action, "?text", fallback row) starts clean: a saved draft's skill or
+    // folder must not ride along with a new prompt. Only a bare open restores the draft.
+    const saved = seeded ? null : loadQuickPromptDraft();
+    seedSnapshot.current = null;
     if (saved) {
       setPrompt(saved.prompt);
       setSkill(saved.skill);
@@ -172,30 +190,44 @@ export function QuickPromptComposer({
       setAttachContext(Boolean(saved.attachContext && pageContext));
       setHadRestoredDraft(true);
     } else {
-      setPrompt("");
-      setSkill(null);
+      const projectId = seed?.projectId;
+      const next = {
+        prompt: seed?.prompt ?? "",
+        skill: seed?.skill ?? null,
+        attachContext: Boolean(seed?.attachContext && pageContext),
+        projectIdOverride: projectId === undefined || projectId === (globalProjectId || null) ? undefined : projectId,
+      };
+      setPrompt(next.prompt);
+      setSkill(next.skill);
       setHomeDir(false);
-      setProjectIdOverride(undefined);
-      setAttachContext(false);
+      setProjectIdOverride(next.projectIdOverride);
+      setAttachContext(next.attachContext);
       setHadRestoredDraft(false);
+      // Until the user edits the seeded prompt, keep their saved draft as it is.
+      if (seeded) seedSnapshot.current = { ...next, homeDir: false };
     }
-    if (seed) {
-      if (seed.prompt !== undefined) setPrompt(seed.prompt);
-      if (seed.skill !== undefined) setSkill(seed.skill);
-      if (seed.attachContext !== undefined) setAttachContext(Boolean(seed.attachContext && pageContext));
-      if (seed.projectId !== undefined) {
-        setHomeDir(false);
-        setProjectIdOverride(seed.projectId === (globalProjectId || null) ? undefined : seed.projectId);
-      }
-    }
-    // Focus now, not next frame: keys typed right after "?" in the palette must land here.
-    inputRef.current?.focus();
-    requestAnimationFrame(() => inputRef.current?.focus());
+    setHydratedKey(restoreKey);
   }, [open, seed?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Focus before paint: keys typed right after "?" in the palette must land in the box.
+  useLayoutEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open, seed?.nonce]);
 
   // Persist draft while open.
   useEffect(() => {
-    if (!open) return;
+    if (!open || hydratedKey !== restoreKey) return;
+    const snap = seedSnapshot.current;
+    if (snap) {
+      const untouched =
+        snap.prompt === prompt &&
+        snap.skill?.id === skill?.id &&
+        snap.homeDir === homeDir &&
+        snap.projectIdOverride === projectIdOverride &&
+        snap.attachContext === attachContext;
+      if (untouched) return;
+      seedSnapshot.current = null;
+    }
     saveQuickPromptDraft({
       prompt,
       skill,
@@ -203,7 +235,7 @@ export function QuickPromptComposer({
       projectIdOverride,
       attachContext,
     });
-  }, [open, prompt, skill, homeDir, projectIdOverride, attachContext]);
+  }, [open, hydratedKey, restoreKey, prompt, skill, homeDir, projectIdOverride, attachContext]);
 
   // Close inline control popovers when clicking outside them.
   useEffect(() => {

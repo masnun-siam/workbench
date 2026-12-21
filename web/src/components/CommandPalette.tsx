@@ -60,6 +60,8 @@ export interface PaletteOpenRequest {
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  /** The view on screen, so ⌘/ and ⌘⇧K toggle against what the user sees. */
+  onViewChange?: (view: "search" | "agent") => void;
   request: PaletteOpenRequest;
   projects: ProjectRecord[];
   skills: SkillSummary[];
@@ -112,7 +114,7 @@ interface PaletteItem {
   /** Outward/destructive: ask once more with this text. */
   confirm?: string;
   run: () => unknown;
-  alt?: { label: string; run: () => unknown };
+  alt?: { label: string; run: () => unknown; stay?: boolean };
   actions?: PaletteSubAction[];
   /** The row switches the palette's own view instead of closing it. */
   stay?: boolean;
@@ -141,7 +143,7 @@ type View =
   | { kind: "search" }
   | { kind: "agent"; seed: QuickPromptSeed | null }
   | { kind: "actions"; item: PaletteItem }
-  | { kind: "confirm"; label: string; id: string; run: () => unknown; back: View };
+  | { kind: "confirm"; label: string; id: string; run: () => unknown; stay?: boolean; back: View };
 
 const RECENT_KEY = "wb.palette.recent";
 const MAX_RECENT = 6;
@@ -195,6 +197,7 @@ function fromCommand(cmd: PaletteCommand, fallbackGroup: string, boost = 0): Pal
 export function CommandPalette({
   open,
   onClose,
+  onViewChange,
   request,
   projects,
   skills,
@@ -233,9 +236,16 @@ export function CommandPalette({
 
   const { mode, text } = parsePaletteQuery(query);
 
+  // The app's ⌘/ and ⌘⇧K toggle against the visible view; it is reported when it changes
+  // (not from an effect, which would report the stale view for one render after reopening).
   const toAgent = (seed: Omit<QuickPromptSeed, "nonce"> = {}) => {
     seedNonce.current += 1;
     setView({ kind: "agent", seed: { ...seed, nonce: seedNonce.current } });
+    onViewChange?.("agent");
+  };
+  const toSearch = () => {
+    setView({ kind: "search" });
+    onViewChange?.("search");
   };
 
   useEffect(() => {
@@ -256,13 +266,16 @@ export function CommandPalette({
     }
   }, [open, request.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // "?" jumps straight into the composer with whatever follows it.
-  useEffect(() => {
-    if (open && mode === "agent") {
-      toAgent(text ? { prompt: text } : {});
+  /** Search box changes; "?" switches to the composer in the same event, so no keystroke is lost. */
+  const changeQuery = (next: string) => {
+    const parsed = parsePaletteQuery(next);
+    if (parsed.mode === "agent") {
       setQuery("");
+      toAgent(parsed.text ? { prompt: parsed.text } : {});
+      return;
     }
-  }, [open, mode, text]); // eslint-disable-line react-hooks/exhaustive-deps
+    setQuery(next);
+  };
 
   // Escape inside actions/confirm goes back to search instead of closing the palette.
   useDialogLayer(open && (view.kind === "actions" || view.kind === "confirm"), {
@@ -383,10 +396,10 @@ export function CommandPalette({
         sub: s.description.slice(0, 90),
         icon: "skill" as const,
         run: () => onRunSkill(s),
-        alt: { label: "Write a prompt for it", run: () => toAgent({ skill: s }) },
+        alt: { label: "Write a prompt for it", stay: true, run: () => toAgent({ skill: s }) },
         actions: [
           { id: "run", label: "Run with options…", run: () => onRunSkill(s) },
-          { id: "compose", label: "Write a prompt for it", run: () => toAgent({ skill: s }) },
+          { id: "compose", label: "Write a prompt for it", stay: true, run: () => toAgent({ skill: s }) },
         ],
       })),
     [skills, onRunSkill], // eslint-disable-line react-hooks/exhaustive-deps
@@ -428,7 +441,7 @@ export function CommandPalette({
         };
         const actions: PaletteSubAction[] = [
           { id: "switch", label: "Switch to this project", run: switchTo },
-          { id: "ask", label: "Ask an agent in this project", run: () => toAgent({ projectId: p.id }) },
+          { id: "ask", label: "Ask an agent in this project", stay: true, run: () => toAgent({ projectId: p.id }) },
         ];
         if (onOpenTerminal) actions.push({ id: "terminal", label: "Open a terminal here", run: () => onOpenTerminal(p) });
         return {
@@ -553,7 +566,7 @@ export function CommandPalette({
           item.actions = [
             { id: "open", label: "Open in PR Review", run: item.run },
             { id: "rerun", label: "Rerun failed checks", run: rerun },
-            { id: "ask", label: "Ask an agent about it", run: () => toAgent({ prompt: `PR #${n}: ${h.title}\n\n`, projectId: pid }) },
+            { id: "ask", label: "Ask an agent about it", stay: true, run: () => toAgent({ prompt: `PR #${n}: ${h.title}\n\n`, projectId: pid }) },
           ];
         }
         if (h.kind === "run" && h.run_id) {
@@ -751,7 +764,7 @@ export function CommandPalette({
 
   const choose = (item: PaletteItem) => {
     if (item.confirm) {
-      setView({ kind: "confirm", label: item.confirm, id: item.id, run: item.run, back: view });
+      setView({ kind: "confirm", label: item.confirm, id: item.id, run: item.run, stay: item.stay, back: view });
       return;
     }
     execute(item.id, item.run, { stay: item.stay, record: item.record });
@@ -759,14 +772,14 @@ export function CommandPalette({
 
   const chooseAlt = (item: PaletteItem) => {
     if (!item.alt) return;
-    execute(`${item.id}:alt`, item.alt.run, { record: item.record });
+    execute(`${item.id}:alt`, item.alt.run, { stay: item.alt.stay, record: item.record });
   };
 
   const subActionsOf = (item: PaletteItem): PaletteSubAction[] => {
     const list: PaletteSubAction[] = item.actions ? [...item.actions] : [];
     if (!item.actions) {
-      list.push({ id: "primary", label: item.label, confirm: item.confirm, run: item.run });
-      if (item.alt) list.push({ id: "alt", label: item.alt.label, run: item.alt.run });
+      list.push({ id: "primary", label: item.label, confirm: item.confirm, stay: item.stay, run: item.run });
+      if (item.alt) list.push({ id: "alt", label: item.alt.label, stay: item.alt.stay, run: item.alt.run });
     }
     return list;
   };
@@ -780,10 +793,10 @@ export function CommandPalette({
 
   const chooseSub = (item: PaletteItem, sub: PaletteSubAction) => {
     if (sub.confirm) {
-      setView({ kind: "confirm", label: sub.confirm, id: `${item.id}:${sub.id}`, run: sub.run, back: view });
+      setView({ kind: "confirm", label: sub.confirm, id: `${item.id}:${sub.id}`, run: sub.run, stay: sub.stay, back: view });
       return;
     }
-    execute(`${item.id}:${sub.id}`, sub.run, { record: item.record });
+    execute(`${item.id}:${sub.id}`, sub.run, { stay: sub.stay, record: item.record });
   };
 
   // Long-press on touch opens the row's actions (Tab on a keyboard).
@@ -857,7 +870,7 @@ export function CommandPalette({
         open={open}
         onClose={onClose}
         onBack={() => {
-          setView({ kind: "search" });
+          toSearch();
           requestAnimationFrame(() => inputRef.current?.focus());
         }}
         seed={view.seed}
@@ -890,7 +903,7 @@ export function CommandPalette({
           <button
             type="button"
             autoFocus
-            onClick={() => execute(view.id, view.run)}
+            onClick={() => execute(view.id, view.run, { stay: view.stay })}
             className="control inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 text-caption font-semibold text-on-accent hover:bg-accent/90"
           >
             {view.label} <CornerDownLeft className="h-3 w-3 opacity-75" aria-hidden />
@@ -973,7 +986,7 @@ export function CommandPalette({
             aria-autocomplete="list"
             aria-activedescendant={items[activeIdx] ? optionId(activeIdx) : undefined}
             value={modeChip ? query.replace(/^\s*\S/, "") : query}
-            onChange={(e) => setQuery(modeChip ? `${modeChip.char}${e.target.value}` : e.target.value)}
+            onChange={(e) => changeQuery(modeChip ? `${modeChip.char}${e.target.value}` : e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();

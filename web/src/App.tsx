@@ -1676,6 +1676,7 @@ function AppShell() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         request={paletteRequest}
+        onViewChange={(view) => setPaletteRequest((r) => (r.view === view ? r : { ...r, view }))}
         projects={projects}
         skills={skills}
         slackTemplates={slackTemplates}

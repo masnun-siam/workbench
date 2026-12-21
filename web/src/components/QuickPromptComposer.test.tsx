@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { ConfirmProvider } from "../lib/confirm";
-import { clearQuickPromptDraft } from "../lib/quickPromptDraft";
+import { clearQuickPromptDraft, loadQuickPromptDraft, saveQuickPromptDraft } from "../lib/quickPromptDraft";
 import { ToastProvider } from "../lib/toast";
 import type { AgentInfo, ProjectRecord } from "../types";
 import { QuickPromptComposer, type QuickPromptComposerProps } from "./QuickPromptComposer";
@@ -190,5 +190,25 @@ describe("QuickPromptComposer", () => {
     renderModal({ onBack });
     fireEvent.keyDown(screen.getByPlaceholderText(/ask anything/i), { key: "Backspace" });
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("a seeded open starts clean and leaves the saved draft alone until edited", () => {
+    const skill = { id: "s1", name: "grill-me", namespace: "", command: "/grill-me", description: "", argument_hint: "", category: "", source_path: "" };
+    saveQuickPromptDraft({ prompt: "old draft", skill, homeDir: true, projectIdOverride: undefined, attachContext: false });
+    renderModal({ seed: { nonce: 3, prompt: "fix lint" } });
+    const box = screen.getByPlaceholderText(/ask anything/i);
+    expect(box).toHaveValue("fix lint");
+    expect(screen.queryByText("/grill-me")).not.toBeInTheDocument();
+    expect(screen.queryByText("Home directory")).not.toBeInTheDocument();
+    expect(loadQuickPromptDraft()?.prompt).toBe("old draft");
+    fireEvent.change(box, { target: { value: "fix lint now" } });
+    expect(loadQuickPromptDraft()?.prompt).toBe("fix lint now");
+  });
+
+  it("a bare open still restores the saved draft", () => {
+    saveQuickPromptDraft({ prompt: "keep me", skill: null, homeDir: false, projectIdOverride: undefined, attachContext: false });
+    renderModal();
+    expect(screen.getByPlaceholderText(/ask anything/i)).toHaveValue("keep me");
+    expect(loadQuickPromptDraft()?.prompt).toBe("keep me");
   });
 });
