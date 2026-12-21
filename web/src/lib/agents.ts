@@ -27,7 +27,7 @@ export const FALLBACK_AGENTS: AgentInfo[] = [
     id: "opencode",
     label: "opencode",
     skill_delivery: "inline",
-    capabilities: { usage: false, models: true, custom_model: false, efforts: ["low", "medium", "high"] },
+    capabilities: { usage: true, models: true, custom_model: false, efforts: ["low", "medium", "high"] },
   },
 ];
 

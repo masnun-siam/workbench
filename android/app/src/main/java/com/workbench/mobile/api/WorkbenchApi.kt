@@ -413,7 +413,7 @@ data class GitDiffResult(
 
 @Serializable
 data class AgentUsageWindow(
-    /** "5h" | "7d" */
+    /** "5h" | "7d" | "30d" */
     val window: String = "",
     @SerialName("used_percent") val usedPercent: Double = 0.0,
     @SerialName("resets_at") val resetsAt: String? = null

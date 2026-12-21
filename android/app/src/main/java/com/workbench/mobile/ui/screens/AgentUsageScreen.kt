@@ -69,7 +69,7 @@ import kotlin.math.roundToInt
 
 private const val USAGE_POLL_MS = 60_000L
 
-/** Claude / Antigravity plan limits (5-hour and 7-day) plus front-door allowances. Mirrors the web AgentUsageCard. */
+/** Claude / Antigravity / OpenCode Go plan limits (5-hour, 7-day, and monthly for Go) plus front-door allowances. Mirrors the web AgentUsageCard. */
 @Composable
 fun AgentUsageScreen(api: WorkbenchApi) {
     val scope = rememberCoroutineScope()
@@ -124,7 +124,7 @@ fun AgentUsageScreen(api: WorkbenchApi) {
             if (error == null) item { LoadingBox("Checking limits…") }
         } else {
             if (s.agents.isEmpty()) item {
-                EmptyBox("No agents reporting", "Claude and Antigravity plan limits appear here once the daemon reads them.", icon = Icons.Default.Speed)
+                EmptyBox("No agents reporting", "Claude, Antigravity and OpenCode Go plan limits appear here once the daemon reads them.", icon = Icons.Default.Speed)
             }
             items(s.agents, key = { "agent-${it.agent}" }) { a -> AgentUsageCard(a, s, now) }
             hermes?.let { h -> frontdoorItems(h, s, now) }
@@ -227,7 +227,7 @@ private fun AgentUsageCard(a: AgentUsage, s: AgentsUsageSnapshot, now: Long) {
 
 @Composable
 private fun GroupMeters(g: AgentUsageGroup, s: AgentsUsageSnapshot, now: Long, stale: Boolean, label: String) {
-    val order = listOf("5h", "7d")
+    val order = listOf("5h", "7d", "30d")
     val windows = g.windows.sortedBy { order.indexOf(it.window).let { i -> if (i < 0) 9 else i } }
     Column(verticalArrangement = Arrangement.spacedBy(WbSpace.md)) {
         windows.forEach { w -> WindowMeter(w, s, now, stale, label) }
@@ -247,6 +247,7 @@ private fun WindowMeter(w: AgentUsageWindow, s: AgentsUsageSnapshot, now: Long, 
     val windowName = when (w.window) {
         "5h" -> "5-hour"
         "7d" -> "7-day"
+        "30d" -> "monthly"
         else -> w.window
     }
     UsageBar(
