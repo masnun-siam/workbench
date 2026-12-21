@@ -1,6 +1,7 @@
-//! Subscription rate-limit usage of the agents Workbench launches (Claude Code, Antigravity),
-//! for the 5-hour and 7-day windows. Polled every 60s and cached; served by
-//! `GET /api/agents/usage` and folded into the `workbench_info` MCP tool.
+//! Subscription rate-limit usage of the agents Workbench launches (Claude Code, Antigravity,
+//! OpenCode Go), for the 5-hour and 7-day windows (OpenCode Go also has a monthly window).
+//! Polled every 60s and cached; served by `GET /api/agents/usage` and folded into the
+//! `workbench_info` MCP tool.
 //!
 //! Sources:
 //! - Claude: the Claude Code OAuth login from the macOS Keychain (`Claude Code-credentials`,
@@ -9,6 +10,7 @@
 //!   here could log its sessions out — we just re-read it every poll. Offline fallback: the
 //!   statusline `rate_limits` snapshot in `~/.cache/herdr-usage/accounts/*.json`.
 //! - Antigravity: `agy usage --json` (the CLI handles its own auth).
+//! - OpenCode Go: `opencode api GET /api/experimental/usage/limits` (the CLI handles its auth).
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -21,12 +23,13 @@ use tokio::sync::{Mutex, RwLock};
 
 const POLL_SECS: u64 = 60;
 const AGY_TIMEOUT: Duration = Duration::from_secs(30);
+const OPENCODE_TIMEOUT: Duration = Duration::from_secs(20);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Window {
-    /// "5h" | "7d"
+    /// "5h" | "7d" | "30d"
     pub window: String,
     /// Percent used, 0–100.
     pub used_percent: f64,
@@ -51,7 +54,7 @@ pub struct ScopedLimit {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentUsage {
-    /// "claude" | "agy"
+    /// "claude" | "agy" | "opencode"
     pub agent: String,
     pub label: String,
     pub groups: Vec<Group>,
@@ -105,11 +108,12 @@ pub async fn get(force: bool) -> UsageSnapshot {
 pub async fn refresh() -> UsageSnapshot {
     let _guard = refresh_lock().lock().await;
     let prev = cache().read().await.clone();
-    let (claude, agy) = tokio::join!(read_claude(), read_agy());
+    let (claude, agy, opencode) = tokio::join!(read_claude(), read_agy(), read_opencode_go());
     let prev_of = |agent: &str| prev.as_ref().and_then(|p| p.agents.iter().find(|a| a.agent == agent).cloned());
     let agents = vec![
         merge("claude", "Claude", claude, prev_of("claude")),
         merge("agy", "Antigravity", agy, prev_of("agy")),
+        merge("opencode", "OpenCode Go", opencode, prev_of("opencode")),
     ];
     let snap = UsageSnapshot { agents, checked_at: Utc::now(), warning_at: 75.0, critical_at: 90.0 };
     *cache().write().await = Some(snap.clone());
@@ -341,6 +345,76 @@ fn parse_agy(v: &Value) -> Result<Vec<Group>, String> {
     Ok(out)
 }
 
+// ---------------------------------------------------------------- OpenCode Go
+
+async fn read_opencode_go() -> Result<(Vec<Group>, &'static str), String> {
+    let tmp = std::env::temp_dir();
+    let child = tokio::process::Command::new("opencode")
+        .args(["--standalone", "api", "GET", "/api/experimental/usage/limits"])
+        .current_dir(&tmp)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = match tokio::time::timeout(OPENCODE_TIMEOUT, child).await {
+        Err(_) => return Err("`opencode api` timed out".into()),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err("opencode CLI is not installed".into())
+        }
+        Ok(Err(e)) => return Err(format!("could not run `opencode api`: {e}")),
+        Ok(Ok(o)) => o,
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: Option<Value> = serde_json::from_str(stdout.trim()).ok();
+    if let Some(v) = parsed.as_ref() {
+        if let Some(err) = v.get("error") {
+            let msg = err.get("message").and_then(Value::as_str).unwrap_or("OpenCode Go usage request failed");
+            return Err(msg.chars().take(200).collect());
+        }
+    }
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let msg = err.lines().chain(stdout.lines()).find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
+        return Err(format!("`opencode api` failed: {}", msg.chars().take(200).collect::<String>()));
+    }
+    let v = parsed.ok_or("`opencode api` returned no JSON")?;
+    parse_opencode_go(&v).map(|g| (g, "live"))
+}
+
+fn parse_epoch_ms(v: Option<&Value>) -> Option<DateTime<Utc>> {
+    match v? {
+        Value::Number(n) => {
+            let n = n.as_i64()?;
+            if n.abs() >= 100_000_000_000 {
+                Utc.timestamp_millis_opt(n).single()
+            } else {
+                Utc.timestamp_opt(n, 0).single()
+            }
+        }
+        Value::String(s) => DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc)),
+        _ => None,
+    }
+}
+
+fn parse_opencode_go(v: &Value) -> Result<Vec<Group>, String> {
+    let go = v.pointer("/data/go").or_else(|| v.get("go")).filter(|g| !g.is_null());
+    let go = go.ok_or("OpenCode Go is not enabled on this account")?;
+    let mut windows = Vec::new();
+    for (key, label) in [("rolling", "5h"), ("weekly", "7d"), ("monthly", "30d")] {
+        let Some(w) = go.get(key).filter(|w| !w.is_null()) else { continue };
+        let Some(percent) = w.get("percent").and_then(Value::as_f64) else { continue };
+        let limited = w.get("limited").and_then(Value::as_bool).unwrap_or(false);
+        windows.push(Window {
+            window: label.into(),
+            used_percent: if limited { percent.max(100.0) } else { percent },
+            resets_at: parse_epoch_ms(w.get("resetsAt").or_else(|| w.get("resets_at"))),
+        });
+    }
+    if windows.is_empty() {
+        return Err("OpenCode Go usage response had no rolling/weekly/monthly limits".into());
+    }
+    Ok(vec![Group { name: "OpenCode Go".into(), windows, scoped: vec![] }])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +467,33 @@ mod tests {
         assert_eq!(g[1].windows[0].used_percent, 0.0);
         assert!(g[1].windows[0].resets_at.is_none());
         assert!(parse_agy(&json!({"status":"ERROR","message":"not signed in"})).is_err());
+    }
+
+    #[test]
+    fn parses_opencode_go_limits() {
+        let v = json!({"location":{"directory":"/tmp"},"data":{"workspace":{"id":"wrk_1"},"go":{
+            "rolling":{"percent":0,"limited":false,"resetsAt":1797857936000_i64},
+            "weekly":{"percent":5,"limited":false,"resetsAt":1798416000000_i64},
+            "monthly":{"percent":2,"limited":false,"resetsAt":1800362478000_i64}
+        },"budgets":[]}});
+        let g = parse_opencode_go(&v).unwrap();
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].windows.len(), 3);
+        assert_eq!(g[0].windows[0].window, "5h");
+        assert_eq!(g[0].windows[1].window, "7d");
+        assert_eq!(g[0].windows[2].window, "30d");
+        assert_eq!(g[0].windows[1].used_percent, 5.0);
+        assert_eq!(g[0].windows[0].resets_at.unwrap().timestamp(), 1797857936);
+        assert!(parse_opencode_go(&json!({"data":{"go":null}})).is_err());
+        assert!(parse_opencode_go(&json!({"data":{"go":{}}})).is_err());
+    }
+
+    #[test]
+    fn opencode_go_limited_counts_as_full() {
+        let v = json!({"data":{"go":{"rolling":{"percent":99,"limited":true,"resetsAt":1797857936000_i64}}}});
+        let g = parse_opencode_go(&v).unwrap();
+        assert_eq!(g[0].windows.len(), 1);
+        assert_eq!(g[0].windows[0].used_percent, 100.0);
     }
 
     #[test]

@@ -131,6 +131,40 @@ describe("AgentUsageCard", () => {
     expect(screen.getByText("not started")).toBeVisible();
   });
 
+  it("shows OpenCode Go's monthly limit alongside its 5-hour and 7-day limits", async () => {
+    vi.mocked(api.agentsUsage).mockResolvedValue({
+      ...SAMPLE,
+      agents: [
+        ...SAMPLE.agents,
+        {
+          agent: "opencode",
+          label: "OpenCode Go",
+          fetched_at: new Date().toISOString(),
+          source: "live",
+          error: null,
+          groups: [
+            {
+              name: "OpenCode Go",
+              windows: [
+                { window: "5h", used_percent: 0, resets_at: new Date(Date.now() + 5 * 3600_000).toISOString() },
+                { window: "7d", used_percent: 5, resets_at: new Date(Date.now() + 6 * 86400_000).toISOString() },
+                { window: "30d", used_percent: 2, resets_at: new Date(Date.now() + 29 * 86400_000).toISOString() },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    render(<AgentUsageCard />);
+
+    await waitFor(() => {
+      expect(screen.getByText("OpenCode Go")).toBeVisible();
+    });
+    expect(screen.getByText("Monthly limit")).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "OpenCode Go 7-day" })).toHaveAttribute("aria-valuenow", "5");
+    expect(screen.getByRole("progressbar", { name: "OpenCode Go monthly" })).toHaveAttribute("aria-valuenow", "2");
+  });
+
   it("shows an error notice while keeping cached data visible", async () => {
     vi.mocked(api.agentsUsage).mockResolvedValue({
       ...SAMPLE,

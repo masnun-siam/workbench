@@ -49,7 +49,7 @@ function UsageMeter({
   const pct = Math.min(100, Math.max(0, w.used_percent));
   const inactive = pct === 0 && !w.resets_at;
   const sev = severity(pct, snap, inactive);
-  const windowName = w.window === "5h" ? "5-hour" : "7-day";
+  const windowName = w.window === "5h" ? "5-hour" : w.window === "7d" ? "7-day" : "monthly";
   const resetText = resetsLabel(w.resets_at, now);
   const tip = w.resets_at
     ? `Resets ${formatFullTime(w.resets_at)} (amber at ${snap.warning_at}%, red at ${snap.critical_at}%)`
@@ -105,15 +105,18 @@ function MeterPair({
   now,
   stale,
   label,
+  monthly,
 }: {
   g: AgentUsageGroup;
   snap: AgentsUsageSnapshot;
   now: number;
   stale: boolean;
   label: string;
+  monthly: boolean;
 }) {
   const w5 = g.windows.find((w) => w.window === "5h");
   const w7 = g.windows.find((w) => w.window === "7d");
+  const w30 = g.windows.find((w) => w.window === "30d");
   return (
     <>
       <div className="min-w-0">
@@ -122,6 +125,11 @@ function MeterPair({
       <div className="min-w-0">
         {w7 ? <UsageMeter w={w7} snap={snap} now={now} stale={stale} label={label} /> : null}
       </div>
+      {monthly ? (
+        <div className="min-w-0">
+          {w30 ? <UsageMeter w={w30} snap={snap} now={now} stale={stale} label={label} /> : null}
+        </div>
+      ) : null}
     </>
   );
 }
@@ -198,19 +206,30 @@ function QuotaMeter({
   );
 }
 
-function FrontdoorSection({ h, snap, now }: { h: HermesStatus; snap: AgentsUsageSnapshot; now: number }) {
+function FrontdoorSection({
+  h,
+  snap,
+  now,
+  monthly,
+}: {
+  h: HermesStatus;
+  snap: AgentsUsageSnapshot;
+  now: number;
+  monthly: boolean;
+}) {
   const th = h.tokenharbor;
   const openrouter = h.providers.find((p) => p.provider === "openrouter");
   const showTh = !!th?.configured;
   const showOr = !!openrouter?.configured;
   if (!showTh && !showOr) return null;
 
+  const rowGrid = monthly ? ROW_GRID_MONTHLY : ROW_GRID;
   const usd = (n: number) => `$${n.toFixed(2)}`;
   return (
     <div aria-label="Front-door allowances" className="divide-y divide-line">
       {showTh && (
         <div className="py-3 last:pb-0">
-          <div className={ROW_GRID}>
+          <div className={rowGrid}>
             <div className="min-w-0 sm:col-span-2 md:col-span-1">
               <span className="text-body font-semibold text-fg">Token Harbor</span>
               {th.plan_name && <span className="ml-2 text-caption text-fg-muted">{th.plan_name}</span>}
@@ -234,7 +253,7 @@ function FrontdoorSection({ h, snap, now }: { h: HermesStatus; snap: AgentsUsage
       )}
       {showOr && (
         <div className="py-3 last:pb-0">
-          <div className={ROW_GRID}>
+          <div className={rowGrid}>
             <div className="min-w-0 sm:col-span-2 md:col-span-1">
               <span className="text-body font-semibold text-fg">OpenRouter</span>
               <span className="ml-2 text-caption text-fg-muted">paid cap</span>
@@ -261,9 +280,23 @@ function FrontdoorSection({ h, snap, now }: { h: HermesStatus; snap: AgentsUsage
 }
 
 const ROW_GRID = "grid gap-3 sm:grid-cols-2 md:grid-cols-[minmax(160px,0.9fr)_minmax(0,1fr)_minmax(0,1fr)] md:items-center md:gap-x-6";
+const ROW_GRID_MONTHLY = "grid gap-3 sm:grid-cols-2 md:grid-cols-[minmax(160px,0.9fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] md:items-center md:gap-x-6";
+const HEADER_GRID = "hidden border-b border-line pb-1.5 text-caption font-medium text-fg-muted md:grid md:grid-cols-[minmax(160px,0.9fr)_minmax(0,1fr)_minmax(0,1fr)] md:gap-x-6";
+const HEADER_GRID_MONTHLY = "hidden border-b border-line pb-1.5 text-caption font-medium text-fg-muted md:grid md:grid-cols-[minmax(160px,0.9fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] md:gap-x-6";
 
-function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapshot; now: number }) {
+function AgentSection({
+  a,
+  snap,
+  now,
+  monthly,
+}: {
+  a: AgentUsage;
+  snap: AgentsUsageSnapshot;
+  now: number;
+  monthly: boolean;
+}) {
   const stale = !!a.error;
+  const rowGrid = monthly ? ROW_GRID_MONTHLY : ROW_GRID;
 
   if (a.groups.length === 0) {
     return (
@@ -281,7 +314,7 @@ function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapsh
     const g = a.groups[0];
     return (
       <div className="py-3 first:pt-2.5 last:pb-0">
-        <div className={ROW_GRID}>
+        <div className={rowGrid}>
           <div className="min-w-0 sm:col-span-2 md:col-span-1">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="text-body font-semibold text-fg">{a.label}</span>
@@ -290,7 +323,7 @@ function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapsh
             {a.error && <AgentError error={a.error} />}
             <ScopedNote g={g} />
           </div>
-          <MeterPair g={g} snap={snap} now={now} stale={stale} label={a.label} />
+          <MeterPair g={g} snap={snap} now={now} stale={stale} label={a.label} monthly={monthly} />
         </div>
       </div>
     );
@@ -307,12 +340,12 @@ function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapsh
       </div>
       <div className="space-y-3">
         {a.groups.map((g) => (
-          <div key={g.name} className={ROW_GRID}>
+          <div key={g.name} className={rowGrid}>
             <div className="min-w-0 border-l-2 border-line pl-2.5 sm:col-span-2 md:col-span-1">
               <div className="text-body text-fg">{g.name}</div>
               <ScopedNote g={g} />
             </div>
-            <MeterPair g={g} snap={snap} now={now} stale={stale} label={g.name} />
+            <MeterPair g={g} snap={snap} now={now} stale={stale} label={g.name} monthly={monthly} />
           </div>
         ))}
       </div>
@@ -320,7 +353,7 @@ function AgentSection({ a, snap, now }: { a: AgentUsage; snap: AgentsUsageSnapsh
   );
 }
 
-/** Claude / Antigravity plan usage — 5-hour and 7-day limits, polled from the daemon's cache. */
+/** Claude / Antigravity / OpenCode Go plan usage — 5-hour and 7-day limits (plus monthly for Go), polled from the daemon's cache. */
 export function AgentUsageCard() {
   const [snap, setSnap] = useState<AgentsUsageSnapshot | null>(null);
   const [hermes, setHermes] = useState<HermesStatus | null>(null);
@@ -357,6 +390,8 @@ export function AgentUsageCard() {
     };
   }, [load]);
 
+  const monthly = !!snap?.agents.some((a) => a.groups.some((g) => g.windows.some((w) => w.window === "30d")));
+
   return (
     <section aria-label="Agent plan usage" className="rounded-xl border border-line bg-raised p-3.5 sm:p-4">
       <div className="flex items-center justify-between gap-2">
@@ -377,16 +412,17 @@ export function AgentUsageCard() {
 
       {snap && (
         <div className="mt-2.5">
-          <div className="hidden border-b border-line pb-1.5 text-caption font-medium text-fg-muted md:grid md:grid-cols-[minmax(160px,0.9fr)_minmax(0,1fr)_minmax(0,1fr)] md:gap-x-6">
+          <div className={monthly ? HEADER_GRID_MONTHLY : HEADER_GRID}>
             <span aria-hidden />
             <span>5-hour limit</span>
             <span>7-day limit</span>
+            {monthly && <span>Monthly limit</span>}
           </div>
           <div className="divide-y divide-line">
             {snap.agents.map((a) => (
-              <AgentSection key={a.agent} a={a} snap={snap} now={now} />
+              <AgentSection key={a.agent} a={a} snap={snap} now={now} monthly={monthly} />
             ))}
-            {hermes && <FrontdoorSection h={hermes} snap={snap} now={now} />}
+            {hermes && <FrontdoorSection h={hermes} snap={snap} now={now} monthly={monthly} />}
           </div>
         </div>
       )}

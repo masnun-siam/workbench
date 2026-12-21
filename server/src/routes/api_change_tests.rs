@@ -773,7 +773,7 @@ async fn agents_report_model_and_effort_capabilities() {
     let caps = |id: &str| v.as_array().unwrap().iter().find(|a| a["id"] == id).unwrap()["capabilities"].clone();
     assert_eq!(caps("claude"), json!({ "usage": true, "models": true, "custom_model": true, "efforts": ["low", "medium", "high", "xhigh", "max"] }));
     assert_eq!(caps("agy"), json!({ "usage": true, "models": true, "custom_model": false, "efforts": ["none", "low", "medium", "high", "xhigh", "max"] }));
-    assert_eq!(caps("opencode"), json!({ "usage": false, "models": true, "custom_model": false, "efforts": ["low", "medium", "high"] }));
+    assert_eq!(caps("opencode"), json!({ "usage": true, "models": true, "custom_model": false, "efforts": ["low", "medium", "high"] }));
     assert_eq!(caps("qwen"), json!({ "usage": false, "models": true, "custom_model": true, "efforts": ["none", "low", "medium", "high", "xhigh", "max"] }));
 }
 

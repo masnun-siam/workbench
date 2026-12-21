@@ -375,7 +375,7 @@ pub struct AgentsUsageQuery {
     pub refresh: Option<String>,
 }
 
-/// Claude / Antigravity subscription usage (5h + 7d windows), cached and polled every 60s.
+/// Claude / Antigravity / OpenCode Go subscription usage (5h + 7d, plus monthly for Go), cached and polled every 60s.
 pub async fn agents_usage(
     axum::extract::Query(q): axum::extract::Query<AgentsUsageQuery>,
 ) -> Json<crate::services::agent_usage::UsageSnapshot> {

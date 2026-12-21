@@ -325,7 +325,7 @@ export interface JevUsagePurpose {
 }
 
 export interface AgentUsageWindow {
-  window: "5h" | "7d";
+  window: "5h" | "7d" | "30d";
   used_percent: number;
   resets_at: string | null;
 }

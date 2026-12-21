@@ -60,7 +60,7 @@ impl AgentAdapter for OpenCodeAdapter {
         "opencode"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { usage: false, models: true, custom_model: false, efforts: super::OPENCODE_EFFORTS }
+        Capabilities { usage: true, models: true, custom_model: false, efforts: super::OPENCODE_EFFORTS }
     }
     fn skill_delivery(&self) -> SkillDelivery {
         SkillDelivery::Inline
