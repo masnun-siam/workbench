@@ -4,6 +4,7 @@
 
 use std::{
     collections::BTreeMap,
+    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -18,6 +19,8 @@ use super::agent_endpoints;
 
 /// How long the `agy models` output is reused (it spawns the CLI and calls the network).
 const AGY_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long the `opencode models` output is reused (it spawns the CLI and its own server).
+const OPENCODE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct EngineModel {
@@ -44,6 +47,7 @@ pub struct ModelList {
 }
 
 static AGY_CACHE: Mutex<Option<(Instant, Vec<EngineModel>)>> = Mutex::new(None);
+static OPENCODE_CACHE: Mutex<Option<(Instant, Vec<EngineModel>)>> = Mutex::new(None);
 
 /// Claude Code's aliases (resolved by the CLI to the newest model of each family).
 fn claude_models() -> Vec<EngineModel> {
@@ -112,6 +116,56 @@ pub async fn agy_models(refresh: bool) -> Result<Vec<EngineModel>, String> {
     Ok(models)
 }
 
+/// Parses `opencode models` stdout: one `<provider>/<model>` id per line; blank lines,
+/// whitespace and duplicates are skipped.
+pub fn parse_opencode_models(stdout: &str) -> Vec<EngineModel> {
+    let mut out: Vec<EngineModel> = Vec::new();
+    for line in stdout.lines() {
+        let id = line.trim();
+        if id.is_empty() || id.chars().any(char::is_whitespace) || out.iter().any(|m| m.id == id) {
+            continue;
+        }
+        out.push(EngineModel::new(id, id));
+    }
+    out
+}
+
+async fn run_opencode_models() -> Result<Vec<EngineModel>, String> {
+    let child = tokio::process::Command::new("opencode")
+        .args(["models", "--standalone"])
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(20), child)
+        .await
+        .map_err(|_| "`opencode models` timed out".to_string())?
+        .map_err(|e| format!("could not run `opencode models`: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("`opencode models` failed: {}", err.trim().lines().next().unwrap_or("unknown error")));
+    }
+    let models = parse_opencode_models(&String::from_utf8_lossy(&out.stdout));
+    if models.is_empty() {
+        return Err("`opencode models` listed no models".to_string());
+    }
+    Ok(models)
+}
+
+/// The models opencode itself offers and is connected to (its own config and auth), cached
+/// for 10 minutes per process; `refresh` bypasses it.
+pub async fn opencode_models(refresh: bool) -> Result<Vec<EngineModel>, String> {
+    if !refresh {
+        if let Some((at, models)) = OPENCODE_CACHE.lock().unwrap().as_ref() {
+            if at.elapsed() < OPENCODE_CACHE_TTL {
+                return Ok(models.clone());
+            }
+        }
+    }
+    let models = run_opencode_models().await?;
+    *OPENCODE_CACHE.lock().unwrap() = Some((Instant::now(), models.clone()));
+    Ok(models)
+}
+
 /// Model ids from a parsed `~/.qwen/settings.json`: `modelProviders.*[].id` (label = `name` or
 /// the id), then `model.name` when not listed. Never reads base URLs or keys.
 pub fn qwen_models_from_settings(settings: &Value) -> Vec<EngineModel> {
@@ -158,12 +212,21 @@ pub async fn list(pool: &SqlitePool, engine: &str, refresh: bool) -> Result<Mode
         },
         "opencode" => {
             let eps = agent_endpoints::list(pool, &BTreeMap::new()).await.map_err(|e| e.to_string())?;
-            let models = eps
+            let mut models: Vec<EngineModel> = eps
                 .iter()
                 .flat_map(|e| e.models.iter().map(move |m| format!("{}/{m}", e.id)))
                 .map(|id| EngineModel::new(id.clone(), id))
                 .collect();
-            (models, None)
+            let (native, error) = match opencode_models(refresh).await {
+                Ok(m) => (m, None),
+                Err(e) => (Vec::new(), Some(e)),
+            };
+            for m in native {
+                if !models.iter().any(|existing| existing.id == m.id) {
+                    models.push(m);
+                }
+            }
+            (models, error)
         }
         "qwen" => (qwen_models(), None),
         _ => (Vec::new(), None),
@@ -179,7 +242,18 @@ fn trimmed(v: Option<&str>) -> Option<&str> {
 async fn validate_model(pool: &SqlitePool, engine: &str, model: Option<&str>) -> Result<Option<String>, String> {
     let Some(model) = trimmed(model) else { return Ok(None) };
     match engine {
-        "opencode" => agent_endpoints::validate_endpoint_model(pool, model).await?,
+        "opencode" => match agent_endpoints::validate_endpoint_model(pool, model).await {
+            Ok(()) => {}
+            Err(endpoint_err) => match opencode_models(false).await {
+                Ok(models) if models.iter().any(|m| m.id == model) => {}
+                Ok(_) => {
+                    return Err(format!(
+                        "Unknown opencode model '{model}'. Pick one listed by `opencode models` or a Workbench endpoint."
+                    ))
+                }
+                Err(e) => return Err(format!("{endpoint_err} (could not list opencode models: {e})")),
+            },
+        },
         "agy" => {
             // A list that cannot be fetched must not block a launch: accept.
             if let Ok(models) = agy_models(false).await {
@@ -269,6 +343,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_opencode_models_output() {
+        let out = "\nopencode-go/deepseek-v4.1-flash\nopencode/free-model\nmasum/Qwen4-35B-A3B\n  \nopencode-go/deepseek-v4.1-flash\nnot a model\n";
+        let m = parse_opencode_models(out);
+        assert_eq!(
+            m,
+            vec![
+                EngineModel::new("opencode-go/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash"),
+                EngineModel::new("opencode/free-model", "opencode/free-model"),
+                EngineModel::new("masum/Qwen4-35B-A3B", "masum/Qwen4-35B-A3B"),
+            ]
+        );
+        assert!(parse_opencode_models("").is_empty());
+    }
+
+    #[test]
     fn qwen_models_come_from_providers_and_current_model_without_secrets() {
         let s = json!({
             "modelProviders": {
@@ -346,6 +435,24 @@ mod tests {
         let e = validate_choice(&pool, "opencode", None, Some("xhigh")).await.unwrap_err();
         assert!(e.starts_with("Invalid effort 'xhigh' for opencode"));
         assert!(validate_choice(&pool, "bogus", None, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn opencode_accepts_models_listed_by_its_cli() {
+        let (_t, pool) = pool().await;
+        *OPENCODE_CACHE.lock().unwrap() = Some((
+            Instant::now(),
+            parse_opencode_models("opencode-go/deepseek-v4.1-flash\nmasum/Qwen4-35B-A3B\n"),
+        ));
+        assert_eq!(
+            validate_choice(&pool, "opencode", Some("opencode-go/deepseek-v4.1-flash"), Some("high")).await.unwrap(),
+            (Some("opencode-go/deepseek-v4.1-flash".into()), Some("high".into()))
+        );
+        assert_eq!(
+            validate_choice(&pool, "opencode", Some("ep/m1"), None).await.unwrap(),
+            (Some("ep/m1".into()), None)
+        );
+        assert!(validate_choice(&pool, "opencode", Some("opencode-go/nope"), None).await.is_err());
     }
 
     #[tokio::test]

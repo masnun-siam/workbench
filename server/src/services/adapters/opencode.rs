@@ -585,6 +585,14 @@ mod tests {
     }
 
     #[test]
+    fn native_opencode_model_selects_without_endpoint_keys() {
+        let (cfg, keys) = build_env(&two_eps(), Some("opencode-go/deepseek-v4.1-flash"), "", Some("high"), "auto");
+        assert_eq!(cfg["model"], "opencode-go/deepseek-v4.1-flash");
+        assert_eq!(cfg["agent"]["build"]["model"], "opencode-go/deepseek-v4.1-flash#high");
+        assert!(keys.is_empty());
+    }
+
+    #[test]
     fn dangling_default_is_ignored() {
         for d in ["gone/n", "b/missing", "garbage", ""] {
             let (cfg, keys) = build_env(&two_eps(), None, d, None, "auto");

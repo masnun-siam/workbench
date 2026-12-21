@@ -792,7 +792,9 @@ async fn engine_models_route_lists_and_rejects_unknown_engines() {
         .await
         .unwrap();
     let (_, v) = get_json(&app, "/api/engines/opencode/models", None).await;
-    assert_eq!(v, json!({ "models": [{ "id": "ep/m1", "label": "ep/m1" }], "custom": false, "error": null }));
+    assert_eq!(v["custom"], false);
+    let ids: Vec<&str> = v["models"].as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(ids.contains(&"ep/m1"), "{ids:?}");
 
     let (st, _) = get_json(&app, "/api/engines/bogus/models", None).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);

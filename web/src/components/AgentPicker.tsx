@@ -118,7 +118,7 @@ export function AgentPicker({
               {!allowCustom && value.model && !inList && <option value={value.model}>{value.model}</option>}
               {allowCustom && <option value={CUSTOM}>Custom…</option>}
             </Select>
-            {value.engine === "agy" && (
+            {(value.engine === "agy" || value.engine === "opencode") && (
               <IconButton
                 label="Refresh models"
                 disabled={refreshing}

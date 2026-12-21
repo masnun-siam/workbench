@@ -327,9 +327,15 @@ pub struct HostHealth {
 const TOOLS: [&str; 7] = ["claude", "gh", "git", "opencode", "agy", "qwen", "hc"];
 
 fn health_script() -> String {
-    let mut s = String::from("echo \"HOME=$HOME\"; echo \"OS=$(uname -s)\"; ");
+    // `hc exec` runs a non-login shell that never sources ~/.bashrc, so its PATH misses
+    // installer dirs such as ~/.opencode/bin (the official curl installer). Prepend the
+    // common user-local dirs before probing with `which`.
+    let mut s = String::from(
+        "PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$HOME/bin:$PATH\"; export PATH; \
+         echo \"HOME=$HOME\"; echo \"OS=$(uname -s)\"; ",
+    );
     for t in TOOLS {
-        s.push_str(&format!("if command -v {t} >/dev/null 2>&1; then echo tool.{t}=1; else echo tool.{t}=0; fi; "));
+        s.push_str(&format!("if which {t} >/dev/null 2>&1; then echo tool.{t}=1; else echo tool.{t}=0; fi; "));
     }
     s.push_str(
         "if [ -f \"$HOME/.claude/.credentials.json\" ] || [ -n \"$ANTHROPIC_API_KEY\" ]; then echo claude_logged_in=1; else echo claude_logged_in=0; fi; \
@@ -948,6 +954,14 @@ mod tests {
         assert_eq!(shipped[0], format!("{remote}/attachments/pic.png"));
         assert_eq!(std::fs::read(&shipped[0]).unwrap(), b"png");
         assert_eq!(shipped[1], tmp.path().join("nope.png").to_string_lossy());
+    }
+
+    #[test]
+    fn health_script_uses_which_with_user_bin_dirs() {
+        let script = health_script();
+        assert!(script.contains("$HOME/.opencode/bin"));
+        assert!(script.contains("if which opencode >/dev/null 2>&1"));
+        assert!(!script.contains("command -v"));
     }
 
     #[test]

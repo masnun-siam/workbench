@@ -100,6 +100,21 @@ describe("AgentPicker", () => {
     expect(screen.getByRole("button", { name: "Refresh models" })).toBeTruthy();
   });
 
+  it("offers a model refresh for opencode and lists the connected models", async () => {
+    vi.mocked(api.engineModels).mockImplementation(async (engine: string) =>
+      engine === "opencode"
+        ? { models: [{ id: "ep/m1", label: "ep/m1" }, { id: "opencode-go/deepseek-v4.1-flash", label: "opencode-go/deepseek-v4.1-flash" }], custom: false, error: null }
+        : { models: [], custom: false, error: null }
+    );
+    const onChange = renderPicker({ engine: "opencode" });
+    fireEvent.click(await screen.findByRole("button", { name: "Agent model" }));
+    expect(await screen.findByRole("option", { name: "ep/m1" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "opencode-go/deepseek-v4.1-flash" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh models" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "opencode-go/deepseek-v4.1-flash" }));
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ engine: "opencode", model: "opencode-go/deepseek-v4.1-flash" }));
+  });
+
   it("hides effort for an engine without efforts", async () => {
     vi.mocked(api.listAgents).mockResolvedValue([
       { id: "x", label: "X", skill_delivery: "inline", capabilities: { usage: false, models: true, efforts: [] } },

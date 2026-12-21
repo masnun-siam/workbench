@@ -89,6 +89,11 @@ pub fn write_launch_script(dir: &Path, env: &[(String, String)], argv: &[String]
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     let mut body = String::from("#!/bin/sh\n");
+    // Terminals launched through hc get a non-login shell whose PATH lacks user installer dirs
+    // (e.g. ~/.opencode/bin), so make the agent binaries reachable here too.
+    if !env.iter().any(|(k, _)| k == "PATH") {
+        body.push_str("export PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$HOME/bin:$PATH\"\n");
+    }
     for (k, v) in env {
         anyhow::ensure!(
             !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()),
@@ -774,6 +779,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         let body = std::fs::read_to_string(&p).unwrap();
+        assert!(body.contains("export PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$HOME/bin:$PATH\"\n"));
         assert!(body.contains("export A='1'\n"));
         assert!(body.contains("export B='x y \"q\" it'\\''s $HOME `id`'\n"));
         assert!(body.ends_with("exec 'opencode' '--auto' 'a b'\n"));

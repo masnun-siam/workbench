@@ -37,7 +37,11 @@ export function AgentEndpointsCard() {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ["agent-endpoints"] });
+  const refresh = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["agent-endpoints"] }),
+      qc.invalidateQueries({ queryKey: ["engine-models", "opencode"] }),
+    ]);
 
   const edit = (e: AgentEndpoint) =>
     setDraft({ id: e.id, name: e.name, base_url: e.base_url, models: e.models, api_key: "", api_key_set: e.api_key_set, clear_key: false });
