@@ -15,7 +15,7 @@ TS_HTTPS_PORT ?= 443
 PYTHON ?= $(shell for p in python3.14 python3.13 python3.12 python3.11 python3; do if command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then echo $$p; break; fi; done)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup sync-skills up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish
+.PHONY: help setup sync-skills up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish mac-app mac-install
 
 help:
 	@echo "Workbench Commands (make <target>)"
@@ -38,6 +38,8 @@ help:
 	@echo "  android-install-release Build and install the release APK via adb"
 	@echo "  android-keystore One-time: create the release signing keystore (~/.workbench/android/release.jks)"
 	@echo "  android-publish  Build + verify release-signed APK and publish it for OTA (NOTES=\"...\" optional)"
+	@echo "  mac-app         Build the Mac app (mac/build/Workbench.app)"
+	@echo "  mac-install     Build the Mac app, install it to /Applications and open it"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
 	@echo "  test      Run Rust tests, web build, Vitest, the Playwright smoke suite (dark, every tab, 3 widths) and the style lint"
 	@echo "  test-full Same as test, with the full Playwright matrix (dark and light)"
@@ -268,3 +270,9 @@ android-publish: android-release
 	ANDROID_HOME="$${ANDROID_HOME:-$(DEFAULT_ANDROID_HOME)}" \
 	NOTES='$(subst ','\'',$(NOTES))' \
 	bash "$(CURDIR)/scripts/android-publish.sh"
+
+mac-app:
+	@PORT="$(PORT)" bash "$(CURDIR)/scripts/mac-app.sh"
+
+mac-install:
+	@PORT="$(PORT)" bash "$(CURDIR)/scripts/mac-app.sh" --install

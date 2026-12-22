@@ -1,7 +1,7 @@
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
-import { CHORD_TIMEOUT_MS, _resetDispatcher, useShortcut } from "./dispatcher";
+import { CHORD_TIMEOUT_MS, _resetDispatcher, runShortcut, useShortcut } from "./dispatcher";
 import { eventToBinding, formatBinding, isEditableTarget, matchEvent, parseCombo } from "./keys";
 import { OVERRIDES_KEY, _resetOverridesCache, findConflicts, keysFor, resetAllBindings, setBinding } from "./overrides";
 import { useListNav } from "./useListNav";
@@ -49,6 +49,15 @@ describe("keys", () => {
     expect(matchEvent(new KeyboardEvent("keydown", { key: "~", code: "Backquote", metaKey: true, shiftKey: true }), parseCombo("shift+mod+`"))).toBe(true);
   });
 
+  it("tells ⌘/ from ⇧⌘/ when macOS reports both as '/'", () => {
+    const help = new KeyboardEvent("keydown", { key: "/", code: "Slash", metaKey: true, shiftKey: true });
+    expect(matchEvent(help, parseCombo("mod+/"))).toBe(false);
+    expect(matchEvent(help, parseCombo("shift+mod+/"))).toBe(true);
+    // "/" typed as Shift+7 on a German layout still counts.
+    const german = new KeyboardEvent("keydown", { key: "/", code: "Digit7", metaKey: true, shiftKey: true });
+    expect(matchEvent(german, parseCombo("mod+/"))).toBe(true);
+  });
+
   it("formats for macOS and other platforms", () => {
     expect(formatBinding("shift+mod+k", true)).toBe("⇧⌘K");
     expect(formatBinding("shift+mod+k", false)).toBe("Ctrl+Shift+K");
@@ -80,6 +89,36 @@ describe("dispatcher", () => {
     const e = key({ key: "p", metaKey: true });
     expect(fn).toHaveBeenCalledTimes(1);
     expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("opens Settings with ⌘, and help with ⌘?, also while typing", () => {
+    const settings = vi.fn();
+    const help = vi.fn();
+    renderHook(() => {
+      useShortcut("nav.settings", settings);
+      useShortcut("help.toggle", help);
+    });
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    key({ key: ",", code: "Comma", metaKey: true }, input);
+    key({ key: "?", code: "Slash", metaKey: true, shiftKey: true }, input);
+    expect(settings).toHaveBeenCalledTimes(1);
+    expect(help).toHaveBeenCalledTimes(1);
+    input.remove();
+  });
+
+  it("runs a shortcut by id, unless it is unknown or disabled", () => {
+    const fn = vi.fn();
+    const off = vi.fn();
+    renderHook(() => {
+      useShortcut("nav.runs", fn);
+      useShortcut("nav.tasks", off, { enabled: false });
+    });
+    expect(runShortcut("nav.runs")).toBe(true);
+    expect(runShortcut("nav.tasks")).toBe(false);
+    expect(runShortcut("nope")).toBe(false);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(off).not.toHaveBeenCalled();
   });
 
   it("ignores plain keys while typing, but not ⌘ combos", () => {
