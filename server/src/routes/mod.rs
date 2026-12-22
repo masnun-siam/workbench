@@ -103,6 +103,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/skills", get(skills::list_skills))
         .route("/api/skills-meta", get(skills::skills_meta))
         .route("/api/skills/refresh", post(skills::refresh_skills))
+        .route("/api/plugins/blubird", get(skills::blubird_plugin_status))
+        .route("/api/plugins/blubird/update", post(skills::update_blubird_plugin))
         .route("/api/skills/{id}", get(skills::get_skill))
         .route("/api/projects", get(projects::list_projects).post(projects::create_project))
         .route("/api/projects/scan", post(projects::scan_projects))

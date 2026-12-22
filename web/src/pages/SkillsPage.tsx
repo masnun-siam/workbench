@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Copy, Play, RefreshCw } from "lucide-react";
 import { api } from "../api";
+import { BlubirdPluginUpdate } from "../components/BlubirdPluginUpdate";
 import { MarkdownContent } from "../components/MarkdownContent";
 import Select from "../components/Select";
 import { Dialog } from "../components/ui/Dialog";
@@ -199,6 +200,8 @@ export function SkillsPage({ skills, onRefreshSkills, onSelectToRun, isActive = 
           )
         }
       />
+
+      <BlubirdPluginUpdate />
 
       {refreshError && <ErrorState message={refreshError} onRetry={handleRefresh} />}
 

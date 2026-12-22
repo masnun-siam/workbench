@@ -147,6 +147,8 @@ pub const ROUTE_COVERAGE: &[(&str, &str)] = &[
 
 /// Routes deliberately not exposed over MCP, each with the reason.
 pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
+    ("GET /api/plugins/blubird", "UI-only: blubird plugin version check (Skills and Flows tabs)"),
+    ("POST /api/plugins/blubird/update", "UI-only: installs new plugin code, so only the user's click starts it"),
     ("GET /api/ping", "Lightweight mobile route-probing ping"),
     ("PATCH /api/hosts/{id}", "UI-only machine settings (Settings > Machines): enable, workspace roots, parallel limit, default engine"),
     ("GET /api/projects/{id}/transfer-preview", "UI-only: copy / move of a checkout to another machine (Projects tab)"),

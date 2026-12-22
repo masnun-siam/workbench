@@ -29,6 +29,7 @@ pub mod make;
 pub mod mail_templates;
 pub mod mentions;
 pub mod notes;
+pub mod plugin_update;
 pub mod pr_jev;
 pub mod project_summary;
 pub mod projects;
