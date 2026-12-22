@@ -500,6 +500,13 @@ export interface SkillSummary {
   source_path: string;
 }
 
+export interface BlubirdPluginStatus {
+  installed_version: string | null;
+  latest_version: string | null;
+  update_available: boolean;
+  check_error: string | null;
+}
+
 export interface SkillInfo extends SkillSummary {
   body: string;
 }

@@ -19,6 +19,7 @@ import {
 import { api } from "../api";
 import type { Engine, FlowContext, GitHubIssue, PermissionMode, ProjectRecord, SkillSummary } from "../types";
 import { FLOWS, GATE_HELP, INPUTS, PLAYBOOK_VERSION, fillArgs, placeholders, type Flow, type FlowStep } from "../flows";
+import { BlubirdPluginUpdate } from "../components/BlubirdPluginUpdate";
 import SearchableSelect, { type SearchableOption } from "../components/SearchableSelect";
 import { VoiceTextarea } from "../components/DictationControls";
 import { AppLink } from "../components/ui/AppLink";
@@ -702,6 +703,7 @@ export function FlowsPage({ projects, selectedProjectId, skills, defaultEngine, 
             These flows follow PLAYBOOK {PLAYBOOK_VERSION}; blubird {installed} is installed. Check {meta.data?.playbook_path || "PLAYBOOK.md"} for changes.
           </div>
         )}
+        <BlubirdPluginUpdate onlyOutdated className="mt-2" />
       </div>
 
       <div className="space-y-2 rounded-xl border border-line bg-raised p-3">

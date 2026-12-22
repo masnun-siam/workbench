@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,10 @@ use crate::{
     error::{AppError, AppResult},
     models::SkillInfo,
     routes::jev::{route_question, to_resp, MAX_OPTIONS},
-    services::jev,
+    services::{
+        jev,
+        plugin_update::{self, PluginStatus},
+    },
     state::AppState,
 };
 
@@ -76,6 +79,25 @@ pub async fn skills_meta() -> AppResult<Json<serde_json::Value>> {
         "blubird_version": version,
         "playbook_path": playbook.map(|p| p.to_string_lossy().to_string()),
     })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PluginStatusQuery {
+    /// Pull the marketplace now instead of reusing a recent check.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// The globally installed blubird version against the marketplace's latest.
+pub async fn blubird_plugin_status(Query(q): Query<PluginStatusQuery>) -> AppResult<Json<PluginStatus>> {
+    plugin_update::status(q.force).await.map(Json).map_err(AppError::BadGateway)
+}
+
+/// Updates the global blubird install, then re-reads the skill catalog.
+pub async fn update_blubird_plugin(State(state): State<AppState>) -> AppResult<Json<PluginStatus>> {
+    let status = plugin_update::update().await.map_err(AppError::BadGateway)?;
+    state.refresh_skills();
+    Ok(Json(status))
 }
 
 #[derive(Debug, Deserialize)]

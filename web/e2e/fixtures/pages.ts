@@ -180,7 +180,15 @@ export const gitOverview = {
   busy: false,
 };
 
+export const blubirdPlugin = {
+  installed_version: "1.10.0",
+  latest_version: "1.11.0",
+  update_available: true,
+  check_error: null,
+};
+
 export const pagesFixtures = {
+  "GET /api/plugins/blubird": blubirdPlugin,
   "GET /api/skills-meta": skillsMeta,
   "GET /api/schedules": schedules,
   "GET /api/mail/templates": mailTemplates,

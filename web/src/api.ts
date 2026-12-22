@@ -78,6 +78,7 @@ import type {
   RunEventRecord,
   RunRecord,
   QuestionHint,
+  BlubirdPluginStatus,
   SkillInfo,
   SkillSummary,
   SlackDirectory,
@@ -726,6 +727,8 @@ export const api = {
   listSkills: () => req<SkillSummary[]>("/api/skills"),
   skillsMeta: () =>
     req<{ blubird_version?: string | null; playbook_path?: string | null }>("/api/skills-meta"),
+  blubirdPlugin: (force = false) => req<BlubirdPluginStatus>(`/api/plugins/blubird?force=${force}`),
+  updateBlubirdPlugin: () => req<BlubirdPluginStatus>("/api/plugins/blubird/update", { method: "POST" }),
   getSkill: (id: string) => req<SkillInfo>(`/api/skills/${encodeURIComponent(id)}`),
   refreshSkills: () =>
     req<SkillSummary[]>("/api/skills/refresh", { method: "POST" }),
