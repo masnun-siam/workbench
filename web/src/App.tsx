@@ -88,14 +88,14 @@ import {
 import { BOTTOM_TABS, NAV_ITEMS, navItem } from "./lib/navItems";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { AppLink } from "./components/ui/AppLink";
-import { Dialog } from "./components/ui/Dialog";
+import { Dialog, isAnyModalOpen } from "./components/ui/Dialog";
 import { MoreSheet } from "./components/ui/MoreSheet";
 import { Tooltip } from "./components/ui/Tooltip";
 import { composeDocumentTitle, usePageTitleFor } from "./components/ui/PageHeader";
 import { ProjectScopeProvider, useProjectScopeValue } from "./components/ui/ProjectScope";
 // Keeps the theme in step with the OS and other tabs while the app runs (FR-5).
 import { ChordIndicator } from "./components/ChordIndicator";
-import { ariaKeyshortcuts, formatBinding, keysFor, useShortcut, useShortcutsVersion } from "./lib/shortcuts";
+import { ariaKeyshortcuts, formatBinding, keysFor, runShortcut, useShortcut, useShortcutsVersion } from "./lib/shortcuts";
 import "./lib/theme";
 
 const CommandCenterPage = lazy(() => import("./pages/CommandCenterPage").then((m) => ({ default: m.CommandCenterPage })));
@@ -242,7 +242,7 @@ function LocalClis({ health, onNavigate }: { health: HealthResponse | undefined;
 }
 
 /** "g h", "g r"…: one go-to chord per section (lib/navItems.ts), rebindable in Settings. */
-function NavShortcut({ id, onGo }: { id: TabId; onGo: (t: TabId) => void }) {
+function NavShortcut({ id, onGo }: { id: TabId; onGo: (t: TabId) => boolean | void }) {
   useShortcut(`nav.${id}`, () => onGo(id));
   return null;
 }
@@ -509,6 +509,25 @@ function AppShell() {
     setQuickCaptureDetail(undefined);
     setQuickCaptureOpen((v) => !v);
   });
+
+  // Go-to keys also work over the palette and the switcher, but never move the page under another dialog.
+  const goFromKeyboard = (id: TabId) => {
+    if (isAnyModalOpen() && !paletteOpen && !switcherOpen) return false;
+    setPaletteOpen(false);
+    setSwitcherOpen(false);
+    setTab(id);
+  };
+  // The Mac app's menu bar (mac/Sources/AppDelegate.swift) runs shortcuts by id.
+  useEffect(() => {
+    const onMenu = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      // ⌘N means "new", so it must not close a note being written.
+      if (id === "quicknote.capture" && quickCaptureOpen) return;
+      runShortcut(id);
+    };
+    window.addEventListener("workbench:shortcut", onMenu);
+    return () => window.removeEventListener("workbench:shortcut", onMenu);
+  }, [quickCaptureOpen]);
 
   // Bottom dock.
   const toggleDock = () =>
@@ -1550,7 +1569,7 @@ function AppShell() {
       </div>
 
       {NAV_ITEMS.map((n) => (
-        <NavShortcut key={n.id} id={n.id} onGo={setTab} />
+        <NavShortcut key={n.id} id={n.id} onGo={goFromKeyboard} />
       ))}
       <ChordIndicator />
 

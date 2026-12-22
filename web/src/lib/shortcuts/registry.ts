@@ -30,11 +30,14 @@ const GLOBAL: ShortcutDef[] = [
   def({ id: "palette.toggle", group: "Anywhere", description: "Command palette", defaultKeys: ["shift+mod+k"], scope: "global" }),
   def({ id: "project.switch", group: "Anywhere", description: "Switch project", defaultKeys: ["mod+p"], scope: "global" }),
   def({ id: "quicknote.capture", group: "Anywhere", description: "Quick note", defaultKeys: ["mod+j"], scope: "global" }),
-  def({ id: "help.toggle", group: "Anywhere", description: "Keyboard shortcuts help", defaultKeys: ["?"], scope: "global", allowInDialog: true }),
+  def({ id: "help.toggle", group: "Anywhere", description: "Keyboard shortcuts help", defaultKeys: ["?", "shift+mod+/"], scope: "global", allowInDialog: true }),
 ];
 
+/** Extra default keys: ⌘, is Settings in every Mac app. */
+const NAV_EXTRA_KEYS: Partial<Record<string, string[]>> = { settings: ["mod+,"] };
+
 const NAV: ShortcutDef[] = NAV_ITEMS.map((n) =>
-  def({ id: `nav.${n.id}`, group: "Go to", description: n.label, defaultKeys: [n.chord], scope: "global" }),
+  def({ id: `nav.${n.id}`, group: "Go to", description: n.label, defaultKeys: [n.chord, ...(NAV_EXTRA_KEYS[n.id] ?? [])], scope: "global" }),
 );
 
 const DOCK: ShortcutDef[] = [

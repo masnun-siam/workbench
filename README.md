@@ -156,6 +156,20 @@ Workbench ships a Web App Manifest, Service Worker, app shortcuts (`Quick Note`,
 - Click **Install Workbench app** in the sidebar on Chrome/Edge, or **Share → Add to Home Screen** on iOS.
 - When Tailscale is installed, `make up` automatically configures `tailscale serve --bg --https=443` so mobile browsers get a trusted HTTPS origin for PWA installation and push alerts.
 
+### Mac App (`mac/`)
+A small native window (Swift + WKWebView) around the local daemon. Needs the Xcode command line tools.
+
+```bash
+make mac-install   # Build, install to /Applications and open
+```
+
+- **Microphone:** macOS asks once, then dictation starts without a prompt.
+- **No setup:** it reads the auth token from `~/.workbench/config.toml` and runs `make up` if the daemon is down when you open it.
+- **Native behaviour:** alerts go to Notification Center, outside links open in your browser, and **Workbench → Open at Login** starts it with your Mac.
+- **Mac shortcuts:** `⌘,` Settings, `⌘1`–`⌘9` sections, `⌘N` quick note, `⌘F` find in page, `⌘[` / `⌘]` back and forward, `⌘?` all shortcuts. Every one is in the menu bar.
+
+The app shows the UI the daemon serves, so `make rebuild` updates it. Run `make mac-install` again only after changing `mac/`, moving this repo or changing `PORT`.
+
 ### Native Android Companion (`android/`)
 A full **Kotlin + Jetpack Compose (Material 3)** companion app lives in [`android/`](android/):
 
@@ -194,6 +208,7 @@ Works on **macOS, Linux, and WSL** (idempotent — re-run any time and it skips 
 | `make logs` | Tail `~/.workbench/server.log` |
 | `make build` | Build `web/dist` and optimized Rust release binary |
 | `make rebuild` | Build release artifacts and restart the daemon |
+| `make mac-install` | Build the Mac app, install it to `/Applications` and open it |
 | `make dev` | Run hot-reload dev servers (`./scripts/dev.sh`) |
 | `make test` | Run Rust tests, the web build, Vitest, the Playwright smoke suite (dark theme, every tab, 390/768/1440) and the style lint (`web/scripts/check-styles.mjs`) |
 | `make test-full` | Same as `make test`, with the full Playwright matrix (dark and light) |
@@ -232,6 +247,7 @@ workbench/
 ├── web/             # React 19 + Vite + TypeScript + Tailwind CSS v4 + PWA
 │   └── src/         # 14 pages, components, xterm.js dock, dictation & offline queue
 ├── android/         # Native Kotlin + Jetpack Compose companion app
+├── mac/             # Native Mac app (Swift + WKWebView)
 ├── scripts/         # Interactive setup.sh & hot-reload dev.sh
 ├── docs/            # Design specs & screenshots
 │   ├── hermes-frontdoor.md

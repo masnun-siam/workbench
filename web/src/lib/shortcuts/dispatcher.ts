@@ -75,6 +75,14 @@ function fire(r: Registration, e: KeyboardEvent, binding: string): boolean {
   return true;
 }
 
+/** Runs a shortcut by id, for callers without a key press (the Mac app's menu). */
+export function runShortcut(id: string): boolean {
+  if (paused) return false;
+  setPending(null);
+  const e = new KeyboardEvent("keydown", { cancelable: true });
+  return live(e).some((r) => r.id === id && fire(r, e, keysFor(id)[0] ?? ""));
+}
+
 let paused = false;
 /** Stops every shortcut, e.g. while Settings records a new key. */
 export function setShortcutsPaused(v: boolean) {

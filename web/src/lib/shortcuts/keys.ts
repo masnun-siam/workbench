@@ -83,7 +83,9 @@ export function matchEvent(e: KeyboardEvent, c: Combo): boolean {
   if (!byKey && !byCode) return false;
   // A symbol matched by e.key ("?", "[") already includes whatever Shift it needed.
   if (c.shift) return e.shiftKey;
-  if (isLetter || byCode || c.key.length > 1) return !e.shiftKey;
+  // macOS reports ⇧⌘/ as "/", so on the symbol's own key Shift means another shortcut (⌘?).
+  const ownKey = codeFor(c.key) === e.code;
+  if (isLetter || ownKey || c.key.length > 1) return !e.shiftKey;
   return true;
 }
 
