@@ -24,3 +24,10 @@ if (!window.matchMedia) {
     })),
   });
 }
+
+// jsdom has no ResizeObserver; the run transcript follows its content with one.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;

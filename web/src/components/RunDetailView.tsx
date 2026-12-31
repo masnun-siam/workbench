@@ -17,6 +17,7 @@ import {
 import { api, ApiError, withAuthQuery } from "../api";
 import { useConfirm } from "../lib/confirm";
 import { useToast } from "../lib/toast";
+import { useFollowBottom } from "../lib/useFollowBottom";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { DetailNotFound } from "./ui/ListDetail";
 import { ErrorState } from "./ui/ListState";
@@ -74,9 +75,6 @@ interface RunDetailViewProps {
   onBackToList?: () => void;
 }
 
-/** Within this many px of the bottom the transcript follows new events. */
-const FOLLOW_PX = 80;
-
 export function RunDetailView({
   runId,
   pinned: pinnedProp,
@@ -127,9 +125,8 @@ export function RunDetailView({
   const mentionScope = useMemo(() => ({ runId }), [runId]);
   const [sendingReply, setSendingReply] = useState(false);
   const [error, setError] = useState("");
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const followRef = useRef(true);
   const [behind, setBehind] = useState(false);
+  const { scrollRef, followRef, scrollToBottom } = useFollowBottom(() => setBehind(false));
 
   const fetchRunDetails = useCallback(() => {
     setLoadError("");
@@ -294,31 +291,10 @@ export function RunDetailView({
     [displayItems]
   );
 
-  const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    followRef.current = true;
-    setBehind(false);
-  };
-
-  // Follow new events only while the reader is at the bottom; otherwise offer "Jump to latest".
+  // New output while the reader is scrolled up: offer "Jump to latest".
   useEffect(() => {
-    if (followRef.current) {
-      const el = scrollRef.current;
-      el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    } else {
-      setBehind(true);
-    }
-  }, [displayItems.length]);
-
-  const onTimelineScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX;
-    followRef.current = near;
-    if (near) setBehind(false);
-  };
+    if (!followRef.current) setBehind(true);
+  }, [displayItems]);
 
   const handleReply = async (textToSend: string, optionIndices?: number[], customAnswer?: boolean) => {
     if ((!textToSend.trim() && !optionIndices?.length) || sendingReply) return;
@@ -831,9 +807,10 @@ export function RunDetailView({
       <div className={`${showTerminal ? "hidden" : "relative flex min-h-0 flex-1 flex-col"}`}>
       <div
         ref={scrollRef}
-        onScroll={onTimelineScroll}
-        className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-5"
+        data-testid="run-timeline"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-5"
       >
+        <div className="space-y-3">
         {displayItems.map((item) =>
           item.kind === "tools" ? (
             <ToolGroup
@@ -891,11 +868,15 @@ export function RunDetailView({
             </button>
           </div>
         )}
+        </div>
       </div>
       {behind && (
         <button
           type="button"
-          onClick={scrollToBottom}
+          onClick={() => {
+            scrollToBottom();
+            setBehind(false);
+          }}
           className="control absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-3 text-caption font-medium text-fg shadow-lg hover:bg-line"
         >
           <ArrowDown className="h-3.5 w-3.5" aria-hidden />
