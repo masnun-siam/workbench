@@ -716,6 +716,15 @@ async fn build_hermes_history(state: &AppState, chat_id: &str) -> Vec<Value> {
 
 const MAX_STALL_RETRIES: usize = 2;
 
+/// First-token limit when no other model is left to switch to. The full tool catalog makes a cold
+/// prompt ~18K tokens, which a local endpoint can take 15 s or more to read.
+const LAST_MODEL_FIRST_TOKEN_SECS: u64 = 90;
+
+/// Seconds to wait for the first token: the tier's short stall limit only when failover is possible.
+fn first_token_limit(tier: hermes::ModelTier, can_retry: bool) -> u64 {
+    if can_retry { tier.ttft_timeout_secs() } else { LAST_MODEL_FIRST_TOKEN_SECS }
+}
+
 enum HermesAttempt {
     End(TurnEnd),
     Retry {
@@ -954,7 +963,8 @@ async fn run_hermes_attempt(
     let mut delta_chars: usize = 0;
     let mut first_event_at: Option<Instant> = None;
     let mut pending_tools: Vec<(String, String)> = Vec::new(); // (tool_name, tool_id)
-    let ttft_deadline = tokio::time::sleep(Duration::from_secs(tier.ttft_timeout_secs()));
+    let first_token_secs = first_token_limit(tier, can_retry);
+    let ttft_deadline = tokio::time::sleep(Duration::from_secs(first_token_secs));
     tokio::pin!(ttft_deadline);
 
     loop {
@@ -983,13 +993,13 @@ async fn run_hermes_attempt(
                             provider: d.provider.clone(),
                             model: d.model.clone(),
                             stalled: true,
-                            reason: format!("TTFT timeout ({}s)", tier.ttft_timeout_secs()),
+                            reason: format!("TTFT timeout ({first_token_secs}s)"),
                         };
                     }
                 }
                 return HermesAttempt::End(TurnEnd::Done {
                     ok: false,
-                    error: Some(format!("Hermes model timed out waiting for first token ({}s)", tier.ttft_timeout_secs())),
+                    error: Some(format!("Hermes model timed out waiting for first token ({first_token_secs}s)")),
                     saw_result: false,
                     code: Some(1),
                 });
@@ -1492,6 +1502,14 @@ mod tests {
         assert!(workbench_mcp_failure(&init(json!([]))).unwrap().contains("missing"));
         assert!(workbench_mcp_failure(r#"{"type":"assistant"}"#).is_none());
         assert!(workbench_mcp_failure("not json").is_none());
+    }
+
+    #[test]
+    fn the_short_stall_limit_needs_a_model_to_switch_to() {
+        for tier in [hermes::ModelTier::Fast, hermes::ModelTier::Balanced, hermes::ModelTier::Strong] {
+            assert_eq!(first_token_limit(tier, true), tier.ttft_timeout_secs());
+            assert_eq!(first_token_limit(tier, false), LAST_MODEL_FIRST_TOKEN_SECS);
+        }
     }
 
     #[test]
