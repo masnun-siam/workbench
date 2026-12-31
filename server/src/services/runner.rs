@@ -434,6 +434,13 @@ impl RunManager {
             if let Err(err) = self.ingest_transcript(&run).await {
                 tracing::debug!(run = %run.id, error = ?err, "transcript ingest");
             }
+            // After the transcript, so an answer it already holds is known. On another machine
+            // the check costs a round trip: only when the agent is waiting for something.
+            if run.host_id.is_none() || current == Some("blocked") {
+                if let Err(err) = self.ingest_question(&run).await {
+                    tracing::debug!(run = %run.id, error = ?err, "question ingest");
+                }
+            }
         }
         if freed_slot {
             self.queue_notify.notify_one();
@@ -489,6 +496,47 @@ impl RunManager {
             self.emit(RunStreamItem::status(&run.id, &run.status, pending));
         }
         self.apply_transcript_events(&run, outcome.events, outcome.cursor).await
+    }
+
+    /// Opens a question the agent handed over outside its transcript.
+    async fn ingest_question(&self, run: &RunRecord) -> anyhow::Result<()> {
+        let Some(adapter) = super::adapters::get(&run.engine) else { return Ok(()) };
+        let host = super::hosts::ctx_for(&self.pool, run.host_id.as_deref()).await;
+        let ctx = super::adapters::PollCtx { run, cursor: 0, claimed: &[], sent_prompt: "", host: host.as_ref() };
+        match adapter.take_question(&ctx).await {
+            Some(pq) => self.open_question(&run.id, pq).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Marks `pq` as the run's open question, unless the transcript already has its tool call
+    /// (it is written there once answered).
+    async fn open_question(&self, run_id: &str, pq: PendingQuestion) -> anyhow::Result<()> {
+        let lock = self
+            .ingest_locks
+            .entry(run_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+        let _guard = lock.lock().await;
+        if let Some(id) = question_tool_id(&pq) {
+            let (seen,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM run_events WHERE run_id = ? AND instr(payload_json, ?) > 0")
+                    .bind(run_id)
+                    .bind(&id)
+                    .fetch_one(&self.pool)
+                    .await?;
+            if seen > 0 {
+                return Ok(());
+            }
+        }
+        sqlx::query("UPDATE runs SET pending_question_json = ? WHERE id = ?")
+            .bind(serde_json::to_string(&pq)?)
+            .bind(run_id)
+            .execute(&self.pool)
+            .await?;
+        let run = self.load(run_id).await?;
+        self.emit(RunStreamItem::status(run_id, &run.status, Some(pq)));
+        Ok(())
     }
 
     /// Stores mapped events, tracks an open question (cleared once answered), saves the cursor.
@@ -1153,6 +1201,46 @@ mod tests {
         assert_eq!(claude_submit_key(0, true), Some("enter"));
         // A lone single-select question submits on its number key.
         assert_eq!(claude_submit_key(1, false), None);
+    }
+
+    /// Claude Code writes a question to its transcript only once answered: the hook opens it, the
+    /// transcript closes it, and a late hook file does not reopen it.
+    #[tokio::test]
+    async fn hooked_question_opens_until_the_transcript_answers_it() {
+        let tmp = TempDir::new().unwrap();
+        let pool = init_pool(&tmp.path().join("runner.db")).await.unwrap();
+        let mgr = RunManager::new(pool.clone());
+        sqlx::query(
+            "INSERT INTO runs (id, repo_path, title, prompt, engine, mode, permission_mode, status, transcript_cursor, created_at)
+             VALUES ('r1', '/tmp', 't', 'hi', 'claude', 'interactive', 'auto', 'interactive', 0, datetime('now'))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let pq = PendingQuestion {
+            source: "AskUserQuestion".into(),
+            question: "Tea?".into(),
+            raw: Some(json!({ "_tool_use_id": "tu_1" })),
+            ..Default::default()
+        };
+        let mut rx = mgr.subscribe("r1");
+        mgr.open_question("r1", pq.clone()).await.unwrap();
+        let run = mgr.load("r1").await.unwrap();
+        assert!(run.pending_question_json.as_deref().unwrap().contains("Tea?"));
+        assert_eq!(rx.try_recv().unwrap().pending_question.unwrap().question, "Tea?");
+
+        let events = [
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Tea?","options":[]}]}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"Yes"}]}}"#,
+        ]
+        .iter()
+        .map(|l| (transcript::map_claude_line(l, "hi").unwrap(), Some(l.to_string())))
+        .collect();
+        mgr.apply_transcript_events(&run, events, 10).await.unwrap();
+        assert!(mgr.load("r1").await.unwrap().pending_question_json.is_none());
+
+        mgr.open_question("r1", pq).await.unwrap();
+        assert!(mgr.load("r1").await.unwrap().pending_question_json.is_none());
     }
 
     #[test]
