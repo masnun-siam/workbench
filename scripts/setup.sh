@@ -720,13 +720,13 @@ if have hermes; then
     printf '\n'
     warn "Hermes can't use the Workbench tools: it needs the mcp and aiohttp packages and Python 3.11-3.13"
     if have uv && confirm "Reinstall Hermes with MCP support (uv tool install)?"; then
-      if uv tool install --force --python 3.13 --with aiohttp 'hermes-agent[mcp]'; then
+      if uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'; then
         ok "Hermes reinstalled; restart Workbench to use it"
       else
         warn "Hermes reinstall failed"
       fi
     else
-      note "uv tool install --force --python 3.13 --with aiohttp 'hermes-agent[mcp]'"
+      note "uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'"
     fi
   fi
 fi
