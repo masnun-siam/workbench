@@ -544,7 +544,16 @@ async fn collect_fast_items(
         if !cr.is_live {
             continue;
         }
-        for issue in cr.issues {
+        let refining = cr.refines.into_iter().map(|r| coordinator_monitor::IssueState {
+            needs_you_reason: (r.status.as_deref() == Some("failed")).then(|| "Refinement stopped before it finished".to_string()),
+            number: r.number,
+            title: r.title,
+            needs_you: r.needs_you,
+            last_message: r.last_message,
+            waiting_since: r.waiting_since,
+            ..Default::default()
+        });
+        for issue in cr.issues.into_iter().chain(refining) {
             if issue.needs_you {
                 let title_text = issue
                     .title

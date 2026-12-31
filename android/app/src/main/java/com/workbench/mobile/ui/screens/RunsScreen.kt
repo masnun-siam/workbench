@@ -93,6 +93,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.workbench.mobile.CoordinatorLogic
 import com.workbench.mobile.api.CoordinatorRunSummary
 import com.workbench.mobile.api.DisplayEvent
 import com.workbench.mobile.api.PendingQuestion
@@ -579,7 +580,7 @@ private fun SessionListCard(
                 ) {
                     MetaTag(
                         text = run.engine,
-                        color = when (run.engine) {
+                        color = when (CoordinatorLogic.baseEngine(run.engine)) {
                             "claude" -> Indigo400
                             "qwen" -> Cyan400
                             else -> Sky400
@@ -767,7 +768,7 @@ private fun RunDetailNativeView(
                         ) {
                             StatusPill(r.status)
                             if (live) MetaTag("live", Emerald400)
-                            MetaTag(r.engine, when (r.engine) { "claude" -> Indigo400; "qwen" -> Cyan400; else -> Sky400 })
+                            MetaTag(r.engine, when (CoordinatorLogic.baseEngine(r.engine)) { "claude" -> Indigo400; "qwen" -> Cyan400; else -> Sky400 })
                             val repo = r.githubRepo?.substringAfterLast('/') ?: r.repoPath.substringAfterLast('/')
                             if (repo.isNotBlank()) MetaTag(repo, Zinc400)
                             r.hostName?.let { MetaTag(if (r.hostState == "offline") "$it (offline)" else it, if (r.hostState == "offline") Amber400 else Cyan400) }

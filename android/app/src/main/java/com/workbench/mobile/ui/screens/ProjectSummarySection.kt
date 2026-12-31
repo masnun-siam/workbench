@@ -663,10 +663,11 @@ internal fun StartReleaseDialog(
                     Text("Dry run (--dry-run)", color = Zinc200, fontSize = WbType.Caption)
                     Switch(checked = dryRun, onCheckedChange = { dryRun = it })
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
-                    FilterChipPill("Claude", engine == "claude") { engine = "claude" }
-                    FilterChipPill("Agy", engine == "agy") { engine = "agy" }
-                    FilterChipPill("Qwen", engine == "qwen") { engine = "qwen" }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
+                ) {
+                    AgentChips(api, engine) { engine = it }
                 }
             }
         },

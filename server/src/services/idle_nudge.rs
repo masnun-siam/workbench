@@ -53,7 +53,7 @@ pub fn prompt_for(engine: &str, settings: &WorkbenchSettings) -> String {
             p => p.to_string(),
         },
         other => match super::adapters::get(other) {
-            Some(a) if other != "claude" => a.idle_nudge_default(),
+            Some(a) if a.id() != "claude" => a.idle_nudge_default(),
             _ => settings.idle_nudge_prompt.trim().to_string(),
         },
     }

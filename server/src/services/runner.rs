@@ -222,7 +222,7 @@ impl RunManager {
             };
             if cursor.is_none() {
                 // An old headless run: its history is already in the timeline.
-                cursor = Some(adapter.transcript_end(&run.repo_path, &sid, host.as_ref()).await);
+                cursor = Some(adapter.transcript_end(&run.engine, &run.repo_path, &sid, host.as_ref()).await);
             }
             (
                 adapter.resume_argv(&ResumeReq {
@@ -246,6 +246,7 @@ impl RunManager {
         }
         let pty = self.pty()?;
         let mut argv = argv;
+        adapters::profiles::wrap(&run.engine, &mut argv, &mut env);
         let mut remote_script: Option<(String, String)> = None;
         if let Some(h) = &host {
             // The run dir (inline skill, structured transcript/control files, spilled handoff)
@@ -951,7 +952,7 @@ fn build_question_reply_steps(
     let mut steps = Vec::new();
     let mut still_open = None;
 
-    if engine == "claude" && option_indices.iter().all(|&i| i < 9) {
+    if crate::services::adapters::profiles::base_engine(engine) == "claude" && option_indices.iter().all(|&i| i < 9) {
         let multi = pending.is_some_and(|pq| pq.multi_select);
         if use_custom {
             if multi && !option_indices.is_empty() {

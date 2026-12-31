@@ -239,6 +239,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/coordinator-runs/defaults", get(runs::coordinator_defaults))
         .route("/api/coordinator-runs/{repo_dir}/{id}/pause", post(runs::pause_coordinator_run))
         .route("/api/coordinator-runs/{repo_dir}/{id}/resume", post(runs::resume_coordinator_run))
+        .route("/api/coordinator-runs/{repo_dir}/{id}/settings", post(runs::update_coordinator_settings))
+        .route("/api/coordinator-runs/{repo_dir}/{id}/agent-resolve", post(runs::resolve_coordinator_agent))
+        .route("/api/coordinator-runs/{repo_dir}/{id}/issues/{issue}/action", post(runs::coordinator_issue_action))
+        .route("/api/coordinator-runs/{repo_dir}/{id}/issues/{issue}/answer", post(runs::answer_coordinator_issue))
         .route(
             "/api/coordinator-runs/{repo_dir}/{id}/proxy",
             get(runs::get_coordinator_proxy)

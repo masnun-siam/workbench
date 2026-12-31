@@ -8,6 +8,7 @@
 pub mod agy;
 pub mod claude;
 pub mod opencode;
+pub mod profiles;
 pub mod qwen;
 pub mod skill_inline;
 
@@ -196,8 +197,9 @@ pub trait AgentAdapter: Send + Sync {
         None
     }
     /// Where a transcript ends now, so a resumed old run only adds what happens from here on.
+    /// `engine`: the run's engine id (a profile keeps its transcripts in its own folder).
     /// `host`: the run's machine (None: the hub); adapters without remote support return 0.
-    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64;
+    async fn transcript_end(&self, engine: &str, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64;
     /// Reads transcript entries past `ctx.cursor`. `None`: nothing to do yet (no session
     /// found, no file).
     async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>>;
@@ -213,36 +215,55 @@ pub fn all() -> [&'static dyn AgentAdapter; 4] {
     [&CLAUDE, &AGY, &OPENCODE, &QWEN]
 }
 
+/// The adapter of an engine id; a cc-profile account (`claude:<profile>`) uses Claude's.
 pub fn get(id: &str) -> Option<&'static dyn AgentAdapter> {
+    let id = profiles::base_engine(id);
     all().into_iter().find(|a| a.id() == id)
 }
 
 /// Validates an engine id from a request; the error names the valid ones.
 pub fn require(id: &str) -> Result<&'static dyn AgentAdapter, String> {
+    if profiles::profile_of(id).is_some() && !profiles::exists(id) {
+        return Err(format!("Invalid engine '{id}': no such cc-profile on this machine"));
+    }
     get(id).ok_or_else(|| {
         let ids: Vec<&str> = all().iter().map(|a| a.id()).collect();
         format!("Invalid engine '{id}': must be one of {}", ids.join(", "))
     })
 }
 
+/// Display name of an engine id ("Claude · box" for a profile); the id itself when unknown.
+pub fn label(id: &str) -> String {
+    match (profiles::profile_of(id), get(id)) {
+        (Some(p), _) => format!("Claude · {p}"),
+        (None, Some(a)) => a.label().to_string(),
+        (None, None) => id.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentInfo {
-    pub id: &'static str,
-    pub label: &'static str,
+    pub id: String,
+    pub label: String,
     pub skill_delivery: SkillDelivery,
     pub capabilities: Capabilities,
 }
 
 pub fn infos() -> Vec<AgentInfo> {
-    all()
-        .iter()
-        .map(|a| AgentInfo {
-            id: a.id(),
-            label: a.label(),
-            skill_delivery: a.skill_delivery(),
-            capabilities: a.capabilities(),
-        })
-        .collect()
+    let info = |a: &dyn AgentAdapter, id: String| AgentInfo {
+        label: label(&id),
+        skill_delivery: a.skill_delivery(),
+        capabilities: a.capabilities(),
+        id,
+    };
+    let mut out: Vec<AgentInfo> = all().iter().map(|a| info(*a, a.id().to_string())).collect();
+    // The usage card reads the main account only.
+    out.extend(profiles::list().into_iter().map(|p| {
+        let mut i = info(&CLAUDE, format!("claude:{p}"));
+        i.capabilities.usage = false;
+        i
+    }));
+    out
 }
 
 /// `~/.workbench/runs/<run id>`: the run's Workbench-managed directory (inline `skill.md`,
@@ -262,6 +283,9 @@ mod tests {
         assert!(get("opencode").is_some());
         assert!(get("qwen").is_some());
         assert!(get("gpt4").is_none());
+        assert_eq!(get("claude:box").unwrap().id(), "claude");
+        assert_eq!(label("claude:box"), "Claude · box");
+        assert!(require("claude:no-such-profile-here").err().unwrap().contains("no such cc-profile"));
         assert!(require("bogus").err().unwrap().contains("claude, agy, opencode, qwen"));
     }
 

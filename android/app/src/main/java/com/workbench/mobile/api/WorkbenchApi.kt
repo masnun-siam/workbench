@@ -869,7 +869,53 @@ data class CoordinatorRunConfig(
     val grind: Boolean = false,
     @SerialName("grind_mode") val grindMode: String? = null,
     @SerialName("push_queue") val pushQueue: Boolean = false,
-    @SerialName("round_robin") val roundRobin: Boolean = false
+    @SerialName("round_robin") val roundRobin: Boolean = false,
+    val refine: Boolean = false,
+    @SerialName("parent_engine") val parentEngine: String = "claude",
+    @SerialName("implement_engine") val implementEngine: String? = null,
+    @SerialName("implement_model") val implementModel: String? = null,
+    @SerialName("grind_engine") val grindEngine: String? = null,
+    @SerialName("refine_engine") val refineEngine: String? = null,
+    /** Roles that name their own agent instead of following the coordinator. */
+    @SerialName("own_engines") val ownEngines: List<String> = emptyList(),
+    val note: String? = null
+) {
+    val implementAgent: String get() = implementEngine ?: parentEngine
+    val grindAgent: String get() = grindEngine ?: parentEngine
+    val refineAgent: String get() = refineEngine ?: parentEngine
+}
+
+@Serializable
+data class CoordinatorBlockedAgent(
+    val agent: String = "",
+    val since: Long? = null,
+    val reason: String = "",
+    val tag: String = ""
+)
+
+@Serializable
+data class CoordinatorRefine(
+    val number: String = "",
+    val tag: String = "",
+    val repo: String? = null,
+    val title: String? = null,
+    val status: String? = null,
+    val state: String? = null,
+    val started: Long? = null,
+    @SerialName("session_id") val sessionId: String? = null,
+    @SerialName("last_message") val lastMessage: String? = null,
+    @SerialName("waiting_since") val waitingSince: Long? = null,
+    val engine: String? = null,
+    @SerialName("asks_owner") val asksOwner: Boolean = false,
+    @SerialName("agent_blocked") val agentBlocked: Boolean = false,
+    @SerialName("needs_you") val needsYou: Boolean = false
+)
+
+/** One entry of `/api/agents`; cc-profile accounts have ids like `claude:box`. */
+@Serializable
+data class AgentInfo(
+    val id: String = "",
+    val label: String = ""
 )
 
 @Serializable
@@ -909,7 +955,8 @@ data class CoordinatorGrindInfo(
     val attempts: Int? = null,
     @SerialName("session_id") val sessionId: String? = null,
     @SerialName("last_message") val lastMessage: String? = null,
-    @SerialName("exit_code") val exitCode: String? = null
+    @SerialName("exit_code") val exitCode: String? = null,
+    val engine: String? = null
 )
 
 @Serializable
@@ -947,7 +994,10 @@ data class CoordinatorIssue(
     @SerialName("no_automerge") val noAutomerge: Boolean = false,
     @SerialName("merge_failed") val mergeFailed: String? = null,
     @SerialName("merged_by_coordinator") val mergedByCoordinator: String? = null,
-    val grind: CoordinatorGrindInfo? = null
+    val grind: CoordinatorGrindInfo? = null,
+    val engine: String? = null,
+    @SerialName("asks_owner") val asksOwner: Boolean = false,
+    @SerialName("agent_blocked") val agentBlocked: Boolean = false
 )
 
 @Serializable
@@ -990,6 +1040,8 @@ data class CoordinatorRunSummary(
     val poll: CoordinatorPollStats = CoordinatorPollStats(),
     val queue: List<CoordinatorQueueEntry> = emptyList(),
     val issues: List<CoordinatorIssue> = emptyList(),
+    val refines: List<CoordinatorRefine> = emptyList(),
+    @SerialName("blocked_agents") val blockedAgents: List<CoordinatorBlockedAgent> = emptyList(),
     val events: List<CoordinatorEvent> = emptyList(),
     val push: CoordinatorPushQueue? = null,
     val relaunch: List<String> = emptyList(),
@@ -1044,7 +1096,9 @@ data class CoordinatorProxyView(
 @Serializable
 data class CoordinatorDefaultsResponse(
     val installed: Boolean = false,
-    @SerialName("default_terminal") val defaultTerminal: String? = null
+    @SerialName("default_terminal") val defaultTerminal: String? = null,
+    /** Agents implement panes can run. */
+    val engines: List<String> = emptyList()
 )
 
 @Serializable
@@ -1063,7 +1117,13 @@ data class CreateCoordinatorRequest(
     @SerialName("dry_run") val dryRun: Boolean = false,
     val start: Boolean = true,
     val terminal: String = "herdr",
-    @SerialName("attach_proxy") val attachProxy: Boolean = false
+    @SerialName("attach_proxy") val attachProxy: Boolean = false,
+    val refine: Boolean = false,
+    @SerialName("parent_engine") val parentEngine: String? = null,
+    val engine: String? = null,
+    @SerialName("engine_model") val engineModel: String? = null,
+    @SerialName("grind_engine") val grindEngine: String? = null,
+    @SerialName("refine_engine") val refineEngine: String? = null
 )
 
 @Serializable
@@ -1409,7 +1469,8 @@ class WorkbenchApi(
     private suspend fun rawRequest(
         method: String,
         path: String,
-        bodyJson: String? = null
+        bodyJson: String? = null,
+        http: OkHttpClient = client
     ): String = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url("$cleanBase$path")
         if (token.isNotBlank()) {
@@ -1424,11 +1485,11 @@ class WorkbenchApi(
             "PATCH" -> builder.patch(reqBody ?: "{}".toRequestBody(jsonMedia))
             else -> builder.method(method, reqBody)
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        http.newCall(builder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val msg = runCatching {
-                    json.decodeFromString<JsonObject>(text)["error"]?.toString()?.trim('"')
+                    json.decodeFromString<JsonObject>(text)["error"]?.let { (it as? JsonPrimitive)?.content ?: it.toString() }
                 }.getOrNull() ?: text.ifBlank { "HTTP ${resp.code}" }
                 throw IOException(msg)
             }
@@ -1637,6 +1698,12 @@ class WorkbenchApi(
             put("start", req.start)
             put("terminal", req.terminal)
             put("attach_proxy", req.attachProxy)
+            if (req.refine) put("refine", true)
+            req.parentEngine?.let { put("parent_engine", it) }
+            req.engine?.let { put("engine", it) }
+            if (!req.engineModel.isNullOrBlank()) put("engine_model", req.engineModel)
+            req.grindEngine?.let { put("grind_engine", it) }
+            req.refineEngine?.let { put("refine_engine", it) }
         }.toString()
         return post("/api/coordinator-runs", payload)
     }
@@ -1649,6 +1716,48 @@ class WorkbenchApi(
             if (!terminal.isNullOrBlank()) put("terminal", terminal)
         }.toString()
         return post("/api/coordinator-runs/${enc(repoDir)}/${enc(id)}/resume", payload)
+    }
+    suspend fun listAgents(): List<AgentInfo> = get("/api/agents")
+
+    suspend fun updateCoordinatorSettings(repoDir: String, id: String, patch: JsonObject): CoordinatorActionResponse =
+        coordinatorControl(repoDir, id, "settings", patch)
+
+    suspend fun resolveCoordinatorAgent(
+        repoDir: String,
+        id: String,
+        agent: String,
+        decision: String,
+        to: String? = null
+    ): CoordinatorActionResponse = coordinatorControl(repoDir, id, "agent-resolve", buildJsonObject {
+        put("agent", agent)
+        put("decision", decision)
+        if (to != null) put("to", to)
+    })
+
+    suspend fun coordinatorIssueAction(
+        repoDir: String,
+        id: String,
+        issue: String,
+        action: String,
+        gate: String? = null
+    ): CoordinatorActionResponse = coordinatorControl(repoDir, id, "issues/${enc(issue)}/action", buildJsonObject {
+        put("action", action)
+        if (gate != null) put("gate", gate)
+    })
+
+    suspend fun answerCoordinatorIssue(repoDir: String, id: String, issue: String, text: String): CoordinatorActionResponse =
+        coordinatorControl(repoDir, id, "issues/${enc(issue)}/answer", buildJsonObject { put("text", text) })
+
+    /** The server waits up to three minutes for coordinator.sh, which types into the panes. */
+    private suspend fun coordinatorControl(
+        repoDir: String,
+        id: String,
+        path: String,
+        body: JsonObject
+    ): CoordinatorActionResponse {
+        val slow = client.newBuilder().readTimeout(200, TimeUnit.SECONDS).build()
+        val raw = rawRequest("POST", "/api/coordinator-runs/${enc(repoDir)}/${enc(id)}/$path", body.toString(), slow)
+        return json.decodeFromString(raw)
     }
     suspend fun coordinatorProxy(repoDir: String, id: String): CoordinatorProxyView =
         get("/api/coordinator-runs/${enc(repoDir)}/${enc(id)}/proxy")

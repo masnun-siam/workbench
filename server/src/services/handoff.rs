@@ -60,9 +60,7 @@ pub fn prepare_handoff_with_limit(
     std::fs::create_dir_all(dir)?;
     let path = dir.join("handoff.md");
     std::fs::write(&path, &full)?;
-    let engine_label = super::adapters::get(source_engine)
-        .map(|a| a.label())
-        .unwrap_or(source_engine);
+    let engine_label = super::adapters::label(source_engine);
     let mut short = format!(
         "You are continuing a previous {engine_label} session from a midpoint. \
          Read the full original prompt and conversation history in {} and continue the task from where it left off \
@@ -85,9 +83,7 @@ pub fn build_handoff_markdown(
     events: &[RunEventRecord],
     note: Option<&str>,
 ) -> String {
-    let engine_label = super::adapters::get(&source.engine)
-        .map(|a| a.label())
-        .unwrap_or(&source.engine);
+    let engine_label = super::adapters::label(&source.engine);
 
     let mut out = String::new();
     out.push_str(&format!(

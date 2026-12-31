@@ -758,9 +758,7 @@ pub async fn continue_run_with_engine(
     let saved = state.runner.create_and_maybe_start(record, true).await?;
 
     if req.stop_source.unwrap_or(true) && source.status == "interactive" {
-        let label = crate::services::adapters::get(&req.engine)
-            .map(|a| a.label())
-            .unwrap_or(&req.engine);
+        let label = crate::services::adapters::label(&req.engine);
         let _ = state
             .runner
             .finish_run(&source.id, &format!("Continued with {label} (run {})", saved.id))
@@ -1084,6 +1082,67 @@ pub async fn resume_coordinator_run(
     Ok(Json(serde_json::json!({ "ok": true, "pid": pid, "terminal": terminal, "message": nudge })))
 }
 
+fn done(r: anyhow::Result<String>) -> AppResult<Json<serde_json::Value>> {
+    let message = r.map_err(|e| AppError::Conflict(e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true, "message": message })))
+}
+
+/// Change a run's settings mid-run (max, grind, merge, push queue, refine, agents, rules).
+pub async fn update_coordinator_settings(
+    Path((repo_dir, id)): Path<(String, String)>,
+    Json(patch): Json<coordinator_control::SettingsPatch>,
+) -> AppResult<Json<serde_json::Value>> {
+    let dir = coordinator_run_dir(&repo_dir, &id)?;
+    coordinator_control::settings_commands(&patch).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    done(coordinator_control::apply_settings(&dir, &patch).await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CoordinatorIssueActionReq {
+    /// relaunch | leave | grind-relaunch | refine-relaunch | merge-anyway | merge-retry | merge-gate | merge-leave
+    #[serde(alias = "issue_action")]
+    pub action: String,
+    pub gate: Option<String>,
+}
+
+pub async fn coordinator_issue_action(
+    Path((repo_dir, id, issue)): Path<(String, String, String)>,
+    Json(req): Json<CoordinatorIssueActionReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let dir = coordinator_run_dir(&repo_dir, &id)?;
+    done(coordinator_control::issue_action(&dir, &issue, &req.action, req.gate.as_deref()).await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CoordinatorAnswerReq {
+    pub text: String,
+}
+
+pub async fn answer_coordinator_issue(
+    Path((repo_dir, id, issue)): Path<(String, String, String)>,
+    Json(req): Json<CoordinatorAnswerReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let dir = coordinator_run_dir(&repo_dir, &id)?;
+    done(coordinator_control::answer(&dir, &issue, &req.text).await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CoordinatorAgentReq {
+    pub agent: String,
+    /// switch | stop | retry
+    pub decision: String,
+    /// The agent to continue on (switch).
+    pub to: Option<String>,
+}
+
+pub async fn resolve_coordinator_agent(
+    Path((repo_dir, id)): Path<(String, String)>,
+    Json(req): Json<CoordinatorAgentReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let dir = coordinator_run_dir(&repo_dir, &id)?;
+    done(coordinator_control::agent_resolve(&dir, &req.agent, &req.decision, req.to.as_deref()).await)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateCoordinatorReq {
     pub project_id: String,
@@ -1212,13 +1271,14 @@ async fn start_coordinator_session(
         "Coordinator {}",
         run_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
     );
-    let rec = crate::services::runner::RunManager::helper_run_record(
+    let mut rec = crate::services::runner::RunManager::helper_run_record(
         "coordinator",
         repo_path.to_string(),
         title,
         prompt,
         settings.default_permission_mode,
     );
+    rec.engine = coordinator_control::parent_engine(run_dir);
     let run = state.runner.create_and_maybe_start(rec, true).await?;
     coordinator_control::update_meta(run_dir, |m| {
         m.coordinator_run_id = Some(run.id.clone());

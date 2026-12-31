@@ -618,7 +618,7 @@ export function RunsPage({
       {coordLoading && <ListSkeleton label="Loading coordinator runs…" />}
       {sortedCoordRuns.map((cr) => {
         const key = `${cr.repo_dir}/${cr.id}`;
-        const needs = cr.issues.filter((i) => i.needs_you).length;
+        const needs = cr.issues.filter((i) => i.needs_you).length + (cr.refines ?? []).filter((r) => r.needs_you).length;
         const working = cr.issues.filter((i) => i.holds_slot).length;
         return (
           <button
@@ -664,6 +664,7 @@ export function RunsPage({
           run={activeCoordRun}
           onOpenSession={openCoordinatorSession}
           onOpenPty={openCoordinatorSession}
+          onChanged={() => void refetchCoordRuns()}
           controls={<CoordinatorRunControls run={activeCoordRun} onChanged={() => refetchCoordRuns()} />}
         />
       ) : (

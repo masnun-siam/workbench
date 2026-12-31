@@ -406,6 +406,7 @@ pub async fn attach(
     let prompt = format!("/proxy-owner answer {coord_pty} --log {} --run {}", quote(&log), quote(run_dir));
     let mut rec = RunManager::helper_run_record("proxy", repo_path, format!("Proxy owner for {coord}"), prompt, permission_mode);
     rec.id = run_id.clone();
+    rec.engine = coordinator_control::parent_engine(run_dir);
     let rec = match state.runner.create_and_maybe_start(rec, true).await {
         Ok(r) => r,
         Err(e) => {

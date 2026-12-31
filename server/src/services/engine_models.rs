@@ -204,7 +204,7 @@ fn qwen_models() -> Vec<EngineModel> {
 pub async fn list(pool: &SqlitePool, engine: &str, refresh: bool) -> Result<ModelList, String> {
     let adapter = adapters::require(engine)?;
     let custom = adapter.capabilities().custom_model;
-    let (models, error) = match engine {
+    let (models, error) = match adapters::profiles::base_engine(engine) {
         "claude" => (claude_models(), None),
         "agy" => match agy_models(refresh).await {
             Ok(m) => (m, None),

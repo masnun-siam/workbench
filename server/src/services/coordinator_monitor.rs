@@ -27,6 +27,46 @@ pub struct RunConfig {
     pub grind_mode: Option<String>,
     pub push_queue: bool,
     pub round_robin: bool,
+    pub refine: bool,
+    /// Agent per role as the run resolves it: a role without its own follows the parent.
+    pub parent_engine: String,
+    pub implement_engine: String,
+    pub implement_model: Option<String>,
+    pub grind_engine: String,
+    pub refine_engine: String,
+    /// Roles that name their own agent instead of following the parent.
+    pub own_engines: Vec<String>,
+    /// Owner rules given to every pane opened from now on.
+    pub note: Option<String>,
+}
+
+/// An agent of the run that hit its usage limit or lost its login; nothing new launches on it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BlockedAgent {
+    pub agent: String,
+    pub since: Option<i64>,
+    pub reason: String,
+    pub tag: String,
+}
+
+/// A refinement pane (`refine/<n>/`): holds no slot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RefineState {
+    pub number: String,
+    pub tag: String,
+    pub repo: Option<String>,
+    pub title: Option<String>,
+    /// open, done or failed.
+    pub status: Option<String>,
+    pub state: Option<String>,
+    pub started: Option<i64>,
+    pub session_id: Option<String>,
+    pub last_message: Option<String>,
+    pub waiting_since: Option<i64>,
+    pub engine: Option<String>,
+    pub asks_owner: bool,
+    pub agent_blocked: bool,
+    pub needs_you: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -56,6 +96,7 @@ pub struct GrindState {
     pub session_id: Option<String>,
     pub last_message: Option<String>,
     pub exit_code: Option<String>,
+    pub engine: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -114,6 +155,12 @@ pub struct IssueState {
     pub merge_failed: Option<String>,
     pub merged_by_coordinator: Option<String>,
     pub grind: Option<GrindState>,
+    /// Agent of the implement pane.
+    pub engine: Option<String>,
+    /// The session ended its turn with a question for the owner (`answer` can reply).
+    pub asks_owner: bool,
+    /// Its open pane is stopped by the agent's usage limit or login.
+    pub agent_blocked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,6 +226,8 @@ pub struct CoordinatorRunSummary {
     pub poll: PollStats,
     pub queue: Vec<QueueEntry>,
     pub issues: Vec<IssueState>,
+    pub refines: Vec<RefineState>,
+    pub blocked_agents: Vec<BlockedAgent>,
     pub events: Vec<RunEvent>,
     pub push: Option<PushQueueView>,
     pub relaunch: Vec<String>,
@@ -319,8 +368,32 @@ fn hold_secs() -> i64 {
         .unwrap_or(DEFAULT_HOLD_SECS)
 }
 
-fn parse_config(v: &Value) -> RunConfig {
+/// `asks_owner` from lib.sh: the last non-empty line is the NEEDS_INPUT status.
+fn asks_owner(state: Option<&str>, msg: Option<&str>) -> bool {
+    state == Some("waiting")
+        && msg
+            .and_then(|m| m.lines().rev().find(|l| !l.trim().is_empty()))
+            .map(|l| l.trim_start_matches(|c: char| !c.is_ascii_alphabetic()))
+            .and_then(|l| l.strip_prefix("COORDINATOR_STATUS:"))
+            .is_some_and(|l| l.trim_start().starts_with("NEEDS_INPUT"))
+}
+
+fn parse_config(v: &Value, run: &Path) -> RunConfig {
+    let parent = jstr(v, "parent_engine").unwrap_or_else(|| "claude".to_string());
+    let role = |k: &str| jstr(v, k).unwrap_or_else(|| parent.clone());
     RunConfig {
+        refine: jbool(v, "refine"),
+        implement_engine: role("implement_engine"),
+        implement_model: jstr(v, "implement_model"),
+        grind_engine: role("grind_engine"),
+        refine_engine: role("refine_engine"),
+        own_engines: ["implement", "grind", "refine"]
+            .iter()
+            .filter(|r| jstr(v, &format!("{r}_engine")).is_some())
+            .map(|r| r.to_string())
+            .collect(),
+        parent_engine: parent.clone(),
+        note: read_trim(&run.join("session_note")),
         source: jstr(v, "source"),
         destination: jstr(v, "destination"),
         implement_skill: jstr(v, "implement_skill"),
@@ -527,6 +600,7 @@ fn parse_issue(run: &Path, n: &str, cfg: &RunConfig, prs: &Value, now: i64, hold
             session_id: read_trim(&gd.join("session_id")),
             last_message: read_trim(&gd.join("last_message")),
             exit_code: read_trim(&gd.join("exit_code")),
+            engine: read_trim(&gd.join("engine")),
         })
     } else {
         None
@@ -568,9 +642,19 @@ fn parse_issue(run: &Path, n: &str, cfg: &RunConfig, prs: &Value, now: i64, hold
         merge_failed: f("merge_failed"),
         merged_by_coordinator: f("merged_by_coordinator"),
         grind,
+        engine: f("engine"),
         ..Default::default()
     };
     classify(&mut issue, now, hold);
+    let st = issue.status.as_deref().unwrap_or("");
+    let open = matches!(st, "running" | "waiting" | "post_merge" | "exiting");
+    issue.asks_owner = open && asks_owner(issue.state.as_deref(), issue.last_message.as_deref());
+    issue.agent_blocked = (open && d.join("agent_blocked").exists()) || (st == "grinding" && gd.join("agent_blocked").exists());
+    if issue.agent_blocked {
+        issue.needs_you = true;
+        issue.section = "needs_you".to_string();
+        issue.needs_you_reason = Some("Its agent hit a usage limit or lost its login".to_string());
+    }
     issue
 }
 
@@ -665,7 +749,63 @@ fn parse_push(run: &Path, run_root_home: Option<&Path>) -> PushQueueView {
     view
 }
 
+fn parse_refines(run: &Path, tag: &str, repo: Option<&String>, queue: &[QueueEntry]) -> Vec<RefineState> {
+    let Ok(entries) = std::fs::read_dir(run.join("refine")) else { return Vec::new() };
+    let mut out: Vec<RefineState> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| {
+            let d = e.path();
+            let f = |name: &str| read_trim(&d.join(name));
+            let number = e.file_name().to_string_lossy().to_string();
+            let (status, state, last_message) = (f("status"), f("state"), f("last_message"));
+            let open = status.as_deref() == Some("open");
+            let asks = open && asks_owner(state.as_deref(), last_message.as_deref());
+            let agent_blocked = open && d.join("agent_blocked").exists();
+            RefineState {
+                title: queue.iter().find(|q| q.number == number).map(|q| q.title.clone()),
+                needs_you: agent_blocked || status.as_deref() == Some("failed") || (open && state.as_deref() == Some("waiting")),
+                started: read_i64(&d.join("started")),
+                session_id: f("session_id"),
+                waiting_since: read_i64(&d.join("waiting_since")),
+                engine: f("engine"),
+                asks_owner: asks,
+                agent_blocked,
+                tag: tag.to_string(),
+                repo: repo.cloned(),
+                number,
+                status,
+                state,
+                last_message,
+            }
+        })
+        .collect();
+    out.sort_by_key(|r| r.number.parse::<i64>().unwrap_or(i64::MAX));
+    out
+}
+
+fn parse_blocked(run: &Path, tag: &str) -> Vec<BlockedAgent> {
+    let Ok(entries) = std::fs::read_dir(run.join("blocked")) else { return Vec::new() };
+    let mut out: Vec<BlockedAgent> = entries
+        .flatten()
+        .filter_map(|e| read_trim(&e.path()))
+        .map(|s| {
+            let mut p = s.splitn(3, '\t');
+            BlockedAgent {
+                agent: p.next().unwrap_or("").to_string(),
+                since: p.next().and_then(|t| t.parse().ok()),
+                reason: p.next().unwrap_or("").to_string(),
+                tag: tag.to_string(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.agent.cmp(&b.agent));
+    out
+}
+
 struct RunParts {
+    refines: Vec<RefineState>,
+    blocked_agents: Vec<BlockedAgent>,
     queue: Vec<QueueEntry>,
     issues: Vec<IssueState>,
     raw_events: Vec<String>,
@@ -707,8 +847,11 @@ fn parse_parts(run: &Path, tag: &str, repo: Option<&String>, cfg: &RunConfig, no
     let pull_held = std::fs::read_to_string(run.join("pull_held"))
         .ok()
         .map(|s| s.chars().take(200).collect::<String>().replace('\n', " "));
+    let queue = parse_queue(run, tag, repo);
     RunParts {
-        queue: parse_queue(run, tag, repo),
+        refines: parse_refines(run, tag, repo, &queue),
+        blocked_agents: parse_blocked(run, tag),
+        queue,
         issues,
         raw_events,
         events,
@@ -726,7 +869,7 @@ pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<Coordinator
     let now = epoch_now();
     let hold = hold_secs();
     let config_val = read_json(&config_path);
-    let config = parse_config(&config_val);
+    let config = parse_config(&config_val, run_path);
 
     let repo = jstr(&config_val, "repo");
     let launch_path = jstr(&config_val, "launch_path");
@@ -755,11 +898,13 @@ pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<Coordinator
             let cpath = Path::new(path.trim());
             children.push(ChildRun { name: name.to_string(), path: path.trim().to_string() });
             let ccfg_val = read_json(&cpath.join("config.json"));
-            let ccfg = parse_config(&ccfg_val);
+            let ccfg = parse_config(&ccfg_val, cpath);
             let crepo = jstr(&ccfg_val, "repo");
             let cp = parse_parts(cpath, name, crepo.as_ref(), &ccfg, now, hold);
             parts.queue.extend(cp.queue);
             parts.issues.extend(cp.issues);
+            parts.refines.extend(cp.refines);
+            parts.blocked_agents.extend(cp.blocked_agents);
             parts.events.extend(cp.events);
             parts.relaunch.extend(cp.relaunch.into_iter().map(|n| format!("{name}#{n}")));
             if parts.pull_held.is_none() {
@@ -838,6 +983,8 @@ pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<Coordinator
         poll,
         queue: parts.queue,
         issues: parts.issues,
+        refines: parts.refines,
+        blocked_agents: parts.blocked_agents,
         events: parts.events,
         push,
         relaunch: parts.relaunch,
@@ -925,6 +1072,41 @@ mod tests {
         assert_eq!(b.stage, 4);
         assert_eq!(b.pr_info.as_ref().unwrap().checks.as_deref(), Some("SUCCESS"));
         assert_eq!(b.gate_met, Some(true));
+    }
+
+    #[test]
+    fn reads_agents_questions_and_refinements() {
+        let tmp = TempDir::new().unwrap();
+        let run = tmp.path().join("o-r/1");
+        w(&run.join("config.json"), r#"{"repo":"o/r","refine":true,"parent_engine":"claude:box","implement_engine":"","grind_engine":"claude"}"#);
+        w(&run.join("queue.tsv"), "3\tnot-refined\tThird\n");
+        w(&run.join("session_note"), "no Docker\n");
+        w(&run.join("blocked/claude_box"), "claude:box\t100\tYou've hit your session limit\n");
+        for (n, msg, blocked) in [("1", "Q?\n1. a\n**COORDINATOR_STATUS: NEEDS_INPUT**\n", false), ("2", "x", true)] {
+            let d = run.join("issues").join(n);
+            w(&d.join("status"), "running");
+            w(&d.join("state"), if blocked { "busy" } else { "waiting" });
+            w(&d.join("last_message"), msg);
+            w(&d.join("engine"), "claude:box");
+            if blocked {
+                w(&d.join("agent_blocked"), "");
+            }
+        }
+        w(&run.join("refine/3/status"), "failed");
+        let r = &list_coordinator_runs_in(tmp.path())[0];
+        assert!(r.config.refine);
+        assert_eq!((r.config.implement_engine.as_str(), r.config.grind_engine.as_str()), ("claude:box", "claude"));
+        assert_eq!(r.config.own_engines, ["grind"]);
+        assert_eq!(r.config.note.as_deref(), Some("no Docker"));
+        assert!(r.issues[0].asks_owner && !r.issues[0].agent_blocked);
+        assert!(r.issues[1].agent_blocked && r.issues[1].section == "needs_you" && !r.issues[1].asks_owner);
+        assert_eq!(r.blocked_agents[0].agent, "claude:box");
+        assert!(r.blocked_agents[0].reason.contains("session limit"));
+        assert!(r.refines[0].needs_you);
+        assert_eq!(r.refines[0].title.as_deref(), Some("Third"));
+        // A run from before agents: everything on the main account.
+        let old = parse_config(&serde_json::json!({"implement_engine":"claude"}), tmp.path());
+        assert_eq!((old.parent_engine.as_str(), old.refine_engine.as_str()), ("claude", "claude"));
     }
 
     #[test]

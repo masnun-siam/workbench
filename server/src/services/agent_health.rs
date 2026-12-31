@@ -232,6 +232,26 @@ async fn probe_endpoint(client: &reqwest::Client, ep: &ResolvedEndpoint) -> Endp
     }
 }
 
+/// A cc-profile account: Claude's own result, except that a custom endpoint is probed instead of
+/// Anthropic's API and `cc-profile` has to be installed.
+async fn probe_profile(client: &reqwest::Client, id: String, agents: &[AgentHealthItem]) -> Option<AgentHealthItem> {
+    let mut item = agents.iter().find(|a| a.id == "claude")?.clone();
+    item.label = adapters::label(&id);
+    if !binary_in_path("cc-profile") {
+        item.healthy = false;
+        item.binary_ok = false;
+        item.reason = Some("`cc-profile` not found in PATH".to_string());
+    } else if let (true, Some(url)) = (item.binary_ok, adapters::profiles::endpoint_url(&id)) {
+        let p = probe_http(client, &url, None, false).await;
+        item.healthy = p.ok;
+        item.reachable = p.ok;
+        item.latency_ms = Some(p.latency_ms);
+        item.reason = p.reason;
+    }
+    item.id = id;
+    Some(item)
+}
+
 async fn probe_adapter(
     client: &reqwest::Client,
     adapter: &'static dyn AgentAdapter,
@@ -395,7 +415,9 @@ pub async fn check_all(
         .build()?;
 
     let adapters = adapters::all();
-    let agents = join_all(adapters.iter().map(|a| probe_adapter(&client, *a, &endpoints))).await;
+    let mut agents = join_all(adapters.iter().map(|a| probe_adapter(&client, *a, &endpoints))).await;
+    let profiles = join_all(adapters::profiles::list().into_iter().map(|p| probe_profile(&client, format!("claude:{p}"), &agents))).await;
+    agents.extend(profiles.into_iter().flatten());
 
     let target = target_engine
         .map(str::trim)

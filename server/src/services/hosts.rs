@@ -418,6 +418,9 @@ pub fn check_launchable(host: &HostRecord, state: &str, health: Option<&HostHeal
     if !h.reachable {
         return Err(format!("{name} is not reachable"));
     }
+    if super::adapters::profiles::profile_of(engine).is_some() {
+        return Err(format!("cc-profile accounts run on this machine only, not on {name}"));
+    }
     let adapter = super::adapters::require(engine)?;
     let bin = adapter.binary();
     if h.tools.get(bin) == Some(&false) {

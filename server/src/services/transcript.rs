@@ -30,8 +30,9 @@ pub fn claude_remote_transcript_path(home: &str, repo_path: &str, session_id: &s
 
 /// `~/.claude/projects/<canonical cwd with every non-alphanumeric char as '-'>/<sid>.jsonl`,
 /// falling back to a scan of every project folder for `<sid>.jsonl`.
-pub fn claude_transcript_path(cwd: &str, session_id: &str) -> Option<PathBuf> {
-    let root = dirs::home_dir()?.join(".claude/projects");
+/// `engine` picks the account's config folder (`claude:<profile>` has its own).
+pub fn claude_transcript_path(engine: &str, cwd: &str, session_id: &str) -> Option<PathBuf> {
+    let root = super::adapters::profiles::config_dir(engine)?.join("projects");
     let file = format!("{session_id}.jsonl");
     let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| PathBuf::from(cwd));
     let encoded: String = real

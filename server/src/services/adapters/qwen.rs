@@ -237,7 +237,7 @@ impl AgentAdapter for QwenAdapter {
 
     /// The session JSONL is the durable transcript: a resumed old run only adds what happens
     /// from here on (the events file of a new launch starts empty anyway).
-    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
+    async fn transcript_end(&self, _engine: &str, cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
         if host.is_some() {
             return 0;
         }

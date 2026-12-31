@@ -64,7 +64,7 @@ impl AgentAdapter for AgyAdapter {
         v
     }
 
-    async fn transcript_end(&self, _cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
+    async fn transcript_end(&self, _engine: &str, _cwd: &str, session_id: &str, host: Option<&crate::services::hosts::HostCtx>) -> i64 {
         if host.is_some() {
             return 0;
         }

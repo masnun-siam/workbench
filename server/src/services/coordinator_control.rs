@@ -201,10 +201,15 @@ pub fn saved_terminal(run: &Path) -> Option<String> {
 
 /// Run `coordinator.sh <sub> <run>` against the run's open sessions; returns its report.
 async fn sessions_command(run: &Path, sub: &str) -> anyhow::Result<String> {
+    run_command(run, sub, &[]).await
+}
+
+/// Run `coordinator.sh <sub> <run> <args...>`; returns its report, or its error message.
+async fn run_command(run: &Path, sub: &str, args: &[&str]) -> anyhow::Result<String> {
     let script = script()?;
     let terminal = saved_terminal(run);
     let mut cmd = base_command(&script, terminal.as_deref());
-    cmd.arg(sub).arg(run).current_dir(run).kill_on_drop(true);
+    cmd.arg(sub).arg(run).args(args).current_dir(run).kill_on_drop(true);
     let out = tokio::time::timeout(SESSIONS_TIMEOUT, cmd.output())
         .await
         .with_context(|| format!("coordinator.sh {sub} timed out"))?
@@ -234,6 +239,181 @@ pub async fn nudge(run: &Path) -> anyhow::Result<String> {
     sessions_command(run, "nudge").await
 }
 
+/// Mid-run changes to a run; only the fields given are applied.
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct SettingsPatch {
+    /// Working sessions; 0 pauses new launches.
+    pub max: Option<u32>,
+    /// "off", "simple" or "full".
+    pub grind: Option<String>,
+    /// "off" or a merge gate (approval, grind, both, either, none).
+    pub auto_merge: Option<String>,
+    /// "off", "on" or "rr" (round-robin).
+    pub push_queue: Option<String>,
+    pub refine: Option<bool>,
+    pub destination: Option<String>,
+    /// Owner rules for panes opened from now on; replaces the whole note, empty clears it.
+    pub note: Option<String>,
+    /// Agent per role; "same" follows the parent (not valid for `parent_engine`).
+    pub parent_engine: Option<String>,
+    pub implement_engine: Option<String>,
+    /// Model for the implement agent; applied together with it.
+    pub engine_model: Option<String>,
+    pub grind_engine: Option<String>,
+    pub refine_engine: Option<String>,
+}
+
+const GATES: &[&str] = &["approval", "grind", "both", "either", "none"];
+
+/// The script calls a patch needs, in an order the script accepts: a gate that needs pr-grind is
+/// set after grind goes on, and dropped before grind goes off.
+pub fn settings_commands(p: &SettingsPatch) -> anyhow::Result<Vec<Vec<String>>> {
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    if let Some(m) = p.max {
+        if m > 20 {
+            bail!("max must be between 0 and 20");
+        }
+        out.push(v(&["set-max", &m.to_string()]));
+    }
+    let grind = match p.grind.as_deref() {
+        None => None,
+        Some("off") => Some(v(&["set-grind", "off"])),
+        Some(m) => {
+            one_of(m, &["simple", "full"], "grind mode")?;
+            Some(v(&["set-grind", "on", m]))
+        }
+    };
+    let merge = match p.auto_merge.as_deref() {
+        None => None,
+        Some("off") => Some(v(&["set-merge", "off"])),
+        Some(g) => {
+            one_of(g, GATES, "merge gate")?;
+            Some(v(&["set-merge", "on", g]))
+        }
+    };
+    if p.grind.as_deref() == Some("off") {
+        out.extend(merge);
+        out.extend(grind);
+    } else {
+        out.extend(grind);
+        out.extend(merge);
+    }
+    match p.push_queue.as_deref() {
+        None => {}
+        Some("rr") => out.push(v(&["set-push", "on", "--round-robin"])),
+        Some(q) => {
+            one_of(q, &["on", "off"], "push queue")?;
+            out.push(v(&["set-push", q]));
+        }
+    }
+    if let Some(r) = p.refine {
+        out.push(v(&["set-refine", if r { "on" } else { "off" }]));
+    }
+    if let Some(e) = p.parent_engine.as_deref() {
+        out.push(v(&["set-role", "parent", agent_id(e)?]));
+    }
+    match (p.implement_engine.as_deref(), p.engine_model.as_deref().map(str::trim)) {
+        (Some("same"), _) => out.push(v(&["set-role", "implement", "same"])),
+        (Some(e), m) => out.push(v(&["set-engine", agent_id(e)?, model_id(m.unwrap_or(""))?])),
+        (None, Some(_)) => bail!("engine_model needs implement_engine"),
+        (None, None) => {}
+    }
+    for (role, e) in [("grind", &p.grind_engine), ("refine", &p.refine_engine)] {
+        if let Some(e) = e.as_deref() {
+            out.push(v(&["set-role", role, agent_id(e)?]));
+        }
+    }
+    if let Some(d) = p.destination.as_deref().map(str::trim) {
+        if d.is_empty() || d.starts_with('-') {
+            bail!("destination must be a link");
+        }
+        out.push(v(&["set-destination", d]));
+    }
+    if let Some(n) = p.note.as_deref().map(str::trim) {
+        out.push(v(&["set-note", if n.is_empty() { "--clear" } else { n }]));
+    }
+    if out.is_empty() {
+        bail!("nothing to change");
+    }
+    Ok(out)
+}
+
+/// Apply a patch one command at a time; stops at the first failure and says what was already done.
+pub async fn apply_settings(run: &Path, p: &SettingsPatch) -> anyhow::Result<String> {
+    // The limit of a product's child run is the product's.
+    let product = std::fs::read_to_string(run.join("config.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("product")?.as_str().filter(|s| !s.is_empty()).map(PathBuf::from));
+    let mut done: Vec<String> = Vec::new();
+    for c in settings_commands(p)? {
+        let args: Vec<&str> = c[1..].iter().map(String::as_str).collect();
+        let dir = match (&product, c[0].as_str()) {
+            (Some(p), "set-max") => p.as_path(),
+            _ => run,
+        };
+        match run_command(dir, &c[0], &args).await {
+            Ok(m) => done.push(m),
+            Err(e) if done.is_empty() => return Err(e),
+            Err(e) => bail!("{e}\nAlready applied: {}", done.join("; ")),
+        }
+    }
+    Ok(done.join("\n"))
+}
+
+const ISSUE_ACTIONS: &[&str] = &[
+    "relaunch", "leave", "grind-relaunch", "refine-relaunch", "merge-anyway", "merge-retry", "merge-gate", "merge-leave",
+];
+
+fn issue_number(n: &str) -> anyhow::Result<&str> {
+    if n.is_empty() || n.len() > 9 || !n.chars().all(|c| c.is_ascii_digit()) {
+        bail!("invalid issue number");
+    }
+    Ok(n)
+}
+
+/// One owner decision on an issue of a run. `gate` is for `merge-gate` only.
+pub async fn issue_action(run: &Path, issue: &str, action: &str, gate: Option<&str>) -> anyhow::Result<String> {
+    let n = issue_number(issue)?;
+    one_of(action, ISSUE_ACTIONS, "action")?;
+    let mut args = vec![n];
+    if action == "merge-gate" {
+        let g = gate.unwrap_or("");
+        one_of(g, GATES, "merge gate")?;
+        args.push(g);
+    }
+    run_command(run, action, &args).await
+}
+
+/// Type the owner's answer into a session that asked (its turn ended with NEEDS_INPUT).
+pub async fn answer(run: &Path, issue: &str, text: &str) -> anyhow::Result<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("the answer is empty");
+    }
+    run_command(run, "answer", &[issue_number(issue)?, text]).await
+}
+
+/// Decide on an agent that hit its limit or lost its login: switch (to another agent), stop or retry.
+pub async fn agent_resolve(run: &Path, agent: &str, decision: &str, to: Option<&str>) -> anyhow::Result<String> {
+    one_of(decision, &["switch", "stop", "retry"], "decision")?;
+    let mut args = vec![agent_id(agent)?, decision];
+    if decision == "switch" {
+        args.push(agent_id(to.unwrap_or(""))?);
+    }
+    run_command(run, "agent-resolve", &args).await
+}
+
+/// The agent of the run's coordinator session (`parent_engine`), `claude` when it names none.
+pub fn parent_engine(run: &Path) -> String {
+    std::fs::read_to_string(run.join("config.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("parent_engine")?.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+        .unwrap_or_else(|| "claude".to_string())
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct InitOptions {
     pub source: String,
@@ -252,9 +432,19 @@ pub struct InitOptions {
     pub push_queue: bool,
     #[serde(default)]
     pub round_robin: bool,
+    /// Refine issues without the `refined` label in their own pane (`--refine`).
+    #[serde(default)]
+    pub refine: bool,
     #[serde(default)]
     pub dry_run: bool,
-    /// Agent CLI for implement panes (`--engine`); one of `supported_engines()`. None: the script's default (claude).
+    /// Agent of the coordinator session (`--parent-engine`): `claude` or `claude:<profile>`. The
+    /// implement, grind and refine roles follow it unless they name their own.
+    pub parent_engine: Option<String>,
+    /// Agent of pr-grind panes (`--grind-engine`).
+    pub grind_engine: Option<String>,
+    /// Agent of refine panes (`--refine-engine`).
+    pub refine_engine: Option<String>,
+    /// Agent for implement panes (`--engine`); one of `supported_engines()`. None: the parent's.
     pub engine: Option<String>,
     /// Model id for that agent (`--engine-model`); None: the agent's own default.
     pub engine_model: Option<String>,
@@ -276,6 +466,24 @@ fn one_of(v: &str, allowed: &[&str], what: &str) -> anyhow::Result<()> {
     } else {
         bail!("{what} must be one of {}", allowed.join(", "))
     }
+}
+
+/// Agent ids: `claude`, `qwen`, `claude:<profile>`. The script decides which ones exist.
+fn agent_id(v: &str) -> anyhow::Result<&str> {
+    let v = v.trim();
+    if v.starts_with(|c: char| c.is_ascii_alphanumeric()) && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)) {
+        Ok(v)
+    } else {
+        bail!("invalid engine id")
+    }
+}
+
+fn model_id(v: &str) -> anyhow::Result<&str> {
+    let v = v.trim();
+    if v.starts_with('-') || !v.chars().all(|c| c.is_ascii_alphanumeric() || "-_:./@[]".contains(c)) {
+        bail!("invalid engine model");
+    }
+    Ok(v)
 }
 
 pub fn init_args(o: &InitOptions) -> anyhow::Result<Vec<String>> {
@@ -317,7 +525,7 @@ pub fn init_args(o: &InitOptions) -> anyhow::Result<Vec<String>> {
     if o.auto_merge {
         a.push("--auto-merge".into());
         if let Some(g) = o.merge_gate.as_deref().filter(|g| !g.is_empty()) {
-            one_of(g, &["approval", "grind", "both", "either", "none"], "merge gate")?;
+            one_of(g, GATES, "merge gate")?;
             a.extend(["--merge-gate".into(), g.into()]);
         }
         if o.require_up_to_date {
@@ -331,16 +539,22 @@ pub fn init_args(o: &InitOptions) -> anyhow::Result<Vec<String>> {
         }
     }
     if let Some(e) = o.engine.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-        if !e.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
-            bail!("invalid engine id");
-        }
-        a.extend(["--engine".into(), e.into()]);
+        a.extend(["--engine".into(), agent_id(e)?.into()]);
         if let Some(m) = o.engine_model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-            if m.starts_with('-') || !m.chars().all(|c| c.is_ascii_alphanumeric() || "-_:./@[]".contains(c)) {
-                bail!("invalid engine model");
-            }
-            a.extend(["--engine-model".into(), m.into()]);
+            a.extend(["--engine-model".into(), model_id(m)?.into()]);
         }
+    }
+    for (flag, v) in [
+        ("--parent-engine", &o.parent_engine),
+        ("--grind-engine", &o.grind_engine),
+        ("--refine-engine", &o.refine_engine),
+    ] {
+        if let Some(e) = v.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+            a.extend([flag.into(), agent_id(e)?.into()]);
+        }
+    }
+    if o.refine {
+        a.push("--refine".into());
     }
     if o.dry_run {
         a.push("--dry-run".into());
@@ -460,6 +674,63 @@ mod tests {
         assert!(init_args(&o).is_err());
         let o = InitOptions { source: "5".into(), engine: Some("qwen".into()), engine_model: Some("--dry-run".into()), ..Default::default() };
         assert!(init_args(&o).is_err());
+    }
+
+    #[test]
+    fn passes_refine_and_role_agents() {
+        let o = InitOptions {
+            source: "5".into(),
+            refine: true,
+            parent_engine: Some("claude:box".into()),
+            grind_engine: Some("claude".into()),
+            refine_engine: Some(" ".into()),
+            ..Default::default()
+        };
+        let a = init_args(&o).unwrap();
+        assert!(a.contains(&"--refine".to_string()));
+        assert!(a.windows(2).any(|w| w == ["--parent-engine", "claude:box"]));
+        assert!(a.windows(2).any(|w| w == ["--grind-engine", "claude"]));
+        assert!(!a.contains(&"--refine-engine".to_string()));
+        let o = InitOptions { source: "5".into(), parent_engine: Some("--dry-run".into()), ..Default::default() };
+        assert!(init_args(&o).is_err());
+    }
+
+    #[test]
+    fn settings_run_in_an_order_the_script_accepts() {
+        let names = |p: &SettingsPatch| settings_commands(p).unwrap().iter().map(|c| c.join(" ")).collect::<Vec<_>>();
+        let on = SettingsPatch { grind: Some("full".into()), auto_merge: Some("both".into()), max: Some(0), ..Default::default() };
+        assert_eq!(names(&on), ["set-max 0", "set-grind on full", "set-merge on both"]);
+        let off = SettingsPatch { grind: Some("off".into()), auto_merge: Some("off".into()), ..Default::default() };
+        assert_eq!(names(&off), ["set-merge off", "set-grind off"]);
+        let roles = SettingsPatch {
+            implement_engine: Some("same".into()),
+            refine_engine: Some("claude:box".into()),
+            push_queue: Some("rr".into()),
+            note: Some(" ".into()),
+            ..Default::default()
+        };
+        assert_eq!(names(&roles), ["set-push on --round-robin", "set-role implement same", "set-role refine claude:box", "set-note --clear"]);
+        assert!(settings_commands(&SettingsPatch::default()).is_err());
+        for bad in [
+            SettingsPatch { auto_merge: Some("yolo".into()), ..Default::default() },
+            SettingsPatch { grind_engine: Some("-x".into()), ..Default::default() },
+            SettingsPatch { destination: Some("--x".into()), ..Default::default() },
+            SettingsPatch { engine_model: Some("opus".into()), ..Default::default() },
+        ] {
+            assert!(settings_commands(&bad).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_input_is_checked_before_the_script_runs() {
+        let p = Path::new("/nonexistent");
+        for n in ["", "../1", "1;x", "-1"] {
+            assert!(issue_action(p, n, "leave", None).await.unwrap_err().to_string().contains("invalid issue"));
+        }
+        assert!(issue_action(p, "1", "stop", None).await.unwrap_err().to_string().contains("action must be"));
+        assert!(issue_action(p, "1", "merge-gate", None).await.unwrap_err().to_string().contains("merge gate"));
+        assert!(answer(p, "1", "  ").await.unwrap_err().to_string().contains("empty"));
+        assert!(agent_resolve(p, "claude:box", "switch", None).await.is_err());
     }
 
     #[test]

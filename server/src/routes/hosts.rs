@@ -73,6 +73,9 @@ pub async fn update_host(
         Some("") => None,
         Some(e) => {
             crate::services::adapters::require(e).map_err(AppError::BadRequest)?;
+            if crate::services::adapters::profiles::profile_of(e).is_some() {
+                return Err(AppError::BadRequest("cc-profile accounts run on this machine only".to_string()));
+            }
             Some(e.to_string())
         }
     };

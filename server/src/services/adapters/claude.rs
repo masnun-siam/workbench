@@ -69,12 +69,12 @@ impl AgentAdapter for ClaudeAdapter {
         argv
     }
 
-    async fn transcript_end(&self, cwd: &str, session_id: &str, host: Option<&HostCtx>) -> i64 {
+    async fn transcript_end(&self, engine: &str, cwd: &str, session_id: &str, host: Option<&HostCtx>) -> i64 {
         if let Some(h) = host {
             let path = transcript::claude_remote_transcript_path(&h.home, cwd, session_id);
             return hosts::remote_file_len(&h.name, &path).await.map(|n| n as i64).unwrap_or(0);
         }
-        transcript::claude_transcript_path(cwd, session_id)
+        transcript::claude_transcript_path(engine, cwd, session_id)
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len() as i64)
             .unwrap_or(0)
@@ -93,7 +93,7 @@ impl AgentAdapter for ClaudeAdapter {
                 Err(_) => return Ok(None),
             }
         } else {
-            let Some(path) = transcript::claude_transcript_path(&run.repo_path, sid) else { return Ok(None) };
+            let Some(path) = transcript::claude_transcript_path(&run.engine, &run.repo_path, sid) else { return Ok(None) };
             let len = tokio::fs::metadata(&path).await?.len() as i64;
             if len <= cursor {
                 return Ok(None);
@@ -482,12 +482,12 @@ mod tests {
         // Nothing new: no outcome. The end of the file is where a resumed run starts.
         let ctx = PollCtx { cursor: out.cursor, ..ctx };
         assert!(ClaudeAdapter.poll(&ctx).await.unwrap().is_none());
-        let end = ClaudeAdapter.transcript_end(repo, "sid1", Some(&host)).await;
+        let end = ClaudeAdapter.transcript_end("claude", repo, "sid1", Some(&host)).await;
         assert_eq!(end, std::fs::metadata(&file).unwrap().len() as i64);
         // Other engines have no remote reader: terminal-only.
         let q = crate::services::adapters::get("qwen").unwrap();
         assert!(q.poll(&ctx).await.unwrap().is_none());
-        assert_eq!(q.transcript_end(repo, "s", Some(&host)).await, 0);
+        assert_eq!(q.transcript_end("qwen", repo, "s", Some(&host)).await, 0);
     }
 
     #[test]

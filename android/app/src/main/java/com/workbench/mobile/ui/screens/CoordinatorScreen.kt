@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
@@ -72,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,6 +94,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.workbench.mobile.CoordinatorLogic
+import com.workbench.mobile.CoordinatorRole
+import com.workbench.mobile.api.AgentInfo
 import com.workbench.mobile.api.CoordinatorEvent
 import com.workbench.mobile.api.CoordinatorIssue
 import com.workbench.mobile.api.CoordinatorProxyView
@@ -260,7 +265,7 @@ private fun detectEpicPrefix(issues: List<CoordinatorIssue>): String {
 }
 
 @Composable
-private fun CoordPill(
+internal fun CoordPill(
     text: String,
     color: Color = Zinc400,
     modifier: Modifier = Modifier
@@ -461,7 +466,9 @@ private fun CoordinatorListCard(
     coord: CoordinatorRunSummary,
     onClick: () -> Unit
 ) {
-    val needs = remember(coord.issues) { coord.issues.count { it.needsYou } }
+    val needs = remember(coord.issues, coord.refines) {
+        coord.issues.count { it.needsYou } + coord.refines.count { it.needsYou }
+    }
     val working = remember(coord.issues) { coord.issues.count { it.holdsSlot } }
     val doneCount = remember(coord.issues) { coord.issues.count { it.section == "done" } }
     val issueDirs = remember(coord.issues) { coord.issues.map { "${it.tag}#${it.number}" }.toSet() }
@@ -647,6 +654,13 @@ fun CoordinatorDetailView(
     var resumeTerminal by remember { mutableStateOf("herdr") }
     var terminalInitialized by remember { mutableStateOf(false) }
 
+    // Agents, and the one card / banner / dialog action in flight
+    var agents by remember { mutableStateOf(api.peekCache<List<AgentInfo>>("/api/agents") ?: CoordinatorLogic.FALLBACK_AGENTS) }
+    var engines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var busyKey by remember(repoDir, runId) { mutableStateOf<String?>(null) }
+    val actionErrors = remember(repoDir, runId) { mutableStateMapOf<String, String>() }
+    var showSettings by remember(repoDir, runId) { mutableStateOf(false) }
+
     // Live server clock
     var clockOffset by remember { mutableLongStateOf(0L) }
     var nowSecs by remember { mutableLongStateOf(Instant.now().epochSecond) }
@@ -683,6 +697,11 @@ fun CoordinatorDetailView(
             fetchAll()
             delay(5000)
         }
+    }
+
+    LaunchedEffect(api.baseUrl) {
+        runCatching { api.listAgents() }.onSuccess { agents = it }
+        runCatching { api.coordinatorDefaults() }.onSuccess { engines = it.engines }
     }
 
     LaunchedEffect(run?.isLive, clockOffset) {
@@ -742,6 +761,27 @@ fun CoordinatorDetailView(
                 }
                 .onFailure { ctrlError = it.message ?: "Resume failed" }
             ctrlBusy = false
+        }
+    }
+
+    fun controlsFor(key: String) = CoordControls(
+        busy = busyKey != null,
+        running = busyKey == key,
+        error = actionErrors[key]
+    ) { call, onOk ->
+        if (busyKey != null) return@CoordControls
+        busyKey = key
+        actionErrors.remove(key)
+        scope.launch {
+            runCatching { call() }
+                .onSuccess { res ->
+                    res.message?.trim()?.takeIf { it.isNotBlank() }?.let(onToast)
+                    onOk()
+                }
+                .onFailure { actionErrors[key] = it.message ?: "Request failed" }
+            // Also after a failure: a settings change can be applied in part.
+            fetchAll()
+            busyKey = null
         }
     }
 
@@ -810,8 +850,10 @@ fun CoordinatorDetailView(
             currentRun.queue.filter { it.verdict != "ok" && "${it.tag}#${it.number}" !in issueDirs }
         }
         val usedSlots = remember(currentRun.issues) { currentRun.issues.count { it.holdsSlot } }
-        val needsCount = remember(currentRun.issues, heldNumbers) {
-            currentRun.issues.count { it.needsYou || it.number in heldNumbers }
+        val refines = remember(currentRun.refines) { CoordinatorLogic.activeRefines(currentRun.refines) }
+        val needsCount = remember(currentRun.issues, currentRun.refines, heldNumbers) {
+            currentRun.issues.count { it.needsYou || it.number in heldNumbers } +
+                currentRun.refines.count { it.needsYou }
         }
         val doneCount = remember(currentRun.issues) { currentRun.issues.count { it.section == "done" } }
         val maxSlots = currentRun.maxSlots ?: 0
@@ -972,6 +1014,17 @@ fun CoordinatorDetailView(
                             Text(ctrlInfo!!, color = Zinc400, fontSize = WbType.Caption)
                         }
 
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            OutlinedButton(
+                                onClick = { actionErrors.remove("settings"); showSettings = true },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(WbSpace.xs))
+                                Text("Run settings", fontSize = WbType.Caption)
+                            }
+                        }
+
                         // Coordinator Session strip
                         currentRun.coordinatorSession?.let { cs ->
                             Row(
@@ -1075,6 +1128,8 @@ fun CoordinatorDetailView(
                                     color = Zinc400
                                 )
                             }
+                            if (currentRun.config.refine) CoordPill("refine on", Sky400)
+                            CoordPill(CoordinatorLogic.agentLabel(currentRun.config.parentEngine, agents), Zinc400)
                             if (!currentRun.config.implementSkill.isNullOrBlank()) {
                                 CoordPill("/${currentRun.config.implementSkill}", Indigo400)
                             }
@@ -1131,6 +1186,20 @@ fun CoordinatorDetailView(
                 }
             }
 
+            items(
+                CoordinatorLogic.blockedBanners(currentRun.blockedAgents),
+                key = { "blocked-agent-${it.agent}" }
+            ) { blockedAgent ->
+                BlockedAgentBanner(
+                    api = api,
+                    run = currentRun,
+                    blocked = blockedAgent,
+                    agents = agents,
+                    engines = engines,
+                    controls = controlsFor("agent-${blockedAgent.agent}")
+                )
+            }
+
             // 2. Proxy Owner Panel
             item(key = "proxy") {
                 CoordinatorProxyPanel(
@@ -1167,13 +1236,38 @@ fun CoordinatorDetailView(
                     }
                     items(list, key = { "iss-${sec.key}-${it.tag}#${it.number}" }) { issue ->
                         CoordinatorIssueCard(
+                            api = api,
                             issue = issue,
                             run = currentRun,
+                            agents = agents,
+                            controls = controlsFor("issue-${issue.tag}#${issue.number}"),
                             nowSecs = effectiveNow,
                             held = isHeld(issue),
                             onOpenSession = { sid -> openSession(sid) }
                         )
                     }
+                }
+            }
+
+            if (refines.isNotEmpty()) {
+                item(key = "refine-hdr") {
+                    Text(
+                        text = "Refining (${refines.size})",
+                        color = Sky400,
+                        fontSize = WbType.Body,
+                        fontWeight = WbType.Strong,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                }
+                items(refines, key = { "refine-${it.tag}#${it.number}" }) { refine ->
+                    CoordinatorRefineCard(
+                        api = api,
+                        refine = refine,
+                        run = currentRun,
+                        agents = agents,
+                        controls = controlsFor("refine-${refine.tag}#${refine.number}"),
+                        onOpenSession = { sid -> openSession(sid) }
+                    )
                 }
             }
 
@@ -1416,6 +1510,18 @@ fun CoordinatorDetailView(
         }
     }
 
+    val settingsRun = run
+    if (showSettings && settingsRun != null) {
+        RunSettingsDialog(
+            api = api,
+            run = settingsRun,
+            agents = agents,
+            engines = engines,
+            controls = controlsFor("settings"),
+            onDismiss = { showSettings = false }
+        )
+    }
+
     if (showPausePicker) {
         PauseModeDialog(
             onPick = { mode -> pauseRun(mode) },
@@ -1463,8 +1569,11 @@ private fun CoordinatorEventRow(ev: CoordinatorEvent) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CoordinatorIssueCard(
+    api: WorkbenchApi,
     issue: CoordinatorIssue,
     run: CoordinatorRunSummary,
+    agents: List<AgentInfo>,
+    controls: CoordControls,
     nowSecs: Long,
     held: Boolean,
     onOpenSession: (String) -> Unit
@@ -1555,6 +1664,10 @@ private fun CoordinatorIssueCard(
                     }
                     if (held) CoordPill("held by proxy", Amber400)
                     CoordPill(issue.status ?: "?", Zinc400)
+                    CoordinatorLogic.issueAgent(issue, run.config.parentEngine)?.let {
+                        CoordPill(CoordinatorLogic.agentLabel(it, agents), Indigo400)
+                    }
+                    if (issue.agentBlocked) CoordPill("agent blocked", Rose400)
                     if (!issue.state.isNullOrBlank() && issue.state != "ended") {
                         val stColor = when (issue.state) {
                             "waiting" -> Amber400
@@ -1670,8 +1783,17 @@ private fun CoordinatorIssueCard(
             }
         }
 
-        // Last message / Summary
-        if (!msg.isNullOrBlank()) {
+        // Last message / Summary; a question is shown whole, with the reply box
+        if (issue.asksOwner) {
+            OwnerReply(
+                api = api,
+                run = run,
+                tag = issue.tag,
+                number = issue.number,
+                question = issue.lastMessage.orEmpty(),
+                controls = controls
+            )
+        } else if (!msg.isNullOrBlank()) {
             if (isDone && !msgOpen) {
                 Row(
                     modifier = Modifier
@@ -1733,6 +1855,8 @@ private fun CoordinatorIssueCard(
                 }
             }
         }
+
+        IssueActions(api = api, run = run, issue = issue, controls = controls)
     }
 }
 
@@ -2201,6 +2325,14 @@ private fun NewCoordinatorDialog(
     var terminal by remember { mutableStateOf("herdr") }
     var defaultTerminal by remember { mutableStateOf<String?>(null) }
     var attachProxy by remember { mutableStateOf(false) }
+    var refine by remember { mutableStateOf(false) }
+    var parentAgent by remember { mutableStateOf("claude") }
+    var implementAgent by remember { mutableStateOf(CoordinatorLogic.SAME_AGENT) }
+    var implementModel by remember { mutableStateOf("") }
+    var grindAgent by remember { mutableStateOf(CoordinatorLogic.SAME_AGENT) }
+    var refineAgent by remember { mutableStateOf(CoordinatorLogic.SAME_AGENT) }
+    var agents by remember { mutableStateOf(api.peekCache<List<AgentInfo>>("/api/agents") ?: CoordinatorLogic.FALLBACK_AGENTS) }
+    var engines by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var busy by remember { mutableStateOf("") } // "" | plan | create
     var error by remember { mutableStateOf("") }
@@ -2215,11 +2347,19 @@ private fun NewCoordinatorDialog(
         runCatching { api.coordinatorDefaults() }.onSuccess { d ->
             if (!d.installed) error = "coordinator-plus is not installed (~/.claude/skills/coordinator-plus)."
             defaultTerminal = d.defaultTerminal
+            engines = d.engines
             terminal = d.defaultTerminal?.takeIf { it.isNotBlank() } ?: "auto"
         }
     }
 
-    LaunchedEffect(projectId, source, destination, maxSlots, grind, autoMergeGate, upToDate, pushMode) {
+    LaunchedEffect(Unit) {
+        runCatching { api.listAgents() }.onSuccess { agents = it }
+    }
+
+    LaunchedEffect(
+        projectId, source, destination, maxSlots, grind, autoMergeGate, upToDate, pushMode,
+        refine, parentAgent, implementAgent, implementModel, grindAgent, refineAgent
+    ) {
         planned = false
     }
 
@@ -2247,7 +2387,14 @@ private fun NewCoordinatorDialog(
                 dryRun = dry,
                 start = !dry,
                 terminal = terminal,
-                attachProxy = proxyOn
+                attachProxy = proxyOn,
+                refine = refine,
+                // Left out when default: an older coordinator has no role flags.
+                parentEngine = parentAgent.takeIf { it != "claude" },
+                engine = implementAgent.takeIf { it != CoordinatorLogic.SAME_AGENT },
+                engineModel = implementModel.trim().takeIf { implementAgent != CoordinatorLogic.SAME_AGENT },
+                grindEngine = grindAgent.takeIf { it != CoordinatorLogic.SAME_AGENT },
+                refineEngine = refineAgent.takeIf { it != CoordinatorLogic.SAME_AGENT }
             )
             runCatching { api.createCoordinatorRun(req) }
                 .onSuccess { r ->
@@ -2409,6 +2556,31 @@ private fun NewCoordinatorDialog(
                         }
                     }
                 }
+
+                // Refine
+                SettingCheckbox("Refine issues without the refined label first", refine) { refine = it }
+
+                // Agents
+                AgentChoice("Coordinator agent", parentAgent, CoordinatorRole.PARENT, agents, engines, allowSame = false) {
+                    parentAgent = it
+                }
+                AgentChoice("Implement agent", implementAgent, CoordinatorRole.IMPLEMENT, agents, engines) {
+                    implementAgent = it
+                    implementModel = ""
+                }
+                if (implementAgent != CoordinatorLogic.SAME_AGENT) {
+                    OutlinedTextField(
+                        value = implementModel,
+                        onValueChange = { implementModel = it },
+                        label = { Text("Implement model (optional)", fontSize = WbType.Caption) },
+                        placeholder = { Text("Blank: the agent's default", fontSize = WbType.Caption, color = Zinc500) },
+                        singleLine = true,
+                        colors = wbTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                AgentChoice("pr-grind agent", grindAgent, CoordinatorRole.GRIND, agents, engines) { grindAgent = it }
+                AgentChoice("Refine agent", refineAgent, CoordinatorRole.REFINE, agents, engines) { refineAgent = it }
 
                 // Terminal
                 Column(verticalArrangement = Arrangement.spacedBy(WbSpace.xs)) {

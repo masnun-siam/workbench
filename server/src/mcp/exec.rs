@@ -893,6 +893,20 @@ async fn coordinator_control(state: &AppState, args: &Value) -> R {
             let body: runs::ResumeCoordinatorReq = de(args)?;
             js(runs::resume_coordinator_run(path, Some(Json(body))).await)
         }
+        "settings" => {
+            let patch = args.get("settings").ok_or("'settings' is required")?;
+            js(runs::update_coordinator_settings(path, Json(de(patch)?)).await)
+        }
+        "issue_action" => {
+            let p = Path((path.0 .0, path.0 .1, req_str(args, "issue")?));
+            let body = json!({ "action": req_str(args, "issue_action")?, "gate": args.get("gate") });
+            js(runs::coordinator_issue_action(p, Json(de(&body)?)).await)
+        }
+        "answer" => {
+            let p = Path((path.0 .0, path.0 .1, req_str(args, "issue")?));
+            js(runs::answer_coordinator_issue(p, Json(de(args)?)).await)
+        }
+        "agent_resolve" => js(runs::resolve_coordinator_agent(path, Json(de(args)?)).await),
         "attach_proxy" => js(runs::attach_proxy_with(state, &path.0 .0, &path.0 .1, coordinator_proxy::GRANT_TAG_MCP).await),
         "detach_proxy" => js(runs::detach_coordinator_proxy(State(state.clone()), path).await),
         a => Err(format!("unknown action '{a}'")),
@@ -1034,6 +1048,29 @@ pub fn summarize(name: &str, args: &Value) -> String {
             ),
             "attach_proxy" => format!("Attach a proxy owner to coordinator run {}/{}: it answers the coordinator's questions on your behalf", s("repo_dir"), s("run_id")),
             "detach_proxy" => format!("Detach the proxy owner of coordinator run {}/{}", s("repo_dir"), s("run_id")),
+            "settings" => format!(
+                "Change settings of coordinator run {}/{}: {}",
+                s("repo_dir"),
+                s("run_id"),
+                args.get("settings").map(|v| clip(v.to_string())).unwrap_or_else(|| "?".into())
+            ),
+            "issue_action" => format!(
+                "Run '{}'{} on issue #{} of coordinator run {}/{}",
+                s("issue_action"),
+                str_arg(args, "gate").map(|g| format!(" ({g})")).unwrap_or_default(),
+                s("issue"),
+                s("repo_dir"),
+                s("run_id")
+            ),
+            "answer" => format!("Answer the open question of issue #{} in coordinator run {}/{} as you: \"{}\"", s("issue"), s("repo_dir"), s("run_id"), clip(s("text"))),
+            "agent_resolve" => format!(
+                "Blocked agent {} in coordinator run {}/{}: {}{}",
+                s("agent"),
+                s("repo_dir"),
+                s("run_id"),
+                s("decision"),
+                str_arg(args, "to").map(|t| format!(" to {t}")).unwrap_or_default()
+            ),
             a => format!("{} coordinator run {}/{}", a, s("repo_dir"), s("run_id")),
         },
         "make_run" => format!("Run make target '{}' in source {}", s("target"), s("source")),

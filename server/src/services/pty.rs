@@ -49,12 +49,11 @@ pub struct PtyLaunch {
 impl PtyLaunch {
     pub fn for_command(command: &str) -> Self {
         match crate::services::adapters::get(command) {
-            Some(a) => Self {
-                argv: a.terminal_argv(),
-                command_label: a.id().to_string(),
-                labels: vec![],
-                env: vec![],
-            },
+            Some(a) => {
+                let (mut argv, mut env) = (a.terminal_argv(), vec![]);
+                crate::services::adapters::profiles::wrap(command, &mut argv, &mut env);
+                Self { argv, command_label: command.to_string(), labels: vec![], env }
+            }
             None => Self { argv: vec![], command_label: "shell".to_string(), labels: vec![], env: vec![] },
         }
     }

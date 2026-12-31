@@ -240,10 +240,11 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
-                        FilterChipPill("claude", engine == "claude") { engine = "claude" }
-                        FilterChipPill("agy", engine == "agy") { engine = "agy" }
-                        FilterChipPill("qwen", engine == "qwen") { engine = "qwen" }
+                    Row(
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)
+                    ) {
+                        AgentChips(api, engine) { engine = it }
                     }
                     Button(
                         onClick = {

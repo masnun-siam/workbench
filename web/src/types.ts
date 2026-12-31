@@ -777,6 +777,10 @@ export interface CoordinatorRunSummary {
   poll: CoordinatorPollStats;
   queue: CoordinatorQueueEntry[];
   issues: CoordinatorIssue[];
+  /** Refinement panes (absent from an older daemon). */
+  refines?: CoordinatorRefine[];
+  /** Agents that hit a usage limit or lost their login: nothing new launches on them. */
+  blocked_agents?: CoordinatorBlockedAgent[];
   events: CoordinatorEvent[];
   push?: CoordinatorPushQueue | null;
   relaunch: string[];
@@ -797,6 +801,70 @@ export interface CoordinatorRunConfig {
   grind_mode?: string | null;
   push_queue: boolean;
   round_robin: boolean;
+  refine?: boolean;
+  /** The agent each role resolves to; a role not in `own_engines` follows the parent. */
+  parent_engine?: string;
+  implement_engine?: string;
+  implement_model?: string | null;
+  grind_engine?: string;
+  refine_engine?: string;
+  own_engines?: string[];
+  /** Owner rules given to every pane opened from now on. */
+  note?: string | null;
+}
+
+export interface CoordinatorBlockedAgent {
+  agent: string;
+  since?: number | null;
+  reason: string;
+  tag: string;
+}
+
+export interface CoordinatorRefine {
+  number: string;
+  tag: string;
+  repo?: string | null;
+  title?: string | null;
+  status?: "open" | "done" | "failed" | null;
+  state?: string | null;
+  started?: number | null;
+  session_id?: string | null;
+  last_message?: string | null;
+  waiting_since?: number | null;
+  engine?: string | null;
+  asks_owner: boolean;
+  agent_blocked: boolean;
+  needs_you: boolean;
+}
+
+export type CoordinatorIssueAction =
+  | "relaunch"
+  | "leave"
+  | "grind-relaunch"
+  | "refine-relaunch"
+  | "merge-anyway"
+  | "merge-retry"
+  | "merge-gate"
+  | "merge-leave";
+
+export type CoordinatorGate = "approval" | "grind" | "both" | "either" | "none";
+
+/** Mid-run changes; only the fields given are applied. */
+export interface CoordinatorSettingsPatch {
+  /** 0 pauses new launches. */
+  max?: number;
+  grind?: "off" | "simple" | "full";
+  auto_merge?: "off" | CoordinatorGate;
+  push_queue?: "off" | "on" | "rr";
+  refine?: boolean;
+  destination?: string;
+  /** Replaces the whole note; empty clears it. */
+  note?: string;
+  parent_engine?: string;
+  implement_engine?: string;
+  engine_model?: string;
+  grind_engine?: string;
+  refine_engine?: string;
 }
 
 export interface CoordinatorPollStats {
@@ -878,7 +946,14 @@ export interface CoordinatorIssue {
     session_id?: string | null;
     last_message?: string | null;
     exit_code?: string | null;
+    engine?: string | null;
   } | null;
+  /** Agent of the implement pane. */
+  engine?: string | null;
+  /** The session asked the owner something; the answer endpoint can reply. */
+  asks_owner?: boolean;
+  /** Its pane is stopped by its agent's usage limit or login. */
+  agent_blocked?: boolean;
 }
 
 export interface CoordinatorEvent {
@@ -1418,7 +1493,12 @@ export interface CreateCoordinatorRequest {
   start?: boolean;
   terminal?: CoordinatorTerminal;
   attach_proxy?: boolean;
-  /** Agent for implement panes (an id from the defaults' `engines`); omitted: claude. */
+  refine?: boolean;
+  /** Agent of the coordinator session; the other roles follow it unless they name their own. */
+  parent_engine?: string;
+  grind_engine?: string;
+  refine_engine?: string;
+  /** Agent for implement panes (an id from the defaults' `engines`); omitted: the coordinator's. */
   engine?: string;
   /** Model id for that agent; omitted: its default. */
   engine_model?: string;

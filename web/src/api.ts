@@ -23,7 +23,10 @@ import type {
   HermesMemory,
   HermesSkillEntry,
   HermesStatus,
+  CoordinatorGate,
+  CoordinatorIssueAction,
   CoordinatorRunSummary,
+  CoordinatorSettingsPatch,
   CoordinatorProxyView,
   ProxyAttachment,
   CoordinatorTerminal,
@@ -215,6 +218,9 @@ export async function verifyToken(token: string): Promise<"ok" | "rejected" | "u
     return "unreachable";
   }
 }
+
+const coordinatorRunUrl = (repoDir: string, id: string) =>
+  `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}`;
 
 export const api = {
   health: () => req<HealthResponse>("/api/health"),
@@ -873,6 +879,25 @@ export const api = {
       `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/resume`,
       { method: "POST", body: JSON.stringify(terminal ? { terminal } : {}) }
     ),
+
+  updateCoordinatorSettings: (repoDir: string, id: string, patch: CoordinatorSettingsPatch) =>
+    req<{ ok: boolean; message: string }>(`${coordinatorRunUrl(repoDir, id)}/settings`, { method: "POST", body: JSON.stringify(patch) }),
+  coordinatorIssueAction: (repoDir: string, id: string, issue: string, action: CoordinatorIssueAction, gate?: CoordinatorGate) =>
+    req<{ ok: boolean; message: string }>(`${coordinatorRunUrl(repoDir, id)}/issues/${encodeURIComponent(issue)}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action, gate }),
+    }),
+  /** Types the owner's answer into the session that asked. */
+  answerCoordinatorIssue: (repoDir: string, id: string, issue: string, text: string) =>
+    req<{ ok: boolean; message: string }>(`${coordinatorRunUrl(repoDir, id)}/issues/${encodeURIComponent(issue)}/answer`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  resolveCoordinatorAgent: (repoDir: string, id: string, agent: string, decision: "switch" | "stop" | "retry", to?: string) =>
+    req<{ ok: boolean; message: string }>(`${coordinatorRunUrl(repoDir, id)}/agent-resolve`, {
+      method: "POST",
+      body: JSON.stringify({ agent, decision, to }),
+    }),
 
   coordinatorProxy: (repoDir: string, id: string) =>
     req<CoordinatorProxyView>(

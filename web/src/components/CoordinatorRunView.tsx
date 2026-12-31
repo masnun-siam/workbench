@@ -2,6 +2,9 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import Select from "./Select";
 import { MarkdownContent } from "./MarkdownContent";
+import { AnswerBox, BlockedAgentBanner, IssueActions } from "./CoordinatorActions";
+import { RefineSection } from "./CoordinatorRefines";
+import { engineLabel } from "./StatusBadge";
 import { CoordinatorProxyPanel, heldIssueNumbers, useCoordinatorProxy } from "./CoordinatorProxyPanel";
 import {
   AlertTriangle,
@@ -119,6 +122,10 @@ const EVENT_TONE: Record<string, string> = {
   STOPPED: "text-danger",
   LOST: "text-danger",
   QUESTION: "text-warning",
+  AGENT_BLOCKED: "text-danger",
+  REFINE_FAILED: "text-danger",
+  AGENT_OK: "text-success",
+  REFINE_DONE: "text-success",
   MERGED: "text-success",
   DONE: "text-success",
   FINISHED: "text-success",
@@ -202,9 +209,11 @@ function IssueCard({
   run,
   onOpenSession,
   held,
+  onChanged,
 }: {
   issue: CoordinatorIssue;
   run: CoordinatorRunSummary;
+  onChanged?: () => void;
   held?: boolean;
   onOpenSession?: (sessionId: string, issue: CoordinatorIssue) => void;
 }) {
@@ -219,7 +228,13 @@ function IssueCard({
   const liveSession =
     issue.section !== "done" && issue.section !== "stopped" && issue.section !== "no_pane";
   const msg = issue.section === "grinding" || issue.status === "grind_hold" ? g?.last_message : issue.last_message;
-  const [msgOpen, setMsgOpen] = useState(false);
+  const asks = !!issue.asks_owner && !issue.tag;
+  const [msgOpen, setMsgOpen] = useState(asks);
+  // A question that arrives while the card is on screen opens in full.
+  useEffect(() => {
+    if (asks) setMsgOpen(true);
+  }, [asks]);
+  const agent = issue.section === "grinding" ? g?.engine : issue.engine;
   const isDone = issue.section === "done";
 
   return (
@@ -277,6 +292,7 @@ function IssueCard({
               <Pill tone="amber">{fmtDur(issue.hold_left_secs)} left</Pill>
             )}
             {issue.turns != null && <Pill>{issue.turns} turns</Pill>}
+            {agent && agent !== (run.config.parent_engine ?? "claude") && <Pill tone="cyan">{engineLabel(agent)}</Pill>}
           </div>
         </div>
         {onOpenSession && issue.session_id && liveSession && (
@@ -377,6 +393,12 @@ function IssueCard({
           </button>
         </div>
       )}
+      {asks && (
+        <div className="pl-5">
+          <AnswerBox run={run} issue={issue.number} onChanged={onChanged} />
+        </div>
+      )}
+      <IssueActions run={run} issue={issue} onChanged={onChanged} />
     </div>
   );
 }
@@ -392,6 +414,7 @@ export function CoordinatorRunView({
   onOpenSession,
   onOpenPty,
   controls,
+  onChanged,
 }: {
   run: CoordinatorRunSummary;
   onOpenSession?: (sessionId: string, issue: CoordinatorIssue) => void;
@@ -399,6 +422,8 @@ export function CoordinatorRunView({
   onOpenPty?: (ptyId: string) => void;
   /** Pause / resume buttons, shown beside the loop status. */
   controls?: ReactNode;
+  /** Called after an answer, action or decision was applied. */
+  onChanged?: () => void;
 }) {
   const [issueFilter, setIssueFilter] = useState<string>("");
   const [showPolls, setShowPolls] = useState(false);
@@ -412,7 +437,8 @@ export function CoordinatorRunView({
   const queued = run.queue.filter((q) => q.verdict === "ok" && !issueDirs.has(`${q.tag}#${q.number}`));
   const blocked = run.queue.filter((q) => q.verdict !== "ok" && !issueDirs.has(`${q.tag}#${q.number}`));
   const used = run.issues.filter((i) => i.holds_slot).length;
-  const needs = run.issues.filter((i) => i.needs_you || isHeld(i)).length;
+  const refines = run.refines ?? [];
+  const needs = run.issues.filter((i) => i.needs_you || isHeld(i)).length + refines.filter((r) => r.needs_you).length;
   const done = run.issues.filter((i) => i.section === "done");
   const max = run.max_slots ?? 0;
 
@@ -503,6 +529,11 @@ export function CoordinatorRunView({
             grind {run.config.grind ? `on (${run.config.grind_mode || "simple"})` : "off"}
           </Pill>
           {run.config.push_queue && <Pill>push queue{run.config.round_robin ? " · round-robin" : ""}</Pill>}
+          {run.config.refine && <Pill>refine on</Pill>}
+          {run.config.parent_engine && run.config.parent_engine !== "claude" && (
+            <Pill tone="cyan">{engineLabel(run.config.parent_engine)}</Pill>
+          )}
+          {max === 0 && <Pill tone="amber">launches paused</Pill>}
           {run.config.implement_skill && <Pill>/{run.config.implement_skill}</Pill>}
         </div>
 
@@ -531,7 +562,13 @@ export function CoordinatorRunView({
         )}
       </div>
 
+      {(run.blocked_agents ?? []).map((b) => (
+        <BlockedAgentBanner key={`${b.tag}:${b.agent}`} run={run} blocked={b} onChanged={onChanged} />
+      ))}
+
       <CoordinatorProxyPanel run={run} onOpenPty={onOpenPty} />
+
+      <RefineSection run={run} onOpenPty={onOpenPty} onChanged={onChanged} />
 
       {/* Issue sections in sidebar order; proxy-held issues move to needs_you */}
       {SECTION_ORDER.map(({ key, label, tone }) => {
@@ -547,7 +584,7 @@ export function CoordinatorRunView({
             </div>
             <div className="grid gap-2 xl:grid-cols-2">
               {list.map((i) => (
-                <IssueCard key={`${i.tag}#${i.number}`} issue={i} run={run} onOpenSession={onOpenSession} held={isHeld(i)} />
+                <IssueCard key={`${i.tag}#${i.number}`} issue={i} run={run} onChanged={onChanged} onOpenSession={onOpenSession} held={isHeld(i)} />
               ))}
             </div>
           </div>
