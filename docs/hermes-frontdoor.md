@@ -25,12 +25,8 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - **Enabled**: Workbench MCP tools, Hermes persistent memory (`MEMORY.md` / `USER.md`), Hermes skills, and read-only web search/fetch (`web`).
   - **Disabled**: `terminal`, `file`, `browser` (or any local shell/file-write toolsets) so local/code work still goes through `run_start` and outward actions stay audited and confirmation-gated through Workbench.
 - **Cross-chat persistent memory**: enabled by default under `~/.workbench/hermes/`. Expose a **View / Clear Hermes memory** control in Settings.
-- **Per-turn `jev` tool-group filtering (on Hermes turns too)**:
-  - Keep `jev` `area` routing (`TOOL_GROUPS` + `CORE_TOOLS`, threshold `≥ 0.10`) on Hermes turns just like Claude turns, storing `tools` and `tools_reason` on the `user_message` event.
-  - Mechanism (verify exact Hermes `api_server` support on the installed version during implementation):
-    1. Prefer Hermes `api_server`'s request-time toolset narrowing (`intersect`-only) by registering Workbench's MCP server per tool group (or filtering via Hermes request payload) so only the `jev`-selected groups + `CORE_TOOLS` + Hermes memory/web are offered on that turn.
-    2. Fallback if the installed Hermes version lacks per-request MCP tool narrowing: dynamically scope `WorkbenchMcp::list_tools` per active turn (with `notifications/tools/list_changed`) or pass tool allowlist via a lightweight per-turn MCP route.
-  - Fails soft to all Workbench tools when `jev` is off/fails/unsure, matching existing behavior.
+- **No per-turn tool filtering** (removed 2026-12-31): Hermes gets every Workbench tool, minus the private-data tools without an opt-in. See "Tools and routing" in [mcp-frontdoor.md](mcp-frontdoor.md).
+- **Tools are required**: a turn fails with the reason when Hermes has not connected to `/mcp`. Hermes needs `uv tool install --force --python 3.13 --with aiohttp 'hermes-agent[mcp]'`.
 - **Confirmation gating & `chat_id` binding**:
   - Hermes connects to Workbench's `/mcp` with `Authorization: Bearer <token if set>` and `X-Workbench-Client: frontdoor:hermes`.
   - Because `pipeline::redeem` blocks any client starting with `frontdoor:`, Hermes can never self-approve outward tokens.

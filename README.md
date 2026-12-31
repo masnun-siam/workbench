@@ -46,7 +46,7 @@ Modern agentic engineering scatters your attention across terminal panes, PR que
 
 ### Front-Door AI (floating `⌘K` chat bubble & Ask Page)
 
-Ask anything about your repos, PRs, notes, or tasks from anywhere in the app. **Hermes Agent** runs by default across a zero-spend pool of free tool-calling models (OpenRouter `:free`, Google AI Studio, NVIDIA NIM, Groq, Cerebras) with automatic cross-provider failover, while **Claude** (`Auto | Haiku | Sonnet | Opus`) is one toggle away. Per-turn `jev` routing narrows tools to only the relevant domain, and outward mutations surface interactive **Approve / Deny** cards with risk scoring.
+Ask anything about your repos, PRs, notes, or tasks from anywhere in the app. **Hermes Agent** runs by default across a zero-spend pool of free tool-calling models (OpenRouter `:free`, Google AI Studio, NVIDIA NIM, Groq, Cerebras) with automatic cross-provider failover, while **Claude** (`Auto | Haiku | Sonnet | Opus`) is one toggle away. Both engines get every Workbench MCP tool on every turn, and outward mutations surface interactive **Approve / Deny** cards with risk scoring.
 
 <img src="docs/screenshots/frontdoor-ask.png" alt="Front-Door AI with Hermes, Vault RAG citation, and server-enforced Approve/Deny confirmation card" width="100%" />
 

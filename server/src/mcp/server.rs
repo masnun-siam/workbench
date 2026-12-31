@@ -63,14 +63,10 @@ fn hidden_for_client(name: &str, is_hermes: bool, opt: HermesOptIns) -> bool {
     is_hermes && ((!opt.vault_rag && name == VAULT_RAG_TOOL) || (!opt.mail && MAIL_TOOLS.contains(&name)))
 }
 
-fn tools(allowed: Option<&[&str]>, hidden: impl Fn(&str) -> bool) -> Vec<Tool> {
+fn tools(hidden: impl Fn(&str) -> bool) -> Vec<Tool> {
     catalog::catalog()
         .iter()
         .filter(|t| !hidden(t.name))
-        .filter(|t| match allowed {
-            Some(list) => list.contains(&t.name),
-            None => true,
-        })
         .map(|t| {
             let schema = t.schema.as_object().cloned().unwrap_or_default();
             Tool::new(t.name, format!("[{}] {}", t.tier.as_str(), t.description), Arc::new(schema))
@@ -102,13 +98,12 @@ impl ServerHandler for WorkbenchMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let is_hermes = client_header(&context).map(str::trim) == Some("frontdoor:hermes");
-        let allowed = if is_hermes {
-            self.state.frontdoor.active_hermes_tools()
-        } else {
-            None
-        };
         let opt = self.hermes_opt_ins().await;
-        Ok(ListToolsResult::with_all_items(tools(allowed.as_deref(), |n| hidden_for_client(n, is_hermes, opt))))
+        let list = tools(|n| hidden_for_client(n, is_hermes, opt));
+        if is_hermes {
+            self.state.hermes.note_mcp_listing(list.len());
+        }
+        Ok(ListToolsResult::with_all_items(list))
     }
 
     async fn call_tool(
@@ -118,12 +113,8 @@ impl ServerHandler for WorkbenchMcp {
     ) -> Result<CallToolResponse, McpError> {
         let raw_header = client_header(&context).map(str::trim);
         let is_hermes = raw_header == Some("frontdoor:hermes");
-        // No per-turn refusal here. Hermes keeps one warm MCP session and lists tools once at
-        // connect (outside any turn), so its model always sees every tool; jev's per-turn
-        // selection only narrows `list_tools`. Refusing calls outside that selection made
-        // `slack_draft`/`slack_send` fail instantly whenever a follow-up was routed elsewhere
-        // (2026-12-16: "send it" → mail). Safety comes from `hidden_for_client` and the
-        // outward-tier confirmation in `pipeline`, both still applied below.
+        // Every client gets the whole catalog. Safety comes from `hidden_for_client` and the
+        // outward-tier confirmation in `pipeline`, both applied below.
         if hidden_for_client(&request.name, is_hermes, self.hermes_opt_ins().await) {
             let block = ContentBlock::text(
                 serde_json::json!({ "error": format!("tool '{}' is not available to this client", request.name) }).to_string(),
@@ -179,11 +170,9 @@ mod tests {
         assert!(!hidden_for_client("notes_search", false, NONE), "Claude engine / other clients keep it");
         assert!(!hidden_for_client("notes_find", true, NONE));
 
-        assert!(names(&tools(None, |n| hidden_for_client(n, true, RAG))).contains(&"notes_search".to_string()));
-        assert!(!names(&tools(None, |n| hidden_for_client(n, true, NONE))).contains(&"notes_search".to_string()));
-        assert!(names(&tools(None, |n| hidden_for_client(n, true, NONE))).contains(&"notes_find".to_string()));
-        // An allow-list that names it still cannot resurrect it while hidden.
-        assert!(!names(&tools(Some(&["notes_search", "notes_find"]), |n| hidden_for_client(n, true, NONE))).contains(&"notes_search".to_string()));
+        assert!(names(&tools(|n| hidden_for_client(n, true, RAG))).contains(&"notes_search".to_string()));
+        assert!(!names(&tools(|n| hidden_for_client(n, true, NONE))).contains(&"notes_search".to_string()));
+        assert!(names(&tools(|n| hidden_for_client(n, true, NONE))).contains(&"notes_find".to_string()));
     }
 
     #[test]
@@ -195,8 +184,87 @@ mod tests {
             assert!(!hidden_for_client(t, true, MAIL), "{t} offered to Hermes with mail_hermes");
             assert!(!hidden_for_client(t, false, NONE), "{t} stays available to Claude / other clients");
         }
-        assert!(!names(&tools(None, |n| hidden_for_client(n, true, RAG))).contains(&"mail_read".to_string()));
-        assert!(names(&tools(None, |n| hidden_for_client(n, true, MAIL))).contains(&"mail_read".to_string()));
-        assert!(!names(&tools(Some(&["mail_read"]), |n| hidden_for_client(n, true, NONE))).contains(&"mail_read".to_string()));
+        assert!(!names(&tools(|n| hidden_for_client(n, true, RAG))).contains(&"mail_read".to_string()));
+        assert!(names(&tools(|n| hidden_for_client(n, true, MAIL))).contains(&"mail_read".to_string()));
+    }
+
+    /// `tools/list` over the real HTTP endpoint, as the given front-door client sees it.
+    async fn list_over_http(state: &AppState, client: &str) -> Vec<String> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let app = crate::routes::build_router(state.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let post = |body: Value, session: Option<String>| {
+            let mut r = http
+                .post(&url)
+                .header(CLIENT_HEADER, client)
+                .header("accept", "application/json, text/event-stream")
+                .json(&body);
+            if let Some(s) = session {
+                r = r.header("mcp-session-id", s);
+            }
+            r.send()
+        };
+        let init = post(
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "t", "version": "0" } } }),
+            None,
+        )
+        .await
+        .unwrap();
+        let session = init.headers().get("mcp-session-id").map(|v| v.to_str().unwrap().to_string());
+        init.text().await.unwrap();
+        post(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), session.clone()).await.unwrap();
+        let body = post(serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), session)
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        server.abort();
+        let msg: Value = body
+            .lines()
+            .map(|l| l.strip_prefix("data:").unwrap_or(l).trim())
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v["id"] == 2)
+            .unwrap_or_else(|| panic!("no tools/list reply in {body}"));
+        msg["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// Both front-door paths get the whole catalog, also while a Hermes turn is active. Hermes
+    /// lacks only the private-data tools, until their settings are on.
+    #[tokio::test]
+    async fn both_front_door_paths_list_every_tool() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let db_path = tmp.path().join("t.db");
+        let pool = crate::db::init_pool(&db_path).await.unwrap();
+        let cfg = crate::config::AppConfig {
+            host: "127.0.0.1".into(),
+            port: 14999,
+            db_path,
+            config_path: None,
+            static_dir: None,
+            bearer_token: None,
+        };
+        let state = AppState::new(cfg, pool);
+        let all: Vec<String> = catalog::catalog().iter().map(|t| t.name.to_string()).collect();
+
+        assert_eq!(list_over_http(&state, "frontdoor:some-chat").await, all, "Claude (escalated) chat");
+        assert_eq!(state.hermes.mcp_tools(), None, "only Hermes counts as the Hermes connection");
+
+        state.frontdoor.set_active_hermes(Some("c1".into()));
+        let private = |n: &String| n == VAULT_RAG_TOOL || MAIL_TOOLS.contains(&n.as_str());
+        let open: Vec<String> = all.iter().filter(|n| !private(n)).cloned().collect();
+        let hermes = list_over_http(&state, "frontdoor:hermes").await;
+        assert_eq!(hermes, open, "Hermes (initial) chat");
+        assert!(hermes.contains(&"slack_waiting".to_string()));
+        assert_eq!(state.hermes.mcp_tools(), Some(open.len()));
+
+        let mut settings = crate::db::get_settings(&state.pool).await.unwrap();
+        settings.vault_rag_hermes = true;
+        settings.mail_hermes = true;
+        crate::db::save_settings(&state.pool, &settings).await.unwrap();
+        assert_eq!(list_over_http(&state, "frontdoor:hermes").await, all, "Hermes with both opt-ins");
     }
 }
