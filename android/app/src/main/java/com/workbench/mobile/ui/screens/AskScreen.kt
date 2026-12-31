@@ -401,7 +401,7 @@ fun AskScreen(
         hermesStatus = if (effectiveEngine == "hermes") runCatching { api.hermesStatus() }.getOrNull() else null
     }
     val hermesNeedsSetup = effectiveEngine == "hermes" && hermesStatus?.let { s ->
-        !s.installed || s.providers.none { it.configured }
+        !s.installed || (s.providers.none { it.configured } && !s.custom.active)
     } == true
 
     // A turn ended: refresh the chat list (titles, statuses).
