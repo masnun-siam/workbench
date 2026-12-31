@@ -13,7 +13,7 @@ use crate::{
     error::AppResult,
     models::{SlackTemplateRecord, WorkbenchSettings},
     routes::{attention, make, notes, ops, projects, prs, quick_notes, runs, schedules, skills, slack, system},
-    services::{coordinator_proxy, mail_templates as mail_tpl},
+    services::{coordinator_proxy, himalaya::Himalaya, mail_templates as mail_tpl},
     state::AppState,
 };
 
@@ -228,10 +228,10 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             .await?
         }
         "tasks_list" => tasks_list(state, args).await?,
-        "mail_read" => crate::services::amail::run(crate::services::amail::read_args(args)?).await?,
-        "mail_organise" => crate::services::amail::run(crate::services::amail::organise_args(args)?).await?,
+        "mail_read" => Himalaya::local()?.read(args).await?,
+        "mail_organise" => Himalaya::local()?.organise(args).await?,
         "mail_templates_write" => mail_templates_write(state, args).await?,
-        "mail_send" => crate::services::amail::run(crate::services::amail::send_args(args)?).await?,
+        "mail_send" => Himalaya::local()?.send(args).await?,
         "coordinator_status" => json!({
             "runs": coordinator_runs_with_proxy(state).await?,
             "defaults": js(runs::coordinator_defaults().await)?,

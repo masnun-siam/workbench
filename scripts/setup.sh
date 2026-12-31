@@ -703,6 +703,7 @@ for entry in \
   "jev|cheap routing and readiness checks" \
   "tsk|task dispatch" \
   "slackcli|Slack read/send" \
+  "himalaya|email over IMAP and SMTP (version 3 or later)" \
   "vibexp|team knowledge (install with the /vibexp:install skill)" \
   "obsidian|Obsidian vault actions" \
   "flutter|Flutter project helpers"; do

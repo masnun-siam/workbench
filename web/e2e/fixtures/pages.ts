@@ -3,6 +3,7 @@ import type {
   MakeSource,
   MakeTarget,
   MailAccountsResp,
+  MailConfig,
   MailSendLog,
   MailTemplate,
   MeetingInsights,
@@ -41,7 +42,29 @@ export const mailTemplates: MailTemplate[] = [
 
 export const mailAccounts: MailAccountsResp = {
   accounts: [{ id: "acct-1", name: "Google", type: "imap", enabled: true, emails: ["dev@example.com"] }],
-  fetched_at: FIXED_TIME,
+  available: true,
+};
+
+export const mailConfig: MailConfig = {
+  version: "3.0.0",
+  problem: null,
+  config_path: "/home/dev/.config/himalaya/config.toml",
+  accounts: [
+    {
+      name: "google",
+      email: "dev@example.com",
+      display_name: "Dev",
+      default: true,
+      login: "dev@example.com",
+      auth: "plain",
+      password_command: "rbw get gmail-app-password",
+      raw_password: false,
+      imap: { host: "imap.gmail.com", port: 993, security: "tls" },
+      smtp: { host: "smtp.gmail.com", port: 465, security: "tls" },
+      mailboxes: { sent: "", drafts: "", trash: "", archive: "[Gmail]/All Mail" },
+      save_copy: false,
+    },
+  ],
 };
 
 export const mailSends: MailSendLog[] = [];
@@ -193,6 +216,7 @@ export const pagesFixtures = {
   "GET /api/schedules": schedules,
   "GET /api/mail/templates": mailTemplates,
   "GET /api/mail/accounts": mailAccounts,
+  "GET /api/mail/config": mailConfig,
   "GET /api/mail/sends": mailSends,
   "GET /api/slack/directory": slackDirectory,
   "GET /api/slack/history": slackHistory,

@@ -1,7 +1,7 @@
 // @ui-tokens
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowDown, ArrowUp, Mail, Plus, RefreshCw, Send, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Mail, Plus, Send, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { SendMailModal, accountNames, type MailTemplateDraft } from "../components/SendMailModal";
 import Select from "../components/Select";
@@ -99,7 +99,7 @@ export function MailPage() {
       {templatesQ.isError ? (
         <ErrorState message="Could not load templates." onRetry={() => templatesQ.refetch()} />
       ) : templatesQ.isSuccess && templates.length === 0 ? (
-        <EmptyState title="No email templates yet" body="Create one with {{variables}}, then fill it in and send it from Apple Mail." />
+        <EmptyState title="No email templates yet" body="Create one with {{variables}}, then fill it in and send it." />
       ) : (
         groups.map((g) => (
           <section key={g.category} aria-label={g.category} className="space-y-1">
@@ -197,7 +197,6 @@ function TemplateEditor({
   onSend: (draft: MailTemplateDraft) => void;
 }) {
   const confirm = useConfirm();
-  const qc = useQueryClient();
   const [form, setForm] = useState<MailTemplateInput>(() =>
     template
       ? toInput(template)
@@ -209,21 +208,10 @@ function TemplateEditor({
 
   const accountsQ = useQuery({
     queryKey: ["mail-accounts"],
-    queryFn: () => api.mailAccounts(false),
+    queryFn: api.mailAccounts,
     staleTime: 10 * 60_000,
     retry: false,
   });
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshAccounts = async () => {
-    setRefreshing(true);
-    try {
-      qc.setQueryData(["mail-accounts"], await api.mailAccounts(true));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read Mail accounts");
-    } finally {
-      setRefreshing(false);
-    }
-  };
   const { data: templates } = useQuery({ queryKey: ["mail-templates"], queryFn: api.listMailTemplates });
   const categories = useMemo(
     () => [...new Set((templates ?? []).map((t) => t.category.trim()).filter(Boolean))],
@@ -261,7 +249,7 @@ function TemplateEditor({
       ? confirm({
           title: "Delete template",
           target: template.name,
-          body: "The template is removed. Emails already sent stay in Mail.",
+          body: "The template is removed. Emails already sent are not touched.",
           confirmLabel: "Delete template",
           danger: true,
           onConfirm: async () => {
@@ -320,14 +308,19 @@ function TemplateEditor({
         </datalist>
       </div>
 
-      <div className="flex items-end gap-2">
+      <div className="space-y-1">
         <Field
-          label="Default account"
-          className="min-w-0 flex-1"
-          help={accountsQ.data?.available === false ? `Apple Mail is unavailable on this hub (${accountsQ.data.reason ?? "macOS only"}).` : accountsQ.isError ? "Could not read Mail accounts. Refresh to retry; the default account is used until then." : undefined}
+          label="Send from"
+          help={
+            accountsQ.data?.available === false
+              ? `Email cannot be sent yet: ${accountsQ.data.reason ?? "mail is not set up"}.`
+              : accountsQ.isError
+                ? "Could not read the mail accounts; the default account is used until then."
+                : undefined
+          }
         >
           <Select value={form.account ?? ""} onChange={(e) => set("account", e.target.value || null)} className={inputCls}>
-            <option value="">Mail default</option>
+            <option value="">Default account</option>
             {names.map((n) => (
               <option key={n} value={n}>
                 {n}
@@ -335,9 +328,9 @@ function TemplateEditor({
             ))}
           </Select>
         </Field>
-        <IconButton label="Refresh accounts from Mail" onClick={refreshAccounts} disabled={refreshing}>
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
-        </IconButton>
+        <AppLink tab="settings" params={{ section: "mail" }} className="hit-target inline-flex text-caption text-accent hover:underline">
+          Mail accounts
+        </AppLink>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
@@ -437,7 +430,7 @@ function RecentSends({
                 {s.account ? ` · ${s.account}` : ""}
                 {nameOf(s.template_id) ? ` · ${nameOf(s.template_id)}` : ""}
               </div>
-              {s.status === "failed" && s.error && <div className="break-words text-danger">{s.error}</div>}
+              {s.error && <div className={`break-words ${s.status === "failed" ? "text-danger" : "text-warning"}`}>{s.error}</div>}
             </li>
           ))}
         </ul>

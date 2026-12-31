@@ -3,11 +3,16 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use serde_json::{json, Value};
 
 use crate::{
-    error::AppResult,
+    error::{AppError, AppResult},
     models::{MailSendLogRecord, MailTemplateRecord},
-    services::mail_templates::{self as svc, SendMailReq, UpsertMailTemplateReq},
+    services::{
+        himalaya::{Himalaya, NO_ACCOUNTS},
+        mail_config::{self, MailAccountInput},
+        mail_templates::{self as svc, SendMailReq, UpsertMailTemplateReq},
+    },
     state::AppState,
 };
 
@@ -30,29 +35,52 @@ pub async fn update_template(
     Ok(Json(svc::update_template(&state.pool, &id, req).await?))
 }
 
-pub async fn delete_template(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<serde_json::Value>> {
+pub async fn delete_template(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     svc::delete_template(&state.pool, &id).await?;
-    Ok(Json(serde_json::json!({ "deleted": true })))
+    Ok(Json(json!({ "deleted": true })))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct AccountsQuery {
-    pub refresh: Option<String>,
+/// The accounts to send from. `available: false` comes with the `reason` mail cannot be used.
+pub async fn list_accounts() -> AppResult<Json<Value>> {
+    let h = client()?;
+    let reason = h.unavailable_reason().await;
+    Ok(Json(json!({
+        "accounts": h.account_list().unwrap_or_default(),
+        "available": reason.is_none(),
+        "reason": reason,
+    })))
 }
 
-pub async fn list_accounts(Query(q): Query<AccountsQuery>) -> AppResult<Json<serde_json::Value>> {
-    let refresh = q.refresh.as_deref().is_some_and(|v| !matches!(v, "" | "0" | "false"));
-    if !crate::services::amail::available() {
-        return Ok(Json(serde_json::json!({
-            "accounts": [], "fetched_at": null,
-            "available": false, "reason": crate::services::amail::MACOS_ONLY,
-        })));
+fn client() -> AppResult<Himalaya> {
+    Himalaya::local().map_err(AppError::BadRequest)
+}
+
+/// Settings > Mail accounts: what is installed and what the config file holds (never a password).
+pub async fn get_config() -> AppResult<Json<Value>> {
+    let h = client()?;
+    Ok(Json(json!({
+        "version": h.version().await.map(|v| v.to_string()),
+        "problem": h.unavailable_reason().await.filter(|r| r != NO_ACCOUNTS),
+        "config_path": h.config_path(),
+        "accounts": h.accounts().unwrap_or_default(),
+    })))
+}
+
+pub async fn put_account(Path(name): Path<String>, Json(req): Json<MailAccountInput>) -> AppResult<Json<Value>> {
+    mail_config::upsert(client()?.config_path(), name.trim(), &req).map_err(AppError::BadRequest)?;
+    get_config().await
+}
+
+pub async fn delete_account(Path(name): Path<String>) -> AppResult<Json<Value>> {
+    if !mail_config::remove(client()?.config_path(), &name).map_err(AppError::BadRequest)? {
+        return Err(AppError::NotFound(format!("Mail account '{name}' not found")));
     }
-    let mut out = svc::accounts(refresh).await?;
-    if let Some(o) = out.as_object_mut() {
-        o.insert("available".into(), serde_json::json!(true));
-    }
-    Ok(Json(out))
+    get_config().await
+}
+
+/// Signs in to the account's servers without sending anything.
+pub async fn check_account(Path(name): Path<String>) -> AppResult<Json<Value>> {
+    Ok(Json(client()?.check(&name).await.map_err(AppError::BadGateway)?))
 }
 
 pub async fn send_mail(State(state): State<AppState>, Json(req): Json<SendMailReq>) -> AppResult<Json<MailSendLogRecord>> {

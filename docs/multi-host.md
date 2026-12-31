@@ -218,10 +218,10 @@ detail when non-null. No picker; Android launches send no `host` (project defaul
 
 The server must `cargo build` and run on Linux:
 - Gate macOS-only code at runtime by `cfg!(target_os = "macos")` (or `#[cfg]` where it doesn't
-  compile): Apple Mail (`amail.rs`, `osascript`), macOS `security` keychain reads
+  compile): macOS `security` keychain reads
   (`agent_usage.rs`, `qwen.rs` — fall back to file/env), anything under `/Users/`.
 - Those features report `available: false, reason: "macOS only"` in their status/health endpoints,
-  and the web hides/labels them (Settings health list, Mail tab).
+  and the web hides/labels them (Settings health list).
 - Parakeet dictation and Obsidian/vault paths stay as they are if they compile; they are simply
   unconfigured on Linux.
 - `hc` exists for Linux (homelab runs it), so terminals work.
