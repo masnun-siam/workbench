@@ -1631,6 +1631,10 @@ export interface HermesStatus {
   configured_bin_override: string | null;
   version: string | null;
   running: boolean;
+  /** Workbench tools the running Hermes process loaded; null when idle or not connected. */
+  mcp_tools: number | null;
+  /** Why Hermes has no Workbench tools, from the last turn that needed them. */
+  mcp_error: string | null;
   port: number;
   last_sync_at: string | null;
   last_sync_error: string | null;

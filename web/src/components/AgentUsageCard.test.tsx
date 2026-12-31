@@ -63,7 +63,7 @@ const HERMES: HermesStatus = {
   bin_path: null,
   configured_bin_override: null,
   version: null,
-  running: false,
+  running: false, mcp_tools: null, mcp_error: null,
   port: 18642,
   last_sync_at: null,
   last_sync_error: null,
