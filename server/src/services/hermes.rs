@@ -2695,13 +2695,7 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
 
     // A new process has to list the tools again before it counts as connected.
     *state.hermes.mcp_tools.write().unwrap() = None;
-    let child = Command::new(&bin)
-        .args(["gateway", "run", "--replace"])
-        .env("HERMES_HOME", &home)
-        .env("API_SERVER_ENABLED", "true")
-        .env("API_SERVER_HOST", "127.0.0.1")
-        .env("API_SERVER_PORT", state.hermes.port.to_string())
-        .env("API_SERVER_KEY", &state.hermes.api_key)
+    let child = gateway_command(&bin, &home, state.hermes.port, &state.hermes.api_key)
         .stdin(Stdio::null())
         .stdout(stdout_cfg)
         .stderr(stderr_cfg)
@@ -2735,8 +2729,24 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
     )))
 }
 
-/// Reinstall that gives Hermes MCP support, on a Python version it supports (`<3.14`).
-pub const HERMES_INSTALL_CMD: &str = "uv tool install --force --python 3.13 --with aiohttp 'hermes-agent[mcp]'";
+/// The supervised `hermes gateway run`. `HOME` is isolated too: on every start Hermes rewrites
+/// `$HOME/.config/systemd/user/hermes-gateway.service` to its own `HERMES_HOME`, which would
+/// repoint the owner's personal gateway (Telegram, …) at Workbench's home.
+fn gateway_command(bin: &Path, home: &Path, port: u16, api_key: &str) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.args(["gateway", "run", "--replace"])
+        .env("HOME", home)
+        .env("HERMES_HOME", home)
+        .env("API_SERVER_ENABLED", "true")
+        .env("API_SERVER_HOST", "127.0.0.1")
+        .env("API_SERVER_PORT", port.to_string())
+        .env("API_SERVER_KEY", api_key);
+    cmd
+}
+
+/// Reinstall that gives Hermes MCP support, on a Python version it supports (`<3.14`). `messaging`
+/// brings `aiohttp` (its API server) and keeps a personal Telegram/Discord gateway working.
+pub const HERMES_INSTALL_CMD: &str = "uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'";
 
 /// Hermes connects to MCP servers before its API server answers `/health`, so the listing has
 /// normally arrived already; the wait only covers a slow connection.
@@ -3236,6 +3246,16 @@ mod tests {
             std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::fs::rename(&next, &python).unwrap();
             assert_eq!(has_mcp_package(&bin).await, want, "exit {code}");
+        }
+    }
+
+    /// Regression (2026-12-31): starting Hermes repointed the owner's own hermes-gateway unit.
+    #[test]
+    fn supervised_hermes_gets_an_isolated_home() {
+        let cmd = gateway_command(Path::new("/bin/hermes"), Path::new("/wb/hermes"), 1, "k");
+        for var in ["HOME", "HERMES_HOME"] {
+            let v = cmd.as_std().get_envs().find(|(k, _)| *k == var).and_then(|(_, v)| v);
+            assert_eq!(v, Some(std::ffi::OsStr::new("/wb/hermes")), "{var}");
         }
     }
 

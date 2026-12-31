@@ -26,7 +26,7 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - **Disabled**: `terminal`, `file`, `browser` (or any local shell/file-write toolsets) so local/code work still goes through `run_start` and outward actions stay audited and confirmation-gated through Workbench.
 - **Cross-chat persistent memory**: enabled by default under `~/.workbench/hermes/`. Expose a **View / Clear Hermes memory** control in Settings.
 - **No per-turn tool filtering** (removed 2026-12-31): Hermes gets every Workbench tool, minus the private-data tools without an opt-in. See "Tools and routing" in [mcp-frontdoor.md](mcp-frontdoor.md).
-- **Tools are required**: a turn fails with the reason when Hermes has not connected to `/mcp`. Hermes needs `uv tool install --force --python 3.13 --with aiohttp 'hermes-agent[mcp]'`.
+- **Tools are required**: a turn fails with the reason when Hermes has not connected to `/mcp`. Hermes needs `uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'`.
 - **Confirmation gating & `chat_id` binding**:
   - Hermes connects to Workbench's `/mcp` with `Authorization: Bearer <token if set>` and `X-Workbench-Client: frontdoor:hermes`.
   - Because `pipeline::redeem` blocks any client starting with `frontdoor:`, Hermes can never self-approve outward tokens.
