@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -49,6 +51,7 @@ impl AgentAdapter for ClaudeAdapter {
             argv.push("--session-id".into());
             argv.push(sid.into());
         }
+        question_hook_args(&mut argv, req.run_dir);
         model_effort_args(&mut argv, req.model, req.effort);
         argv.push(req.prompt.into());
         argv
@@ -62,11 +65,21 @@ impl AgentAdapter for ClaudeAdapter {
             "--permission-mode".into(),
             map_permission_mode(req.permission_mode).into(),
         ];
+        question_hook_args(&mut argv, req.run_dir);
         model_effort_args(&mut argv, req.model, req.effort);
         if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
             argv.push(p.into());
         }
         argv
+    }
+
+    async fn prepare_launch(&self, run_dir: &Path) -> anyhow::Result<()> {
+        write_question_plugin(run_dir)?;
+        // A question the previous terminal left open is gone with it.
+        match std::fs::remove_file(run_dir.join(QUESTION_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     async fn transcript_end(&self, engine: &str, cwd: &str, session_id: &str, host: Option<&HostCtx>) -> i64 {
@@ -107,6 +120,71 @@ impl AgentAdapter for ClaudeAdapter {
         };
         Ok(outcome_from_bytes(&buf, cursor, ctx.sent_prompt))
     }
+
+    async fn take_question(&self, ctx: &PollCtx<'_>) -> Option<PendingQuestion> {
+        if let Some(h) = ctx.host {
+            let path = format!("{}/{QUESTION_FILE}", hosts::remote_run_dir(&h.home, &ctx.run.id));
+            let script = "[ -f \"$1\" ] && cat \"$1\" && rm -f \"$1\"";
+            let out = hosts::remote_exec(&h.name, None, &["sh", "-c", script, "sh", &path], 20).await.ok()?;
+            return if out.ok() { question_from_hook(out.text().as_bytes()) } else { None };
+        }
+        take_question_file(&super::run_dir(&ctx.run.id)?)
+    }
+}
+
+/// Claude Code (2.1.358+) writes an AskUserQuestion to its transcript only once it is answered,
+/// so a run also loads a small plugin whose PreToolUse hook drops the question in the run dir.
+/// (A plugin, not `--settings`: cc-profile refuses that flag for profiles with an endpoint.)
+const QUESTION_PLUGIN_DIR: &str = "claude-plugin";
+const QUESTION_FILE: &str = "question.json";
+
+fn question_hook_args(argv: &mut Vec<String>, run_dir: Option<&Path>) {
+    if let Some(dir) = run_dir {
+        argv.extend(["--plugin-dir".into(), dir.join(QUESTION_PLUGIN_DIR).to_string_lossy().into_owned()]);
+    }
+}
+
+fn write_question_plugin(run_dir: &Path) -> anyhow::Result<()> {
+    let root = run_dir.join(QUESTION_PLUGIN_DIR);
+    std::fs::create_dir_all(root.join(".claude-plugin"))?;
+    std::fs::create_dir_all(root.join("hooks"))?;
+    let manifest = json!({
+        "name": "workbench-run",
+        "version": "1.0.0",
+        "description": "Shows this run's open questions in Workbench",
+    });
+    // Relative to the plugin, so the copy on another machine works unchanged. Written aside and
+    // renamed: Workbench never reads half a question. Never fails, so it cannot block the tool.
+    let command = format!(
+        "d=\"${{CLAUDE_PLUGIN_ROOT}}/..\"; cat > \"$d/{QUESTION_FILE}.tmp\" && mv -f \"$d/{QUESTION_FILE}.tmp\" \"$d/{QUESTION_FILE}\" || true"
+    );
+    let hooks = json!({ "hooks": { "PreToolUse": [{
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": command, "timeout": 5 }],
+    }] } });
+    std::fs::write(root.join(".claude-plugin/plugin.json"), manifest.to_string())?;
+    std::fs::write(root.join("hooks/hooks.json"), hooks.to_string())?;
+    Ok(())
+}
+
+fn take_question_file(run_dir: &Path) -> Option<PendingQuestion> {
+    let path = run_dir.join(QUESTION_FILE);
+    let bytes = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    question_from_hook(&bytes)
+}
+
+/// The question in a PreToolUse hook's input, tagged with the tool call that will answer it.
+fn question_from_hook(bytes: &[u8]) -> Option<PendingQuestion> {
+    let val: Value = serde_json::from_slice(bytes).ok()?;
+    if val.get("tool_name").and_then(Value::as_str) != Some("AskUserQuestion") {
+        return None;
+    }
+    let mut pq = extract_ask_user_question(val.get("tool_input")?)?;
+    if let (Some(Value::Object(raw)), Some(id)) = (pq.raw.as_mut(), val.get("tool_use_id")) {
+        raw.insert("_tool_use_id".to_string(), id.clone());
+    }
+    Some(pq)
 }
 
 /// Most bytes read from a remote transcript per poll.
@@ -488,6 +566,39 @@ mod tests {
         let q = crate::services::adapters::get("qwen").unwrap();
         assert!(q.poll(&ctx).await.unwrap().is_none());
         assert_eq!(q.transcript_end("qwen", repo, "s", Some(&host)).await, 0);
+    }
+
+    /// Runs the hook command the way Claude Code does and reads the question back, once.
+    #[tokio::test]
+    async fn question_hook_hands_over_the_open_question() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("it's a run");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(QUESTION_FILE), "stale").unwrap();
+        ClaudeAdapter.prepare_launch(&dir).await.unwrap();
+        assert!(!dir.join(QUESTION_FILE).exists());
+
+        let argv = ClaudeAdapter.launch_argv(&LaunchReq { prompt: "hi", permission_mode: "plan", cwd: "/w", model: None, effort: None, session_id: None, run_dir: Some(&dir) });
+        let root = dir.join(QUESTION_PLUGIN_DIR);
+        assert_eq!(argv, ["claude", "--permission-mode", "plan", "--plugin-dir", root.to_str().unwrap(), "hi"]);
+
+        let hooks: Value = serde_json::from_slice(&std::fs::read(root.join("hooks/hooks.json")).unwrap()).unwrap();
+        let hook = &hooks["hooks"]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "AskUserQuestion");
+        let input = r#"{"tool_name":"AskUserQuestion","tool_use_id":"tu_1","tool_input":{"questions":[{"question":"Tea?","options":[{"label":"Yes"},{"label":"No"}]},{"question":"Milk?","options":[]}]}}"#;
+        std::fs::write(tmp.path().join("in.json"), input).unwrap();
+        let ok = std::process::Command::new("sh")
+            .args(["-c", hook["hooks"][0]["command"].as_str().unwrap()])
+            .env("CLAUDE_PLUGIN_ROOT", &root)
+            .stdin(std::fs::File::open(tmp.path().join("in.json")).unwrap())
+            .status()
+            .unwrap();
+        assert!(ok.success());
+
+        let pq = take_question_file(&dir).unwrap();
+        assert_eq!((pq.question.as_str(), pq.options.len(), pq.questions.len()), ("Tea?", 2, 2));
+        assert_eq!(pq.raw.unwrap()["_tool_use_id"], "tu_1");
+        assert!(take_question_file(&dir).is_none());
     }
 
     #[test]

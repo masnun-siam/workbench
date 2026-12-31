@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, Check, ChevronRight, Copy, ImagePlus, Loader2, RotateCcw, Send, ShieldQuestion, Sparkles, Square, Terminal, X } from "lucide-react";
 import { api, withAuthQuery } from "../api";
 import { onFrontdoorPrompt, takeFrontdoorPrompt } from "../lib/quickNoteDraft";
-import type { Confirmation, FrontdoorAttachment, FrontdoorEngine, FrontdoorModel, RunEventRecord, RunRecord } from "../types";
+import type { Confirmation, FrontdoorAttachment, FrontdoorEngine, FrontdoorModel, HermesStatus, RunEventRecord, RunRecord } from "../types";
 import { MarkdownContent } from "./MarkdownContent";
 import { DictateButton, DictationBanner, useDictationInput } from "./DictationControls";
 import { parseToolResult, ToolResultImages, type ToolResultImage } from "./RunTranscript";
@@ -292,6 +292,12 @@ interface Props {
   onSwitchEngine?: (e: FrontdoorEngine) => void;
 }
 
+/** Setup banner only when Hermes can't run: binary missing, or no provider key and no active custom endpoint. */
+export function hermesNeedsSetup(engine: FrontdoorEngine, status: HermesStatus | undefined): boolean {
+  if (engine !== "hermes" || !status) return false;
+  return !status.installed || (!status.providers.some((p) => p.configured) && !status.custom.active);
+}
+
 export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onChanged, autoFocus, focusTick, hint, onBusyChange, engine, model, onOpenSettings, onSwitchEngine }: Props) {
   const qc = useQueryClient();
   const [events, setEvents] = useState<RunEventRecord[]>([]);
@@ -446,10 +452,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
     );
   }, [slashQuery, recipes]);
 
-  const hermesNeedsSetup =
-    effectiveEngine === "hermes" &&
-    hermesStatus != null &&
-    (!hermesStatus.installed || !hermesStatus.providers.some((p) => p.configured));
+  const showHermesSetup = hermesNeedsSetup(effectiveEngine, hermesStatus);
 
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
@@ -630,7 +633,7 @@ export function FrontdoorChat({ chatId, onChatCreated, getContext, onLink, onCha
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={scrollerRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
-        {hermesNeedsSetup && (
+        {showHermesSetup && (
           <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-caption text-warning space-y-2">
             <div className="font-medium text-warning">
               {!hermesStatus?.installed

@@ -203,6 +203,11 @@ pub trait AgentAdapter: Send + Sync {
     /// Reads transcript entries past `ctx.cursor`. `None`: nothing to do yet (no session
     /// found, no file).
     async fn poll(&self, ctx: &PollCtx<'_>) -> anyhow::Result<Option<PollOutcome>>;
+    /// Takes a question the agent asked outside its transcript (each one is returned once).
+    /// `ctx.cursor` is unused. `None`: no such question, or the transcript carries them all.
+    async fn take_question(&self, _ctx: &PollCtx<'_>) -> Option<PendingQuestion> {
+        None
+    }
 }
 
 static CLAUDE: claude::ClaudeAdapter = claude::ClaudeAdapter;

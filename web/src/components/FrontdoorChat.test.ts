@@ -1,6 +1,54 @@
 import { describe, expect, it } from "vitest";
 import { humanizeToolName } from "../lib/humanizeToolName";
-import { parseWorkbenchActions } from "./FrontdoorChat";
+import { parseWorkbenchActions, hermesNeedsSetup } from "./FrontdoorChat";
+import type { HermesStatus } from "../types";
+
+describe("hermesNeedsSetup", () => {
+  const status = (over: Partial<HermesStatus> = {}): HermesStatus => ({
+    installed: true,
+    bin_path: "/usr/bin/hermes",
+    configured_bin_override: null,
+    version: null,
+    running: false,
+    port: 18642,
+    last_sync_at: null,
+    last_sync_error: null,
+    primary: null,
+    fallbacks: [],
+    providers: [{ provider: "openrouter", label: "OpenRouter", configured: false, source: "none", masked: "" }],
+    paid_enabled: false,
+    monthly_spend_usd: 0,
+    monthly_budget_usd: 0,
+    daily_spend_usd: 0,
+    daily_budget_usd: 0,
+    tokenharbor: { configured: false, plan_name: null, plan_used_pct: null, plan_exhausted: false, free_used_pct: null, free_exhausted: false, free_disabled: false, reset_at: null, free_cooldown_until: null, pass_cooldown_until: null },
+    tokenharbor_enabled: false,
+    allow_gemini_pro: false,
+    custom: { enabled: false, active: false, base_url: null, model: null, key_configured: false, warning: null },
+    ...over,
+  });
+
+  it("shows setup when no provider key and no active custom endpoint", () => {
+    expect(hermesNeedsSetup("hermes", status())).toBe(true);
+  });
+
+  it("hides setup when an active custom endpoint replaces the free chain", () => {
+    expect(hermesNeedsSetup("hermes", status({ custom: { enabled: true, active: true, base_url: "http://localhost:8080/v1", model: "muse", key_configured: true, warning: null } }))).toBe(false);
+  });
+
+  it("hides setup when a provider key is configured", () => {
+    expect(hermesNeedsSetup("hermes", status({ providers: [{ provider: "groq", label: "Groq", configured: true, source: "config", masked: "•••" }] }))).toBe(false);
+  });
+
+  it("shows setup when the binary is missing, even with a custom endpoint", () => {
+    expect(hermesNeedsSetup("hermes", status({ installed: false, custom: { enabled: true, active: true, base_url: "http://localhost:8080/v1", model: "muse", key_configured: true, warning: null } }))).toBe(true);
+  });
+
+  it("never shows setup for Claude or unknown status", () => {
+    expect(hermesNeedsSetup("claude", status())).toBe(false);
+    expect(hermesNeedsSetup("hermes", undefined)).toBe(false);
+  });
+});
 
 describe("humanizeToolName", () => {
   it("drops the mcp prefix and spells the name out", () => {

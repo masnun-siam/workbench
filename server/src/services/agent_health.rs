@@ -176,7 +176,8 @@ fn describe_reqwest_error(err: &reqwest::Error) -> String {
 ///   the optional Bearer token and treat 401/403 as unhealthy (invalid/missing key) and 5xx as
 ///   unhealthy. 2xx, 404 and 405 are treated as reachable.
 /// - When `check_auth` is `false` (cloud agent APIs probed without user credentials), we send
-///   `HEAD` and treat any non-5xx HTTP response as reachable.
+///   `HEAD` and treat any non-5xx HTTP response as reachable. A server that does not implement
+///   `HEAD` (405/501, e.g. a local Python gateway) is asked again with `GET`.
 async fn probe_http(
     client: &reqwest::Client,
     url: &str,
@@ -184,12 +185,18 @@ async fn probe_http(
     check_auth: bool,
 ) -> ProbeOutcome {
     let start = Instant::now();
-    let mut req = if check_auth { client.get(url) } else { client.head(url) };
-    req = req.header("user-agent", "workbench-healthcheck");
-    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
-        req = req.bearer_auth(key.trim());
+    let send = |method: reqwest::Method| {
+        let mut req = client.request(method, url).header("user-agent", "workbench-healthcheck");
+        if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+            req = req.bearer_auth(key.trim());
+        }
+        req.send()
+    };
+    let mut result = send(if check_auth { reqwest::Method::GET } else { reqwest::Method::HEAD }).await;
+    if !check_auth && result.as_ref().is_ok_and(|r| matches!(r.status().as_u16(), 405 | 501)) {
+        result = send(reqwest::Method::GET).await;
     }
-    match req.send().await {
+    match result {
         Ok(resp) => {
             let latency_ms = start.elapsed().as_millis() as u64;
             let status = resp.status();
@@ -452,6 +459,19 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn probe_http_retries_with_get_when_head_is_unsupported() {
+        let no_head = || get(|| async { StatusCode::OK }).head(|| async { StatusCode::NOT_IMPLEMENTED });
+        let down = || get(|| async { StatusCode::SERVICE_UNAVAILABLE }).head(|| async { StatusCode::NOT_IMPLEMENTED });
+        let base = spawn_mock(Router::new().route("/up", no_head()).route("/down", down())).await;
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().unwrap();
+
+        assert!(probe_http(&client, &format!("{base}/up"), None, false).await.ok);
+        let down = probe_http(&client, &format!("{base}/down"), None, false).await;
+        assert!(!down.ok);
+        assert!(down.reason.unwrap().contains("503"));
     }
 
     #[tokio::test]
