@@ -401,6 +401,58 @@ pub async fn hermes_update_config(
     Ok(Json(hermes::sync_models(&state).await?))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateHermesCustomReq {
+    pub enabled: Option<bool>,
+    /// Empty string clears it.
+    pub base_url: Option<String>,
+    /// Empty string clears it.
+    pub model: Option<String>,
+    /// Absent: keep the stored key. Empty string: remove it.
+    pub api_key: Option<String>,
+}
+
+pub async fn hermes_update_custom(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateHermesCustomReq>,
+) -> AppResult<Json<hermes::HermesStatus>> {
+    let mut cfg = state.config.frontdoor_custom_config();
+    if let Some(enabled) = req.enabled {
+        cfg.enabled = Some(enabled);
+    }
+    if let Some(url) = req.base_url {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            cfg.base_url = None;
+        } else {
+            hermes::normalize_custom_base_url(trimmed)
+                .ok_or_else(|| AppError::BadRequest("base_url must start with http:// or https://".to_string()))?;
+            cfg.base_url = Some(trimmed.to_string());
+        }
+    }
+    if let Some(model) = req.model {
+        let m = model.trim();
+        cfg.model = (!m.is_empty()).then(|| m.to_string());
+    }
+    state.config.write_frontdoor_custom_config(cfg).map_err(AppError::Internal)?;
+    if let Some(key) = req.api_key {
+        state.config.write_frontdoor_api_key("custom", Some(&key)).map_err(AppError::Internal)?;
+    }
+    Ok(Json(hermes::sync_models(&state).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CustomModelsQuery {
+    pub base_url: Option<String>,
+}
+
+pub async fn hermes_custom_models(
+    State(state): State<AppState>,
+    Query(q): Query<CustomModelsQuery>,
+) -> AppResult<Json<Vec<String>>> {
+    Ok(Json(hermes::fetch_custom_models(&state, q.base_url.as_deref()).await?))
+}
+
 pub async fn hermes_get_memory(State(state): State<AppState>) -> AppResult<Json<hermes::HermesMemory>> {
     Ok(Json(hermes::read_memory(&state)))
 }

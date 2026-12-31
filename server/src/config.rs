@@ -61,6 +61,18 @@ pub struct TokenHarborConfig {
     pub strong_models: Vec<String>,
 }
 
+/// Custom OpenAI-compatible endpoint that replaces the whole Hermes model chain.
+/// The API key lives in `frontdoor_api_keys["custom"]`, not here.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FrontdoorCustomConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FileConfig {
     pub auth_token: Option<String>,
@@ -77,6 +89,8 @@ pub struct FileConfig {
     pub frontdoor_paid: Option<FrontdoorPaidConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokenharbor: Option<TokenHarborConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontdoor_custom: Option<FrontdoorCustomConfig>,
     /// Allow free-tier Google Gemini Pro (`strong`) in the free lineup (default: false).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frontdoor_allow_gemini_pro: bool,
@@ -333,6 +347,16 @@ impl AppConfig {
         self.read_file_config().tokenharbor.unwrap_or_default()
     }
 
+    pub fn frontdoor_custom_config(&self) -> FrontdoorCustomConfig {
+        self.read_file_config().frontdoor_custom.unwrap_or_default()
+    }
+
+    pub fn write_frontdoor_custom_config(&self, cfg: FrontdoorCustomConfig) -> anyhow::Result<()> {
+        let mut file = self.read_file_config();
+        file.frontdoor_custom = Some(cfg);
+        self.write_file_config(&file)
+    }
+
     pub fn frontdoor_allow_gemini_pro(&self) -> bool {
         self.read_file_config().frontdoor_allow_gemini_pro
     }
@@ -391,6 +415,7 @@ impl AppConfig {
             "groq" => &["GROQ_API_KEY"],
             "cerebras" => &["CEREBRAS_API_KEY"],
             "tokenharbor" => &["TOKENHARBOR_API_KEY"],
+            "custom" => &["WORKBENCH_FRONTDOOR_CUSTOM_API_KEY"],
             _ => &[],
         };
         for var in env_candidates {

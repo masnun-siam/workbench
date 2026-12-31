@@ -77,6 +77,7 @@ const HERMES: HermesStatus = {
   daily_budget_usd: 0.5,
   tokenharbor_enabled: true,
   allow_gemini_pro: false,
+  custom: { enabled: false, active: false, base_url: null, model: null, key_configured: false, warning: null },
   tokenharbor: {
     configured: true,
     plan_name: "Pro",

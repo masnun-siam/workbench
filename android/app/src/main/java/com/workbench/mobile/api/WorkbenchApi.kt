@@ -125,7 +125,8 @@ data class WorkbenchSettings(
     @SerialName("vault_rag_ollama_url") val vaultRagOllamaUrl: String = "http://127.0.0.1:11434",
     @SerialName("vault_rag_exclude") val vaultRagExclude: List<String> = emptyList(),
     @SerialName("vault_rag_hermes") val vaultRagHermes: Boolean = false,
-    @SerialName("mail_hermes") val mailHermes: Boolean = false
+    @SerialName("mail_hermes") val mailHermes: Boolean = false,
+    @SerialName("disabled_agents") val disabledAgents: List<String> = emptyList()
 )
 
 @Serializable
@@ -837,9 +838,20 @@ data class ConfirmationRecord(
 data class HermesProviderLite(val provider: String = "", val configured: Boolean = false)
 
 @Serializable
+data class HermesCustomLite(
+    val enabled: Boolean = false,
+    val active: Boolean = false,
+    @SerialName("base_url") val baseUrl: String? = null,
+    val model: String? = null,
+    @SerialName("key_configured") val keyConfigured: Boolean = false,
+    val warning: String? = null
+)
+
+@Serializable
 data class HermesStatusLite(
     val installed: Boolean = false,
-    val providers: List<HermesProviderLite> = emptyList()
+    val providers: List<HermesProviderLite> = emptyList(),
+    val custom: HermesCustomLite = HermesCustomLite()
 )
 
 @Serializable
@@ -1717,7 +1729,7 @@ class WorkbenchApi(
         }.toString()
         return post("/api/coordinator-runs/${enc(repoDir)}/${enc(id)}/resume", payload)
     }
-    suspend fun listAgents(): List<AgentInfo> = get("/api/agents")
+    suspend fun listAgents(all: Boolean = false): List<AgentInfo> = get("/api/agents${if (all) "?all=1" else ""}")
 
     suspend fun updateCoordinatorSettings(repoDir: String, id: String, patch: JsonObject): CoordinatorActionResponse =
         coordinatorControl(repoDir, id, "settings", patch)
@@ -2017,6 +2029,24 @@ class WorkbenchApi(
         rawRequest("POST", "/api/mcp/confirmations/batch", payload)
     }
     suspend fun hermesStatus(): HermesStatusLite = get("/api/frontdoor/hermes/status")
+    suspend fun hermesUpdateCustom(
+        enabled: Boolean,
+        baseUrl: String,
+        model: String,
+        apiKey: String? = null
+    ): HermesStatusLite {
+        val payload = buildJsonObject {
+            put("enabled", enabled)
+            put("base_url", baseUrl)
+            put("model", model)
+            if (!apiKey.isNullOrBlank()) put("api_key", apiKey)
+        }.toString()
+        return put("/api/frontdoor/hermes/custom", payload)
+    }
+    suspend fun hermesCustomModels(baseUrl: String? = null): List<String> {
+        val suffix = if (!baseUrl.isNullOrBlank()) "?base_url=${java.net.URLEncoder.encode(baseUrl, "UTF-8")}" else ""
+        return get("/api/frontdoor/hermes/custom/models$suffix")
+    }
     suspend fun hermesSkills(): List<HermesSkillEntry> = get("/api/frontdoor/hermes/skills")
 
     // ---- Quick Notes ----

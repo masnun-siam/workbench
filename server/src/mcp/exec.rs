@@ -259,7 +259,7 @@ pub async fn dispatch(state: &AppState, name: &str, args: &Value) -> R {
             "github_viewer": js(prs::github_viewer().await).unwrap_or_else(|e| json!({ "error": e })),
             "pinned_actions": js(projects::list_pinned_actions(State(state.clone())).await)?,
             "agent_usage": crate::services::agent_usage::get(false).await,
-            "agents": crate::services::adapters::infos(),
+            "agents": crate::services::adapters::infos(&crate::db::get_settings(&state.pool).await.map(|s| s.disabled_agents).unwrap_or_default()),
             "machines": machines_summary(state, args.get("refresh_machines").and_then(Value::as_bool).unwrap_or(false)).await?,
         }),
         // ---- local ----

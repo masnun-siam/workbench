@@ -41,14 +41,16 @@ const MODEL_HINT = "Auto: picks by task";
 export function EngineToggle({
   engine,
   onChange,
+  hideClaude = false,
 }: {
   engine: FrontdoorEngine;
   onChange: (e: FrontdoorEngine) => void;
+  hideClaude?: boolean;
 }) {
   return (
     <SegmentedControl
       label="Engine"
-      options={ENGINE_OPTIONS}
+      options={hideClaude ? ENGINE_OPTIONS.filter((o) => o.value !== "claude") : ENGINE_OPTIONS}
       value={engine}
       onChange={(v) => {
         const e: FrontdoorEngine = v === "claude" ? "claude" : "hermes";

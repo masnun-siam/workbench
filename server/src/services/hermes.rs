@@ -328,6 +328,7 @@ pub struct HermesStatus {
     pub tokenharbor: TokenHarborStatus,
     pub tokenharbor_enabled: bool,
     pub allow_gemini_pro: bool,
+    pub custom: CustomEndpointStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -464,6 +465,108 @@ pub fn has_any_provider_key(state: &AppState) -> bool {
     PROVIDER_DEFS
         .iter()
         .any(|(id, _)| state.config.resolve_frontdoor_api_key(id).0.is_some())
+        || custom_entry(state).is_some()
+}
+
+/// Normalises a custom endpoint base URL: trims, drops trailing slashes, appends `/v1` when
+/// the path does not already end in `/v1`. Returns `None` for non-http(s) input.
+pub fn normalize_custom_base_url(raw: &str) -> Option<String> {
+    let u = raw.trim().trim_end_matches('/').to_string();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return None;
+    }
+    Some(if u.ends_with("/v1") { u } else { format!("{u}/v1") })
+}
+
+/// The single chain entry of an enabled, complete custom endpoint; `None` when disabled or
+/// incomplete (no base URL / no model). Keyless local endpoints are fine.
+pub fn custom_entry(state: &AppState) -> Option<ChainEntry> {
+    let cfg = state.config.frontdoor_custom_config();
+    if cfg.enabled != Some(true) {
+        return None;
+    }
+    let base_url = normalize_custom_base_url(cfg.base_url.as_deref().unwrap_or(""))?;
+    let model = cfg.model.as_deref().map(str::trim).filter(|s| !s.is_empty())?.to_string();
+    Some(ChainEntry {
+        provider: "custom".into(),
+        hermes_provider: "custom".into(),
+        model,
+        tier: ModelTier::Balanced,
+        is_paid: false,
+        price_in_per_m: None,
+        price_out_per_m: None,
+        base_url: Some(base_url),
+        context_length: None,
+        stats: None,
+        covered: false,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CustomEndpointStatus {
+    pub enabled: bool,
+    pub active: bool,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub key_configured: bool,
+    /// Set when enabled but incomplete (missing base URL or model): the free chain still runs.
+    pub warning: Option<String>,
+}
+
+pub fn custom_status(state: &AppState) -> CustomEndpointStatus {
+    let cfg = state.config.frontdoor_custom_config();
+    let enabled = cfg.enabled == Some(true);
+    let base_url = cfg.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let model = cfg.model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let warning = if enabled && (base_url.is_none() || model.is_none()) {
+        Some("Custom endpoint is enabled but incomplete (base URL and model are required); using the free-model chain".to_string())
+    } else {
+        None
+    };
+    CustomEndpointStatus {
+        active: custom_entry(state).is_some(),
+        enabled,
+        base_url,
+        model,
+        key_configured: state.config.resolve_frontdoor_api_key("custom").0.is_some(),
+        warning,
+    }
+}
+
+/// Fetches model ids from a custom endpoint's `GET {base_url}/models` (server-side, key never
+/// leaves the daemon). Uses the saved config when `base_url` is not given.
+pub async fn fetch_custom_models(state: &AppState, base_url: Option<&str>) -> AppResult<Vec<String>> {
+    let raw = base_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| state.config.frontdoor_custom_config().base_url.clone());
+    let Some(raw) = raw else {
+        return Err(AppError::BadRequest("No custom endpoint base URL configured".into()));
+    };
+    let base = normalize_custom_base_url(&raw)
+        .ok_or_else(|| AppError::BadRequest("base_url must start with http:// or https://".to_string()))?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| AppError::Internal(e.into()))?;
+    let mut req = client.get(format!("{base}/models"));
+    if let (Some(key), _) = state.config.resolve_frontdoor_api_key("custom") {
+        req = req.bearer_auth(key);
+    }
+    let resp = req.send().await.map_err(|e| AppError::BadRequest(format!("Could not reach {base}/models: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(AppError::BadRequest(format!("{base}/models returned HTTP {}", resp.status())));
+    }
+    let v: Value = resp.json().await.map_err(|e| AppError::BadRequest(format!("Invalid JSON from {base}/models: {e}")))?;
+    let mut ids: Vec<String> = v
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|m| m.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)).collect())
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,6 +1527,9 @@ fn collect_api_keys(state: &AppState) -> HashMap<String, String> {
             map.insert((*id).to_string(), k);
         }
     }
+    if let (Some(k), _) = state.config.resolve_frontdoor_api_key("custom") {
+        map.insert("custom".to_string(), k);
+    }
     map
 }
 
@@ -2062,6 +2168,12 @@ pub async fn prepare_turn_config(
     reasoning_effort: &str,
     exclude: &HashSet<(String, String)>,
 ) -> AppResult<Vec<ChainEntry>> {
+    // A complete custom endpoint replaces the whole chain: one entry, no gates, no fallback.
+    if let Some(entry) = custom_entry(state) {
+        write_hermes_config_yaml(state, std::slice::from_ref(&entry), Some(reasoning_effort))
+            .map_err(AppError::Internal)?;
+        return Ok(vec![entry]);
+    }
     let pool_chain = state.hermes.snapshot.read().unwrap().chain.clone();
     if pool_chain.is_empty() {
         return Ok(Vec::new());
@@ -2420,7 +2532,11 @@ async fn build_pool_chain(state: &AppState, keys: &HashMap<String, String>) -> (
 /// Refreshes the free-model chain, writes isolated `HERMES_HOME` config, and reloads Hermes when idle.
 pub async fn sync_models(state: &AppState) -> AppResult<HermesStatus> {
     let keys = collect_api_keys(state);
-    let (chain, sync_err) = build_pool_chain(state, &keys).await;
+    let (chain, sync_err) = if let Some(entry) = custom_entry(state) {
+        (vec![entry], None)
+    } else {
+        build_pool_chain(state, &keys).await
+    };
     let version = if let Some(bin) = state.config.resolve_hermes_bin() {
         probe_version(&bin).await
     } else {
@@ -2514,7 +2630,7 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
     }
 
     // Make sure config.yaml + .env exist before spawning.
-    let chain_empty = state.hermes.snapshot.read().unwrap().chain.is_empty();
+    let chain_empty = state.hermes.snapshot.read().unwrap().chain.is_empty() && custom_entry(state).is_none();
     if chain_empty {
         let keys = collect_api_keys(state);
         let (chain, _) = build_pool_chain(state, &keys).await;
@@ -2525,6 +2641,9 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
         let mut snap = state.hermes.snapshot.write().unwrap();
         snap.chain = chain;
         snap.last_sync_at = Some(Utc::now().to_rfc3339());
+    } else if let Some(entry) = custom_entry(state) {
+        write_hermes_files(state, std::slice::from_ref(&entry), Some("none")).map_err(AppError::Internal)?;
+        state.hermes.snapshot.write().unwrap().chain = vec![entry];
     } else {
         let chain = state.hermes.snapshot.read().unwrap().chain.clone();
         let stats = load_model_stats(&state.pool).await;
@@ -2623,8 +2742,12 @@ pub async fn status(state: &AppState) -> HermesStatus {
     let (gates, budget) = current_gates(state).await;
     let th_configured = state.config.resolve_frontdoor_api_key("tokenharbor").0.is_some();
     let th = th_status(&state.hermes.th.read().unwrap(), th_configured, Utc::now());
-    let ranked: Vec<ChainEntry> = build_turn_chain_with_budget(&snap.chain, ModelTier::Balanced, &stats, &HashSet::new(), gates)
-        .into_iter()
+    let ranked: Vec<ChainEntry> = if let Some(entry) = custom_entry(state) {
+        vec![entry]
+    } else {
+        build_turn_chain_with_budget(&snap.chain, ModelTier::Balanced, &stats, &HashSet::new(), gates)
+    }
+    .into_iter()
         .map(|mut entry| {
             entry.stats = stats.get(&(entry.provider.clone(), entry.model.clone())).cloned();
             entry
@@ -2658,6 +2781,7 @@ pub async fn status(state: &AppState) -> HermesStatus {
         tokenharbor: th,
         tokenharbor_enabled: state.config.tokenharbor_config().enabled != Some(false),
         allow_gemini_pro: state.config.frontdoor_allow_gemini_pro(),
+        custom: custom_status(state),
     }
 }
 
@@ -2926,6 +3050,15 @@ pub fn build_run_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_custom_base_url_appends_v1_only_when_missing() {
+        assert_eq!(normalize_custom_base_url("https://api.example.com"), Some("https://api.example.com/v1".into()));
+        assert_eq!(normalize_custom_base_url("https://api.example.com/v1/"), Some("https://api.example.com/v1".into()));
+        assert_eq!(normalize_custom_base_url("http://127.0.0.1:11434"), Some("http://127.0.0.1:11434/v1".into()));
+        assert_eq!(normalize_custom_base_url("ftp://x"), None);
+        assert_eq!(normalize_custom_base_url("  "), None);
+    }
 
     #[test]
     fn filter_openrouter_rejects_paid_short_context_and_no_tools() {

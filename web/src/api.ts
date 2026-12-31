@@ -20,6 +20,7 @@ import type {
   FrontdoorEngine,
   FrontdoorModel,
   HermesConfigUpdate,
+  HermesCustomUpdate,
   HermesMemory,
   HermesSkillEntry,
   HermesStatus,
@@ -230,7 +231,7 @@ export const api = {
   connectionInfo: () => req<ConnectionInfo>("/api/connection-info"),
   getSettings: () => req<WorkbenchSettings>("/api/settings"),
   jevUsage: () => req<JevUsage>("/api/jev/usage"),
-  listAgents: () => req<AgentInfo[]>("/api/agents"),
+  listAgents: (all = false) => req<AgentInfo[]>(`/api/agents${all ? "?all=1" : ""}`),
   engineModels: (engine: string, refresh = false) =>
     req<EngineModelsResponse>(`/api/engines/${encodeURIComponent(engine)}/models${refresh ? "?refresh=1" : ""}`),
   agentHealth: (engine?: string, model?: string) => {
@@ -470,6 +471,10 @@ export const api = {
     req<HermesStatus>("/api/frontdoor/hermes/keys", { method: "PUT", body: JSON.stringify(body) }),
   hermesUpdateConfig: (body: HermesConfigUpdate) =>
     req<HermesStatus>("/api/frontdoor/hermes/config", { method: "PUT", body: JSON.stringify(body) }),
+  hermesUpdateCustom: (body: HermesCustomUpdate) =>
+    req<HermesStatus>("/api/frontdoor/hermes/custom", { method: "PUT", body: JSON.stringify(body) }),
+  hermesCustomModels: (baseUrl?: string) =>
+    req<string[]>(`/api/frontdoor/hermes/custom/models${baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : ""}`),
   hermesGetMemory: () => req<HermesMemory>("/api/frontdoor/hermes/memory"),
   hermesUpdateMemory: (body: { memory_md?: string; user_md?: string; soul_md?: string }) =>
     req<HermesMemory>("/api/frontdoor/hermes/memory", { method: "PUT", body: JSON.stringify(body) }),

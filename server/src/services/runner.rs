@@ -174,6 +174,10 @@ impl RunManager {
         // The run's own choice, else the Settings default of its engine (resolved at every
         // launch and resume, never frozen into the run).
         let settings = crate::db::get_settings(&self.pool).await.unwrap_or_default();
+        // A disabled agent blocks only a fresh launch; resuming an existing run still works.
+        if run.started_at.is_none() && !settings.agent_enabled(&run.engine) {
+            anyhow::bail!("Agent '{}' is disabled in Settings", run.engine);
+        }
         let (model, effort) = adapters::effective_choice(&settings, &run.engine, run.model.as_deref(), run.effort.as_deref());
         let run_dir = adapters::run_dir(&run.id);
         let host = self.launch_host(&run).await?;

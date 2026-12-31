@@ -242,6 +242,7 @@ fun AskScreen(
     var escalating by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showEngine by remember { mutableStateOf(false) }
+    var claudeDisabled by remember { mutableStateOf(false) }
     var hermesStatus by remember { mutableStateOf<HermesStatusLite?>(null) }
     var recipes by remember { mutableStateOf(AskChatLogic.BUILTIN_RECIPES) }
     var batchActing by remember { mutableStateOf(false) }
@@ -323,6 +324,7 @@ fun AskScreen(
 
     LaunchedEffect(api.baseUrl) {
         loadChats()
+        runCatching { api.getSettings() }.onSuccess { claudeDisabled = it.disabledAgents.contains("claude") }
         runCatching { api.hermesSkills() }.onSuccess { list ->
             recipes = AskChatLogic.recipesWithSkills(list.map { it.name to it.description })
         }
@@ -717,7 +719,8 @@ fun AskScreen(
             containerColor = Zinc900
         ) {
             EngineSheet(
-                current = effectiveEngine,
+                current = if (claudeDisabled && effectiveEngine == "claude" && activeChatId == null) "hermes" else effectiveEngine,
+                claudeDisabled = claudeDisabled,
                 model = model,
                 chatLocked = activeChatId != null,
                 onPick = { e ->
@@ -1574,6 +1577,7 @@ private fun EngineSheet(
     current: String,
     model: String,
     chatLocked: Boolean,
+    claudeDisabled: Boolean = false,
     onPick: (String) -> Unit,
     onModel: (String) -> Unit,
     onDone: () -> Unit
@@ -1583,7 +1587,9 @@ private fun EngineSheet(
         if (chatLocked) Text("A chat keeps its engine. Picking the other one starts a new chat.", color = Zinc400, fontSize = WbType.Body)
         Spacer(Modifier.height(WbSpace.xs))
         EngineOption("Hermes", "Free models, picked for speed. Good for everyday questions.", Emerald400, current == "hermes") { onPick("hermes") }
-        EngineOption("Claude", "Stronger reasoning for harder asks. Uses your Claude plan.", Amber400, current == "claude") { onPick("claude") }
+        if (!claudeDisabled) {
+            EngineOption("Claude", "Stronger reasoning for harder asks. Uses your Claude plan.", Amber400, current == "claude") { onPick("claude") }
+        }
         if (current == "claude") {
             Spacer(Modifier.height(WbSpace.sm))
             Text("Claude model", color = Zinc400, fontSize = WbType.Body)

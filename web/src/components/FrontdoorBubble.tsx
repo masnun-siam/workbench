@@ -13,6 +13,7 @@ import { ShortcutsHelp } from "./ShortcutsHelp";
 import { useUrlParam } from "../lib/urlState";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { FrontdoorChatSwitcher } from "./FrontdoorChatSwitcher";
+import { useAgents } from "../lib/agents";
 
 // The chat pulls in the markdown stack (react-markdown, remark-gfm, micromark);
 // load it only when the panel is first opened so it stays out of the entry chunk.
@@ -75,6 +76,7 @@ export function FrontdoorBubble({
   const [focusTick, setFocusTick] = useState(0);
   const [tab] = useUrlParam("tab");
   const phone = useMediaQuery(PHONE);
+  const claudeDisabled = !useAgents().some((a) => a.id === "claude");
   useShortcutsVersion();
   const modalOpen = useAnyModalOpen();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -235,7 +237,7 @@ export function FrontdoorBubble({
               {chatId ? (
                 effectiveEngine && <EngineBadge engine={effectiveEngine} />
               ) : (
-                <EngineToggle engine={engine} onChange={onEngine} />
+                <EngineToggle engine={claudeDisabled && engine === "claude" ? "hermes" : engine} onChange={onEngine} hideClaude={claudeDisabled} />
               )}
               <div className="ml-auto flex items-center gap-0.5">
                 <IconButton label="New chat" onClick={() => go(null)} aria-keyshortcuts="Meta+Shift+O Control+Shift+O">

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Select from "../components/Select";
 import { AgentEndpointsCard } from "../components/AgentEndpointsCard";
+import { AgentsEnabledCard } from "../components/AgentsEnabledCard";
 import { EngineDefaultsCard } from "../components/EngineDefaultsCard";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
 import { MachinesCard } from "../components/settings/MachinesCard";
@@ -133,7 +134,7 @@ const SECTIONS: SectionDef[] = [
     label: "General",
     icon: SlidersHorizontal,
     description: "Agent defaults and the folders Workbench scans for projects.",
-    keys: ["default_engine", "default_permission_mode", "max_parallel", "workspace_roots", "engine_defaults"],
+    keys: ["default_engine", "default_permission_mode", "max_parallel", "workspace_roots", "engine_defaults", "disabled_agents"],
   },
   {
     id: "agents",
@@ -761,6 +762,8 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
               </div>
               <SaveHint mode="bar" />
             </Card>
+
+            <AgentsEnabledCard form={form} setForm={setForm} />
 
             <EngineDefaultsCard form={form} setForm={setForm} />
 

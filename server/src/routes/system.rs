@@ -289,6 +289,22 @@ pub async fn update_settings(
 ) -> AppResult<Json<WorkbenchSettings>> {
     crate::services::adapters::require(&payload.default_engine)
         .map_err(|e| AppError::BadRequest(e.replacen("Invalid engine", "Invalid default_engine", 1)))?;
+    // Disabled agents must name a real engine (base adapter or claude:<profile> shape) and
+    // may not include the default engine.
+    let mut seen = std::collections::HashSet::new();
+    for id in &payload.disabled_agents {
+        if !seen.insert(id.clone()) {
+            return Err(AppError::BadRequest(format!("disabled_agents contains duplicate '{id}'")));
+        }
+        if crate::services::adapters::get(id).is_none() {
+            return Err(AppError::BadRequest(format!("disabled_agents contains unknown engine '{id}'")));
+        }
+    }
+    if payload.disabled_agents.iter().any(|d| d == &payload.default_engine) {
+        return Err(AppError::BadRequest(
+            "default_engine cannot be disabled".to_string(),
+        ));
+    }
     if !crate::models::is_valid_permission_mode(&payload.default_permission_mode) {
         return Err(AppError::BadRequest(format!(
             "Invalid default_permission_mode '{}': must be 'accept-edits', 'auto', 'plan', or 'bypass'",
@@ -377,10 +393,15 @@ pub struct AgentsUsageQuery {
 
 /// Claude / Antigravity / OpenCode Go subscription usage (5h + 7d, plus monthly for Go), cached and polled every 60s.
 pub async fn agents_usage(
+    State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<AgentsUsageQuery>,
 ) -> Json<crate::services::agent_usage::UsageSnapshot> {
     let force = matches!(q.refresh.as_deref(), Some("1" | "true"));
-    Json(crate::services::agent_usage::get(force).await)
+    let mut snap = crate::services::agent_usage::get(force).await;
+    if let Ok(settings) = db::get_settings(&state.pool).await {
+        snap.agents.retain(|a| settings.agent_enabled(&a.agent));
+    }
+    Json(snap)
 }
 
 /// jev call counts, cache hits, errors and cost over the last 24 hours.

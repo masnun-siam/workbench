@@ -416,6 +416,11 @@ pub async fn create_chat_with(
     let eng = norm_engine(engine)?;
     if eng == "claude" {
         norm_model(model)?;
+        if let Ok(settings) = crate::db::get_settings(&state.pool).await {
+            if !settings.agent_enabled("claude") {
+                return Err(AppError::BadRequest("Claude is disabled in Settings; use Hermes for new frontdoor chats".into()));
+            }
+        }
     }
     let dir = frontdoor_dir(state);
     std::fs::create_dir_all(&dir).map_err(|e| AppError::Internal(e.into()))?;

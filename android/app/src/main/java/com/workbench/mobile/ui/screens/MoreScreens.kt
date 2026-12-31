@@ -87,6 +87,7 @@ import com.workbench.mobile.api.SlackTemplate
 import com.workbench.mobile.api.VibexpScope
 import com.workbench.mobile.api.VibexpStatus
 import com.workbench.mobile.api.WorkbenchApi
+import com.workbench.mobile.api.AgentInfo
 import com.workbench.mobile.api.WorkbenchSettings
 import com.workbench.mobile.ui.WbType
 import com.workbench.mobile.ui.WbSpace
@@ -1441,6 +1442,13 @@ fun SettingsScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var allAgents by remember { mutableStateOf<List<AgentInfo>>(emptyList()) }
+    var customEnabled by remember { mutableStateOf(false) }
+    var customBaseUrl by remember { mutableStateOf("") }
+    var customModel by remember { mutableStateOf("") }
+    var customKey by remember { mutableStateOf("") }
+    var customModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var customMsg by remember { mutableStateOf<String?>(null) }
 
     fun load() {
         scope.launch {
@@ -1452,6 +1460,12 @@ fun SettingsScreen(
                     error = null
                 }
                 .onFailure { error = it.message ?: "Failed to load settings" }
+            allAgents = runCatching { api.listAgents(all = true) }.getOrNull() ?: emptyList()
+            runCatching { api.hermesStatus() }.onSuccess { hs ->
+                customEnabled = hs.custom.enabled
+                customBaseUrl = hs.custom.baseUrl ?: ""
+                customModel = hs.custom.model ?: ""
+            }
             jev = runCatching { api.jevUsage() }.getOrNull()
             dictationStatus = runCatching { api.getDictationStatus() }.getOrNull()
             dictationStatus?.mode?.let { com.workbench.mobile.audio.DictationManager.setCachedMode(it) }
@@ -1518,6 +1532,62 @@ fun SettingsScreen(
                     Text("Idle nudge", color = Zinc100, fontSize = WbType.Body)
                     Switch(checked = s.idleNudgeEnabled, onCheckedChange = { settings = s.copy(idleNudgeEnabled = it) })
                 }
+            }
+        }
+        item {
+            SectionLabel("Agents")
+            WbCard {
+                Text("Turned-off agents disappear from pickers and are rejected for new launches (existing runs still resume).", color = Zinc400, fontSize = WbType.Caption)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                allAgents.forEach { a ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${a.label} (${a.id})", color = Zinc100, fontSize = WbType.Body)
+                        Switch(
+                            checked = !s.disabledAgents.contains(a.id),
+                            onCheckedChange = { enabled ->
+                                settings = if (enabled) s.copy(disabledAgents = s.disabledAgents - a.id)
+                                else s.copy(disabledAgents = (s.disabledAgents + a.id).distinct())
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            SectionLabel("Front door custom endpoint")
+            WbCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Use custom endpoint only", color = Zinc100, fontSize = WbType.Body)
+                    Switch(checked = customEnabled, onCheckedChange = { customEnabled = it })
+                }
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                OutlinedTextField(value = customBaseUrl, onValueChange = { customBaseUrl = it }, label = { Text("Base URL") }, singleLine = true)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                OutlinedTextField(value = customModel, onValueChange = { customModel = it }, label = { Text("Model") }, singleLine = true)
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                OutlinedTextField(value = customKey, onValueChange = { customKey = it }, label = { Text("API key (optional)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Spacer(modifier = Modifier.height(WbSpace.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(WbSpace.sm)) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            runCatching { api.hermesCustomModels(customBaseUrl.trim().ifBlank { null }) }
+                                .onSuccess { customModels = it; customMsg = "Fetched ${it.size} models" }
+                                .onFailure { customMsg = it.message ?: "Fetch failed" }
+                        }
+                    }) { Text("Fetch models", fontSize = WbType.Caption) }
+                    TextButton(onClick = {
+                        scope.launch {
+                            runCatching { api.hermesUpdateCustom(customEnabled, customBaseUrl.trim(), customModel.trim(), customKey.trim().ifBlank { null }) }
+                                .onSuccess { hs -> customEnabled = hs.custom.enabled; customBaseUrl = hs.custom.baseUrl ?: customBaseUrl; customModel = hs.custom.model ?: customModel; customKey = ""; customMsg = if (hs.custom.active) "Custom endpoint active" else "Saved" }
+                                .onFailure { customMsg = it.message ?: "Save failed" }
+                        }
+                    }) { Text("Save endpoint", fontSize = WbType.Caption) }
+                }
+                if (customModels.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(WbSpace.sm))
+                    Text(customModels.joinToString(", "), color = Zinc400, fontSize = WbType.Caption)
+                }
+                customMsg?.let { Spacer(modifier = Modifier.height(WbSpace.sm)); Text(it, color = Zinc400, fontSize = WbType.Caption) }
             }
         }
         item {

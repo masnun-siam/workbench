@@ -414,9 +414,17 @@ pub async fn check_all(
         .connect_timeout(PROBE_TIMEOUT)
         .build()?;
 
-    let adapters = adapters::all();
+    let disabled = db::get_settings(pool).await.map(|s| s.disabled_agents).unwrap_or_default();
+    let adapters: Vec<_> = adapters::all().into_iter().filter(|a| !disabled.iter().any(|d| d == a.id())).collect();
     let mut agents = join_all(adapters.iter().map(|a| probe_adapter(&client, *a, &endpoints))).await;
-    let profiles = join_all(adapters::profiles::list().into_iter().map(|p| probe_profile(&client, format!("claude:{p}"), &agents))).await;
+    let profiles = join_all(
+        adapters::profiles::list()
+            .into_iter()
+            .map(|p| format!("claude:{p}"))
+            .filter(|id| !disabled.iter().any(|d| d == id))
+            .map(|id| probe_profile(&client, id, &agents)),
+    )
+    .await;
     agents.extend(profiles.into_iter().flatten());
 
     let target = target_engine

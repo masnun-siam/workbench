@@ -220,7 +220,7 @@ pub async fn create_run(
     let settings = db::get_settings(&state.pool).await?;
 
     let engine = req.engine.unwrap_or(settings.default_engine);
-    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
+    crate::services::adapters::require_enabled(&engine, &settings.disabled_agents).map_err(AppError::BadRequest)?;
     let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;
@@ -685,7 +685,8 @@ pub async fn continue_run_with_engine(
         ));
     }
 
-    crate::services::adapters::require(&req.engine).map_err(AppError::BadRequest)?;
+    let disabled = db::get_settings(&state.pool).await.map(|s| s.disabled_agents).unwrap_or_default();
+    crate::services::adapters::require_enabled(&req.engine, &disabled).map_err(AppError::BadRequest)?;
     let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &req.engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;
@@ -805,7 +806,7 @@ pub async fn dispatch_batch(
     }
     let settings = db::get_settings(&state.pool).await?;
     let engine = req.engine.unwrap_or(settings.default_engine);
-    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
+    crate::services::adapters::require_enabled(&engine, &settings.disabled_agents).map_err(AppError::BadRequest)?;
     let (model, effort) = crate::services::engine_models::validate_choice(&state.pool, &engine, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(AppError::BadRequest)?;

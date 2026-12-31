@@ -33,7 +33,7 @@ export const FALLBACK_AGENTS: AgentInfo[] = [
 
 /** The agent adapters the daemon offers (`GET /api/agents`). */
 export function useAgents(): AgentInfo[] {
-  const { data } = useQuery({ queryKey: ["agents"], queryFn: api.listAgents, staleTime: 5 * 60_000 });
+  const { data } = useQuery({ queryKey: ["agents"], queryFn: () => api.listAgents(), staleTime: 5 * 60_000 });
   return data && data.length > 0 ? data : FALLBACK_AGENTS;
 }
 

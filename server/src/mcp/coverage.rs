@@ -244,6 +244,8 @@ pub const ROUTE_EXCLUSIONS: &[(&str, &str)] = &[
     ("DELETE /api/frontdoor/hermes/stats", "UI-only Hermes model telemetry reset"),
     ("PUT /api/frontdoor/hermes/keys", "UI-only Hermes provider API key & binary path configuration"),
     ("PUT /api/frontdoor/hermes/config", "UI-only Hermes spend caps, Token Harbor and Gemini Pro toggles"),
+    ("PUT /api/frontdoor/hermes/custom", "UI-only Hermes custom OpenAI-compatible endpoint configuration"),
+    ("GET /api/frontdoor/hermes/custom/models", "UI-only Hermes custom endpoint model discovery"),
     ("GET /api/frontdoor/hermes/memory", "UI-only Hermes persistent memory inspection"),
     ("PUT /api/frontdoor/hermes/memory", "UI-only Hermes SOUL.md/MEMORY.md/USER.md editor"),
     ("DELETE /api/frontdoor/hermes/memory", "UI-only Hermes persistent memory reset"),

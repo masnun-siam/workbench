@@ -168,6 +168,8 @@ export interface WorkbenchSettings {
   opencode_default_model?: string;
   /** Per-engine default model and effort, keyed by engine id. */
   engine_defaults?: Record<string, EngineDefault>;
+  /** Engine ids turned off in Settings > Agents (hidden from pickers, rejected for new launches). */
+  disabled_agents?: string[];
   /** Type `idle_nudge_prompt` (Antigravity: `idle_nudge_prompt_agy`) into interactive sessions idle for `idle_nudge_minutes` that are not finished or waiting on the user. */
   idle_nudge_enabled?: boolean;
   idle_nudge_minutes?: number;
@@ -1643,6 +1645,23 @@ export interface HermesStatus {
   tokenharbor: HermesTokenHarborStatus;
   tokenharbor_enabled: boolean;
   allow_gemini_pro: boolean;
+  custom: HermesCustomStatus;
+}
+
+export interface HermesCustomStatus {
+  enabled: boolean;
+  active: boolean;
+  base_url: string | null;
+  model: string | null;
+  key_configured: boolean;
+  warning: string | null;
+}
+
+export interface HermesCustomUpdate {
+  enabled?: boolean;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
 }
 
 export interface HermesConfigUpdate {

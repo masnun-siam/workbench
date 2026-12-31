@@ -313,6 +313,10 @@ pub struct WorkbenchSettings {
     /// Per-engine default model/effort for runs that pick none, keyed by engine id.
     #[serde(default)]
     pub engine_defaults: BTreeMap<String, EngineDefault>,
+    /// Engine ids turned off (Settings > Agents). Disabled agents are hidden from
+    /// `/api/agents` and rejected for new launches; existing runs still resume.
+    #[serde(default)]
+    pub disabled_agents: Vec<String>,
     /// Relative folder inside the Obsidian vault where Quick Notes are exported (default "Inbox").
     #[serde(default = "default_quick_notes_obsidian_inbox")]
     pub quick_notes_obsidian_inbox: String,
@@ -377,6 +381,11 @@ impl WorkbenchSettings {
     /// Default effort for `engine` (trimmed, non-empty).
     pub fn default_effort(&self, engine: &str) -> Option<&str> {
         self.engine_defaults.get(engine)?.effort.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// True when `engine` is not in `disabled_agents`.
+    pub fn agent_enabled(&self, engine: &str) -> bool {
+        !self.disabled_agents.iter().any(|d| d == engine)
     }
 }
 
@@ -596,6 +605,7 @@ impl Default for WorkbenchSettings {
             idle_nudge_prompt_agy: default_idle_nudge_prompt_agy(),
             opencode_default_model: String::new(),
             engine_defaults: BTreeMap::new(),
+            disabled_agents: Vec::new(),
             quick_notes_obsidian_inbox: default_quick_notes_obsidian_inbox(),
             dictation: DictationSettings::default(),
             vault_rag_enabled: true,

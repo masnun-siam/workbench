@@ -90,8 +90,9 @@ pub async fn create_pty_session(
         return Err(AppError::BadRequest(format!("Directory does not exist: {cwd}")));
     }
     let command = req.command.unwrap_or_else(|| "shell".to_string());
-    if command != "shell" && crate::services::adapters::require(&command).is_err() {
-        let ids: Vec<String> = crate::services::adapters::infos().into_iter().map(|a| a.id).collect();
+    let disabled = crate::db::get_settings(&state.pool).await.map(|s| s.disabled_agents).unwrap_or_default();
+    if command != "shell" && crate::services::adapters::require_enabled(&command, &disabled).is_err() {
+        let ids: Vec<String> = crate::services::adapters::infos(&disabled).into_iter().map(|a| a.id).collect();
         return Err(AppError::BadRequest(format!(
             "Invalid PTY command '{command}': must be 'shell' or one of {}",
             ids.join(", ")

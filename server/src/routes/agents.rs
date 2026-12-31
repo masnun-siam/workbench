@@ -26,8 +26,21 @@ pub struct AgentHealthQuery {
     pub model: Option<String>,
 }
 
-pub async fn list_agents() -> Json<Vec<AgentInfo>> {
-    Json(adapters::infos())
+#[derive(Debug, Deserialize)]
+pub struct ListAgentsQuery {
+    /// Include disabled agents (Settings > Agents toggle list).
+    pub all: Option<String>,
+}
+
+pub async fn list_agents(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ListAgentsQuery>,
+) -> AppResult<Json<Vec<AgentInfo>>> {
+    if matches!(q.all.as_deref(), Some("1") | Some("true")) {
+        return Ok(Json(adapters::infos(&[])));
+    }
+    let settings = crate::db::get_settings(&state.pool).await?;
+    Ok(Json(adapters::infos(&settings.disabled_agents)))
 }
 
 #[derive(Debug, Deserialize)]

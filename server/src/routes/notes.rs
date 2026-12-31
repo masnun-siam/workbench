@@ -637,7 +637,7 @@ pub async fn dispatch_comments(
     };
 
     let engine = req.engine.unwrap_or(settings.default_engine);
-    crate::services::adapters::require(&engine).map_err(AppError::BadRequest)?;
+    crate::services::adapters::require_enabled(&engine, &settings.disabled_agents).map_err(AppError::BadRequest)?;
     let perm = req
         .permission_mode
         .unwrap_or_else(|| "auto".to_string());

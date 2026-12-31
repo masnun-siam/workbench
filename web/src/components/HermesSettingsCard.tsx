@@ -40,6 +40,13 @@ export function HermesSettingsCard() {
   const [monthlyDraft, setMonthlyDraft] = useState("");
   const [dailyDraft, setDailyDraft] = useState("");
   const [savingCaps, setSavingCaps] = useState(false);
+  const [customEnabled, setCustomEnabled] = useState(false);
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const [customModel, setCustomModel] = useState("");
+  const [customKey, setCustomKey] = useState("");
+  const [customModels, setCustomModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [savingCustom, setSavingCustom] = useState(false);
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [benchmarking, setBenchmarking] = useState(false);
@@ -52,6 +59,9 @@ export function HermesSettingsCard() {
       const s = await api.hermesStatus();
       setStatus(s);
       setBinOverride(s.configured_bin_override ?? "");
+      setCustomEnabled(s.custom?.enabled ?? false);
+      setCustomBaseUrl(s.custom?.base_url ?? "");
+      setCustomModel(s.custom?.model ?? "");
       setMonthlyDraft(String(s.monthly_budget_usd));
       setDailyDraft(String(s.daily_budget_usd));
     } catch (e) {
@@ -182,6 +192,44 @@ export function HermesSettingsCard() {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Sync failed" });
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setMsg(null);
+    try {
+      const ids = await api.hermesCustomModels(customBaseUrl.trim() || undefined);
+      setCustomModels(ids);
+      setMsg({ ok: true, text: ids.length ? `Fetched ${ids.length} models from the endpoint` : "Endpoint returned no models" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to fetch models" });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleSaveCustom = async () => {
+    setSavingCustom(true);
+    setMsg(null);
+    try {
+      const next = await api.hermesUpdateCustom({
+        enabled: customEnabled,
+        base_url: customBaseUrl.trim(),
+        model: customModel.trim(),
+        ...(customKey.trim() ? { api_key: customKey.trim() } : {}),
+      });
+      setStatus(next);
+      setCustomKey("");
+      setCustomEnabled(next.custom?.enabled ?? customEnabled);
+      setCustomBaseUrl(next.custom?.base_url ?? customBaseUrl);
+      setCustomModel(next.custom?.model ?? customModel);
+      qc.invalidateQueries({ queryKey: ["hermes-status"] });
+      setMsg({ ok: true, text: next.custom?.active ? "Custom endpoint is now the only front-door model" : "Saved custom endpoint settings" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed to save custom endpoint" });
+    } finally {
+      setSavingCustom(false);
     }
   };
 
@@ -381,6 +429,84 @@ export function HermesSettingsCard() {
         <p className="text-caption text-fg-muted">
           OpenRouter: paid models are only used while spend stays under the hard caps below; setting a credit limit on
           the OpenRouter key adds an extra safety net.
+        </p>
+      </div>
+
+      {/* Custom OpenAI-compatible endpoint: replaces the free-model chain */}
+      <div className="space-y-2">
+        <span className="text-body font-medium text-fg">Custom endpoint (OpenAI-compatible)</span>
+        <label className="flex items-center gap-2 text-caption text-fg">
+          <input
+            type="checkbox"
+            checked={customEnabled}
+            onChange={(e) => setCustomEnabled(e.target.checked)}
+          />
+          Use a custom endpoint as the only front-door model (no fallback to the free chain)
+        </label>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1">
+            <label htmlFor="custom-base-url" className="block text-caption font-medium text-fg">
+              Base URL
+            </label>
+            <input
+              id="custom-base-url"
+              value={customBaseUrl}
+              onChange={(e) => setCustomBaseUrl(e.target.value)}
+              placeholder="https://api.example.com/v1"
+              className={`mt-1 ${monoInputCls}`}
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <label htmlFor="custom-model" className="block text-caption font-medium text-fg">
+              Model
+            </label>
+            <input
+              id="custom-model"
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+              placeholder="model id"
+              list="custom-models"
+              className={`mt-1 ${monoInputCls}`}
+            />
+            {customModels.length > 0 && (
+              <datalist id="custom-models">
+                {customModels.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <label htmlFor="custom-api-key" className="block text-caption font-medium text-fg">
+              API key (optional)
+            </label>
+            <input
+              id="custom-api-key"
+              type="password"
+              value={customKey}
+              onChange={(e) => setCustomKey(e.target.value)}
+              placeholder={status?.custom?.key_configured ? "Stored — leave blank to keep" : "Leave blank for keyless local servers"}
+              className={`mt-1 ${monoInputCls}`}
+            />
+          </div>
+          <button onClick={() => void handleFetchModels()} disabled={fetchingModels || !customBaseUrl.trim()} className={secondaryBtn}>
+            {fetchingModels ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Fetch models
+          </button>
+          <button onClick={() => void handleSaveCustom()} disabled={savingCustom} className={primaryBtn}>
+            Save endpoint
+          </button>
+        </div>
+        {status?.custom?.warning && (
+          <p className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-caption text-warning">
+            {status.custom.warning}
+          </p>
+        )}
+        <p className="text-caption text-fg-muted">
+          The server appends <code className="text-fg">/v1</code> if missing and fetches model ids from{" "}
+          <code className="text-fg">GET /models</code> using the stored key. The key is stored in{" "}
+          <code className="text-fg">~/.workbench/config.toml</code> (0600). The model must support tools; a failure
+          surfaces as an error instead of falling back.
         </p>
       </div>
 

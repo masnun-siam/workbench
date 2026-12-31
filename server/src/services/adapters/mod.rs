@@ -249,21 +249,36 @@ pub struct AgentInfo {
     pub capabilities: Capabilities,
 }
 
-pub fn infos() -> Vec<AgentInfo> {
+/// `infos()` with `disabled` engine ids (Settings `disabled_agents`) omitted.
+pub fn infos(disabled: &[String]) -> Vec<AgentInfo> {
+    let enabled = |id: &str| !disabled.iter().any(|d| d == id);
     let info = |a: &dyn AgentAdapter, id: String| AgentInfo {
         label: label(&id),
         skill_delivery: a.skill_delivery(),
         capabilities: a.capabilities(),
         id,
     };
-    let mut out: Vec<AgentInfo> = all().iter().map(|a| info(*a, a.id().to_string())).collect();
+    let mut out: Vec<AgentInfo> = all()
+        .iter()
+        .filter(|a| enabled(a.id()))
+        .map(|a| info(*a, a.id().to_string()))
+        .collect();
     // The usage card reads the main account only.
-    out.extend(profiles::list().into_iter().map(|p| {
-        let mut i = info(&CLAUDE, format!("claude:{p}"));
+    out.extend(profiles::list().into_iter().map(|p| format!("claude:{p}")).filter(|id| enabled(id)).map(|id| {
+        let mut i = info(&CLAUDE, id);
         i.capabilities.usage = false;
         i
     }));
     out
+}
+
+/// `require` plus a disabled check: a turned-off agent is rejected for new launches.
+pub fn require_enabled(id: &str, disabled: &[String]) -> Result<&'static dyn AgentAdapter, String> {
+    require(id)?;
+    if disabled.iter().any(|d| d == id) {
+        return Err(format!("Agent '{id}' is disabled in Settings"));
+    }
+    Ok(get(id).unwrap())
 }
 
 /// `~/.workbench/runs/<run id>`: the run's Workbench-managed directory (inline `skill.md`,
@@ -331,7 +346,9 @@ mod tests {
 
     #[test]
     fn agent_info_serializes_capabilities_for_the_web() {
-        let v = serde_json::to_value(infos()).unwrap();
+        let v = serde_json::to_value(infos(&[])).unwrap();
+        assert!(require_enabled("claude", &["claude".to_string()]).is_err());
+        assert_eq!(infos(&["claude".to_string()]).first().map(|a| a.id.as_str()), Some("agy"));
         assert_eq!(
             v[0]["capabilities"],
             serde_json::json!({ "usage": true, "models": true, "custom_model": true, "efforts": ["low", "medium", "high", "xhigh", "max"] })
