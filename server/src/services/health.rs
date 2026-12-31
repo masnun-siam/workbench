@@ -35,7 +35,7 @@ static CACHE: OnceLock<Mutex<Option<OutdatedCache>>> = OnceLock::new();
 /// first and ignores the cached `brew outdated` answer (Settings › Re-check).
 pub async fn check_cli_tools(refresh: bool) -> Vec<CliToolStatus> {
     let mut tools: Vec<&'static str> = super::adapters::all().iter().map(|a| a.binary()).collect();
-    tools.extend(["hc", "gh", "slackcli", "obsidian", "vibexp", "tsk", "jev", "ketch", "amail"]);
+    tools.extend(["hc", "gh", "slackcli", "obsidian", "vibexp", "tsk", "jev", "ketch", "himalaya"]);
     let mut handles = Vec::with_capacity(tools.len());
 
     for name in tools {
@@ -168,16 +168,6 @@ fn brew_package(canonical: &str) -> Option<BrewPackage> {
 }
 
 async fn probe_tool(name: &str) -> CliToolStatus {
-    if name == "amail" && !super::amail::available() {
-        return CliToolStatus {
-            name: name.to_string(),
-            available: false,
-            path: None,
-            version: None,
-            brew: None,
-            reason: Some(super::amail::MACOS_ONLY.to_string()),
-        };
-    }
     let which_out = Command::new("which").arg(name).output().await;
     let path = match which_out {
         Ok(o) if o.status.success() => {

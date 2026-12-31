@@ -314,6 +314,10 @@ pub struct HermesStatus {
     pub configured_bin_override: Option<String>,
     pub version: Option<String>,
     pub running: bool,
+    /// Workbench tools the running process loaded over MCP; null when idle or not connected.
+    pub mcp_tools: Option<usize>,
+    /// Why Hermes has no Workbench tools, from the last turn that needed them.
+    pub mcp_error: Option<String>,
     pub port: u16,
     pub last_sync_at: Option<String>,
     pub last_sync_error: Option<String>,
@@ -367,6 +371,10 @@ pub struct HermesManager {
     pub th: RwLock<TokenHarborRuntime>,
     active_turns: AtomicUsize,
     reload_pending: AtomicBool,
+    /// Workbench tools the running Hermes process loaded over MCP; `None` until it lists them.
+    mcp_tools: RwLock<Option<usize>>,
+    /// Why the running Hermes process has no Workbench tools (set by [`ensure_tools`]).
+    mcp_error: RwLock<Option<String>>,
 }
 
 impl HermesManager {
@@ -382,7 +390,24 @@ impl HermesManager {
             th: RwLock::new(TokenHarborRuntime::default()),
             active_turns: AtomicUsize::new(0),
             reload_pending: AtomicBool::new(false),
+            mcp_tools: RwLock::new(None),
+            mcp_error: RwLock::new(None),
         })
+    }
+
+    /// Called by the MCP server when Hermes lists its tools: the proof that it is connected.
+    pub fn note_mcp_listing(&self, count: usize) {
+        *self.mcp_tools.write().unwrap() = Some(count);
+        *self.mcp_error.write().unwrap() = None;
+    }
+
+    /// Workbench tools loaded by the running Hermes process, if it connected to `/mcp`.
+    pub fn mcp_tools(&self) -> Option<usize> {
+        *self.mcp_tools.read().unwrap()
+    }
+
+    pub fn mcp_error(&self) -> Option<String> {
+        self.mcp_error.read().unwrap().clone()
     }
 
     pub fn base_url(&self) -> String {
@@ -2668,13 +2693,9 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
         .unwrap_or_else(Stdio::null);
     let stderr_cfg = log_file.map(Stdio::from).unwrap_or_else(Stdio::null);
 
-    let child = Command::new(&bin)
-        .args(["gateway", "run", "--replace"])
-        .env("HERMES_HOME", &home)
-        .env("API_SERVER_ENABLED", "true")
-        .env("API_SERVER_HOST", "127.0.0.1")
-        .env("API_SERVER_PORT", state.hermes.port.to_string())
-        .env("API_SERVER_KEY", &state.hermes.api_key)
+    // A new process has to list the tools again before it counts as connected.
+    *state.hermes.mcp_tools.write().unwrap() = None;
+    let child = gateway_command(&bin, &home, state.hermes.port, &state.hermes.api_key)
         .stdin(Stdio::null())
         .stdout(stdout_cfg)
         .stderr(stderr_cfg)
@@ -2706,6 +2727,103 @@ pub async fn ensure_running(state: &AppState) -> AppResult<()> {
         "Timed out waiting for Hermes api_server on port {}",
         state.hermes.port
     )))
+}
+
+/// The supervised `hermes gateway run`. `HOME` is isolated too: on every start Hermes rewrites
+/// `$HOME/.config/systemd/user/hermes-gateway.service` to its own `HERMES_HOME`, which would
+/// repoint the owner's personal gateway (Telegram, …) at Workbench's home.
+fn gateway_command(bin: &Path, home: &Path, port: u16, api_key: &str) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.args(["gateway", "run", "--replace"])
+        .env("HOME", home)
+        .env("HERMES_HOME", home)
+        .env("API_SERVER_ENABLED", "true")
+        .env("API_SERVER_HOST", "127.0.0.1")
+        .env("API_SERVER_PORT", port.to_string())
+        .env("API_SERVER_KEY", api_key);
+    cmd
+}
+
+/// Reinstall that gives Hermes MCP support, on a Python version it supports (`<3.14`). `messaging`
+/// brings `aiohttp` (its API server) and keeps a personal Telegram/Discord gateway working.
+pub const HERMES_INSTALL_CMD: &str = "uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'";
+
+/// Hermes connects to MCP servers before its API server answers `/health`, so the listing has
+/// normally arrived already; the wait only covers a slow connection.
+async fn wait_for_mcp(state: &AppState, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    while state.hermes.mcp_tools().is_none() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    true
+}
+
+/// False when the Python environment behind `bin` has no `mcp` package (Hermes then skips every
+/// MCP server with only a debug log line). `None` when that can't be determined.
+async fn has_mcp_package(bin: &Path) -> Option<bool> {
+    let python = std::fs::canonicalize(bin).ok()?.with_file_name("python");
+    if !python.is_file() {
+        return None;
+    }
+    let status = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new(python)
+            .args(["-I", "-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('mcp') else 3)"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(3) => Some(false),
+        _ => None,
+    }
+}
+
+fn mcp_failure_text(has_package: Option<bool>, url: &str, log: &Path) -> String {
+    if has_package == Some(false) {
+        format!(
+            "Hermes has no Workbench tools: its Python environment lacks the `mcp` package. \
+             Reinstall it with `{HERMES_INSTALL_CMD}`, then retry."
+        )
+    } else {
+        format!(
+            "Hermes has no Workbench tools: it did not connect to the Workbench MCP server at {url}. \
+             Check {}, then retry.",
+            log.display()
+        )
+    }
+}
+
+/// [`ensure_running`], plus proof that Hermes loaded the Workbench tools. Restarts Hermes once when
+/// it did not (it may predate a fixed install), then fails with the reason: without the tools it
+/// would answer from memory and claim Workbench has none.
+pub async fn ensure_tools(state: &AppState) -> AppResult<()> {
+    ensure_running(state).await?;
+    if wait_for_mcp(state, Duration::from_secs(3)).await {
+        return Ok(());
+    }
+    state.hermes.stop().await;
+    ensure_running(state).await?;
+    if wait_for_mcp(state, Duration::from_secs(5)).await {
+        return Ok(());
+    }
+    let has_package = match state.config.resolve_hermes_bin() {
+        Some(bin) => has_mcp_package(&bin).await,
+        None => None,
+    };
+    let text = mcp_failure_text(has_package, &workbench_mcp_url(state), &hermes_home(state).join("logs/agent.log"));
+    tracing::warn!(error = %text, "Hermes front door has no Workbench tools");
+    *state.hermes.mcp_error.write().unwrap() = Some(text.clone());
+    Err(AppError::BadRequest(text))
 }
 
 /// Background task: sync free models on startup (if configured) and every 6 hours.
@@ -2767,6 +2885,8 @@ pub async fn status(state: &AppState) -> HermesStatus {
         configured_bin_override,
         version: snap.version,
         running,
+        mcp_tools: state.hermes.mcp_tools().filter(|_| running),
+        mcp_error: state.hermes.mcp_error(),
         port: state.hermes.port,
         last_sync_at: snap.last_sync_at,
         last_sync_error: snap.last_sync_error,
@@ -3109,6 +3229,55 @@ mod tests {
         let chain = interleave_chains(vec![or, g, nv], true);
         let models: Vec<&str> = chain.iter().map(|e| e.model.as_str()).collect();
         assert_eq!(models, vec!["a:free", "gemini-2.5-flash", "nemotron", "b:free", "openrouter/free"]);
+    }
+
+    #[tokio::test]
+    async fn detects_a_hermes_install_without_the_mcp_package() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let bin = tmp.path().join("hermes");
+        std::fs::write(&bin, "").unwrap();
+        assert_eq!(has_mcp_package(&bin).await, None, "no python next to the binary");
+        let python = tmp.path().join("python");
+        for (code, want) in [(0, Some(true)), (3, Some(false)), (1, None)] {
+            // Replace by rename: writing a script that is being executed can fail with ETXTBSY.
+            let next = tmp.path().join("next");
+            std::fs::write(&next, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&next, &python).unwrap();
+            assert_eq!(has_mcp_package(&bin).await, want, "exit {code}");
+        }
+    }
+
+    /// Regression (2026-12-31): starting Hermes repointed the owner's own hermes-gateway unit.
+    #[test]
+    fn supervised_hermes_gets_an_isolated_home() {
+        let cmd = gateway_command(Path::new("/bin/hermes"), Path::new("/wb/hermes"), 1, "k");
+        for var in ["HOME", "HERMES_HOME"] {
+            let v = cmd.as_std().get_envs().find(|(k, _)| *k == var).and_then(|(_, v)| v);
+            assert_eq!(v, Some(std::ffi::OsStr::new("/wb/hermes")), "{var}");
+        }
+    }
+
+    #[test]
+    fn mcp_failure_names_the_cause_and_the_fix() {
+        let log = Path::new("/h/logs/agent.log");
+        let missing = mcp_failure_text(Some(false), "http://127.0.0.1:4173/mcp", log);
+        assert!(missing.contains("`mcp` package") && missing.contains(HERMES_INSTALL_CMD), "{missing}");
+        for other in [Some(true), None] {
+            let t = mcp_failure_text(other, "http://127.0.0.1:4173/mcp", log);
+            assert!(t.contains("http://127.0.0.1:4173/mcp") && t.contains("/h/logs/agent.log"), "{t}");
+        }
+    }
+
+    #[test]
+    fn an_mcp_listing_clears_the_error() {
+        let m = HermesManager::new();
+        assert_eq!(m.mcp_tools(), None);
+        *m.mcp_error.write().unwrap() = Some("down".into());
+        m.note_mcp_listing(50);
+        assert_eq!(m.mcp_tools(), Some(50));
+        assert_eq!(m.mcp_error(), None);
     }
 
     #[test]

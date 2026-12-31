@@ -25,12 +25,8 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - **Enabled**: Workbench MCP tools, Hermes persistent memory (`MEMORY.md` / `USER.md`), Hermes skills, and read-only web search/fetch (`web`).
   - **Disabled**: `terminal`, `file`, `browser` (or any local shell/file-write toolsets) so local/code work still goes through `run_start` and outward actions stay audited and confirmation-gated through Workbench.
 - **Cross-chat persistent memory**: enabled by default under `~/.workbench/hermes/`. Expose a **View / Clear Hermes memory** control in Settings.
-- **Per-turn `jev` tool-group filtering (on Hermes turns too)**:
-  - Keep `jev` `area` routing (`TOOL_GROUPS` + `CORE_TOOLS`, threshold `≥ 0.10`) on Hermes turns just like Claude turns, storing `tools` and `tools_reason` on the `user_message` event.
-  - Mechanism (verify exact Hermes `api_server` support on the installed version during implementation):
-    1. Prefer Hermes `api_server`'s request-time toolset narrowing (`intersect`-only) by registering Workbench's MCP server per tool group (or filtering via Hermes request payload) so only the `jev`-selected groups + `CORE_TOOLS` + Hermes memory/web are offered on that turn.
-    2. Fallback if the installed Hermes version lacks per-request MCP tool narrowing: dynamically scope `WorkbenchMcp::list_tools` per active turn (with `notifications/tools/list_changed`) or pass tool allowlist via a lightweight per-turn MCP route.
-  - Fails soft to all Workbench tools when `jev` is off/fails/unsure, matching existing behavior.
+- **No per-turn tool filtering** (removed 2026-12-31): Hermes gets every Workbench tool, minus the private-data tools without an opt-in. See "Tools and routing" in [mcp-frontdoor.md](mcp-frontdoor.md).
+- **Tools are required**: a turn fails with the reason when Hermes has not connected to `/mcp`. Hermes needs `uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'`.
 - **Confirmation gating & `chat_id` binding**:
   - Hermes connects to Workbench's `/mcp` with `Authorization: Bearer <token if set>` and `X-Workbench-Client: frontdoor:hermes`.
   - Because `pipeline::redeem` blocks any client starting with `frontdoor:`, Hermes can never self-approve outward tokens.
@@ -50,7 +46,7 @@ Agreed design (grill session 2026-12-12). Source of truth for the backend, Herme
   - Under `hermes_turn_lock`, Workbench atomically rewrites `~/.workbench/hermes/config.yaml` right before `POST /v1/runs` with the chosen tier's fastest healthy model as `model.default`, remaining tier models (interleaved across providers) + adjacent tiers + `openrouter/free` as `fallback_providers`, and `agent.reasoning_effort`. Hermes's mtime-cached config loader picks it up immediately with no daemon restart.
 - **Passive telemetry & TTFT stall failover**:
   - Rolling 20-turn window per `(provider, model)` in SQLite (`hermes_model_stats`: EMA TTFT, EMA tok/s, success/error/stall counts, cooldown timestamp), blended with provider speed priors (`cerebras > groq > google > nvidia > openrouter`) until ≥ 3 samples exist.
-  - TTFT stall timeout (`10s` fast, `15s` balanced, `25s` strong) stops on first text delta or first tool call. On stall, Workbench calls `POST /v1/runs/{id}/stop`, cools down that model (`5 min` → `15 min`), emits an inline failover notice, and auto-retries up to 2 times on the next healthy model.
+  - TTFT stall timeout (`10s` fast, `15s` balanced, `25s` strong; `90s` when no other model is left, e.g. a custom endpoint) stops on first text delta or first tool call. On stall, Workbench calls `POST /v1/runs/{id}/stop`, cools down that model (`5 min` → `15 min`), emits an inline failover notice, and auto-retries up to 2 times on the next healthy model.
 - **Provider pool** (auto-enabled based on which keys are configured in `~/.workbench/config.toml` or env vars; standard free-tier data terms accepted for personal Workbench use):
   - **Cerebras**, **Groq**, **Google AI Studio** (Gemini free tier), **NVIDIA NIM**, and **OpenRouter (`:free`)** (live discovery via `GET https://openrouter.ai/api/v1/models`, strictly `:free`, tool-capable, `>= 64000` context).
 - **Sync cadence**:

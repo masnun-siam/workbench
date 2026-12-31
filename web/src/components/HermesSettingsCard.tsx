@@ -333,8 +333,15 @@ export function HermesSettingsCard() {
             ? `Hermes API server running on port ${status.port}`
             : "Hermes API server idle (starts when you chat)"}
         </span>
+        {status?.mcp_tools != null && <span className={pill(true)}>{status.mcp_tools} Workbench tools connected</span>}
         {status?.version && <span className="font-mono text-caption text-fg-muted">{status.version}</span>}
       </div>
+      {status?.mcp_error && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-caption text-danger">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 break-words">{status.mcp_error}</span>
+        </div>
+      )}
 
       {/* Optional binary override */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">

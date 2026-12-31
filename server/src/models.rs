@@ -344,7 +344,7 @@ pub struct WorkbenchSettings {
     /// excerpts would leave the machine.
     #[serde(default)]
     pub vault_rag_hermes: bool,
-    /// Let the Hermes front door (free cloud models) use the Apple Mail tools (`mail_read`,
+    /// Let the Hermes front door (free cloud models) use the email tools (`mail_read`,
     /// `mail_organise`, `mail_send`). Off by default: message contents would leave the machine.
     #[serde(default)]
     pub mail_hermes: bool,
@@ -642,7 +642,7 @@ pub struct CliToolStatus {
     /// Set when the binary was installed by Homebrew (resolved from its PATH symlink).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brew: Option<BrewPackage>,
-    /// Why the tool is unavailable on this host (e.g. "macOS only"); absent otherwise.
+    /// Why the tool is unavailable on this host on this kind of machine; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

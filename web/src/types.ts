@@ -87,7 +87,7 @@ export interface CliToolStatus {
   available: boolean;
   path?: string | null;
   version?: string | null;
-  /** Why the tool cannot be used on this hub, e.g. "macOS only" (not counted as missing). */
+  /** Why the tool cannot be used on this kind of hub (not counted as missing). */
   reason?: string | null;
   /** Present when Homebrew installed the binary. */
   brew?: BrewPackage | null;
@@ -187,7 +187,7 @@ export interface WorkbenchSettings {
   vault_rag_exclude?: string[];
   /** Let the Hermes front door see `notes_search` (its models run in the cloud). */
   vault_rag_hermes?: boolean;
-  /** Let the Hermes front door use the Apple Mail tools (its models run in the cloud). */
+  /** Let the Hermes front door use the email tools (its models run in the cloud). */
   mail_hermes?: boolean;
 }
 
@@ -1066,12 +1066,58 @@ export interface MailAccount {
   type?: string;
   enabled?: boolean;
   emails?: string[];
+  default?: boolean;
+}
+
+export type MailSecurity = "tls" | "starttls" | "none";
+
+export interface MailServer {
+  host: string;
+  port: number;
+  security: MailSecurity;
+}
+
+/** A mail account as Settings saves it (Himalaya's config file on the hub). */
+export interface MailAccountInput {
+  email: string;
+  display_name: string;
+  default: boolean;
+  login: string;
+  auth: string;
+  /** Shell command the hub runs to print the password; the password itself is never stored. */
+  password_command: string;
+  imap: MailServer;
+  smtp: MailServer;
+  /** Overrides for the mailboxes the server announces; empty = the server's own. */
+  mailboxes: { sent: string; drafts: string; trash: string; archive: string };
+  save_copy: boolean;
+}
+
+export interface MailAccountConfig extends Omit<MailAccountInput, "imap" | "smtp"> {
+  name: string;
+  /** The file holds a password in the clear, which saving replaces with the command. */
+  raw_password: boolean;
+  imap: MailServer | null;
+  smtp: MailServer | null;
+}
+
+export interface MailConfig {
+  /** Installed Himalaya version, null when it is missing. */
+  version: string | null;
+  problem: string | null;
+  config_path: string;
+  accounts: MailAccountConfig[];
+}
+
+export interface MailCheck {
+  account: string;
+  ok: boolean;
+  backends: { backend: string; ok: boolean; error: string | null }[];
 }
 
 export interface MailAccountsResp {
   accounts: MailAccount[];
-  fetched_at: string | null;
-  /** false on a hub where Apple Mail cannot run (non-macOS); `reason` says why. */
+  /** false when mail cannot be used yet (Himalaya missing, no account); `reason` says why. */
   available?: boolean;
   reason?: string | null;
 }
@@ -1631,6 +1677,10 @@ export interface HermesStatus {
   configured_bin_override: string | null;
   version: string | null;
   running: boolean;
+  /** Workbench tools the running Hermes process loaded; null when idle or not connected. */
+  mcp_tools: number | null;
+  /** Why Hermes has no Workbench tools, from the last turn that needed them. */
+  mcp_error: string | null;
   port: number;
   last_sync_at: string | null;
   last_sync_error: string | null;

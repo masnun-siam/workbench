@@ -2,8 +2,7 @@
 //! MCP tools. Routes and tools both call these functions; nothing here talks HTTP.
 //!
 //! Placeholders are `{{name}}` or `{{name|default}}` (allowed in to/cc/bcc/subject/body), and
-//! `{{date}}` fills itself with today's date. Sends are validated BEFORE amail is called: Mail
-//! autosaves to Drafts on message creation, so a half-valid call would leave a stray draft.
+//! `{{date}}` fills itself with today's date. Sends are validated before Himalaya is called.
 
 use std::{future::Future, sync::OnceLock};
 
@@ -223,40 +222,6 @@ pub async fn delete_template(pool: &SqlitePool, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- accounts cache
-
-struct AccountsCache {
-    accounts: Value,
-    fetched_at: String,
-}
-
-fn cache() -> &'static tokio::sync::RwLock<Option<AccountsCache>> {
-    static C: OnceLock<tokio::sync::RwLock<Option<AccountsCache>>> = OnceLock::new();
-    C.get_or_init(|| tokio::sync::RwLock::new(None))
-}
-
-/// The amail account list, cached in memory for the life of the daemon. `refresh` refetches.
-pub async fn accounts(refresh: bool) -> AppResult<Value> {
-    accounts_with(refresh, || async { super::amail::run(vec!["accounts".into()]).await }).await
-}
-
-pub async fn accounts_with<F, Fut>(refresh: bool, fetch: F) -> AppResult<Value>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<Value, String>>,
-{
-    if !refresh {
-        if let Some(c) = cache().read().await.as_ref() {
-            return Ok(json!({ "accounts": c.accounts, "fetched_at": c.fetched_at }));
-        }
-    }
-    let out = fetch().await.map_err(AppError::BadGateway)?;
-    let accounts = out.get("accounts").cloned().unwrap_or_else(|| json!([]));
-    let fetched_at = Utc::now().to_rfc3339();
-    *cache().write().await = Some(AccountsCache { accounts: accounts.clone(), fetched_at: fetched_at.clone() });
-    Ok(json!({ "accounts": accounts, "fetched_at": fetched_at }))
-}
-
 // ---------------------------------------------------------------- send
 
 #[derive(Debug, Clone, Deserialize)]
@@ -280,7 +245,7 @@ pub struct SendMailReq {
     pub mode: String,
 }
 
-/// Validates an already-filled send. Runs before amail is touched.
+/// Validates an already-filled send. Runs before Himalaya is touched.
 pub fn validate_send(req: &SendMailReq) -> Result<(), String> {
     if req.request_id.trim().is_empty() {
         return Err("request_id is required".into());
@@ -313,7 +278,8 @@ pub fn validate_send(req: &SendMailReq) -> Result<(), String> {
     Ok(())
 }
 
-fn amail_args(req: &SendMailReq) -> Result<Vec<String>, String> {
+/// The `mail_send` / `mail_organise` arguments of a send.
+fn tool_args(req: &SendMailReq) -> Value {
     let mut a = json!({
         "action": if req.mode == "send" { "send" } else { "draft" },
         "to": req.to, "cc": req.cc, "bcc": req.bcc,
@@ -322,11 +288,7 @@ fn amail_args(req: &SendMailReq) -> Result<Vec<String>, String> {
     if let Some(acc) = req.account.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         a["account"] = json!(acc);
     }
-    if req.mode == "send" {
-        super::amail::send_args(&a)
-    } else {
-        super::amail::organise_args(&a)
-    }
+    a
 }
 
 fn send_lock() -> &'static tokio::sync::Mutex<()> {
@@ -335,18 +297,26 @@ fn send_lock() -> &'static tokio::sync::Mutex<()> {
 }
 
 /// Sends or drafts one email and logs the attempt. A repeated `request_id` that already succeeded
-/// returns the earlier log row without touching Mail; one that failed is retried.
+/// returns the earlier log row without sending again; one that failed is retried.
 pub async fn send(pool: &SqlitePool, req: SendMailReq) -> AppResult<MailSendLogRecord> {
-    send_with(pool, req, |args| async move { super::amail::run(args).await }).await
+    send_with(pool, req, |args| async move {
+        let h = super::himalaya::Himalaya::local()?;
+        if args["action"] == "send" {
+            h.send(&args).await
+        } else {
+            h.organise(&args).await
+        }
+    })
+    .await
 }
 
 pub async fn send_with<F, Fut>(pool: &SqlitePool, req: SendMailReq, sender: F) -> AppResult<MailSendLogRecord>
 where
-    F: FnOnce(Vec<String>) -> Fut,
+    F: FnOnce(Value) -> Fut,
     Fut: Future<Output = Result<Value, String>>,
 {
     validate_send(&req).map_err(AppError::BadRequest)?;
-    // Serialises sends so two clicks with the same request_id cannot both reach Mail.
+    // Serialises sends so two clicks with the same request_id cannot both go out.
     let _guard = send_lock().lock().await;
 
     let prev: Option<MailSendLogRecord> = sqlx::query_as("SELECT * FROM mail_send_log WHERE request_id = ?")
@@ -359,12 +329,13 @@ where
         }
     }
 
-    let outcome = match amail_args(&req) {
-        Ok(args) => sender(args).await.map(|_| ()),
-        Err(e) => Err(e),
-    };
+    let outcome = sender(tool_args(&req)).await;
+    // A sent email can still carry a warning (its Sent copy was not saved): logged, not a failure.
     let (status, error) = match &outcome {
-        Ok(()) => (if req.mode == "send" { "sent" } else { "drafted" }, None),
+        Ok(v) => (
+            if req.mode == "send" { "sent" } else { "drafted" },
+            v.get("warnings").and_then(Value::as_array).and_then(|w| w.first()).and_then(Value::as_str).map(str::to_string),
+        ),
         Err(e) => ("failed", Some(e.clone())),
     };
     let now = Utc::now().to_rfc3339();
@@ -411,7 +382,7 @@ where
             id
         }
     };
-    if let Some(e) = error {
+    if let Err(e) = outcome {
         return Err(AppError::BadGateway(e));
     }
     Ok(sqlx::query_as("SELECT * FROM mail_send_log WHERE id = ?").bind(id).fetch_one(pool).await?)
@@ -517,7 +488,7 @@ mod tests {
         let pool = crate::db::init_pool(&tmp.path().join("m.db")).await.unwrap();
         let calls = AtomicUsize::new(0);
 
-        // Invalid: amail never called, nothing logged.
+        // Invalid: the sender is never called, nothing logged.
         let mut bad = req("send");
         bad.to = vec![];
         let e = send_with(&pool, bad, |_| async {
@@ -531,21 +502,20 @@ mod tests {
         assert!(list_sends(&pool, 50).await.unwrap().is_empty());
 
         // Failure is logged with its error, then retried under the same request_id.
-        let e = send_with(&pool, req("send"), |_| async { Err("amail: boom (exit 5)".to_string()) }).await.unwrap_err();
+        let e = send_with(&pool, req("send"), |_| async { Err("himalaya: boom".to_string()) }).await.unwrap_err();
         assert!(matches!(e, AppError::BadGateway(m) if m.contains("boom")));
         let rows = list_sends(&pool, 50).await.unwrap();
-        assert_eq!((rows.len(), rows[0].status.as_str(), rows[0].error.as_deref()), (1, "failed", Some("amail: boom (exit 5)")));
+        assert_eq!((rows.len(), rows[0].status.as_str(), rows[0].error.as_deref()), (1, "failed", Some("himalaya: boom")));
 
         let c = &calls;
         let ok = send_with(&pool, req("send"), |args| async move {
-            assert_eq!(args[0], "send");
-            assert!(args.contains(&"--yes".to_string()));
+            assert_eq!((&args["action"], &args["account"]), (&json!("send"), &json!("Google")));
             c.fetch_add(1, Ordering::SeqCst);
-            Ok(json!({}))
+            Ok(json!({ "sent": true, "warnings": ["copy not saved"] }))
         })
         .await
         .unwrap();
-        assert_eq!(ok.status, "sent");
+        assert_eq!((ok.status.as_str(), ok.error.as_deref()), ("sent", Some("copy not saved")));
         assert_eq!(list_sends(&pool, 50).await.unwrap().len(), 1);
 
         // Duplicate after success: earlier result, no second send.
@@ -558,12 +528,11 @@ mod tests {
         assert_eq!(dup.id, ok.id);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-        // Draft mode uses the organise path (no --yes).
+        // Draft mode uses the organise path.
         let mut d = req("draft");
         d.request_id = "r2".into();
         let dr = send_with(&pool, d, |args| async move {
-            assert_eq!(args[0], "draft");
-            assert!(!args.contains(&"--yes".to_string()));
+            assert_eq!(args["action"], "draft");
             Ok(json!({}))
         })
         .await
@@ -602,20 +571,5 @@ mod tests {
         assert!(fill_template_record(&a, &vars(json!({}))).unwrap_err().contains("email"));
         delete_template(&pool, &a.id).await.unwrap();
         assert!(matches!(get_template(&pool, &a.id).await, Err(AppError::NotFound(_))));
-    }
-
-    #[tokio::test]
-    async fn accounts_are_cached_until_refresh() {
-        let n = std::sync::atomic::AtomicUsize::new(0);
-        let fetch = || async {
-            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(json!({"accounts": [{"name": "Google"}]}))
-        };
-        accounts_with(true, fetch).await.unwrap();
-        let again = accounts_with(false, || async { Err::<Value, String>("must hit cache".into()) }).await.unwrap();
-        assert_eq!(again["accounts"][0]["name"], "Google");
-        assert!(again["fetched_at"].is_string());
-        accounts_with(true, fetch).await.unwrap();
-        assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

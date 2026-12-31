@@ -58,18 +58,13 @@ The first line of a user message may be a [context] block describing the page th
 /// Appended to the system prompt when the jev MCP server is wired in.
 pub const JEV_PROMPT_LINE: &str = " You can also use the jev MCP tools for quick yes/no, choice and score judgements.";
 
-#[derive(Debug, Clone)]
-pub struct ActiveHermesTurn {
-    pub chat_id: String,
-    pub allowed_tools: Option<Vec<&'static str>>,
-}
-
 pub struct FrontdoorManager {
     /// chat id -> cancel signal of its running turn.
     running: DashMap<String, Arc<Notify>>,
-    /// Serializes Hermes turns so `frontdoor:hermes` binds cleanly to the active chat + jev tools.
+    /// Serializes Hermes turns so `frontdoor:hermes` binds cleanly to the active chat.
     hermes_turn_lock: Mutex<()>,
-    active_hermes: RwLock<Option<ActiveHermesTurn>>,
+    /// Chat id of the running Hermes turn.
+    active_hermes: RwLock<Option<String>>,
 }
 
 impl FrontdoorManager {
@@ -82,16 +77,12 @@ impl FrontdoorManager {
     }
 
     pub fn active_hermes_chat_id(&self) -> Option<String> {
-        self.active_hermes.read().ok()?.as_ref().map(|t| t.chat_id.clone())
+        self.active_hermes.read().ok()?.clone()
     }
 
-    pub fn active_hermes_tools(&self) -> Option<Vec<&'static str>> {
-        self.active_hermes.read().ok()?.as_ref()?.allowed_tools.clone()
-    }
-
-    pub fn set_active_hermes(&self, turn: Option<ActiveHermesTurn>) {
+    pub fn set_active_hermes(&self, chat_id: Option<String>) {
         if let Ok(mut g) = self.active_hermes.write() {
-            *g = turn;
+            *g = chat_id;
         }
     }
 }
@@ -153,98 +144,6 @@ fn pick_model(answer: Option<(String, f64)>) -> (&'static str, String) {
     }
 }
 
-/// Workbench MCP tools offered every turn, whatever jev picks.
-pub const CORE_TOOLS: &[&str] = &["projects_list", "workbench_info", "run_start", "web_search", "web_fetch", "notify"];
-
-/// Tool groups jev chooses from per turn: (id, what it covers, tools). Every catalog tool not in
-/// [`CORE_TOOLS`] sits in exactly one group (checked by a test).
-pub const TOOL_GROUPS: &[(&str, &str, &[&str])] = &[
-    ("research", "library/API documentation lookup and open-source code search (web_docs, web_code)", &["web_docs", "web_code"]),
-    ("projects", "registered projects, their git status, branches, dirty files, scanning or adding projects", &["project_get", "projects_scan"]),
-    ("github", "GitHub issues and pull requests: listing, reading, creating/editing/closing issues, CI checks, reviews, comments, merging, re-running CI, updating branches", &["issues_list", "issue_get", "issue_act", "prs_list", "pr_get", "pr_rerun_failed", "pr_act"]),
-    ("runs", "agent runs / terminal sessions: listing, inspecting, replying to or cancelling a run", &["runs_list", "run_get", "run_control"]),
-    ("coordination", "coordinators and bulk dispatch: running many issues at once, pausing/resuming coordinators, dispatching tasks or note revisions", &["coordinator_status", "coordinator_control", "dispatch"]),
-    ("notes", "quick notes scratchpad, Obsidian files, searching the Obsidian vault by meaning or keyword (what did I decide / my notes on / remind me), meeting notes and their review comments", &["notes_find", "notes_search", "notes_comments", "notes_write", "meetings_list", "quick_notes_find", "quick_notes_write"]),
-    ("slack", "Slack: checking who is waiting on me / unread DMs, channels, mentions and threads (slack_waiting), finding channels, people or messages, reading a channel or thread, Slack Later (saved) to-dos, clip/huddle transcripts, sent-message history, message templates, sending a message or thread reply now or later, drafting a reply into the Slack composer (slack_draft), reacting, editing/deleting a sent message, cancelling a send-later message, marking a conversation read, reporting a Slack sweep to the action pane (slack_sweep_report)", &["slack_read", "slack_waiting", "slack_sweep_report", "slack_templates_list", "slack_templates_write", "slack_draft", "slack_send", "slack_react", "slack_message_act"]),
-    ("mail", "Apple Mail email: listing, searching and reading messages, unread counts, flagging, moving, archiving, drafts, sending, replying, forwarding, deleting", &["mail_read", "mail_organise", "mail_send", "mail_templates_list", "mail_templates_write"]),
-    ("tasks", "tsk tasks: listing, creating, editing, status, steps and checks", &["tasks_list", "tasks_update"]),
-    ("vibexp", "VibeXP team knowledge base: memories, blueprints, artifacts, feed (read and write)", &["vibexp_find", "vibexp_write"]),
-    ("make", "make targets and make jobs: build, test, restart, job output", &["make_list", "make_run"]),
-    ("skills", "Claude skills catalog and pinned actions", &["skills_list", "skills_refresh", "pinned_actions_update"]),
-    ("attention", "Needs Attention inbox: what needs attention right now, dismissing, snoozing or restoring alerts", &["attention_list", "attention_act"]),
-    ("schedules", "scheduled routines / cron jobs: listing, creating, toggling, deleting or running scheduled briefs/skills/Slack/make jobs", &["schedules_list", "schedules_write"]),
-    ("settings", "Workbench settings and configuration changes", &["settings_update"]),
-];
-
-/// A group is offered when its share of jev's `area` choice is at least this, so a message that
-/// spans two areas (e.g. meeting notes → Slack) gets both.
-const TOOL_MIN_PROB: f64 = 0.10;
-
-fn area_question() -> Value {
-    let mut opts: Vec<(&str, Option<&str>)> = TOOL_GROUPS.iter().map(|(id, desc, _)| (*id, Some(*desc))).collect();
-    opts.push(("general", Some("greetings, questions about the assistant itself, or nothing that needs a specific area")));
-    opts.push(("other", Some("needs something not listed here, or it is unclear")));
-    jev::choice(
-        "Which area's tools does this message to a developer's command-center assistant need? \
-         Use the page context and the previous message to resolve words like \"this\" or \"it\".",
-        &opts,
-    )
-}
-
-/// Number of recent user turns whose tool use keeps its group offered (see [`recent_tools`]).
-const STICKY_TURNS: i64 = 3;
-
-/// Workbench tool names to offer, or `None` for all of them (jev failed, unsure or `other`).
-/// `recent` are tools this chat called in its last [`STICKY_TURNS`] turns: their groups stay
-/// offered, so a follow-up jev misroutes ("send it", "change the tone… cc …" → mail) cannot
-/// strip the tools the conversation is in the middle of using.
-fn pick_tools(answers: Option<&jev::Answers>, recent: &[String]) -> (Option<Vec<&'static str>>, String) {
-    let Some(probs) = answers.and_then(|a| a.probabilities("area")) else {
-        return (None, "tools: all (default)".into());
-    };
-    let p = |id: &str| probs.get(id).and_then(Value::as_f64).unwrap_or(0.0);
-    if p("other") >= TOOL_MIN_PROB {
-        return (None, format!("tools: all (jev other {:.2})", p("other")));
-    }
-    let mut groups: Vec<&str> = TOOL_GROUPS.iter().map(|(id, _, _)| *id).filter(|id| p(id) >= TOOL_MIN_PROB).collect();
-    if groups.is_empty() && p("general") < TOOL_MIN_PROB {
-        return (None, "tools: all (jev unsure)".into());
-    }
-    let kept: Vec<&str> = TOOL_GROUPS
-        .iter()
-        .filter(|(id, _, ts)| !groups.contains(id) && ts.iter().any(|t| recent.iter().any(|r| r == t)))
-        .map(|(id, _, _)| *id)
-        .collect();
-    groups.extend(&kept);
-    let mut tools: Vec<&'static str> = CORE_TOOLS.to_vec();
-    for (id, _, ts) in TOOL_GROUPS {
-        if groups.contains(id) {
-            tools.extend_from_slice(ts);
-        }
-    }
-    let chosen: Vec<&str> = groups.iter().copied().filter(|g| !kept.contains(g)).collect();
-    let mut why = if chosen.is_empty() { "core".to_string() } else { chosen.join(", ") };
-    if !kept.is_empty() {
-        why = format!("{why} + {} (used in recent turns)", kept.join(", "));
-    }
-    (Some(tools), format!("tools: {why}"))
-}
-
-/// Workbench tools this chat called (audited in `mcp_calls`) since its [`STICKY_TURNS`]th most
-/// recent user message. Runs before the current turn's `user_message` is recorded.
-async fn recent_tools(state: &AppState, chat_id: &str) -> Vec<String> {
-    sqlx::query_scalar(
-        "SELECT DISTINCT tool FROM mcp_calls WHERE chat_id = ?1 AND julianday(created_at) >= julianday(COALESCE(
-           (SELECT created_at FROM run_events WHERE run_id = ?1 AND event_type = 'user_message'
-            ORDER BY seq DESC LIMIT 1 OFFSET ?2), '1970-01-01T00:00:00Z'))",
-    )
-    .bind(chat_id)
-    .bind(STICKY_TURNS - 1)
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default()
-}
-
 fn hermes_tier_question() -> Value {
     jev::choice(
         "Which speed/capability tier should handle this message to a developer's command-center assistant? Use the page context to interpret it.",
@@ -283,8 +182,6 @@ fn pick_needs_reasoning(p: Option<f64>) -> bool {
 struct Route {
     model: &'static str,
     model_reason: Option<String>,
-    tools: Option<Vec<&'static str>>,
-    tools_reason: String,
     hermes_tier: hermes::ModelTier,
     reasoning_effort: &'static str,
 }
@@ -303,8 +200,8 @@ async fn previous_message(state: &AppState, chat_id: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// One jev request per turn: which tool groups it needs, and (for Claude `auto`) the model.
-/// Fails soft: sonnet and every tool.
+/// One jev request per turn: the model (Claude `auto`) or the tier and reasoning (Hermes).
+/// Fails soft to sonnet / balanced. It never narrows tools: every turn gets the whole catalog.
 async fn route_turn(
     state: &AppState,
     chat_id: &str,
@@ -319,7 +216,6 @@ async fn route_turn(
         "previous_message": previous_message(state, chat_id).await,
     });
     let mut questions = serde_json::Map::new();
-    questions.insert("area".into(), area_question());
     let ask_claude_model = engine == "claude" && requested == "auto";
     if ask_claude_model {
         questions.insert("model".into(), model_question());
@@ -328,8 +224,11 @@ async fn route_turn(
         questions.insert("tier".into(), hermes_tier_question());
         questions.insert("needs_reasoning".into(), needs_reasoning_question());
     }
-    let answers = jev::eval(&state.pool, "frontdoor.route", st, Value::Object(questions), 3600).await.ok();
-    let (tools, tools_reason) = pick_tools(answers.as_ref(), &recent_tools(state, chat_id).await);
+    let answers = if questions.is_empty() {
+        None
+    } else {
+        jev::eval(&state.pool, "frontdoor.route", st, Value::Object(questions), 3600).await.ok()
+    };
     let mut hermes_tier = hermes::ModelTier::Balanced;
     let mut reasoning_effort = "none";
     let (model, model_reason) = if engine == "hermes" {
@@ -344,7 +243,7 @@ async fn route_turn(
     } else {
         (requested, None)
     };
-    Route { model, model_reason, tools, tools_reason, hermes_tier, reasoning_effort }
+    Route { model, model_reason, hermes_tier, reasoning_effort }
 }
 
 /// `[context] page=prs project=bop-bd pr=123`
@@ -510,7 +409,7 @@ pub async fn start_turn_with(
 
     let now = Utc::now().to_rfc3339();
     let ctx_block = context_block(context.as_ref());
-    let Route { model, model_reason, tools, tools_reason, hermes_tier, reasoning_effort } =
+    let Route { model, model_reason, hermes_tier, reasoning_effort } =
         route_turn(state, chat_id, chat_engine, message, context.as_ref(), requested).await;
     let seq = state.runner.next_seq(chat_id).await;
     let _ = state
@@ -529,8 +428,6 @@ pub async fn start_turn_with(
                 "model_reason": model_reason,
                 "tier": if chat_engine == "hermes" { Some(hermes_tier.as_str()) } else { None },
                 "reasoning_effort": if chat_engine == "hermes" { Some(reasoning_effort) } else { None },
-                "tools": tools,
-                "tools_reason": tools_reason,
                 "mention": mention
             }),
             None,
@@ -573,9 +470,9 @@ pub async fn start_turn_with(
     let eng_owned = chat_engine.to_string();
     tokio::spawn(async move {
         let outcome = if eng_owned == "hermes" {
-            run_hermes_turn(&st, &id, &prompt, tools, hermes_tier, reasoning_effort, cancel).await
+            run_hermes_turn(&st, &id, &prompt, hermes_tier, reasoning_effort, cancel).await
         } else {
-            run_turn(&st, &id, &prompt, model, session, tools, cancel).await
+            run_turn(&st, &id, &prompt, model, session, cancel).await
         };
         finish_turn(&st, &id, outcome).await;
         st.frontdoor.running.remove(&id);
@@ -608,8 +505,30 @@ fn mcp_config(state: &AppState, chat_id: &str, jev_on: bool) -> String {
     cfg.to_string()
 }
 
-/// `tools`: the Workbench tools to offer (`None` = all). The rest are disallowed, which also keeps
-/// their schemas out of the model's context.
+/// Claude Code built-ins the front door never gets: no shell, files or subagents, and web access
+/// goes through the Workbench tools.
+const DISALLOWED_BUILTINS: &str = "Bash,Edit,Write,Read,Glob,Grep,Task,WebSearch,WebFetch";
+
+/// Why a Claude turn has no Workbench tools, from its `init` line; `None` when the server connected
+/// (or is still `pending`), or the line is not an `init`. Claude itself carries on without them.
+fn workbench_mcp_failure(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v.get("subtype").and_then(Value::as_str) != Some("init") {
+        return None;
+    }
+    let status = v
+        .get("mcp_servers")?
+        .as_array()?
+        .iter()
+        .find(|s| s.get("name").and_then(Value::as_str) == Some("workbench"))
+        .map_or("missing", |s| s.get("status").and_then(Value::as_str).unwrap_or("unknown"));
+    (!matches!(status, "connected" | "pending")).then(|| {
+        format!("Claude could not connect to the Workbench MCP server (status: {status}), so this chat has no Workbench tools. Check the Workbench server log, then retry.")
+    })
+}
+
+/// Allows the whole Workbench server. Claude Code defers MCP schemas behind its ToolSearch, so the
+/// full catalog costs little context and nothing is filtered per turn.
 pub fn build_args(
     state: &AppState,
     chat_id: &str,
@@ -617,23 +536,8 @@ pub fn build_args(
     model: &str,
     session: Option<&str>,
     jev_on: bool,
-    tools: Option<&[&str]>,
 ) -> Vec<String> {
-    let mut allowed: Vec<String> = match tools {
-        Some(ts) => ts.iter().map(|t| format!("mcp__workbench__{t}")).collect(),
-        None => vec!["mcp__workbench".into()],
-    };
-    if jev_on {
-        allowed.push("mcp__jev".into());
-    }
-    let mut disallowed: Vec<String> =
-        ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "Task", "WebSearch", "WebFetch"].iter().map(|s| s.to_string()).collect();
-    disallowed.extend(
-        crate::mcp::catalog::catalog()
-            .iter()
-            .filter(|d| tools.is_some_and(|ts| !ts.contains(&d.name)))
-            .map(|d| format!("mcp__workbench__{}", d.name)),
-    );
+    let allowed = if jev_on { "mcp__workbench,mcp__jev" } else { "mcp__workbench" };
     let mut a: Vec<String> = vec![
         "-p".into(),
         prompt.into(),
@@ -646,9 +550,9 @@ pub fn build_args(
         mcp_config(state, chat_id, jev_on),
         "--strict-mcp-config".into(),
         "--allowedTools".into(),
-        allowed.join(","),
+        allowed.into(),
         "--disallowedTools".into(),
-        disallowed.join(","),
+        DISALLOWED_BUILTINS.into(),
         "--append-system-prompt".into(),
         if jev_on { format!("{SYSTEM_PROMPT}{JEV_PROMPT_LINE}") } else { SYSTEM_PROMPT.into() },
     ];
@@ -665,13 +569,12 @@ async fn run_turn(
     prompt: &str,
     model: &str,
     session: Option<String>,
-    tools: Option<Vec<&'static str>>,
     cancel: Arc<Notify>,
 ) -> TurnEnd {
     let dir = frontdoor_dir(state);
     let _ = std::fs::create_dir_all(&dir);
     let jev_on = jev::enabled(&state.pool).await;
-    let args = build_args(state, chat_id, prompt, model, session.as_deref(), jev_on, tools.as_deref());
+    let args = build_args(state, chat_id, prompt, model, session.as_deref(), jev_on);
     let mut child = match Command::new("claude")
         .args(&args)
         .current_dir(&dir)
@@ -694,16 +597,26 @@ async fn run_turn(
 
     let reader_state = state.clone();
     let reader_id = chat_id.to_string();
+    let mcp_failed = Arc::new(Notify::new());
+    let reader_mcp_failed = mcp_failed.clone();
     let reader = tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         let mut saw_result = false;
         let mut result_ok = true;
+        let mut mcp_error = None;
         while let Ok(Some(line)) = lines.next_line().await {
             if line.trim().is_empty() {
                 continue;
             }
             let ev = claude::parse_line(&line);
             if ev.event_type == "init" {
+                mcp_error = workbench_mcp_failure(&line);
+                if mcp_error.is_some() {
+                    // Stop here: an answer without the tools would be a confident wrong one. The
+                    // session id is not stored, so a retry starts clean.
+                    reader_mcp_failed.notify_one();
+                    break;
+                }
                 if let Some(sid) = ev.session_id.as_deref() {
                     let _ = sqlx::query("UPDATE runs SET provider_session_id = ? WHERE id = ?")
                         .bind(sid)
@@ -722,17 +635,22 @@ async fn run_turn(
             let seq = reader_state.runner.next_seq(&reader_id).await;
             let _ = reader_state.runner.record_event(&reader_id, seq, &ev.event_type, ev.payload, Some(line)).await;
         }
-        (saw_result, result_ok)
+        (saw_result, result_ok, mcp_error)
     });
 
     let cancelled = tokio::select! {
         _ = cancel.notified() => { let _ = child.kill().await; true }
+        _ = mcp_failed.notified() => { let _ = child.kill().await; false }
         _ = child.wait() => false,
     };
     let status = child.wait().await.ok();
-    let (saw_result, result_ok) = reader.await.unwrap_or((false, false));
+    let (saw_result, result_ok, mcp_error) = reader.await.unwrap_or((false, false, None));
     if cancelled {
         return TurnEnd::Cancelled;
+    }
+    if let Some(e) = mcp_error {
+        tracing::warn!(chat = chat_id, error = %e, "front-door turn stopped: no Workbench tools");
+        return TurnEnd::Done { ok: false, error: Some(e), saw_result: false, code: None };
     }
     let stderr_text = err_task.await.unwrap_or_default();
     let code = status.and_then(|s| s.code());
@@ -798,6 +716,15 @@ async fn build_hermes_history(state: &AppState, chat_id: &str) -> Vec<Value> {
 
 const MAX_STALL_RETRIES: usize = 2;
 
+/// First-token limit when no other model is left to switch to. The full tool catalog makes a cold
+/// prompt ~18K tokens, which a local endpoint can take 15 s or more to read.
+const LAST_MODEL_FIRST_TOKEN_SECS: u64 = 90;
+
+/// Seconds to wait for the first token: the tier's short stall limit only when failover is possible.
+fn first_token_limit(tier: hermes::ModelTier, can_retry: bool) -> u64 {
+    if can_retry { tier.ttft_timeout_secs() } else { LAST_MODEL_FIRST_TOKEN_SECS }
+}
+
 enum HermesAttempt {
     End(TurnEnd),
     Retry {
@@ -812,16 +739,12 @@ async fn run_hermes_turn(
     state: &AppState,
     chat_id: &str,
     prompt: &str,
-    tools: Option<Vec<&'static str>>,
     tier: hermes::ModelTier,
     reasoning_effort: &'static str,
     cancel: Arc<Notify>,
 ) -> TurnEnd {
     let _turn_guard = state.frontdoor.hermes_turn_lock.lock().await;
-    state.frontdoor.set_active_hermes(Some(ActiveHermesTurn {
-        chat_id: chat_id.to_string(),
-        allowed_tools: tools,
-    }));
+    state.frontdoor.set_active_hermes(Some(chat_id.to_string()));
     state.hermes.begin_turn();
 
     let res = run_hermes_turn_with_failover(state, chat_id, prompt, tier, reasoning_effort, cancel).await;
@@ -846,7 +769,7 @@ async fn run_hermes_turn_with_failover(
     reasoning_effort: &'static str,
     cancel: Arc<Notify>,
 ) -> TurnEnd {
-    if let Err(e) = hermes::ensure_running(state).await {
+    if let Err(e) = hermes::ensure_tools(state).await {
         return TurnEnd::Done {
             ok: false,
             error: Some(e.to_string()),
@@ -1040,7 +963,8 @@ async fn run_hermes_attempt(
     let mut delta_chars: usize = 0;
     let mut first_event_at: Option<Instant> = None;
     let mut pending_tools: Vec<(String, String)> = Vec::new(); // (tool_name, tool_id)
-    let ttft_deadline = tokio::time::sleep(Duration::from_secs(tier.ttft_timeout_secs()));
+    let first_token_secs = first_token_limit(tier, can_retry);
+    let ttft_deadline = tokio::time::sleep(Duration::from_secs(first_token_secs));
     tokio::pin!(ttft_deadline);
 
     loop {
@@ -1069,13 +993,13 @@ async fn run_hermes_attempt(
                             provider: d.provider.clone(),
                             model: d.model.clone(),
                             stalled: true,
-                            reason: format!("TTFT timeout ({}s)", tier.ttft_timeout_secs()),
+                            reason: format!("TTFT timeout ({first_token_secs}s)"),
                         };
                     }
                 }
                 return HermesAttempt::End(TurnEnd::Done {
                     ok: false,
-                    error: Some(format!("Hermes model timed out waiting for first token ({}s)", tier.ttft_timeout_secs())),
+                    error: Some(format!("Hermes model timed out waiting for first token ({first_token_secs}s)")),
                     saw_result: false,
                     code: Some(1),
                 });
@@ -1529,42 +1453,10 @@ mod tests {
         &a[i + 1]
     }
 
-    /// Tools from the last [`STICKY_TURNS`] turns count; older turns and other chats don't.
-    /// Mixes chrono's `…Z` / `…+00:00` and fractional-second lengths, as the real tables do.
-    #[tokio::test]
-    async fn recent_tools_covers_the_last_turns_of_this_chat_only() {
-        let (_t, st) = app().await;
-        let ev = |seq: i64, at: &'static str| {
-            sqlx::query("INSERT INTO run_events (run_id, seq, event_type, payload_json, created_at) VALUES ('c1', ?, 'user_message', '{}', ?)")
-                .bind(seq)
-                .bind(at)
-        };
-        let call = |chat: &'static str, tool: &'static str, at: &'static str| {
-            sqlx::query("INSERT INTO mcp_calls (id, client, chat_id, tool, args_json, tier, status, created_at) VALUES (?, ?, ?, ?, '{}', 'read', 'ok', ?)")
-                .bind(uuid::Uuid::new_v4().to_string())
-                .bind(format!("frontdoor:{chat}"))
-                .bind(chat)
-                .bind(tool)
-                .bind(at)
-        };
-        ev(1, "2026-12-16T11:00:00Z").execute(&st.pool).await.unwrap();
-        call("c1", "pr_get", "2026-12-16T11:00:01.5+00:00").execute(&st.pool).await.unwrap();
-        ev(2, "2026-12-16T11:10:00.123456+00:00").execute(&st.pool).await.unwrap();
-        call("c1", "slack_draft", "2026-12-16T11:10:05.9+00:00").execute(&st.pool).await.unwrap();
-        ev(3, "2026-12-16T11:20:00Z").execute(&st.pool).await.unwrap();
-        ev(4, "2026-12-16T11:30:00Z").execute(&st.pool).await.unwrap();
-        call("other", "tasks_list", "2026-12-16T11:30:01Z").execute(&st.pool).await.unwrap();
-        // Window starts at turn 2 (3rd most recent of 4): slack_draft in, pr_get and other chats out.
-        assert_eq!(recent_tools(&st, "c1").await, vec!["slack_draft".to_string()]);
-        // A chat with fewer turns than the window looks at all of its calls.
-        call("new", "slack_read", "2026-12-16T09:00:00Z").execute(&st.pool).await.unwrap();
-        assert_eq!(recent_tools(&st, "new").await, vec!["slack_read".to_string()]);
-    }
-
     #[tokio::test]
     async fn build_args_without_jev() {
         let (_t, st) = app().await;
-        let a = build_args(&st, "c1", "hi", "sonnet", None, false, None);
+        let a = build_args(&st, "c1", "hi", "sonnet", None, false);
         assert!(a.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(after(&a, "--allowedTools"), "mcp__workbench");
         let dis = after(&a, "--disallowedTools");
@@ -1578,7 +1470,7 @@ mod tests {
     #[tokio::test]
     async fn build_args_with_jev() {
         let (_t, st) = app().await;
-        let a = build_args(&st, "c1", "hi", "opus", Some("sess"), true, None);
+        let a = build_args(&st, "c1", "hi", "opus", Some("sess"), true);
         assert!(a.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(after(&a, "--allowedTools"), "mcp__workbench,mcp__jev");
         let cfg: Value = serde_json::from_str(after(&a, "--mcp-config")).unwrap();
@@ -1588,78 +1480,36 @@ mod tests {
         assert_eq!(after(&a, "--resume"), "sess");
     }
 
+    /// Regression (2026-12-31): a per-turn tool selection put most of the catalog in
+    /// `--disallowedTools`, so an escalated chat had no tasks, notes, PR or make tools.
     #[tokio::test]
-    async fn build_args_with_tool_selection() {
+    async fn claude_turns_get_every_workbench_tool() {
         let (_t, st) = app().await;
-        let a = build_args(&st, "c1", "hi", "sonnet", None, true, Some(&["projects_list", "pr_get", "web_search", "web_fetch"]));
-        assert_eq!(
-            after(&a, "--allowedTools"),
-            "mcp__workbench__projects_list,mcp__workbench__pr_get,mcp__workbench__web_search,mcp__workbench__web_fetch,mcp__jev"
-        );
-        let dis = after(&a, "--disallowedTools");
-        assert!(dis.starts_with("Bash,"));
-        assert!(dis.contains("mcp__workbench__slack_send"));
-        assert!(!dis.contains("mcp__workbench__pr_get"));
-        assert!(!dis.contains("mcp__workbench__projects_list"));
-        assert!(!dis.contains("mcp__workbench__web_search"));
-        assert!(dis.split(',').any(|t| t == "WebSearch"));
-    }
-
-    #[test]
-    fn tool_groups_cover_catalog_once() {
-        let mut seen: Vec<&str> = CORE_TOOLS.to_vec();
-        for (_, _, ts) in TOOL_GROUPS {
-            for t in *ts {
-                assert!(!seen.contains(t), "{t} listed twice");
-                seen.push(t);
-            }
+        for jev_on in [false, true] {
+            let a = build_args(&st, "c1", "hi", "sonnet", None, jev_on);
+            assert!(after(&a, "--allowedTools").split(',').any(|t| t == "mcp__workbench"));
+            assert!(!after(&a, "--disallowedTools").contains("mcp__"), "no Workbench tool is withheld");
         }
-        for d in crate::mcp::catalog::catalog() {
-            assert!(seen.contains(&d.name), "{} is in no tool group", d.name);
+    }
+
+    #[test]
+    fn claude_init_reports_a_missing_workbench_server() {
+        let init = |servers: Value| json!({ "type": "system", "subtype": "init", "mcp_servers": servers }).to_string();
+        assert!(workbench_mcp_failure(&init(json!([{ "name": "workbench", "status": "connected" }]))).is_none());
+        assert!(workbench_mcp_failure(&init(json!([{ "name": "workbench", "status": "pending" }]))).is_none());
+        let e = workbench_mcp_failure(&init(json!([{ "name": "jev", "status": "connected" }, { "name": "workbench", "status": "failed" }]))).unwrap();
+        assert!(e.contains("status: failed"), "{e}");
+        assert!(workbench_mcp_failure(&init(json!([]))).unwrap().contains("missing"));
+        assert!(workbench_mcp_failure(r#"{"type":"assistant"}"#).is_none());
+        assert!(workbench_mcp_failure("not json").is_none());
+    }
+
+    #[test]
+    fn the_short_stall_limit_needs_a_model_to_switch_to() {
+        for tier in [hermes::ModelTier::Fast, hermes::ModelTier::Balanced, hermes::ModelTier::Strong] {
+            assert_eq!(first_token_limit(tier, true), tier.ttft_timeout_secs());
+            assert_eq!(first_token_limit(tier, false), LAST_MODEL_FIRST_TOKEN_SECS);
         }
-        assert_eq!(seen.len(), crate::mcp::catalog::catalog().len());
-    }
-
-    #[test]
-    fn pick_tools_thresholds() {
-        let ans = |probs: Value| jev::Answers(json!({ "area": { "type": "choice", "choice": "x", "probabilities": probs } }));
-        let (tools, why) = pick_tools(Some(&ans(json!({"slack": 0.56, "notes": 0.40, "tasks": 0.04}))), &[]);
-        let tools = tools.unwrap();
-        assert!(tools.contains(&"slack_send") && tools.contains(&"notes_find") && tools.contains(&"run_start"));
-        assert!(!tools.contains(&"tasks_list") && !tools.contains(&"pr_act"));
-        assert_eq!(why, "tools: notes, slack");
-
-        let (tools, why) = pick_tools(Some(&ans(json!({"general": 0.99}))), &[]);
-        assert_eq!(tools.unwrap(), CORE_TOOLS);
-        assert_eq!(why, "tools: core");
-
-        assert!(pick_tools(Some(&ans(json!({"github": 0.7, "other": 0.3}))), &[]).0.is_none());
-        assert!(pick_tools(Some(&ans(json!({"github": 0.05, "make": 0.05}))), &[]).0.is_none());
-        assert!(pick_tools(Some(&jev::Answers(json!({}))), &[]).0.is_none());
-        assert!(pick_tools(None, &[]).0.is_none());
-    }
-
-    /// Regression (2026-12-16): after `slack_draft` succeeded, "change the tone … cc …" and
-    /// "send it" were routed to `mail` only, so `slack_draft`/`slack_send` were refused.
-    #[test]
-    fn pick_tools_keeps_groups_used_in_recent_turns() {
-        let ans = |probs: Value| jev::Answers(json!({ "area": { "type": "choice", "choice": "x", "probabilities": probs } }));
-        let recent = vec!["slack_read".to_string(), "slack_draft".to_string(), "workbench_info".to_string()];
-        let (tools, why) = pick_tools(Some(&ans(json!({"mail": 0.9}))), &recent);
-        let tools = tools.unwrap();
-        assert!(tools.contains(&"slack_draft") && tools.contains(&"slack_send") && tools.contains(&"mail_send"));
-        assert!(!tools.contains(&"pr_act"));
-        assert_eq!(why, "tools: mail + slack (used in recent turns)");
-
-        let (tools, why) = pick_tools(Some(&ans(json!({"general": 0.99}))), &recent);
-        assert!(tools.unwrap().contains(&"slack_send"));
-        assert_eq!(why, "tools: core + slack (used in recent turns)");
-
-        // Already chosen → no duplicate tools, no "kept" note.
-        let (tools, why) = pick_tools(Some(&ans(json!({"slack": 0.9}))), &recent);
-        let tools = tools.unwrap();
-        assert_eq!(tools.iter().filter(|t| **t == "slack_send").count(), 1);
-        assert_eq!(why, "tools: slack");
     }
 
     #[test]

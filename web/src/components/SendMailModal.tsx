@@ -57,7 +57,7 @@ export function SendMailModal({ open, template, onClose, onDone }: SendMailModal
 
   const { data: accounts, isError: accountsFailed } = useQuery({
     queryKey: ["mail-accounts"],
-    queryFn: () => api.mailAccounts(false),
+    queryFn: api.mailAccounts,
     staleTime: 10 * 60_000,
     retry: false,
     enabled: open,
@@ -139,7 +139,7 @@ export function SendMailModal({ open, template, onClose, onDone }: SendMailModal
         body,
         mode,
       });
-      toast.info(mode === "send" ? `Sent to ${to.join(", ")}` : "Draft saved in Mail");
+      toast.info(mode === "send" ? `Sent to ${to.join(", ")}` : "Saved to Drafts");
       onDone();
       onClose();
     } catch (e) {
@@ -229,9 +229,9 @@ export function SendMailModal({ open, template, onClose, onDone }: SendMailModal
         )}
 
         <section aria-label="Email" className="space-y-3">
-          <Field label="From account" help={accountsFailed ? "Could not read Mail accounts; the default account is used." : undefined}>
+          <Field label="From account" help={accountsFailed ? "Could not read the mail accounts; the default account is used." : undefined}>
             <Select value={account} onChange={(e) => setAccount(e.target.value)} className={inputCls}>
-              <option value="">Mail default</option>
+              <option value="">Default account</option>
               {names.map((n) => (
                 <option key={n} value={n}>
                   {n}

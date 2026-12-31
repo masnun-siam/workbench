@@ -703,6 +703,7 @@ for entry in \
   "jev|cheap routing and readiness checks" \
   "tsk|task dispatch" \
   "slackcli|Slack read/send" \
+  "himalaya|email over IMAP and SMTP (version 3 or later)" \
   "vibexp|team knowledge (install with the /vibexp:install skill)" \
   "obsidian|Obsidian vault actions" \
   "flutter|Flutter project helpers"; do
@@ -713,6 +714,23 @@ for entry in \
     printf '  %s–%s %-9s %s%s (not installed)%s\n' "$YELLOW" "$RESET" "$bin" "$DIM" "$what" "$RESET"
   fi
 done
+# Without its `mcp` extra Hermes silently skips the Workbench tools; it also needs Python < 3.14.
+if have hermes; then
+  hermes_py="$(dirname "$(readlink -f "$(command -v hermes)")")/python"
+  if [[ -x "$hermes_py" ]] && ! "$hermes_py" -I -c 'import sys, mcp, aiohttp; sys.exit(sys.version_info >= (3, 14))' 2>/dev/null; then
+    printf '\n'
+    warn "Hermes can't use the Workbench tools: it needs the mcp and aiohttp packages and Python 3.11-3.13"
+    if have uv && confirm "Reinstall Hermes with MCP support (uv tool install)?"; then
+      if uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'; then
+        ok "Hermes reinstalled; restart Workbench to use it"
+      else
+        warn "Hermes reinstall failed"
+      fi
+    else
+      note "uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'"
+    fi
+  fi
+fi
 if ! have hermes && [[ -n "$PY" ]]; then
   printf '\n'
   hermes_bin=$(toml_get "" hermes_bin)

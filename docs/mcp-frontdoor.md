@@ -101,11 +101,10 @@ Never restart/stop the running daemon on :4173 (the user's sessions run inside i
 - Route coverage test reads route registrations from `routes/mod.rs` source (axum can't list routes); table keyed `"METHOD /path"`. Extra exclusions beyond the spec: project PATCH/DELETE, make job cancel, the new front-door/confirmation/calls REST routes.
 - Deep links: `/?tab=<page>&run=<id>&project=<id>&pr=<n>` (also `&path=` for notes, `&task=` for tasks).
 
-## jev routing (per turn)
-- One `jev eval` per turn (purpose `frontdoor.route`, cached 1 h) asks an `area` choice over the tool groups in `services/frontdoor.rs` (`TOOL_GROUPS`: projects, github, runs, coordination, notes, slack, tasks, vibexp, make, skills, settings, plus `general` and `other`) and, when the model is `auto`, the model choice. State: message, page context, previous user message.
-- Every group with probability ≥ 0.10 is offered, plus `CORE_TOOLS` (projects_list, workbench_info, run_start). Unchosen workbench tools go into `--disallowedTools`, which also keeps their schemas out of the context.
-- All tools are offered when jev is off/fails, `other` ≥ 0.10, or nothing reaches the threshold. `general` alone → core tools only.
-- Sticky groups: groups of any tool the chat called (`mcp_calls.chat_id`) in its last 3 turns stay offered, so a misrouted follow-up ("send it" → mail) keeps the Slack tools. `tools_reason` then reads e.g. `tools: mail + slack (used in recent turns)`.
-- Hermes: the selection only narrows `list_tools`. Hermes lists tools once per warm MCP session, so `call_tool` never refuses a tool for being outside the turn's selection (that refusal made `slack_draft`/`slack_send` fail with "not enabled for this turn" on 2026-12-16). `hidden_for_client` and outward confirmation still apply.
-- The choice is stored on the `user_message` event (`tools`, `tools_reason`) and shown under the message in the chat.
-- A test fails if a catalog tool is in no group (or in two): new MCP tools must be added to a group.
+## Tools and routing (per turn)
+- Every turn on either engine gets the whole tool catalog. Until 2026-12-31 a `jev` `area` choice picked tool groups per turn and withheld the rest, which left escalated chats without tasks, notes, PR or make tools; that selection is gone.
+- Claude: `--allowedTools mcp__workbench` and no Workbench tool in `--disallowedTools`. Claude Code defers MCP schemas behind its `ToolSearch`, so tools appear as deferred names and load on demand.
+- Hermes: `list_tools` returns everything except the private-data tools that need an opt-in (`notes_search` with `vault_rag_hermes`, `mail_*` with `mail_hermes`). Above a size threshold Hermes defers them behind its own `tool_search`.
+- One `jev eval` per turn (purpose `frontdoor.route`, cached 1 h) still picks the Claude model when it is `auto`, or the Hermes tier and reasoning.
+- A turn never runs without the tools. Claude: the `init` event must not report the `workbench` server as failed or missing. Hermes: it must have listed its tools on `/mcp` since it started (`hermes::ensure_tools`; one restart is tried). Otherwise the turn fails with the reason, and `GET /api/frontdoor/hermes/status` carries `mcp_tools` / `mcp_error`, shown in Settings.
+- Hermes needs its `mcp` extra, `messaging` (brings `aiohttp` for its API server) and Python < 3.14: `uv tool install --force --python 3.13 'hermes-agent[mcp,messaging]'`. Without the extra it skips MCP servers with only a debug log line; on 3.14, parallel tool calls crash.

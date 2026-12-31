@@ -6,6 +6,7 @@ import { AgentEndpointsCard } from "../components/AgentEndpointsCard";
 import { AgentsEnabledCard } from "../components/AgentsEnabledCard";
 import { EngineDefaultsCard } from "../components/EngineDefaultsCard";
 import { HermesSettingsCard } from "../components/HermesSettingsCard";
+import { MailAccountsCard } from "../components/MailAccountsCard";
 import { MachinesCard } from "../components/settings/MachinesCard";
 import { AndroidUpdatesCard } from "../components/AndroidUpdatesCard";
 import { VaultRagSettingsCard } from "../components/VaultRagSettingsCard";
@@ -19,6 +20,7 @@ import {
   EyeOff,
   Key,
   Loader2,
+  Mail,
   Mic,
   NotebookPen,
   Plus,
@@ -111,6 +113,7 @@ type SectionId =
   | "agents"
   | "machines"
   | "notes"
+  | "mail"
   | "assistant"
   | "automation"
   | "dictation"
@@ -172,6 +175,13 @@ const SECTIONS: SectionDef[] = [
       "vault_rag_exclude",
       "vault_rag_hermes",
     ],
+  },
+  {
+    id: "mail",
+    label: "Mail accounts",
+    icon: Mail,
+    description: "IMAP and SMTP accounts for the Mail page and the Ask chat.",
+    keys: [],
   },
   {
     id: "assistant",
@@ -251,6 +261,7 @@ const CLI_INFO: Record<string, string> = {
   vibexp: "VibeXP team knowledge CLI.",
   tsk: "Task tracker used to dispatch work.",
   jev: "Fast model calls for needs-you detection and triage.",
+  himalaya: "Reads and sends email over IMAP and SMTP (version 3 or later).",
 };
 
 const ROOT_FORMAT = /^(\/|~\/|~$|[A-Za-z]:[\\/])/;
@@ -1117,6 +1128,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
           </>
         );
 
+      case "mail":
+        return <MailAccountsCard />;
+
       case "assistant":
         return (
           <>
@@ -1143,10 +1157,10 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
             </Card>
             <Card
               title="Email in the front door"
-              description="The Claude engine can always read, organise and send Apple Mail. Hermes needs this switch."
+              description="The Claude engine can always read, organise and send your email. Hermes needs this switch."
             >
               <Switch
-                label="Let the Hermes front door use Apple Mail"
+                label="Let the Hermes front door use your email"
                 checked={form.mail_hermes ?? false}
                 onChange={(v) => setForm({ ...form, mail_hermes: v })}
               />
