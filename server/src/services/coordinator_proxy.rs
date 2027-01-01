@@ -159,12 +159,22 @@ pub fn runs_root() -> PathBuf {
     dirs::home_dir().unwrap_or_default().join(".claude/project-coordinator/runs")
 }
 
-/// `<root>/<repo_dir>/<id>` when it is a coordinator run (segments validated).
+/// Folder of a run: a product run lives in `products/`, next to the runs root. Products win, because their
+/// child runs are never addressed on their own.
+fn run_dir_in(root: &Path, repo_dir: &str, id: &str) -> PathBuf {
+    let product = root.with_file_name("products").join(repo_dir).join(id);
+    if product.join("config.json").is_file() {
+        return product;
+    }
+    root.join(repo_dir).join(id)
+}
+
+/// The run's folder when it is a coordinator run (segments validated).
 pub fn resolve_run_dir(root: &Path, repo_dir: &str, id: &str) -> AppResult<PathBuf> {
     if !valid_segment(repo_dir) || !valid_segment(id) {
         return Err(AppError::BadRequest("invalid run id".into()));
     }
-    let dir = root.join(repo_dir).join(id);
+    let dir = run_dir_in(root, repo_dir, id);
     if !dir.join("config.json").is_file() {
         return Err(AppError::NotFound(format!("coordinator run {repo_dir}/{id}")));
     }
@@ -175,7 +185,8 @@ pub fn resolve_run_dir(root: &Path, repo_dir: &str, id: &str) -> AppResult<PathB
 pub fn find_by_session_run(root: &Path, run_id: &str) -> Option<(String, String, PathBuf)> {
     let dirs = |p: &Path| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string());
-    dirs(root).iter().flat_map(|repo| dirs(repo)).find_map(|dir| {
+    let repos = dirs(&root.with_file_name("products")).into_iter().chain(dirs(root));
+    repos.flat_map(|repo| dirs(&repo)).find_map(|dir| {
         let mine = coordinator_control::read_meta(&dir).coordinator_run_id.as_deref() == Some(run_id);
         mine.then(|| Some((name(dir.parent()?)?, name(&dir)?, dir.clone()))).flatten()
     })
@@ -464,10 +475,9 @@ pub async fn attach(
 }
 
 fn launch_path(run_dir: &Path) -> String {
-    std::fs::read_to_string(run_dir.join("config.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("launch_path").and_then(Value::as_str).map(str::to_string))
+    let repo_dir = run_dir.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    coordinator_monitor::parse_run_dir(&repo_dir, run_dir)
+        .and_then(|r| r.launch_path)
         .filter(|p| Path::new(p).is_dir())
         .unwrap_or_else(|| run_dir.to_string_lossy().to_string())
 }
@@ -475,7 +485,7 @@ fn launch_path(run_dir: &Path) -> String {
 // ---------- detach ----------
 
 fn coordinator_pty_of(root: &Path, row: &ProxyRow) -> Option<String> {
-    let dir = root.join(&row.repo_dir).join(&row.coord_run_id);
+    let dir = run_dir_in(root, &row.repo_dir, &row.coord_run_id);
     coordinator_control::read_meta(&dir).coordinator_pty_id
 }
 
@@ -589,7 +599,7 @@ pub async fn reconcile_in(state: &AppState, root: &Path) -> anyhow::Result<usize
             changed += n as usize;
             continue;
         }
-        let run_dir = root.join(&row.repo_dir).join(&row.coord_run_id);
+        let run_dir = run_dir_in(root, &row.repo_dir, &row.coord_run_id);
         let reason = if !run_dir.join("config.json").is_file() {
             Some("coordinator_gone")
         } else if coordinator_monitor::parse_run_dir(&row.repo_dir, &run_dir).is_some_and(|s| s.loop_state == "drained") {
@@ -706,6 +716,15 @@ pub(crate) mod tests {
             assert!(matches!(log_path(d, a, b, c), Err(AppError::BadRequest(_))), "{a:?} {b:?} {c:?}");
         }
         assert!(resolve_run_dir(d, "../x", "r").is_err());
+
+        let tmp = TempDir::new().unwrap();
+        let (root, prod) = (tmp.path().join("runs"), tmp.path().join("products/o-wiki/1"));
+        assert!(resolve_run_dir(&root, "o-wiki", "1").is_err());
+        std::fs::create_dir_all(&prod).unwrap();
+        std::fs::write(prod.join("config.json"), "{}").unwrap();
+        assert_eq!(resolve_run_dir(&root, "o-wiki", "1").unwrap(), prod);
+        coordinator_control::update_meta(&prod, |m| m.coordinator_run_id = Some("s1".into())).unwrap();
+        assert_eq!(find_by_session_run(&root, "s1").unwrap(), ("o-wiki".into(), "1".into(), prod));
     }
 
     #[test]

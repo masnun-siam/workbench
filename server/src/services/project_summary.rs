@@ -583,7 +583,12 @@ pub fn filter_project_coordinators(
                         .any(|rp| lp == rp || lp.starts_with(&format!("{rp}/")))
                 })
                 .unwrap_or(false);
-            repo_match || path_match
+            let child_match = run
+                .children
+                .iter()
+                .filter_map(|c| c.repo.as_deref())
+                .any(|r| repo_slugs.contains(&r.to_ascii_lowercase()));
+            repo_match || path_match || child_match
         })
         .collect();
 

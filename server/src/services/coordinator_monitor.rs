@@ -187,6 +187,7 @@ pub struct PushQueueView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChildRun {
     pub name: String,
+    pub repo: Option<String>,
     pub path: String,
 }
 
@@ -246,7 +247,17 @@ pub fn list_coordinator_runs() -> Vec<CoordinatorRunSummary> {
     let Some(root) = runs_root() else {
         return Vec::new();
     };
-    list_coordinator_runs_in(&root)
+    list_combined(&root, &root.with_file_name("products"))
+}
+
+/// Single-repo runs plus product runs. A product run stands for its child runs, which are left out.
+fn list_combined(runs_root: &Path, products_root: &Path) -> Vec<CoordinatorRunSummary> {
+    let mut runs = list_coordinator_runs_in(products_root);
+    runs.retain(|r| !r.children.is_empty());
+    let covered: HashSet<PathBuf> = runs.iter().flat_map(|r| &r.children).map(|c| PathBuf::from(&c.path)).collect();
+    runs.extend(list_coordinator_runs_in(runs_root).into_iter().filter(|r| !covered.contains(Path::new(&r.run_path))));
+    runs.sort_by(|a, b| b.id.cmp(&a.id));
+    runs
 }
 
 pub fn list_coordinator_runs_in(root: &Path) -> Vec<CoordinatorRunSummary> {
@@ -861,6 +872,43 @@ fn parse_parts(run: &Path, tag: &str, repo: Option<&String>, cfg: &RunConfig, no
     }
 }
 
+fn parse_poll(run: &Path) -> PollStats {
+    let v = read_json(&run.join("poll_stats.json"));
+    let n = |k: &str| v.get(k).and_then(|x| x.as_i64());
+    PollStats { calls: n("calls"), last: n("last"), last_ok: n("last_ok"), result: jstr(&v, "result"), every: n("every") }
+}
+
+/// The poll to show for a product run: a failing one first, else the latest, among the repos still
+/// polling (all of them once every loop has ended).
+fn merge_polls(polls: Vec<(bool, PollStats)>) -> PollStats {
+    let any_live = polls.iter().any(|(live, _)| *live);
+    polls
+        .into_iter()
+        .filter(|(live, p)| (*live || !any_live) && p.last.is_some())
+        .map(|(_, p)| p)
+        .max_by_key(|p| (p.result.as_deref() != Some("ok"), p.last))
+        .unwrap_or_default()
+}
+
+/// Adds a child run's push queue to the product's, naming issues as `<repo name>#<n>`.
+fn merge_push(into: &mut PushQueueView, child: PushQueueView, name: &str) {
+    // The push slot is machine-wide: every child reads the same owner, and only the owning one knows it as its own.
+    if child.owner_issue.is_some() && (child.owner_other_run.is_none() || into.owner_issue.is_none()) {
+        into.owner_issue = match child.owner_other_run {
+            None => child.owner_issue.map(|n| format!("{name}#{n}")),
+            Some(_) => child.owner_issue,
+        };
+        into.owner_since = child.owner_since;
+        into.owner_other_run = child.owner_other_run;
+    }
+    into.waiting.extend(child.waiting.into_iter().map(|(n, t)| (format!("{name}#{n}"), t)));
+    into.recent.extend(child.recent.into_iter().map(|(t, n, r)| (t, format!("{name}#{n}"), r)));
+}
+
+fn last_loop_event(events: &[RunEvent]) -> Option<&str> {
+    events.iter().rev().map(|e| e.kind.as_str()).find(|k| matches!(*k, "DRAINED" | "LOOP_STARTED" | "LOOP_STOPPED"))
+}
+
 pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<CoordinatorRunSummary> {
     let config_path = run_path.join("config.json");
     if !config_path.is_file() {
@@ -869,59 +917,75 @@ pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<Coordinator
     let now = epoch_now();
     let hold = hold_secs();
     let config_val = read_json(&config_path);
-    let config = parse_config(&config_val, run_path);
+    let mut config = parse_config(&config_val, run_path);
 
     let repo = jstr(&config_val, "repo");
-    let launch_path = jstr(&config_val, "launch_path");
+    let mut launch_path = jstr(&config_val, "launch_path");
     let max_slots = config_val.get("max").and_then(|v| v.as_i64());
     let started = jstr(&config_val, "started");
 
     let loop_pid = read_trim(&run_path.join("loop.pid")).and_then(|s| s.parse::<i32>().ok());
-    let is_live = loop_pid.is_some_and(is_pid_alive);
+    let is_live = crate::services::coordinator_control::loop_alive(run_path).is_some();
 
-    let poll_val = read_json(&run_path.join("poll_stats.json"));
-    let poll = PollStats {
-        calls: poll_val.get("calls").and_then(|v| v.as_i64()),
-        last: poll_val.get("last").and_then(|v| v.as_i64()),
-        last_ok: poll_val.get("last_ok").and_then(|v| v.as_i64()),
-        result: jstr(&poll_val, "result"),
-        every: poll_val.get("every").and_then(|v| v.as_i64()),
-    };
+    let mut poll = parse_poll(run_path);
 
     let mut parts = parse_parts(run_path, "", repo.as_ref(), &config, now, hold);
 
+    let pc_home = run_path.parent().and_then(|p| p.parent()).and_then(|p| p.parent());
+    let mut push = config.push_queue.then(|| parse_push(run_path, pc_home));
+
     // Product run: merge every child run into one view, tagged by repo name.
+    let child_dirs = crate::services::coordinator_control::children(run_path);
     let mut children = Vec::new();
-    if let Ok(s) = std::fs::read_to_string(run_path.join("children")) {
-        for l in s.lines() {
-            let Some((name, path)) = l.split_once('\t') else { continue };
-            let cpath = Path::new(path.trim());
-            children.push(ChildRun { name: name.to_string(), path: path.trim().to_string() });
+    let mut drained = !child_dirs.is_empty() || last_loop_event(&parts.events) == Some("DRAINED");
+    if !child_dirs.is_empty() {
+        let mut polls = Vec::new();
+        for (name, cpath) in &child_dirs {
+            let cpath = cpath.as_path();
             let ccfg_val = read_json(&cpath.join("config.json"));
             let ccfg = parse_config(&ccfg_val, cpath);
             let crepo = jstr(&ccfg_val, "repo");
+            // Every child has the run's settings; the product's own config holds only the shared limit.
+            if children.is_empty() {
+                config = RunConfig { product: None, destination: config.destination.or(ccfg.destination.clone()), ..ccfg.clone() };
+            }
+            // Sessions of the product itself run in the Documentation Repo.
+            if launch_path.is_none() || (crepo.is_some() && crepo == repo) {
+                launch_path = jstr(&ccfg_val, "launch_path").or(launch_path);
+            }
+            children.push(ChildRun { name: name.clone(), repo: crepo.clone(), path: cpath.to_string_lossy().to_string() });
+            let live = crate::services::coordinator_control::loop_alive(cpath).is_some();
+            polls.push((live, parse_poll(cpath)));
+            if ccfg.push_queue {
+                merge_push(push.get_or_insert_with(PushQueueView::default), parse_push(cpath, pc_home), name);
+            }
             let cp = parse_parts(cpath, name, crepo.as_ref(), &ccfg, now, hold);
+            drained &= last_loop_event(&cp.events) == Some("DRAINED");
             parts.queue.extend(cp.queue);
             parts.issues.extend(cp.issues);
             parts.refines.extend(cp.refines);
-            parts.blocked_agents.extend(cp.blocked_agents);
+            // One decision on an agent covers every repo it is blocked in.
+            for b in cp.blocked_agents {
+                if !parts.blocked_agents.iter().any(|x| x.agent == b.agent) {
+                    parts.blocked_agents.push(b);
+                }
+            }
             parts.events.extend(cp.events);
             parts.relaunch.extend(cp.relaunch.into_iter().map(|n| format!("{name}#{n}")));
             if parts.pull_held.is_none() {
                 parts.pull_held = cp.pull_held.map(|m| format!("{name}: {m}"));
             }
         }
+        poll = merge_polls(polls);
+        if let Some(p) = push.as_mut() {
+            p.waiting.sort_by_key(|w| w.1);
+            p.recent.sort_by_key(|r| r.0);
+            p.recent = p.recent.split_off(p.recent.len().saturating_sub(3));
+        }
         parts.events.sort_by(|a, b| a.time.cmp(&b.time));
         let start = parts.events.len().saturating_sub(200);
         parts.events = parts.events.split_off(start);
     }
-
-    let push = if config.push_queue {
-        let pc_home = run_path.parent().and_then(|p| p.parent()).and_then(|p| p.parent());
-        Some(parse_push(run_path, pc_home))
-    } else {
-        None
-    };
 
     let queued_issues = parts
         .queue
@@ -936,13 +1000,7 @@ pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<Coordinator
 
     let loop_state = if is_live {
         "running"
-    } else if parts
-        .events
-        .iter()
-        .rev()
-        .find(|e| matches!(e.kind.as_str(), "DRAINED" | "LOOP_STARTED" | "LOOP_STOPPED"))
-        .is_some_and(|e| e.kind == "DRAINED")
-    {
+    } else if drained {
         "drained"
     } else {
         "paused"
@@ -993,14 +1051,6 @@ pub fn parse_run_dir(repo_dir_name: &str, run_path: &Path) -> Option<Coordinator
         hold_secs: hold,
         now,
     })
-}
-
-fn is_pid_alive(pid: i32) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    // Safety: kill with signal 0 only checks process existence without sending a signal.
-    unsafe { libc::kill(pid, 0) == 0 }
 }
 
 #[cfg(test)]
@@ -1072,6 +1122,55 @@ mod tests {
         assert_eq!(b.stage, 4);
         assert_eq!(b.pr_info.as_ref().unwrap().checks.as_deref(), Some("SUCCESS"));
         assert_eq!(b.gate_met, Some(true));
+    }
+
+    #[test]
+    fn product_run_replaces_its_child_runs() {
+        let tmp = TempDir::new().unwrap();
+        let (runs, products) = (tmp.path().join("runs"), tmp.path().join("products"));
+        let prod = products.join("o-wiki/20261231-194734");
+        let (wiki, back) = (runs.join("o-wiki/20261231-194735"), runs.join("o-back/20261231-194737"));
+        w(&prod.join("config.json"), r#"{"kind":"product","repo":"o/wiki","destination":"d","max":15}"#);
+        w(&prod.join("children"), &format!("backend\t{}\nwiki\t{}\n", back.display(), wiki.display()));
+        for (dir, repo) in [(&wiki, "o/wiki"), (&back, "o/back")] {
+            w(
+                &dir.join("config.json"),
+                &format!(r#"{{"repo":"{repo}","product":"{}","max":5,"launch_path":"/src/{repo}","grind":true,"push_queue":true,"parent_engine":"claude:box"}}"#, prod.display()),
+            );
+            w(&dir.join("issues/7/status"), "running");
+            w(&dir.join("blocked/claude_box"), "claude:box\t100\tlimit\n");
+            w(&dir.join("push_queue"), "7\t50\n");
+        }
+        w(&wiki.join("poll_stats.json"), r#"{"calls":3,"last":100,"result":"ok","every":60}"#);
+        w(&back.join("poll_stats.json"), r#"{"calls":9,"last":90,"result":"failed","every":60}"#);
+        w(&wiki.join("events.log"), "2026-12-31 20:00:00\tDRAINED\t-\tdone\n");
+        w(&back.join("events.log"), "2026-12-31 19:50:00\tLOOP_STOPPED\t-\tx\n");
+        w(&tmp.path().join("locks/push/owner"), &format!("{}\t7", back.display()));
+        // A lone run, a child whose product folder is gone, and a product that never got a child.
+        w(&runs.join("o-x/1/config.json"), r#"{"repo":"o/x","max":3}"#);
+        w(&runs.join("o-y/2/config.json"), r#"{"repo":"o/y","product":"/gone","max":3}"#);
+        w(&products.join("o-wiki/3/config.json"), r#"{"kind":"product","repo":"o/wiki"}"#);
+
+        let list = list_combined(&runs, &products);
+        assert_eq!(list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["20261231-194734", "2", "1"]);
+        let r = &list[0];
+        assert_eq!(r.max_slots, Some(15));
+        assert_eq!(r.launch_path.as_deref(), Some("/src/o/wiki"));
+        assert!(r.config.grind && r.config.product.is_none());
+        assert_eq!((r.config.parent_engine.as_str(), r.config.destination.as_deref()), ("claude:box", Some("d")));
+        assert_eq!(r.issues.iter().map(|i| (i.tag.as_str(), i.repo.as_deref().unwrap())).collect::<Vec<_>>(), [("backend", "o/back"), ("wiki", "o/wiki")]);
+        assert_eq!(r.blocked_agents.len(), 1);
+        assert_eq!((r.poll.calls, r.poll.result.as_deref()), (Some(9), Some("failed")));
+        let push = r.push.as_ref().unwrap();
+        assert_eq!(push.owner_issue.as_deref(), Some("backend#7"));
+        assert!(push.owner_other_run.is_none() && push.waiting.len() == 2);
+        // One repo drained is not the whole run drained.
+        assert_eq!(r.loop_state, "paused");
+        w(&back.join("events.log"), "2026-12-31 20:01:00\tDRAINED\t-\tdone\n");
+        assert_eq!(list_combined(&runs, &products)[0].loop_state, "drained");
+        // A child loop on its own keeps the product live.
+        w(&back.join("loop.pid"), &std::process::id().to_string());
+        assert!(list_combined(&runs, &products)[0].is_live);
     }
 
     #[test]

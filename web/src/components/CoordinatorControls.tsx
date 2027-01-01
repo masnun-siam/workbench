@@ -7,8 +7,8 @@ import { api } from "../api";
 import { Dialog } from "./ui/Dialog";
 import { useConfirm } from "../lib/confirm";
 import { PermissionModeChip } from "./ui/PermissionModeChip";
-import { RoleAgentSelect, RunSettingsButton } from "./CoordinatorActions";
-import { SAME_AGENT } from "../lib/coordinatorActions";
+import { RoleAgentSelect, RunSettingsButton, SessionsInput } from "./CoordinatorActions";
+import { SAME_AGENT, validSessions } from "../lib/coordinatorActions";
 import type {
   CoordinatorRunSummary,
   CoordinatorTerminal,
@@ -283,6 +283,7 @@ export function NewCoordinatorModal({
     }
   };
 
+  const badMax = !validSessions(max, 1);
   const gateNeedsGrind = autoMerge && !["approval", "none"].includes(gate) && grind === "off";
 
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: api.getSettings });
@@ -292,14 +293,14 @@ export function NewCoordinatorModal({
       <PermissionModeChip mode={settings?.default_permission_mode ?? "auto"} />
       <button
         onClick={() => submit(true)}
-        disabled={!!busy || !source.trim() || !projectId}
+        disabled={!!busy || !source.trim() || !projectId || badMax}
         className="hit-target inline-flex items-center gap-1 rounded-lg border border-line px-3 text-caption text-fg hover:bg-line disabled:opacity-50"
       >
         {busy === "plan" && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Preview plan
       </button>
       <button
         onClick={() => submit(false)}
-        disabled={!!busy || !planned}
+        disabled={!!busy || !planned || badMax}
         title={planned ? "" : "Preview the plan first"}
         className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
       >
@@ -341,16 +342,7 @@ export function NewCoordinatorModal({
             />
           </label>
           <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-fg-muted">Parallel sessions</span>
-              <Select value={max} onChange={(e) => setMax(Number(e.target.value))} className={inputCls}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <SessionsInput label="Parallel sessions" value={max} min={1} invalid={badMax} onChange={setMax} />
             <label className="block space-y-1">
               <span className="text-fg-muted">pr-grind</span>
               <Select value={grind} onChange={(e) => setGrind(e.target.value as typeof grind)} className={inputCls}>

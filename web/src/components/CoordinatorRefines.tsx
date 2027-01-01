@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Loader2, Terminal as TerminalIcon } from "lucide-react";
 import { api } from "../api";
 import type { CoordinatorRefine, CoordinatorRunSummary } from "../types";
+import { issueLabel, issueRef } from "../lib/coordinatorActions";
 import { AnswerBox } from "./CoordinatorActions";
 import { MarkdownContent } from "./MarkdownContent";
 import { engineLabel } from "./StatusBadge";
@@ -25,7 +26,7 @@ function RefineCard({
     setBusy(true);
     setError("");
     try {
-      await api.coordinatorIssueAction(run.repo_dir, run.id, r.number, "refine-relaunch");
+      await api.coordinatorIssueAction(run.repo_dir, run.id, issueRef(r), "refine-relaunch");
       onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -47,7 +48,7 @@ function RefineCard({
             rel="noreferrer"
             className="font-mono font-semibold text-accent hover:underline"
           >
-            {r.tag}#{r.number}
+            {issueLabel(r)}
           </a>{" "}
           <span className="break-words text-fg">{r.title}</span>
           <div className={r.needs_you ? "text-warning" : "text-fg-muted"}>
@@ -55,7 +56,7 @@ function RefineCard({
             {r.engine && r.engine !== (run.config.parent_engine ?? "claude") ? ` · ${engineLabel(r.engine)}` : ""}
           </div>
         </div>
-        {failed && !r.tag && (
+        {failed && (
           <button onClick={() => void again()} disabled={busy} className={btn}>
             {busy && <Loader2 className="h-3 w-3 animate-spin" />} Refine again
           </button>
@@ -72,7 +73,7 @@ function RefineCard({
           <MarkdownContent content={r.last_message} compact />
         </div>
       )}
-      {r.asks_owner && !r.tag && <AnswerBox run={run} issue={r.number} onChanged={onChanged} />}
+      {r.asks_owner && <AnswerBox run={run} issue={issueRef(r)} onChanged={onChanged} />}
     </div>
   );
 }

@@ -120,7 +120,22 @@ fn tail(s: &str, lines: usize) -> String {
     v[v.len().saturating_sub(lines)..].join("\n")
 }
 
-fn loop_alive(run: &Path) -> Option<i32> {
+/// A product run's child runs, one per repo: (repo name, run dir). Empty for a single-repo run.
+pub fn children(run: &Path) -> Vec<(String, PathBuf)> {
+    std::fs::read_to_string(run.join("children"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(name, path)| (name.to_string(), PathBuf::from(path.trim())))
+        .collect()
+}
+
+/// The run's loop; for a product run also a child's, which the coordinator session can start on its own.
+pub fn loop_alive(run: &Path) -> Option<i32> {
+    own_loop_alive(run).or_else(|| children(run).iter().find_map(|(_, c)| own_loop_alive(c)))
+}
+
+fn own_loop_alive(run: &Path) -> Option<i32> {
     let pid: i32 = std::fs::read_to_string(run.join("loop.pid")).ok()?.trim().parse().ok()?;
     (pid > 0 && unsafe { libc::kill(pid, 0) } == 0).then_some(pid)
 }
@@ -373,9 +388,25 @@ fn issue_number(n: &str) -> anyhow::Result<&str> {
     Ok(n)
 }
 
+/// The issue as `coordinator.sh` wants it: a number, or `<repo name>#<number>` on a product run.
+fn issue_ref<'a>(run: &Path, issue: &'a str) -> anyhow::Result<&'a str> {
+    let children = children(run);
+    if children.is_empty() {
+        return issue_number(issue);
+    }
+    let Some((name, n)) = issue.split_once('#') else {
+        bail!("this run covers several repos: name the issue as <repo name>#<number>");
+    };
+    issue_number(n)?;
+    if !children.iter().any(|(c, _)| c == name) {
+        bail!("no repo named {name} in this run");
+    }
+    Ok(issue)
+}
+
 /// One owner decision on an issue of a run. `gate` is for `merge-gate` only.
 pub async fn issue_action(run: &Path, issue: &str, action: &str, gate: Option<&str>) -> anyhow::Result<String> {
-    let n = issue_number(issue)?;
+    let n = issue_ref(run, issue)?;
     one_of(action, ISSUE_ACTIONS, "action")?;
     let mut args = vec![n];
     if action == "merge-gate" {
@@ -392,7 +423,7 @@ pub async fn answer(run: &Path, issue: &str, text: &str) -> anyhow::Result<Strin
     if text.is_empty() {
         bail!("the answer is empty");
     }
-    run_command(run, "answer", &[issue_number(issue)?, text]).await
+    run_command(run, "answer", &[issue_ref(run, issue)?, text]).await
 }
 
 /// Decide on an agent that hit its limit or lost its login: switch (to another agent), stop or retry.
@@ -407,10 +438,15 @@ pub async fn agent_resolve(run: &Path, agent: &str, decision: &str, to: Option<&
 
 /// The agent of the run's coordinator session (`parent_engine`), `claude` when it names none.
 pub fn parent_engine(run: &Path) -> String {
-    std::fs::read_to_string(run.join("config.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("parent_engine")?.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+    let own = |dir: &Path| {
+        std::fs::read_to_string(dir.join("config.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("parent_engine")?.as_str().filter(|s| !s.is_empty()).map(str::to_string))
+    };
+    // A product run keeps its settings in its child runs.
+    own(run)
+        .or_else(|| children(run).iter().find_map(|(_, c)| own(c)))
         .unwrap_or_else(|| "claude".to_string())
 }
 
@@ -747,6 +783,25 @@ mod tests {
         assert!(init_args(&o).is_err());
         let o = InitOptions { source: "5".into(), max: Some(0), ..Default::default() };
         assert!(init_args(&o).is_err());
+    }
+
+    #[test]
+    fn product_run_names_issues_by_repo_and_takes_settings_from_its_children() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (prod, child) = (tmp.path().join("prod"), tmp.path().join("child"));
+        for d in [&prod, &child] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(prod.join("config.json"), r#"{"kind":"product"}"#).unwrap();
+        std::fs::write(child.join("config.json"), r#"{"parent_engine":"claude:box"}"#).unwrap();
+        std::fs::write(prod.join("children"), format!("backend\t{}\n", child.display())).unwrap();
+        assert_eq!(issue_ref(&prod, "backend#7").unwrap(), "backend#7");
+        for bad in ["7", "other#7", "backend#x", "backend#", "#7"] {
+            assert!(issue_ref(&prod, bad).is_err(), "{bad}");
+        }
+        assert_eq!(issue_ref(&child, "7").unwrap(), "7");
+        assert!(issue_ref(&child, "backend#7").is_err());
+        assert_eq!(parent_engine(&prod), "claude:box");
     }
 
     #[test]

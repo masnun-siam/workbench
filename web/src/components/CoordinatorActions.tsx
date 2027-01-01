@@ -8,10 +8,14 @@ import { useConfirm } from "../lib/confirm";
 import {
   ISSUE_ACTION_LABELS,
   issueActions,
+  issueLabel,
+  issueRef,
+  MAX_SESSIONS,
   roleAgents,
   SAME_AGENT,
   settingsForm,
   settingsPatch,
+  validSessions,
   type RunSettingsForm,
 } from "../lib/coordinatorActions";
 import type {
@@ -73,7 +77,49 @@ function ActResult({ error, info }: { error: string; info: string }) {
   return null;
 }
 
-/** Sends the owner's answer into a session that asked a question. */
+/** Free-typed number of parallel sessions. `onChange` gets NaN while the field holds no number. */
+export function SessionsInput({
+  label,
+  value,
+  min,
+  invalid,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  invalid: boolean;
+  onChange: (n: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  const range = `Enter a whole number from ${min} to ${MAX_SESSIONS}.`;
+  return (
+    <label className="block space-y-1">
+      <span className="text-fg-muted">{label}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={MAX_SESSIONS}
+        step={1}
+        value={text}
+        aria-invalid={invalid}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(e.target.value.trim() ? Number(e.target.value) : NaN);
+        }}
+        className={inputCls}
+      />
+      {invalid ? (
+        <span role="alert" className="block text-danger">{range}</span>
+      ) : (
+        min === 0 && <span className="block text-fg-muted">0 pauses new launches.</span>
+      )}
+    </label>
+  );
+}
+
+/** Sends the owner's answer into a session that asked a question; `issue` as `issueRef` names it. */
 export function AnswerBox({ run, issue, onChanged }: { run: CoordinatorRunSummary; issue: string; onChanged?: () => void }) {
   const [text, setText] = useState("");
   const { busy, error, info, act } = useAct(onChanged);
@@ -86,7 +132,7 @@ export function AnswerBox({ run, issue, onChanged }: { run: CoordinatorRunSummar
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={2}
-        aria-label={`Answer for #${issue}`}
+        aria-label={`Answer for ${issue.includes("#") ? issue : `#${issue}`}`}
         placeholder="Your answer, e.g. 1: a; 2: b, but keep the old flag"
         className={inputCls}
       />
@@ -109,18 +155,17 @@ const CONFIRM_BODY: Partial<Record<CoordinatorIssueAction, string>> = {
 export function IssueActions({ run, issue, onChanged }: { run: CoordinatorRunSummary; issue: CoordinatorIssue; onChanged?: () => void }) {
   const { busy, error, info, act } = useAct(onChanged);
   const confirm = useConfirm();
-  // A product run names issues by repo; its child runs carry the actions.
-  const actions = issue.tag ? [] : issueActions(issue);
+  const actions = issueActions(issue);
   if (!actions.length) return null;
 
   const call = (a: CoordinatorIssueAction, gate?: CoordinatorGate) =>
-    act(() => api.coordinatorIssueAction(run.repo_dir, run.id, issue.number, a, gate));
+    act(() => api.coordinatorIssueAction(run.repo_dir, run.id, issueRef(issue), a, gate));
   const start = (a: CoordinatorIssueAction) => {
     const body = CONFIRM_BODY[a];
     if (!body) return void call(a);
     void confirm({
       title: ISSUE_ACTION_LABELS[a],
-      target: `#${issue.number} ${issue.title ?? ""}`,
+      target: `${issueLabel(issue)} ${issue.title ?? ""}`,
       body,
       confirmLabel: ISSUE_ACTION_LABELS[a],
       focusCancel: true,
@@ -288,6 +333,8 @@ export function RunSettingsModal({ run, onClose, onChanged }: { run: Coordinator
   const { busy, error, info, act } = useAct(onChanged);
   const confirm = useConfirm();
   const patch = settingsPatch(before, form);
+  // An untouched limit set elsewhere (the skill has no upper bound) must not block other changes.
+  const badMax = form.max !== before.max && !validSessions(form.max, 0);
   const needsGrind = form.grind === "off" && !["off", "approval", "none"].includes(form.auto_merge);
 
   const save = async () => {
@@ -319,7 +366,7 @@ export function RunSettingsModal({ run, onClose, onChanged }: { run: Coordinator
       footer={
         <button
           onClick={() => void save()}
-          disabled={busy || !patch || needsGrind}
+          disabled={busy || !patch || needsGrind || badMax}
           className="hit-target inline-flex items-center gap-1 rounded-lg bg-accent px-3 text-caption font-medium text-surface hover:bg-accent/90 disabled:opacity-50"
         >
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Apply changes
@@ -328,16 +375,13 @@ export function RunSettingsModal({ run, onClose, onChanged }: { run: Coordinator
     >
       <div className="space-y-3 px-4 py-3 text-caption">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block space-y-1">
-            <span className="text-fg-muted">Parallel sessions{run.config.product ? " (all repos)" : ""}</span>
-            <Select value={form.max} onChange={(e) => set("max", Number(e.target.value))} className={inputCls}>
-              {[...new Set([0, 1, 2, 3, 4, 5, before.max])].sort((a, b) => a - b).map((n) => (
-                <option key={n} value={n}>
-                  {n === 0 ? "0 · pause new launches" : n}
-                </option>
-              ))}
-            </Select>
-          </label>
+          <SessionsInput
+            label={`Parallel sessions${run.children?.length || run.config.product ? " (all repos)" : ""}`}
+            value={form.max}
+            min={0}
+            invalid={badMax}
+            onChange={(n) => set("max", n)}
+          />
           <label className="block space-y-1">
             <span className="text-fg-muted">pr-grind</span>
             <Select value={form.grind} onChange={(e) => set("grind", e.target.value)} className={inputCls}>

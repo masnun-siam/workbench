@@ -5,14 +5,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { ConfirmProvider } from "../lib/confirm";
 import { FALLBACK_AGENTS } from "../lib/agents";
-import type { CoordinatorRunSummary } from "../types";
-import { AnswerBox, BlockedAgentBanner, RunSettingsModal } from "./CoordinatorActions";
+import type { CoordinatorIssue, CoordinatorRunSummary } from "../types";
+import { AnswerBox, BlockedAgentBanner, IssueActions, RunSettingsModal } from "./CoordinatorActions";
 
 vi.mock("../api", () => ({
   api: {
     listAgents: vi.fn(),
     coordinatorDefaults: vi.fn(),
     answerCoordinatorIssue: vi.fn(),
+    coordinatorIssueAction: vi.fn(),
     resolveCoordinatorAgent: vi.fn(),
     updateCoordinatorSettings: vi.fn(),
   },
@@ -80,5 +81,29 @@ describe("RunSettingsModal", () => {
     fireEvent.click(apply);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(api.updateCoordinatorSettings).toHaveBeenCalledWith("o-r", "r1", { note: "No Docker." });
+  });
+
+  it("takes any limit from 0 to 20 and refuses the rest", async () => {
+    vi.mocked(api.updateCoordinatorSettings).mockResolvedValue({ ok: true, message: "" });
+    show(<RunSettingsModal run={run} onClose={() => {}} onChanged={() => {}} />);
+    const apply = screen.getByText("Apply changes").closest("button")!;
+    const max = screen.getByLabelText(/Parallel sessions/);
+    for (const bad of ["21", "", "2.5", "-1"]) {
+      fireEvent.change(max, { target: { value: bad } });
+      expect(apply.disabled).toBe(true);
+      expect(screen.getByRole("alert").textContent).toContain("from 0 to 20");
+    }
+    fireEvent.change(max, { target: { value: "20" } });
+    fireEvent.click(apply);
+    await waitFor(() => expect(api.updateCoordinatorSettings).toHaveBeenCalledWith("o-r", "r1", { max: 20 }));
+  });
+});
+
+describe("IssueActions", () => {
+  it("names a product run's issue by repo", async () => {
+    vi.mocked(api.coordinatorIssueAction).mockResolvedValue({ ok: true, message: "ok" });
+    show(<IssueActions run={run} issue={{ tag: "backend", number: "7", status: "stopped" } as CoordinatorIssue} />);
+    fireEvent.click(screen.getByText("Relaunch"));
+    await waitFor(() => expect(api.coordinatorIssueAction).toHaveBeenCalledWith("o-r", "r1", "backend#7", "relaunch", undefined));
   });
 });

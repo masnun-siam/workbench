@@ -799,7 +799,8 @@ export interface CoordinatorRunSummary {
   push?: CoordinatorPushQueue | null;
   relaunch: string[];
   pull_held?: string | null;
-  children: { name: string; path: string }[];
+  /** A product run's repos; empty for a single-repo run. */
+  children: { name: string; repo?: string | null; path: string }[];
   hold_secs: number;
   now: number;
 }

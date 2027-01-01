@@ -4,10 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2, Link2Off, Loader2, ShieldCheck, Terminal as TerminalIcon, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useConfirm } from "../lib/confirm";
+import { issueLabel } from "../lib/coordinatorActions";
 import { formatTime } from "../lib/format";
 import { IconButton } from "./ui/IconButton";
 import { Time } from "./ui/Time";
-import type { CoordinatorProxyView, CoordinatorRunSummary, ProxyAttachment, ProxyDecision, ProxyOutcome } from "../types";
+import type { CoordinatorIssue, CoordinatorProxyView, CoordinatorRunSummary, ProxyAttachment, ProxyDecision, ProxyOutcome } from "../types";
 
 export function proxyQueryKey(run: Pick<CoordinatorRunSummary, "repo_dir" | "id">) {
   return ["coordinator-proxy", run.repo_dir, run.id] as const;
@@ -30,15 +31,28 @@ export function issueNumberOf(ref: string | null | undefined): string | null {
   return m ? m[1] : null;
 }
 
-/** Issue numbers whose latest proxy decision is "hold". Decisions are newest first. */
-export function heldIssueNumbers(view?: CoordinatorProxyView | null): Set<string> {
+/**
+ * Issues (as `issueLabel`) whose latest proxy decision is "hold". Decisions are newest first. On a product run
+ * two repos can share a number: the repo in the decision tells them apart, and without one it counts for both.
+ */
+export function heldIssues(
+  view: CoordinatorProxyView | null | undefined,
+  issues: Pick<CoordinatorIssue, "tag" | "repo" | "number">[],
+): Set<string> {
   const held = new Set<string>();
   const seen = new Set<string>();
   for (const d of view?.decisions ?? []) {
     const n = issueNumberOf(d.issue);
-    if (!n || seen.has(n)) continue;
-    seen.add(n);
-    if (d.decision === "hold") held.add(n);
+    if (!n) continue;
+    const same = issues.filter((i) => String(i.number) === n);
+    const repo = d.issue?.split("#")[0].trim().toLowerCase();
+    const named = repo ? same.filter((i) => [i.tag, i.repo, i.repo?.split("/").pop()].some((r) => r?.toLowerCase() === repo)) : [];
+    for (const i of named.length ? named : same) {
+      const key = issueLabel(i);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (d.decision === "hold") held.add(key);
+    }
   }
   return held;
 }

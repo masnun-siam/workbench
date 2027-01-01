@@ -45,6 +45,14 @@ export function issueActions(i: CoordinatorIssue): CoordinatorIssueAction[] {
   return out;
 }
 
+/** How an issue is shown and named to the daemon: a product run needs the repo name too. */
+export const issueLabel = (i: { tag?: string; number: string }) => `${i.tag ?? ""}#${i.number}`;
+export const issueRef = (i: { tag?: string; number: string }) => (i.tag ? issueLabel(i) : i.number);
+
+/** Most parallel sessions the daemon accepts. */
+export const MAX_SESSIONS = 20;
+export const validSessions = (n: number, min: number) => Number.isInteger(n) && n >= min && n <= MAX_SESSIONS;
+
 /** The settings form's values, as the selects hold them. */
 export interface RunSettingsForm {
   max: number;

@@ -939,6 +939,11 @@ async fn settings_update(state: &AppState, args: &Value) -> R {
     js(system::update_settings(State(state.clone()), Json(new)).await)
 }
 
+/// "12" -> "#12"; a product run's "backend#12" stays as is.
+fn issue_label(issue: &str) -> String {
+    if issue.contains('#') { issue.to_string() } else { format!("#{issue}") }
+}
+
 /// A human sentence describing exactly what an outward call will do.
 pub fn summarize(name: &str, args: &Value) -> String {
     let s = |k: &str| str_arg(args, k).unwrap_or_else(|| "?".to_string());
@@ -1055,14 +1060,14 @@ pub fn summarize(name: &str, args: &Value) -> String {
                 args.get("settings").map(|v| clip(v.to_string())).unwrap_or_else(|| "?".into())
             ),
             "issue_action" => format!(
-                "Run '{}'{} on issue #{} of coordinator run {}/{}",
+                "Run '{}'{} on issue {} of coordinator run {}/{}",
                 s("issue_action"),
                 str_arg(args, "gate").map(|g| format!(" ({g})")).unwrap_or_default(),
-                s("issue"),
+                issue_label(&s("issue")),
                 s("repo_dir"),
                 s("run_id")
             ),
-            "answer" => format!("Answer the open question of issue #{} in coordinator run {}/{} as you: \"{}\"", s("issue"), s("repo_dir"), s("run_id"), clip(s("text"))),
+            "answer" => format!("Answer the open question of issue {} in coordinator run {}/{} as you: \"{}\"", issue_label(&s("issue")), s("repo_dir"), s("run_id"), clip(s("text"))),
             "agent_resolve" => format!(
                 "Blocked agent {} in coordinator run {}/{}: {}{}",
                 s("agent"),

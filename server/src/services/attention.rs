@@ -551,6 +551,8 @@ async fn collect_fast_items(
         let refining = cr.refines.into_iter().map(|r| coordinator_monitor::IssueState {
             needs_you_reason: (r.status.as_deref() == Some("failed")).then(|| "Refinement stopped before it finished".to_string()),
             number: r.number,
+            tag: r.tag,
+            repo: r.repo,
             title: r.title,
             needs_you: r.needs_you,
             last_message: r.last_message,
@@ -559,11 +561,14 @@ async fn collect_fast_items(
         });
         for issue in cr.issues.into_iter().chain(refining) {
             if issue.needs_you {
+                // `<repo name>#<n>` on a product run, whose repos can share a number.
+                let issue_ref = if issue.tag.is_empty() { issue.number.clone() } else { format!("{}#{}", issue.tag, issue.number) };
+                let shown = if issue.tag.is_empty() { format!("#{issue_ref}") } else { issue_ref.clone() };
                 let title_text = issue
                     .title
                     .as_deref()
-                    .map(|t| format!("#{} {}", issue.number, t))
-                    .unwrap_or_else(|| format!("Issue #{}", issue.number));
+                    .map(|t| format!("{shown} {t}"))
+                    .unwrap_or_else(|| format!("Issue {shown}"));
                 let subtitle = issue
                     .needs_you_reason
                     .clone()
@@ -576,7 +581,7 @@ async fn collect_fast_items(
                     .map(|d| d.to_rfc3339())
                     .unwrap_or_else(|| Utc::now().to_rfc3339());
                 items.push(AttentionItem {
-                    key: format!("coord:stall:{}:{}:{}", cr.repo_dir, cr.id, issue.number),
+                    key: format!("coord:stall:{}:{}:{}", cr.repo_dir, cr.id, issue_ref),
                     kind: "coordinator_stall".to_string(),
                     severity: "urgent".to_string(),
                     notify: true,
@@ -584,7 +589,7 @@ async fn collect_fast_items(
                     subtitle,
                     timestamp: ts,
                     project_id: None,
-                    project_name: cr.repo.clone().or_else(|| Some(cr.repo_dir.clone())),
+                    project_name: issue.repo.clone().or_else(|| cr.repo.clone()).or_else(|| Some(cr.repo_dir.clone())),
                     run_id: None,
                     pr_number: issue.pr,
                     pr_url: None,

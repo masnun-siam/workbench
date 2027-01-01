@@ -5,7 +5,8 @@ import { MarkdownContent } from "./MarkdownContent";
 import { AnswerBox, BlockedAgentBanner, IssueActions } from "./CoordinatorActions";
 import { RefineSection } from "./CoordinatorRefines";
 import { engineLabel } from "./StatusBadge";
-import { CoordinatorProxyPanel, heldIssueNumbers, useCoordinatorProxy } from "./CoordinatorProxyPanel";
+import { issueLabel, issueRef } from "../lib/coordinatorActions";
+import { CoordinatorProxyPanel, heldIssues, useCoordinatorProxy } from "./CoordinatorProxyPanel";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -218,7 +219,7 @@ function IssueCard({
   onOpenSession?: (sessionId: string, issue: CoordinatorIssue) => void;
 }) {
   const repo = issue.repo || run.repo;
-  const ref = `${issue.tag ? `${issue.tag}` : ""}#${issue.number}`;
+  const ref = issueLabel(issue);
   const ticking =
     run.is_live && issue.started != null && issue.ended == null && !TERMINAL_SECTIONS.includes(issue.section);
   const now = useServerNow(run.now, ticking);
@@ -228,7 +229,7 @@ function IssueCard({
   const liveSession =
     issue.section !== "done" && issue.section !== "stopped" && issue.section !== "no_pane";
   const msg = issue.section === "grinding" || issue.status === "grind_hold" ? g?.last_message : issue.last_message;
-  const asks = !!issue.asks_owner && !issue.tag;
+  const asks = !!issue.asks_owner;
   const [msgOpen, setMsgOpen] = useState(asks);
   // A question that arrives while the card is on screen opens in full.
   useEffect(() => {
@@ -395,13 +396,16 @@ function IssueCard({
       )}
       {asks && (
         <div className="pl-5">
-          <AnswerBox run={run} issue={issue.number} onChanged={onChanged} />
+          <AnswerBox run={run} issue={issueRef(issue)} onChanged={onChanged} />
         </div>
       )}
       <IssueActions run={run} issue={issue} onChanged={onChanged} />
     </div>
   );
 }
+
+/** "12" → "#12"; a product run's "backend#12" stays as is. */
+const withHash = (n: string) => (n.includes("#") ? n : `#${n}`);
 
 function verdictLabel(v: string) {
   if (v.startsWith("blocked:")) return `blocked by ${v.slice(8)}`;
@@ -429,8 +433,8 @@ export function CoordinatorRunView({
   const [showPolls, setShowPolls] = useState(false);
   const now = run.now;
   const { data: proxyView } = useCoordinatorProxy(run);
-  const heldNumbers = useMemo(() => heldIssueNumbers(proxyView), [proxyView]);
-  const isHeld = (i: CoordinatorIssue) => heldNumbers.has(String(i.number));
+  const held = useMemo(() => heldIssues(proxyView, run.issues), [proxyView, run.issues]);
+  const isHeld = (i: CoordinatorIssue) => held.has(issueLabel(i));
   const coordSession = run.coordinator_session;
 
   const issueDirs = useMemo(() => new Set(run.issues.map((i) => `${i.tag}#${i.number}`)), [run.issues]);
@@ -600,7 +604,7 @@ export function CoordinatorRunView({
             {run.relaunch.map((n) => (
               <div key={`r-${n}`} className="flex items-center gap-2 px-2.5 py-1.5 text-caption">
                 <Rocket className="h-3 w-3 text-accent" />
-                <span className="font-mono text-fg">#{n}</span>
+                <span className="font-mono text-fg">{withHash(n)}</span>
                 <span className="text-fg-muted">(relaunch)</span>
               </div>
             ))}
@@ -644,7 +648,7 @@ export function CoordinatorRunView({
             <div>
               pushing{" "}
               {run.push.owner_issue
-                ? `#${run.push.owner_issue}${run.push.owner_other_run ? " (another run)" : ""}${
+                ? `${withHash(run.push.owner_issue)}${run.push.owner_other_run ? " (another run)" : ""}${
                     run.push.owner_since ? ` for ${fmtDur(now - run.push.owner_since)}` : ""
                   }`
                 : "nobody"}
@@ -652,13 +656,13 @@ export function CoordinatorRunView({
             <div>
               waiting{" "}
               {run.push.waiting.length
-                ? run.push.waiting.map(([n, t]) => `#${n} ${fmtDur(now - t)}`).join(" · ")
+                ? run.push.waiting.map(([n, t]) => `${withHash(n)} ${fmtDur(now - t)}`).join(" · ")
                 : "none"}
             </div>
             {run.push.recent.length > 0 && (
               <div>
                 last{" "}
-                {run.push.recent.map(([t, n, r]) => `${formatTime(t * 1000)} #${n} ${r}`).join(" · ")}
+                {run.push.recent.map(([t, n, r]) => `${formatTime(t * 1000)} ${withHash(n)} ${r}`).join(" · ")}
               </div>
             )}
           </div>
@@ -696,7 +700,7 @@ export function CoordinatorRunView({
                 <Time value={e.time} />
               </span>
               <span className={`w-24 sm:w-28 shrink-0 truncate ${EVENT_TONE[e.kind] ?? "text-fg"}`}>{e.kind}</span>
-              <span className="w-14 shrink-0 text-fg-muted">{e.issue ? `${e.tag}#${e.issue}` : ""}</span>
+              <span className={`${run.children.length ? "w-32 truncate" : "w-14"} shrink-0 text-fg-muted`}>{e.issue ? `${e.tag}#${e.issue}` : ""}</span>
               <span className="min-w-0 basis-full break-words text-fg-muted sm:basis-auto">{e.message}</span>
             </div>
           ))}

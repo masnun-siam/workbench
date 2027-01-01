@@ -605,7 +605,7 @@ export function RunsPage({
     <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
       <div className="flex items-center justify-between gap-2 px-1 pb-1">
         <span className="text-caption text-fg-muted">
-          From <code className="text-fg-muted">~/.claude/project-coordinator/runs</code>
+          From <code className="text-fg-muted">~/.claude/project-coordinator</code>
         </span>
         <button
           type="button"
@@ -635,6 +635,7 @@ export function RunsPage({
             </div>
             <div className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-caption text-fg-muted">
               <span>{cr.id}</span>
+              {cr.children.length > 0 && <span>{cr.children.length} repos</span>}
               <span>
                 {working}/{cr.max_slots ?? "?"} slots
               </span>

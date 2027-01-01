@@ -1008,19 +1008,7 @@ pub async fn list_coordinator_runs(
 
 /// Resolve `<repo_dir>/<id>` to a run directory under the runs root (no path from the client is trusted).
 fn coordinator_run_dir(repo_dir: &str, id: &str) -> AppResult<std::path::PathBuf> {
-    let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    if !ok(repo_dir) || !ok(id) {
-        return Err(AppError::BadRequest("invalid run id".into()));
-    }
-    let dir = dirs::home_dir()
-        .ok_or_else(|| anyhow::anyhow!("no home directory"))?
-        .join(".claude/project-coordinator/runs")
-        .join(repo_dir)
-        .join(id);
-    if !dir.join("config.json").is_file() {
-        return Err(AppError::NotFound(format!("coordinator run {repo_dir}/{id}")));
-    }
-    Ok(dir)
+    coordinator_proxy::resolve_run_dir(&coordinator_proxy::runs_root(), repo_dir, id)
 }
 
 #[derive(Debug, Deserialize, Default)]
