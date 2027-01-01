@@ -15,7 +15,7 @@ TS_HTTPS_PORT ?= 443
 PYTHON ?= $(shell for p in python3.14 python3.13 python3.12 python3.11 python3; do if command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then echo $$p; break; fi; done)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup sync-skills up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish mac-app mac-install
+.PHONY: help setup sync-skills up down restart status logs url build rebuild dev test test-full https-up https-down android-build android-install android-release android-install-release android-keystore android-publish mac-app mac-install tui-build tui-install
 
 help:
 	@echo "Workbench Commands (make <target>)"
@@ -40,8 +40,10 @@ help:
 	@echo "  android-publish  Build + verify release-signed APK and publish it for OTA (NOTES=\"...\" optional)"
 	@echo "  mac-app         Build the Mac app (mac/build/Workbench.app)"
 	@echo "  mac-install     Build the Mac app, install it to /Applications and open it"
+	@echo "  tui-build       Build wb, the terminal UI (tui/target/release/wb)"
+	@echo "  tui-install     Build wb and install it to ~/.local/bin/wb (use it over mosh: docs/tui.md)"
 	@echo "  dev       Run live hot-reload dev servers (./scripts/dev.sh)"
-	@echo "  test      Run Rust tests, web build, Vitest, the Playwright smoke suite (dark, every tab, 3 widths) and the style lint"
+	@echo "  test      Run Rust tests (server and tui), web build, Vitest, the Playwright smoke suite (dark, every tab, 3 widths) and the style lint"
 	@echo "  test-full Same as test, with the full Playwright matrix (dark and light)"
 
 setup:
@@ -208,6 +210,7 @@ dev:
 # Playwright runs against web/dist (vite preview on :4174), so the build comes first.
 test:
 	@cd "$(CURDIR)/server" && cargo test
+	@cd "$(CURDIR)/tui" && cargo test
 	@cd "$(CURDIR)/web" && npm run build
 	@cd "$(CURDIR)/web" && npm test
 	@cd "$(CURDIR)/web" && npm run typecheck:e2e
@@ -216,6 +219,7 @@ test:
 
 test-full:
 	@cd "$(CURDIR)/server" && cargo test
+	@cd "$(CURDIR)/tui" && cargo test
 	@cd "$(CURDIR)/web" && npm run build
 	@cd "$(CURDIR)/web" && npm test
 	@cd "$(CURDIR)/web" && npm run typecheck:e2e
@@ -276,3 +280,12 @@ mac-app:
 
 mac-install:
 	@PORT="$(PORT)" bash "$(CURDIR)/scripts/mac-app.sh" --install
+
+tui-build:
+	@cd "$(CURDIR)/tui" && cargo build --release
+
+# `install` replaces the file, so a wb that is running keeps its old copy.
+tui-install: tui-build
+	@mkdir -p "$(HOME)/.local/bin"
+	@install -m 755 "$(CURDIR)/tui/target/release/wb" "$(HOME)/.local/bin/wb"
+	@echo "Installed $(HOME)/.local/bin/wb"
