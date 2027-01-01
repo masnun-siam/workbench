@@ -156,6 +156,16 @@ Workbench ships a Web App Manifest, Service Worker, app shortcuts (`Quick Note`,
 - Click **Install Workbench app** in the sidebar on Chrome/Edge, or **Share → Add to Home Screen** on iOS.
 - When Tailscale is installed, `make up` automatically configures `tailscale serve --bg --https=443` so mobile browsers get a trusted HTTPS origin for PWA installation and push alerts.
 
+### Terminal UI (`tui/`)
+`wb` is a terminal UI for slow or unreliable networks: run it on the Workbench machine over `mosh`. It covers the inbox and approvals, runs and live terminals, PR review, quick notes, tasks and Ask, on a phone-sized screen too.
+
+```bash
+make tui-install                          # on the Workbench machine
+mosh <tailscale-name> -- .local/bin/wb    # from anywhere
+```
+
+Keys and setup: [`docs/tui.md`](docs/tui.md).
+
 ### Mac App (`mac/`)
 A small native window (Swift + WKWebView) around the local daemon. Needs the Xcode command line tools.
 
@@ -209,8 +219,9 @@ Works on **macOS, Linux, and WSL** (idempotent — re-run any time and it skips 
 | `make build` | Build `web/dist` and optimized Rust release binary |
 | `make rebuild` | Build release artifacts and restart the daemon |
 | `make mac-install` | Build the Mac app, install it to `/Applications` and open it |
+| `make tui-install` | Build `wb`, the terminal UI, and install it to `~/.local/bin/wb` |
 | `make dev` | Run hot-reload dev servers (`./scripts/dev.sh`) |
-| `make test` | Run Rust tests, the web build, Vitest, the Playwright smoke suite (dark theme, every tab, 390/768/1440) and the style lint (`web/scripts/check-styles.mjs`) |
+| `make test` | Run Rust tests (server and tui), the web build, Vitest, the Playwright smoke suite (dark theme, every tab, 390/768/1440) and the style lint (`web/scripts/check-styles.mjs`) |
 | `make test-full` | Same as `make test`, with the full Playwright matrix (dark and light) |
 
 Web tests live next to the code (`web/src/**/*.test.ts(x)`, Vitest + Testing Library) and in `web/e2e/` (Playwright + axe against `vite preview` of the build on port 4174, every `/api/**` request mocked). See [`web/e2e/README.md`](web/e2e/README.md) for how to add a spec.
@@ -248,10 +259,12 @@ workbench/
 │   └── src/         # 14 pages, components, xterm.js dock, dictation & offline queue
 ├── android/         # Native Kotlin + Jetpack Compose companion app
 ├── mac/             # Native Mac app (Swift + WKWebView)
+├── tui/             # `wb`, the terminal UI for use over mosh (Rust + ratatui)
 ├── scripts/         # Interactive setup.sh & hot-reload dev.sh
 ├── docs/            # Design specs & screenshots
 │   ├── hermes-frontdoor.md
 │   ├── mcp-frontdoor.md
+│   ├── tui.md
 │   └── vault-rag.md
 └── Makefile         # Daemon lifecycle, build, test, Tailscale HTTPS, Android APK
 ```
