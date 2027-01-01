@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     model::RunEvent,
-    text::{BOLD, DIM, Page, Row, clean, fg, fit, line},
+    text::{self, BOLD, DIM, Page, Row, clean, fg, fit, line},
 };
 
 const NOISE: [&str; 6] = [
@@ -20,6 +20,7 @@ const NOISE: [&str; 6] = [
 ];
 /// Rows of one tool's output when outputs are shown.
 const MAX_OUTPUT_LINES: usize = 40;
+const BAR: (&str, Style) = ("  │ ", DIM);
 
 #[derive(Debug, Clone)]
 struct Tool {
@@ -201,31 +202,29 @@ impl Transcript {
 }
 
 fn tool_rows(page: &mut Page, t: &Tool, width: usize, outputs: bool) {
-    let (mark, style) = match &t.result {
-        None => ("…", fg(Color::Yellow)),
-        Some((_, true)) => ("✗", fg(Color::Red)),
-        Some(_) => ("·", DIM),
+    let (mark, color) = match &t.result {
+        None => ("…", Color::Yellow),
+        Some((_, true)) => ("✗", Color::Red),
+        Some(_) => ("✓", Color::Green),
     };
-    let head = format!(
-        "{mark} {} {}",
-        line(&t.name),
-        line(&tool_summary(&t.name, &t.input))
-    );
-    page.put(&fit(&head, width), style, 0);
+    let name = fit(&line(&t.name), width.saturating_sub(2));
+    let room = width.saturating_sub(3 + text::width(&name));
+    let what = fit(&line(&tool_summary(&t.name, &t.input)), room);
+    page.marked(mark, color, &[(format!("{name} "), BOLD), (what, DIM)]);
     if !outputs {
         return;
     }
     if let Some(cmd) = t.input.get("command").and_then(Value::as_str) {
-        page.put(&format!("$ {cmd}"), fg(Color::Cyan), 2);
+        page.behind(&format!("$ {cmd}"), fg(Color::Cyan), BAR);
     }
     if let Some((out, _)) = &t.result {
         let out = clean(out);
         let n = out.trim_end().lines().count();
         for l in out.trim_end().lines().take(MAX_OUTPUT_LINES) {
-            page.put(l, DIM, 2);
+            page.behind(l, DIM, BAR);
         }
         if n > MAX_OUTPUT_LINES {
-            page.put(&format!("… {} more lines", n - MAX_OUTPUT_LINES), DIM, 2);
+            page.behind(&format!("… {} more lines", n - MAX_OUTPUT_LINES), DIM, BAR);
         }
     }
 }
@@ -245,9 +244,12 @@ fn event_rows(page: &mut Page, kind: &str, p: &Value) {
         }
         "user_prompt" | "user_reply" | "user_message" => {
             page.gap();
+            let bar = ("▌ ", fg(Color::Blue));
+            page.behind("You", BOLD.fg(Color::Blue), bar);
             for l in clean(text).lines() {
-                page.put(&format!("> {l}"), BOLD.fg(Color::Blue), 0);
+                page.behind(if l.is_empty() { " " } else { l }, Style::new(), bar);
             }
+            page.gap();
         }
         "question" => {
             page.gap();
@@ -281,10 +283,10 @@ fn event_rows(page: &mut Page, kind: &str, p: &Value) {
                 .and_then(Value::as_f64)
                 .filter(|c| *c > 0.0);
             let cost = cost.map(|c| format!(" · ${c:.4}")).unwrap_or_default();
-            page.put(
-                &format!("── {}{cost}", if bad { "failed" } else { "turn complete" }),
+            page.gap();
+            page.rule(
+                &format!("{}{cost}", if bad { "failed" } else { "turn complete" }),
                 fg(if bad { Color::Red } else { Color::Green }),
-                0,
             );
         }
         "error" | "stderr" => {
@@ -296,15 +298,12 @@ fn event_rows(page: &mut Page, kind: &str, p: &Value) {
             };
             page.put(if m.is_empty() { "error" } else { m }, fg(Color::Red), 0);
         }
-        "frontdoor_request" => page.put(
-            &format!("── approval: {}", s(p, "summary")),
-            fg(Color::Yellow),
-            0,
-        ),
-        "terminal_started" | "terminal_resumed" => page.put(
-            &format!("── {} {}", kind.replace('_', " "), s(p, "terminal")),
+        "frontdoor_request" => {
+            page.rule(&format!("approval: {}", s(p, "summary")), fg(Color::Yellow))
+        }
+        "terminal_started" | "terminal_resumed" => page.rule(
+            &format!("{} {}", kind.replace('_', " "), s(p, "terminal")),
             DIM,
-            0,
         ),
         _ => {
             let t = if text.is_empty() {
@@ -312,7 +311,7 @@ fn event_rows(page: &mut Page, kind: &str, p: &Value) {
             } else {
                 first_line(text).to_string()
             };
-            page.put(&format!("── {t}"), Style::new().patch(DIM), 0);
+            page.rule(&t, DIM);
         }
     }
 }
@@ -332,7 +331,7 @@ mod tests {
     fn texts(t: &Transcript, out: bool) -> Vec<String> {
         t.rows(60, out)
             .into_iter()
-            .map(|r| r.text)
+            .map(|r| r.text())
             .filter(|t| !t.is_empty())
             .collect()
     }
@@ -343,7 +342,7 @@ mod tests {
         assert!(t.push(ev(2, "assistant", json!({"text":"two"}))));
         assert!(t.push(ev(1, "user_prompt", json!({"prompt":"one"}))));
         assert!(!t.push(ev(2, "assistant", json!({"text":"two"}))));
-        assert_eq!(texts(&t, false), ["> one", "two"]);
+        assert_eq!(texts(&t, false), ["▌ You", "▌ one", "two"]);
     }
 
     #[test]
@@ -356,15 +355,15 @@ mod tests {
             "tool_use",
             json!({"tools":[{"id":"b","name":"Read","input":{"file_path":"/x"}}]}),
         ));
-        assert_eq!(texts(&t, false), ["looking", "· Bash List", "… Read /x"]);
+        assert_eq!(texts(&t, false), ["looking", "✓ Bash List", "… Read /x"]);
         assert_eq!(
             texts(&t, true),
             [
                 "looking",
-                "· Bash List",
-                "  $ ls",
-                "  f1",
-                "  f2",
+                "✓ Bash List",
+                "  │ $ ls",
+                "  │ f1",
+                "  │ f2",
                 "… Read /x"
             ]
         );

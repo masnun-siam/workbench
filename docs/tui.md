@@ -2,6 +2,8 @@
 
 `wb` runs **on the machine the daemon runs on** and talks to it over localhost. Over [mosh](https://mosh.org) only changed screen cells cross the network, so it stays usable on links where the web UI does not: lost packets, slow mobile data, a changing IP address.
 
+![wb on a laptop](images/tui.png)
+
 ## Install
 
 ```bash
@@ -32,6 +34,14 @@ mosh <tailscale-name> -- .local/bin/wb
   ```
 
 Closing `wb` or losing the connection never stops a run: runs live in the daemon and `hc`. Only unsent text is lost.
+
+## Screen
+
+From 90 columns on, all lists are stacked on the left, as in lazygit: the focused one grows, the others show their first items. The right side shows the selected item. Runs, PRs and Ask show a summary there until `Enter` opens them, so moving through a list fetches nothing. Narrower screens show one pane at a time.
+
+![wb on a phone](images/tui-phone.png)
+
+Colours come from your terminal's own 16. Green is the focus and blue the selection; yellow, red and magenta are states. `NO_COLOR` works too.
 
 ## Keys
 

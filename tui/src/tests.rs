@@ -180,7 +180,7 @@ fn every_screen_draws_at_phone_and_laptop_size() {
         );
         press(&mut a, "\n");
         let s = screen(&mut a, size);
-        assert!(s.contains("[x] one") && s.contains("Why: keys"), "{s}");
+        assert!(s.contains("✓ one") && s.contains("Why        keys"), "{s}");
         press(&mut a, "6");
         got(
             &mut a,
@@ -190,7 +190,7 @@ fn every_screen_draws_at_phone_and_laptop_size() {
         press(&mut a, "\n");
         assert!(screen(&mut a, size).contains("Needs approval"));
         press(&mut a, "?");
-        assert!(screen(&mut a, size).contains("switch tab"));
+        assert!(screen(&mut a, size).contains("switch panel"));
     }
     screen(&mut app(), (10, 3));
 }
@@ -420,8 +420,8 @@ fn terminal_attach() {
 fn runs_footer_says_how_to_leave_a_terminal() {
     let mut a = app();
     press(&mut a, "2");
-    assert!(screen(&mut a, (140, 40)).contains("o terminal (Ctrl+\\ returns)"));
-    assert!(screen(&mut a, (45, 20)).contains("o terminal ·"));
+    assert!(screen(&mut a, (140, 40)).contains("terminal o (Ctrl+\\ returns)"));
+    assert!(screen(&mut a, (45, 20)).contains("terminal o  menu Space"));
 }
 
 #[test]
@@ -486,6 +486,48 @@ fn filter_narrows_and_clears() {
     assert_eq!(a.entries().len(), 1);
     code(&mut a, KeyCode::Esc);
     assert_eq!(a.entries().len(), 2);
+}
+
+#[test]
+fn panels_fill_at_startup_and_stay_quiet_about_it() {
+    let mut a = App::new();
+    let cmds = a.start();
+    for l in [Load::Notes, Load::Tasks, Load::Chats] {
+        assert!(cmds.contains(&Cmd::Get(l)));
+    }
+    // PRs follow once the most recent project is known.
+    let p = json!([{"id":"p1","name":"workbench","github_repo":"o/w"}]);
+    assert!(got(&mut a, Load::Projects, p).is_empty());
+    let cmds = got(&mut a, Load::Runs, json!([run("r1", None)]));
+    assert_eq!(cmds, [Cmd::Get(Load::Prs("p1".into()))]);
+    // A list nobody asked for yet does not complain; a visit does.
+    let fail = || Err(ApiError::Status(500, "no tsk".into()));
+    a.update(Msg::Got(Load::Tasks, fail()));
+    assert!(a.notice.is_none() && a.trouble.is_none());
+    assert!(press(&mut a, "5").contains(&Cmd::Get(Load::Tasks)));
+    a.update(Msg::Got(Load::Tasks, fail()));
+    assert!(a.notice.is_some());
+    // What the daemon missed while it was away is asked for again.
+    a.update(Msg::Got(Load::Notes, Err(ApiError::Offline)));
+    let cmds = got(&mut a, Load::Attention, json!({"items":[]}));
+    assert!(cmds.contains(&Cmd::Get(Load::Notes)));
+}
+
+#[test]
+fn detail_sums_up_the_selected_item_until_it_is_opened() {
+    let mut a = app();
+    press(&mut a, "2\n");
+    code(&mut a, KeyCode::Esc);
+    assert!(a.preview().is_none());
+    // Moving fetches nothing.
+    assert!(press(&mut a, "j").is_empty());
+    let s = screen(&mut a, (140, 40));
+    assert!(
+        s.contains("claude · Run r1") && s.contains("Enter opens the transcript"),
+        "{s}"
+    );
+    press(&mut a, "\n");
+    assert!(!screen(&mut a, (140, 40)).contains("Enter opens"));
 }
 
 // --- against a stub daemon ---
