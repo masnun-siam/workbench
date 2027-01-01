@@ -417,6 +417,14 @@ fn terminal_attach() {
 }
 
 #[test]
+fn runs_footer_says_how_to_leave_a_terminal() {
+    let mut a = app();
+    press(&mut a, "2");
+    assert!(screen(&mut a, (140, 40)).contains("o terminal (Ctrl+\\ returns)"));
+    assert!(screen(&mut a, (45, 20)).contains("o terminal ·"));
+}
+
+#[test]
 fn inbox_links_open_their_subject() {
     let mut a = app();
     press(&mut a, "jo");

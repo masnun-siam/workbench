@@ -127,15 +127,22 @@ fn footer(f: &mut Frame, app: &App, r: Rect) {
         }
         Some(_) => "j/k · Enter · Esc".into(),
         None => {
+            const END: &str = "Space · ?";
             let mut s = String::new();
             for (c, l) in app.actions() {
-                let part = format!("{c} {l} · ");
-                if width(&s) + width(&part) + 12 > w {
+                // Too long for a phone, where it would push the key itself off the line.
+                let leave = if app.view == View::Runs && c == 'o' && r.width >= WIDE {
+                    " (Ctrl+\\ returns)"
+                } else {
+                    ""
+                };
+                let part = format!("{c} {l}{leave} · ");
+                if width(&s) + width(&part) + width(END) > w {
                     break;
                 }
                 s += &part;
             }
-            s + "Space · ?"
+            s + END
         }
     };
     f.render_widget(Span::styled(fit(&keys, w), DIM), r);

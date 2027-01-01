@@ -1,5 +1,5 @@
 //! Programs that take over the terminal for a while: `hc attach` and the editor.
-use std::{io::Write, path::PathBuf, process::Stdio};
+use std::{io::Write, path::PathBuf, process::Stdio, time::Duration};
 
 use crossterm::{
     event::{DisableBracketedPaste, EnableBracketedPaste},
@@ -43,6 +43,14 @@ fn hc_bin() -> Option<PathBuf> {
 
 pub async fn attach(id: &str) -> Outcome {
     let hc = hc_bin().ok_or_else(|| anyhow::anyhow!("hc is not installed here"))?;
+    // The attached program owns the whole screen, so this is the only moment to say how to leave.
+    let mut tty = std::io::stdout();
+    let _ = write!(
+        tty,
+        "\x1b[2J\x1b[HCtrl+\\ returns to wb.\r\nThe terminal keeps running.\r\n"
+    );
+    let _ = tty.flush();
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let out = Command::new(hc)
         .args(["attach", "--history", "200", id])
         .stdin(Stdio::inherit())

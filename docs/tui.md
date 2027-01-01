@@ -49,7 +49,7 @@ Closing `wb` or losing the connection never stops a run: runs live in the daemon
 
 In a composer, `Enter` sends, `Ctrl+J` starts a new line and `Esc` closes it but keeps the draft.
 
-**Terminals:** in Runs, `o` opens the run's terminal full screen and `t` lists all terminals. `Ctrl+\` detaches and returns to `wb`. Scrollback is limited there, because mosh only sends the visible screen; the run's transcript scrolls fully.
+**Terminals:** in Runs, `o` opens the run's terminal full screen and `t` lists all terminals. `Ctrl+\` detaches and returns to `wb`. Do not leave with `Ctrl+C` or `exit`: those go to the agent and can end it. Scrollback is limited there, because mosh only sends the visible screen; the run's transcript scrolls fully.
 
 **Confirmations:** approvals, merges, reviews, PR comments, ending a run and killing a terminal first show exactly what will happen, and only `y` goes ahead. A request that fails is never repeated by itself. If its outcome is unknown, `wb` says so and reloads the real state.
 
