@@ -121,6 +121,10 @@ pub async fn delete_pty_session(
         crate::services::coordinator_proxy::detach(&state, &proxy_id, "terminal_closed").await?;
         return Ok(Json(serde_json::json!({ "killed": true, "detached_proxy": proxy_id })));
     }
+    if let Some(proxy_id) = crate::services::run_proxy::attached_by_pty(&state, &id).await {
+        crate::services::run_proxy::detach(&state, &proxy_id, "detached", "terminal_closed").await?;
+        return Ok(Json(serde_json::json!({ "killed": true, "detached_proxy": proxy_id })));
+    }
     let killed = state
         .pty
         .kill_session(&id)

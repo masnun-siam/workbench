@@ -744,7 +744,12 @@ export interface ProxyDecision {
   decision: string;
   why: string;
   answered_at: string | null;
+  /** Ordinary runs: what became of the question. Absent on coordinator runs. */
+  outcome?: ProxyOutcome;
 }
+
+/** asking: with the proxy · owner: you answered first · the rest came back to you (except answered). */
+export type ProxyOutcome = "asking" | "answered" | "held" | "timed_out" | "failed" | "owner" | "detached";
 
 export interface CoordinatorProxyView {
   eligible: boolean;
@@ -753,6 +758,13 @@ export interface CoordinatorProxyView {
   attachments: ProxyAttachment[];
   decisions: ProxyDecision[];
   skipped_lines: number;
+}
+
+/** Proxy owner of any run; `coordinator` when the run is a coordinator's own session. */
+export interface RunProxyView extends CoordinatorProxyView {
+  kind: "run" | "coordinator";
+  /** What happened to the question the run shows now. */
+  question: { id: string; state: ProxyOutcome; reason: string | null } | null;
 }
 
 export interface CoordinatorRunSummary {

@@ -249,6 +249,11 @@ pub fn build_router(state: AppState) -> Router {
                 .post(runs::attach_coordinator_proxy)
                 .delete(runs::detach_coordinator_proxy),
         )
+        .route(
+            "/api/runs/{id}/proxy",
+            get(runs::get_run_proxy).post(runs::attach_run_proxy).delete(runs::detach_run_proxy),
+        )
+        .route("/api/run-proxies/{proxy_id}", delete(runs::delete_run_proxy))
         .route("/api/coordinator-proxies/{proxy_id}", delete(runs::delete_coordinator_proxy))
         .route("/api/pty/sessions", get(pty::list_pty_sessions).post(pty::create_pty_session))
         .route("/api/pty/sessions/{id}", delete(pty::delete_pty_session))

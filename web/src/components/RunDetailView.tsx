@@ -1,5 +1,6 @@
 // @ui-tokens
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowDown,
@@ -7,9 +8,11 @@ import {
   Code2,
   Loader2,
   MoreHorizontal,
+  Link2,
   PanelBottom,
   Pin,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Terminal as TerminalIcon,
@@ -30,11 +33,14 @@ import { PtyTerminal } from "./PtyTerminal";
 import { ContinueWithEngineModal } from "./ContinueWithEngineModal";
 import { openRun } from "../lib/agentLaunch";
 import { pinToDock } from "../lib/dockStore";
+import { attachProxyConfirm } from "./CoordinatorProxyPanel";
+import { canHaveProxy, proxyCardNote, runProxyKey, RunProxyDialog, useRunProxy } from "./RunProxyDialog";
 import { EngineBadge, StatusBadge } from "./StatusBadge";
 import { HostBadge } from "./HostBadge";
 import { ModelEffortChip } from "./ModelEffortChip";
 import { SkillPromptInput, composeSkillPrompt } from "./SkillPromptInput";
 import { mentionedFiles, mentionsFrontdoor } from "../lib/mentions";
+import { isPermission, permissionDetail } from "../lib/pendingQuestion";
 import { loadEngine, loadModel } from "./FrontdoorModel";
 import {
   buildDisplayItems,
@@ -105,7 +111,13 @@ export function RunDetailView({
   const [togglingPin, setTogglingPin] = useState(false);
   const [termError, setTermError] = useState("");
   const [showContinueModal, setShowContinueModal] = useState(false);
+  const [showDecisions, setShowDecisions] = useState(false);
   const [run, setRun] = useState<RunRecord | null>(null);
+  const queryClient = useQueryClient();
+  const { data: proxy } = useRunProxy(runId, {
+    enabled: run?.id === runId && canHaveProxy(run),
+    live: run?.status === "interactive" || run?.status === "handed_off",
+  });
   useEffect(() => {
     if (pinnedProp === undefined) return;
     setRun((prev) => (prev && prev.id === runId && prev.pinned !== pinnedProp ? { ...prev, pinned: pinnedProp } : prev));
@@ -447,6 +459,8 @@ export function RunDetailView({
     onSelect: () => void;
     pressed?: boolean;
     tone?: "accent" | "warning";
+    /** Coloured like a pressed toggle, for a button that only opens something. */
+    highlight?: "accent" | "warning";
     disabled?: boolean;
   }
   const actions: HeaderAction[] = [
@@ -513,6 +527,36 @@ export function RunDetailView({
       onSelect: () => onOpenPty(run.repo_path),
     },
   );
+  const live = inTerminal || run.status === "queued" || run.status === "running";
+  const lastProxy = proxy?.attachments[0];
+  if (canHaveProxy(run) && proxy && live && !proxy.active) {
+    actions.push({
+      label: lastProxy?.status === "lost" ? "Re-attach proxy" : "Attach proxy",
+      title: proxy.eligible
+        ? "Start a background proxy owner that answers this run's questions and permission prompts for you"
+        : (proxy.ineligible_reason ?? "A proxy cannot be attached now"),
+      icon: <Link2 className="h-3.5 w-3.5" aria-hidden />,
+      disabled: !proxy.eligible,
+      onSelect: () =>
+        void confirm(
+          attachProxyConfirm(run.title, proxy.kind, async () => {
+            await api.attachRunProxy(run.id);
+            await queryClient.invalidateQueries({ queryKey: runProxyKey(run.id) });
+          }),
+        ),
+    });
+  }
+  if (canHaveProxy(run) && proxy && lastProxy) {
+    const lost = !proxy.active && lastProxy.status === "lost";
+    actions.push({
+      label: `${lost ? "Proxy lost · " : ""}Decisions (${proxy.decisions.length})`,
+      title: "See what the proxy owner decided, or detach it",
+      icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden />,
+      highlight: lost ? "warning" : proxy.active ? "accent" : undefined,
+      onSelect: () => setShowDecisions(true),
+    });
+  }
+  const cardNote = proxyCardNote(proxy);
   const menuItems = [
     ...(inTerminal
       ? [
@@ -592,11 +636,13 @@ export function RunDetailView({
                 <button
                   type="button"
                   disabled={a.disabled}
+                  // A disabled button gets no hover events, so the Tooltip cannot say why.
+                  title={a.disabled ? a.title : undefined}
                   aria-pressed={a.pressed}
                   onClick={a.onSelect}
                   className={`${actionBtn} ${
-                    a.pressed
-                      ? a.tone === "warning"
+                    a.pressed || a.highlight
+                      ? (a.highlight ?? a.tone) === "warning"
                         ? "border-warning/40 bg-warning/15 text-warning"
                         : "border-accent/40 bg-accent/15 text-accent"
                       : "border-line bg-raised text-fg hover:bg-line"
@@ -678,6 +724,21 @@ export function RunDetailView({
                 </div>
               )}
               <p className="mt-1 text-body text-fg">{pendingQuestion.question}</p>
+              {permissionDetail(pendingQuestion) && (
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-2 font-mono text-caption text-fg">
+                  {permissionDetail(pendingQuestion)}
+                </pre>
+              )}
+              {cardNote && (
+                <p role="status" className="mt-1.5 flex items-center gap-1.5 text-caption text-fg-muted">
+                  {cardNote.deciding ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />
+                  ) : (
+                    <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden />
+                  )}
+                  {cardNote.text}
+                </p>
+              )}
               {pendingQuestion.multi_select && inTerminal && (
                 <p className="mt-0.5 text-caption text-warning/80">Pick one or more, then Next.</p>
               )}
@@ -755,7 +816,7 @@ export function RunDetailView({
                   )}
                 </div>
               )}
-              {pendingQuestion.source !== "qwen_approval" && (
+              {!isPermission(pendingQuestion) && (
                 <div className="mt-2.5 flex items-center gap-2">
                   <input
                     type="text"
@@ -941,6 +1002,7 @@ export function RunDetailView({
         onClose={() => setShowContinueModal(false)}
         onContinued={() => onRunUpdated()}
       />
+      <RunProxyDialog run={run} open={showDecisions} onClose={() => setShowDecisions(false)} onOpenPty={onAttachPty} />
     </div>
   );
 }

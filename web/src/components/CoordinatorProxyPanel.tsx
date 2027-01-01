@@ -7,7 +7,7 @@ import { useConfirm } from "../lib/confirm";
 import { formatTime } from "../lib/format";
 import { IconButton } from "./ui/IconButton";
 import { Time } from "./ui/Time";
-import type { CoordinatorProxyView, CoordinatorRunSummary, ProxyAttachment, ProxyDecision } from "../types";
+import type { CoordinatorProxyView, CoordinatorRunSummary, ProxyAttachment, ProxyDecision, ProxyOutcome } from "../types";
 
 export function proxyQueryKey(run: Pick<CoordinatorRunSummary, "repo_dir" | "id">) {
   return ["coordinator-proxy", run.repo_dir, run.id] as const;
@@ -65,10 +65,57 @@ function Flag({ tone, children, title }: { tone: "rose" | "fuchsia"; children: s
   );
 }
 
-function DecisionRow({ d, label }: { d: ProxyDecision; label: string }) {
-  const hold = d.decision === "hold";
+/** What the Decision column says when Workbench, not the proxy, settled the question. */
+const OUTCOME_TEXT: Partial<Record<ProxyOutcome, string>> = {
+  asking: "Deciding…",
+  held: "Held for you",
+  timed_out: "Held for you: proxy timed out",
+  failed: "Held for you: not delivered",
+  owner: "Answered by you",
+  detached: "Proxy ended first",
+};
+const BACK_TO_OWNER: ReadonlySet<ProxyOutcome> = new Set(["held", "timed_out", "failed"]);
+
+function decisionInfo(d: ProxyDecision) {
+  const hold = d.outcome ? BACK_TO_OWNER.has(d.outcome) : d.decision === "hold";
+  const decision = (d.outcome && OUTCOME_TEXT[d.outcome]) || (hold ? "hold for owner" : d.decision);
   const againstRec = !!d.asker_rec && d.decision !== "hold" && d.decision !== d.asker_rec;
   const opusOverride = !!d.opus && d.opus !== d.jev_choice;
+  const flags = (
+    <>
+      {againstRec && <Flag tone="rose" title={`Asker recommended ${d.asker_rec}`}>against rec</Flag>}
+      {opusOverride && <Flag tone="fuchsia" title={`jev chose ${d.jev_choice ?? "nothing"}`}>Opus override</Flag>}
+    </>
+  );
+  return { hold, decision, flags };
+}
+
+/** One decision as a block, for the narrow popup: the answer first, then what it answered and why. */
+function DecisionItem({ d }: { d: ProxyDecision }) {
+  const { hold, decision, flags } = decisionInfo(d);
+  const checks = [
+    d.jev_choice && `jev: ${d.jev_choice}${d.jev_p != null ? ` (${Math.round(d.jev_p * 100)}%)` : ""}`,
+    d.opus && `Opus: ${d.opus}`,
+    d.asker_rec && `Recommended: ${d.asker_rec}`,
+  ].filter(Boolean);
+  return (
+    <li className={`space-y-1 px-3 py-2.5 text-caption ${hold ? "bg-warning/10" : ""}`}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className={`font-semibold ${hold ? "text-warning" : "text-fg"}`}>{decision}</span>
+        {flags}
+        <span className="ml-auto text-fg-muted">
+          <Time value={d.received_at} />
+        </span>
+      </div>
+      <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-fg">{d.question}</div>
+      {d.why && <div className="break-words text-fg-muted">{d.why}</div>}
+      {checks.length > 0 && <div className="break-words text-fg-muted">{checks.join(" · ")}</div>}
+    </li>
+  );
+}
+
+function DecisionRow({ d, label }: { d: ProxyDecision; label: string }) {
+  const { hold, decision, flags } = decisionInfo(d);
   return (
     <tr className={`align-top ${hold ? "bg-warning/10" : ""}`}>
       <td className="whitespace-nowrap px-2 py-1.5 text-fg-muted">
@@ -80,7 +127,7 @@ function DecisionRow({ d, label }: { d: ProxyDecision; label: string }) {
         {d.pr ? <div className="text-caption text-fg-muted">PR {d.pr}</div> : null}
       </td>
       <td className="max-w-[20rem] px-2 py-1.5 text-fg">
-        <div className="break-words">{d.question}</div>
+        <div className="whitespace-pre-wrap break-words">{d.question}</div>
         {d.asker_rec && <div className="mt-0.5 text-caption text-fg-muted">asker rec: {d.asker_rec}</div>}
       </td>
       <td className="whitespace-nowrap px-2 py-1.5 font-mono text-caption text-fg-muted">
@@ -91,10 +138,9 @@ function DecisionRow({ d, label }: { d: ProxyDecision; label: string }) {
       <td className="px-2 py-1.5">
         <div className="flex flex-wrap items-center gap-1">
           <span className={`font-semibold ${hold ? "text-warning" : "text-fg"}`}>
-            {hold ? "hold for owner" : d.decision}
+            {decision}
           </span>
-          {againstRec && <Flag tone="rose" title={`Asker recommended ${d.asker_rec}`}>against rec</Flag>}
-          {opusOverride && <Flag tone="fuchsia" title={`jev chose ${d.jev_choice ?? "nothing"}`}>Opus override</Flag>}
+          {flags}
         </div>
         {d.why && <div className="mt-0.5 break-words text-caption text-fg-muted">{d.why}</div>}
       </td>
@@ -109,43 +155,92 @@ export function CoordinatorProxyPanel({
   run: CoordinatorRunSummary;
   onOpenPty?: (ptyId: string) => void;
 }) {
+  const { data: view, error, isLoading } = useCoordinatorProxy(run);
+  return (
+    <ProxyPanel
+      view={view}
+      loadError={error}
+      isLoading={isLoading}
+      queryKey={proxyQueryKey(run)}
+      target={`Run ${run.id}`}
+      asker="coordinator"
+      detachLabel="Disconnect"
+      onAttach={() => api.attachCoordinatorProxy(run.repo_dir, run.id)}
+      onDetach={() => api.detachCoordinatorProxy(run.repo_dir, run.id)}
+      onDelete={(id) => api.deleteCoordinatorProxy(id)}
+      onOpenPty={onOpenPty}
+    />
+  );
+}
+
+/** Confirmation shown before any proxy is attached: it starts a session that acts for the owner. */
+export function attachProxyConfirm(target: string, asker: string, onConfirm: () => Promise<unknown>) {
+  return {
+    title: "Attach proxy owner",
+    target,
+    body: `Starts a proxy-owner Claude session that answers this ${asker}'s owner questions for you.`,
+    confirmLabel: "Attach",
+    focusCancel: true,
+    onConfirm,
+  };
+}
+
+export function ProxyPanel({
+  view,
+  loadError,
+  isLoading,
+  queryKey,
+  target,
+  asker,
+  detachLabel,
+  layout = "table",
+  onAttach,
+  onDetach,
+  onDelete,
+  onOpenPty,
+}: {
+  view?: CoordinatorProxyView;
+  loadError: unknown;
+  isLoading: boolean;
+  queryKey: readonly unknown[];
+  target: string;
+  /** Who asks the questions: "coordinator" or "run". */
+  asker: string;
+  detachLabel: string;
+  layout?: "table" | "list";
+  onAttach: () => Promise<unknown>;
+  onDetach: () => Promise<unknown>;
+  onDelete: (proxyId: string) => Promise<unknown>;
+  onOpenPty?: (ptyId: string) => void;
+}) {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { data: view, error: loadError, isLoading } = useCoordinatorProxy(run);
-  const invalidate = () => qc.invalidateQueries({ queryKey: proxyQueryKey(run) });
+  const invalidate = () => qc.invalidateQueries({ queryKey });
 
   const attach = useMutation({
-    mutationFn: () => api.attachCoordinatorProxy(run.repo_dir, run.id),
+    mutationFn: onAttach,
     onSettled: invalidate,
   });
   const detach = useMutation({
-    mutationFn: () => api.detachCoordinatorProxy(run.repo_dir, run.id),
+    mutationFn: onDetach,
     onSettled: invalidate,
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api.deleteCoordinatorProxy(id),
+    mutationFn: onDelete,
     onSettled: invalidate,
   });
   const askDisconnect = () =>
     confirm({
-      title: "Disconnect proxy owner",
-      target: `Run ${run.id}`,
-      body: "The proxy session is detached and its terminal is closed. The coordinator's owner questions wait for you again.",
-      confirmLabel: "Disconnect",
+      title: detachLabel === "Disconnect" ? "Disconnect proxy owner" : detachLabel,
+      target,
+      body: `The proxy session is detached and its terminal is closed. The ${asker}'s owner questions wait for you again.`,
+      confirmLabel: detachLabel,
       danger: true,
       onConfirm: () => detach.mutateAsync(),
     });
   // FR-8: Attach starts a Claude session on the owner's behalf; its permission mode is not known
   // to the UI, so it is always confirmed rather than one click away.
-  const askAttach = () =>
-    confirm({
-      title: "Attach proxy owner",
-      target: `Run ${run.id}`,
-      body: "Starts a proxy-owner Claude session that answers this coordinator's owner questions for you.",
-      confirmLabel: "Attach",
-      focusCancel: true,
-      onConfirm: () => attach.mutateAsync(),
-    });
+  const askAttach = () => confirm(attachProxyConfirm(target, asker, () => attach.mutateAsync()));
   const askDelete = (a: ProxyAttachment) =>
     confirm({
       title: "Delete proxy attachment",
@@ -168,7 +263,7 @@ export function CoordinatorProxyPanel({
   const errors = [
     loadError && `Could not load proxy state: ${errMsg(loadError)}`,
     attach.error && `Attach failed: ${errMsg(attach.error)}`,
-    detach.error && `Disconnect failed: ${errMsg(detach.error)}`,
+    detach.error && `${detachLabel} failed: ${errMsg(detach.error)}`,
     remove.error && `Delete failed: ${errMsg(remove.error)}`,
   ].filter(Boolean) as string[];
 
@@ -181,7 +276,7 @@ export function CoordinatorProxyPanel({
         <ShieldCheck className="h-4 w-4 text-warning" />
         <span className="text-caption font-semibold text-fg">Proxy owner</span>
         <span className="basis-full text-caption text-fg-muted">
-          A Claude session that answers the coordinator's owner questions for you.
+          A Claude session that answers the {asker}'s owner questions for you.
         </span>
         {isLoading ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-muted" />
@@ -219,7 +314,7 @@ export function CoordinatorProxyPanel({
               disabled={detach.isPending}
               className={`${btn} border-danger/30 bg-danger/10 text-danger hover:bg-danger/20`}
             >
-              {detach.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Link2Off className="h-3 w-3" />} Disconnect
+              {detach.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Link2Off className="h-3 w-3" />} {detachLabel}
             </button>
           ) : (
             <button
@@ -246,7 +341,14 @@ export function CoordinatorProxyPanel({
         <div className="text-caption text-warning/80">{view.skipped_lines} unreadable log line(s) skipped.</div>
       )}
 
-      {view && view.decisions.length > 0 && (
+      {view && view.decisions.length > 0 && layout === "list" && (
+        <ul className="divide-y divide-line/60 overflow-hidden rounded-lg border border-line bg-surface/60">
+          {view.decisions.map((d) => (
+            <DecisionItem key={`${d.proxy_id}/${d.id}`} d={d} />
+          ))}
+        </ul>
+      )}
+      {view && view.decisions.length > 0 && layout === "table" && (
         <div className="max-h-96 overflow-auto rounded-lg border border-line bg-surface/60">
           <table className="w-full text-left text-caption">
             <thead className="sticky top-0 bg-surface text-caption text-fg-muted">

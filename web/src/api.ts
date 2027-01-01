@@ -29,6 +29,7 @@ import type {
   CoordinatorRunSummary,
   CoordinatorSettingsPatch,
   CoordinatorProxyView,
+  RunProxyView,
   ProxyAttachment,
   CoordinatorTerminal,
   CreateCoordinatorRequest,
@@ -921,6 +922,13 @@ export const api = {
       `/api/coordinator-runs/${encodeURIComponent(repoDir)}/${encodeURIComponent(id)}/proxy`,
       { method: "DELETE" }
     ),
+  runProxy: (runId: string) => req<RunProxyView>(`/api/runs/${encodeURIComponent(runId)}/proxy`),
+  attachRunProxy: (runId: string) =>
+    req<ProxyAttachment>(`/api/runs/${encodeURIComponent(runId)}/proxy`, { method: "POST" }),
+  detachRunProxy: (runId: string) =>
+    req<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/proxy`, { method: "DELETE" }),
+  deleteRunProxy: (proxyId: string) =>
+    req<{ ok: boolean }>(`/api/run-proxies/${encodeURIComponent(proxyId)}`, { method: "DELETE" }),
   deleteCoordinatorProxy: (proxyId: string) =>
     req<{ ok: boolean }>(`/api/coordinator-proxies/${encodeURIComponent(proxyId)}`, { method: "DELETE" }),
 

@@ -7,6 +7,7 @@
 
 pub mod agy;
 pub mod claude;
+pub mod claude_permission;
 pub mod opencode;
 pub mod profiles;
 pub mod qwen;

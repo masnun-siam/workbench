@@ -6,7 +6,7 @@ import { RunDetailView } from "./RunDetailView";
 import { ConfirmProvider } from "../lib/confirm";
 import { ToastProvider } from "../lib/toast";
 import { api } from "../api";
-import type { PendingQuestion, RunRecord } from "../types";
+import type { PendingQuestion, RunProxyView, RunRecord } from "../types";
 
 vi.mock("../api", () => ({
   ApiError: class ApiError extends Error {
@@ -28,6 +28,9 @@ vi.mock("../api", () => ({
     listSkills: vi.fn().mockResolvedValue([]),
     getDictationStatus: vi.fn().mockResolvedValue({ available: false }),
     listAgents: vi.fn().mockResolvedValue([]),
+    runProxy: vi.fn(),
+    attachRunProxy: vi.fn().mockResolvedValue({}),
+    detachRunProxy: vi.fn().mockResolvedValue({ ok: true }),
   },
 }));
 
@@ -58,6 +61,36 @@ function makeRun(pendingQuestion: PendingQuestion): RunRecord {
   };
 }
 
+function proxyView(over: Partial<RunProxyView> = {}): RunProxyView {
+  return {
+    kind: "run",
+    eligible: true,
+    ineligible_reason: null,
+    active: null,
+    attachments: [],
+    decisions: [],
+    skipped_lines: 0,
+    question: null,
+    ...over,
+  };
+}
+
+function attachedView(over: Partial<RunProxyView> = {}): RunProxyView {
+  const a = {
+    id: "px-1",
+    repo_dir: "",
+    coord_run_id: "run-1",
+    run_id: "run-p",
+    pty_id: "t9",
+    status: "attached" as const,
+    attached_at: "2026-12-17T10:00:00Z",
+    detached_at: null,
+    detach_reason: null,
+    log_path: "",
+  };
+  return proxyView({ eligible: false, active: a, attachments: [a], ...over });
+}
+
 function renderView() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -80,6 +113,7 @@ describe("RunDetailView Pretty view pending question free-text input", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.runProxy).mockResolvedValue(proxyView());
     // @ts-expect-error minimal test stub
     globalThis.EventSource = FakeEventSource;
   });
@@ -168,5 +202,70 @@ describe("RunDetailView Pretty view pending question free-text input", () => {
     const card = questionText.closest("div.rounded-xl");
     expect(card).not.toBeNull();
     expect(within(card as HTMLElement).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  const permission: PendingQuestion = {
+    source: "claude_permission",
+    question: "Claude wants to use `Bash`. Allow it?",
+    options: [{ label: "Allow once" }, { label: "Deny" }],
+    raw: { request_id: "1-2", tool_name: "Bash", input: { command: "cargo test --all" } },
+  };
+
+  it("shows what a permission prompt would run, without a free-text input", async () => {
+    vi.mocked(api.getRun).mockResolvedValue(makeRun(permission));
+    renderView();
+    expect(await screen.findByText("cargo test --all")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Custom answer" })).not.toBeInTheDocument();
+  });
+
+  it("attaches a proxy from the header after a confirmation", async () => {
+    vi.mocked(api.getRun).mockResolvedValue(makeRun(permission));
+    renderView();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: /Decisions/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "Attach proxy" }));
+    expect(api.attachRunProxy).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Attach" }));
+    await waitFor(() => expect(api.attachRunProxy).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("opens the decisions popup, which can detach the proxy", async () => {
+    vi.mocked(api.getRun).mockResolvedValue(makeRun(permission));
+    const base = {
+      proxy_id: "px-1", received_at: "2026-12-17T10:01:00Z", issue: null, pr: null, options: [], asker_rec: null,
+      jev_choice: null, jev_p: null, opus: null, answered_at: null,
+    };
+    vi.mocked(api.runProxy).mockResolvedValue(
+      attachedView({
+        question: { id: "q2", state: "held", reason: "Would publish a release" },
+        decisions: [
+          { ...base, id: "q2", question: "Publish?", decision: "hold", why: "Would publish a release", outcome: "held" },
+          { ...base, id: "q1", question: "Which DB?", decision: "SQLite", why: "Matches the repo", outcome: "answered" },
+        ],
+      }),
+    );
+    renderView();
+    expect(await screen.findByText("Held for you: Would publish a release")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Attach proxy" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "Decisions (2)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Proxy decisions" });
+    expect(await within(dialog).findByText("SQLite")).toBeInTheDocument();
+    expect(within(dialog).getByText("Held for you")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Detach proxy" }));
+    expect(api.detachRunProxy).not.toHaveBeenCalled();
+    const ask = await screen.findByRole("dialog", { name: /^Detach proxy/ });
+    await user.click(within(ask).getByRole("button", { name: "Detach proxy" }));
+    await waitFor(() => expect(api.detachRunProxy).toHaveBeenCalledWith("run-1"));
+  });
+
+  it("says the proxy is deciding while the card stays answerable", async () => {
+    vi.mocked(api.getRun).mockResolvedValue(makeRun(permission));
+    vi.mocked(api.runProxy).mockResolvedValue(attachedView({ question: { id: "q1", state: "asking", reason: null } }));
+    renderView();
+    expect(await screen.findByText(/Proxy is deciding/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeEnabled();
   });
 });

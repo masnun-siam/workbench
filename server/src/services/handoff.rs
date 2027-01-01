@@ -144,7 +144,7 @@ pub fn build_handoff_markdown(
     out
 }
 
-fn render_event(event_type: &str, payload_json: &str) -> Option<String> {
+pub(crate) fn render_event(event_type: &str, payload_json: &str) -> Option<String> {
     let p: Value = serde_json::from_str(payload_json).unwrap_or(Value::Null);
     match event_type {
         "user_reply" => {

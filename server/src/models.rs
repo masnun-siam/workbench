@@ -662,6 +662,13 @@ pub struct BrewPackage {
     pub install_path: String,
 }
 
+impl RunRecord {
+    /// The question the run is waiting on, if any.
+    pub fn open_question(&self) -> Option<PendingQuestion> {
+        serde_json::from_str(self.pending_question_json.as_deref()?).ok()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PendingQuestion {
     pub source: String,
@@ -680,6 +687,18 @@ pub struct PendingQuestion {
 }
 
 impl PendingQuestion {
+    /// A tool-permission prompt (allow or deny), not a question the agent asked.
+    pub fn is_permission(&self) -> bool {
+        matches!(self.source.as_str(), "claude_permission" | "qwen_approval")
+    }
+
+    /// Identifies the question being asked right now, so an answer never lands on the next one.
+    pub fn key(&self) -> String {
+        let raw = |k: &str| self.raw.as_ref().and_then(|r| r.get(k)).and_then(Value::as_str);
+        let id = raw("request_id").or_else(|| raw("_tool_use_id")).unwrap_or_default();
+        format!("{id}#{}#{}", self.current, self.question)
+    }
+
     /// Moves to the next question of the same call; `false` once the last one is answered.
     pub fn advance(&mut self) -> bool {
         let next = self.current + 1;

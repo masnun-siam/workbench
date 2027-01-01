@@ -442,7 +442,11 @@ async fn collect_fast_items(
     .await
     .unwrap_or_default();
 
+    let with_proxy = super::run_proxy::handled_runs(pool).await;
     for run in runs {
+        if with_proxy.contains(&run.id) {
+            continue; // its proxy owner is deciding
+        }
         let project_name = run
             .project_id
             .as_ref()

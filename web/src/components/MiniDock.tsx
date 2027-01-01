@@ -25,6 +25,7 @@ import { HostBadge } from "./HostBadge";
 import { IconButton } from "./ui/IconButton";
 import type { DockTab } from "../lib/dockStore";
 import { formatBinding, keysFor, useShortcut } from "../lib/shortcuts";
+import { isPermission, permissionDetail } from "../lib/pendingQuestion";
 import type { PendingQuestion, RunEventRecord, RunRecord } from "../types";
 
 type DockRunView = "pretty" | "raw";
@@ -233,6 +234,11 @@ function MiniRunBody({
                 Waiting for input ({pendingQuestion.source})
               </div>
               <p className="mt-0.5 text-caption text-zinc-100">{pendingQuestion.question}</p>
+              {permissionDetail(pendingQuestion) && (
+                <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-caption text-zinc-300">
+                  {permissionDetail(pendingQuestion)}
+                </pre>
+              )}
               {pendingQuestion.options.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {pendingQuestion.options.map((opt, idx) => {
@@ -286,7 +292,7 @@ function MiniRunBody({
                   )}
                 </div>
               )}
-              {pendingQuestion.source !== "qwen_approval" && (
+              {!isPermission(pendingQuestion) && (
                 <div className="mt-1.5 flex items-center gap-1.5">
                   <input
                     type="text"

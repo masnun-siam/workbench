@@ -94,6 +94,12 @@ pub struct ProxyDecision {
     pub why: String,
     #[serde(default, deserialize_with = "lenient_opt")]
     pub answered_at: Option<String>,
+    /// Relayed runs: the exact labels chosen (several for a multi-select question).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<String>,
+    /// Relayed runs: what Workbench did with the decision (`run_proxy_questions.state`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
 }
 
 impl ProxyDecision {
@@ -165,6 +171,16 @@ pub fn resolve_run_dir(root: &Path, repo_dir: &str, id: &str) -> AppResult<PathB
     Ok(dir)
 }
 
+/// The coordinator run whose own session is Workbench run `run_id`: (repo dir, run id, folder).
+pub fn find_by_session_run(root: &Path, run_id: &str) -> Option<(String, String, PathBuf)> {
+    let dirs = |p: &Path| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string());
+    dirs(root).iter().flat_map(|repo| dirs(repo)).find_map(|dir| {
+        let mine = coordinator_control::read_meta(&dir).coordinator_run_id.as_deref() == Some(run_id);
+        mine.then(|| Some((name(dir.parent()?)?, name(&dir)?, dir.clone()))).flatten()
+    })
+}
+
 /// Parses decision lines leniently: blank lines are ignored, unparsable ones are counted.
 pub fn parse_decisions(text: &str, proxy_id: &str) -> (Vec<ProxyDecision>, usize) {
     let mut out = Vec::new();
@@ -181,7 +197,7 @@ pub fn parse_decisions(text: &str, proxy_id: &str) -> (Vec<ProxyDecision>, usize
     (out, skipped)
 }
 
-fn quote(p: &Path) -> String {
+pub fn quote(p: &Path) -> String {
     let s = p.to_string_lossy();
     if s.contains(char::is_whitespace) {
         format!("\"{s}\"")
@@ -286,7 +302,7 @@ pub async fn attached_by_pty(state: &AppState, pty_id: &str) -> Option<String> {
         .map(|r| r.0)
 }
 
-async fn read_decisions(list: &[ProxyAttachment]) -> (Vec<ProxyDecision>, usize) {
+pub async fn read_decisions(list: &[ProxyAttachment]) -> (Vec<ProxyDecision>, usize) {
     let mut all = Vec::new();
     let mut skipped = 0;
     for a in list {
@@ -359,7 +375,7 @@ pub async fn view(state: &AppState, repo_dir: &str, coord: &str, run_dir: &Path)
 
 // ---------- attach ----------
 
-async fn purge_run(state: &AppState, run_id: &str) {
+pub async fn purge_run(state: &AppState, run_id: &str) {
     let _ = sqlx::query("DELETE FROM run_events WHERE run_id = ?").bind(run_id).execute(&state.pool).await;
     let _ = sqlx::query("DELETE FROM runs WHERE id = ?").bind(run_id).execute(&state.pool).await;
 }
@@ -535,7 +551,7 @@ const RECHECK_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
 const RECHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Alive unless two checks a moment apart both say the pane is gone.
-async fn alive_confirmed(state: &AppState, id: &str) -> bool {
+pub async fn alive_confirmed(state: &AppState, id: &str) -> bool {
     if state.pty.is_alive(id).await {
         return true;
     }
@@ -596,28 +612,28 @@ pub async fn reconcile_in(state: &AppState, root: &Path) -> anyhow::Result<usize
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{config::AppConfig, models::RunRecord};
     use tempfile::TempDir;
 
     /// PATH is process-global: tests that point it at a fake `hc` run one at a time.
-    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    struct Fixture {
+    pub(crate) struct Fixture {
         _tmp: TempDir,
-        state: AppState,
-        hc: PathBuf,
+        pub(crate) state: AppState,
+        pub(crate) hc: PathBuf,
         root: PathBuf,
         run_dir: PathBuf,
         old_path: String,
     }
 
     impl Fixture {
-        fn calls(&self) -> Vec<String> {
+        pub(crate) fn calls(&self) -> Vec<String> {
             std::fs::read_to_string(self.hc.join("calls")).unwrap_or_default().lines().map(String::from).collect()
         }
-        fn live(&self, ids: &[&str]) {
+        pub(crate) fn live(&self, ids: &[&str]) {
             let t: Vec<String> = ids.iter().map(|i| format!(r#"{{"address":"{i}","state":"live","status":"idle"}}"#)).collect();
             std::fs::write(self.hc.join("ls.json"), format!(r#"{{"terminals":[{}]}}"#, t.join(","))).unwrap();
         }
@@ -644,7 +660,7 @@ mod tests {
         }
     }
 
-    async fn fixture() -> Fixture {
+    pub(crate) async fn fixture() -> Fixture {
         let tmp = TempDir::new().unwrap();
         let db_path = tmp.path().join("data/t.db");
         std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();

@@ -8,6 +8,7 @@ pub mod auto_end;
 pub mod coordinator_control;
 pub mod coordinator_monitor;
 pub mod coordinator_proxy;
+pub mod run_proxy;
 pub mod dictation;
 pub mod frontdoor;
 pub mod keyterm_fix;

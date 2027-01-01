@@ -37,6 +37,21 @@ pub fn spawn_proxy_reconciler(state: crate::state::AppState) {
             if let Err(err) = super::coordinator_proxy::reconcile(&state).await {
                 tracing::warn!(error = ?err, "proxy reconcile error");
             }
+            if let Err(err) = super::run_proxy::reconcile(&state).await {
+                tracing::warn!(error = ?err, "run proxy reconcile error");
+            }
+        }
+    });
+}
+
+/// Carries questions of runs with a proxy owner to the proxy, and its decisions back.
+pub fn spawn_proxy_relay(state: crate::state::AppState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if let Err(err) = super::run_proxy::relay(&state).await {
+                tracing::warn!(error = ?err, "proxy relay error");
+            }
         }
     });
 }

@@ -78,6 +78,7 @@ async fn main() -> anyhow::Result<()> {
         services::transcript::backfill_agy_tool_result_images(&pool).await;
     });
     queue::spawn_proxy_reconciler(state.clone());
+    queue::spawn_proxy_relay(state.clone());
 
     let app = routes::build_router(state.clone());
     let addr = format!("{}:{}", cfg.host, cfg.port);

@@ -9,7 +9,7 @@ use crate::{
 };
 
 use crate::services::hosts::{self, HostCtx};
-use super::{AgentAdapter, Capabilities, LaunchReq, NormalizedEvent, PollCtx, PollOutcome, ResumeReq, SkillDelivery};
+use super::{claude_permission, AgentAdapter, Capabilities, LaunchReq, NormalizedEvent, PollCtx, PollOutcome, ResumeReq, SkillDelivery};
 
 /// Claude Code: runs skills natively and appends JSONL to `~/.claude/projects/...`.
 pub struct ClaudeAdapter;
@@ -75,6 +75,7 @@ impl AgentAdapter for ClaudeAdapter {
 
     async fn prepare_launch(&self, run_dir: &Path) -> anyhow::Result<()> {
         write_question_plugin(run_dir)?;
+        claude_permission::reset(run_dir)?;
         // A question the previous terminal left open is gone with it.
         match std::fs::remove_file(run_dir.join(QUESTION_FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -161,7 +162,15 @@ fn write_question_plugin(run_dir: &Path) -> anyhow::Result<()> {
     let hooks = json!({ "hooks": { "PreToolUse": [{
         "matcher": "AskUserQuestion",
         "hooks": [{ "type": "command", "command": command, "timeout": 5 }],
+    }], "PermissionRequest": [{
+        "matcher": "",
+        "hooks": [{
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/permission.sh\"",
+            "timeout": claude_permission::HOOK_TIMEOUT_SECS,
+        }],
     }] } });
+    std::fs::write(root.join("permission.sh"), claude_permission::HOOK_SCRIPT)?;
     std::fs::write(root.join(".claude-plugin/plugin.json"), manifest.to_string())?;
     std::fs::write(root.join("hooks/hooks.json"), hooks.to_string())?;
     Ok(())

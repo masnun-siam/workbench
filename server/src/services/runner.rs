@@ -51,6 +51,8 @@ pub struct RunManager {
     config: std::sync::OnceLock<crate::config::AppConfig>,
     /// Last transcript poll of runs on other machines (they are polled at most every 3s).
     remote_polled: DashMap<String, std::time::Instant>,
+    /// One answer at a time per run: the owner's click and the proxy must not both type.
+    reply_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 /// Minimum time between transcript polls of one remote run (each poll is an SSH round trip).
@@ -77,6 +79,7 @@ impl RunManager {
             ingest_locks: DashMap::new(),
             config: std::sync::OnceLock::new(),
             remote_polled: DashMap::new(),
+            reply_locks: DashMap::new(),
         })
     }
 
@@ -389,6 +392,10 @@ impl RunManager {
             }
             let reported = run.pty_session_id.as_deref().and_then(|id| activity.get(id));
             if let Some(a) = reported {
+                // The dialog left the screen: a prompt answered in the terminal is settled.
+                if run.host_id.is_none() && run.activity.as_deref() == Some("blocked") && a != "blocked" {
+                    self.settle_permissions(&run).await?;
+                }
                 if run.activity.as_deref() != Some(a.as_str()) {
                     sqlx::query("UPDATE runs SET activity = ? WHERE id = ?")
                         .bind(a)
@@ -503,10 +510,56 @@ impl RunManager {
         let Some(adapter) = super::adapters::get(&run.engine) else { return Ok(()) };
         let host = super::hosts::ctx_for(&self.pool, run.host_id.as_deref()).await;
         let ctx = super::adapters::PollCtx { run, cursor: 0, claimed: &[], sent_prompt: "", host: host.as_ref() };
-        match adapter.take_question(&ctx).await {
-            Some(pq) => self.open_question(&run.id, pq).await,
-            None => Ok(()),
+        if let Some(pq) = adapter.take_question(&ctx).await {
+            return self.open_question(&run.id, pq).await;
         }
+        if run.host_id.is_none() && super::adapters::profiles::base_engine(&run.engine) == "claude" {
+            return self.ingest_permission(&run.id).await;
+        }
+        Ok(())
+    }
+
+    /// Follows the open permission prompts of a Claude run: the card is there while its request is.
+    async fn ingest_permission(&self, run_id: &str) -> anyhow::Result<()> {
+        use super::adapters::claude_permission as perm;
+        let Some(dir) = super::adapters::run_dir(run_id) else { return Ok(()) };
+        let run = self.load(run_id).await?;
+        let pending = run.open_question();
+        let next = match &pending {
+            Some(pq) if pq.source != perm::SOURCE => return Ok(()),
+            Some(pq) if perm::is_open(&dir, pq) => return Ok(()),
+            _ => perm::oldest(&dir),
+        };
+        match (pending, next) {
+            (None, None) => Ok(()),
+            (_, Some(pq)) => self.open_question(run_id, pq).await,
+            (Some(_), None) => self.close_question(&run).await,
+        }
+    }
+
+    async fn settle_permissions(&self, run: &RunRecord) -> anyhow::Result<()> {
+        use super::adapters::claude_permission as perm;
+        if let Some(dir) = super::adapters::run_dir(&run.id) {
+            perm::clear_all(&dir);
+        }
+        if run.open_question().is_some_and(|pq| pq.source == perm::SOURCE) {
+            self.close_question(run).await?;
+        }
+        Ok(())
+    }
+
+    /// Clears the open question, unless another one took its place meanwhile.
+    async fn close_question(&self, run: &RunRecord) -> anyhow::Result<()> {
+        let n = sqlx::query("UPDATE runs SET pending_question_json = NULL WHERE id = ? AND pending_question_json IS ?")
+            .bind(&run.id)
+            .bind(&run.pending_question_json)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        if n > 0 {
+            self.emit(RunStreamItem::status(&run.id, &run.status, None));
+        }
+        Ok(())
     }
 
     /// Marks `pq` as the run's open question, unless the transcript already has its tool call
@@ -553,7 +606,20 @@ impl RunManager {
         let before = run.pending_question_json.clone();
         let mut seq = self.next_seq(&run.id).await;
         for (ev, raw) in events {
-            if ev.event_type == "tool_result" || ev.event_type == "user_reply" {
+            use super::adapters::claude_permission as perm;
+            if let Some(pq) = pending.as_mut().filter(|pq| pq.source == perm::SOURCE) {
+                // The hook does not name the call it is about; the transcript does.
+                if let (Some(id), Some(Value::Object(m))) = (perm::tool_call_id(pq, &ev.payload), pq.raw.as_mut()) {
+                    m.insert("_tool_use_id".to_string(), Value::String(id));
+                }
+                let answered = question_tool_id(pq).is_some_and(|id| transcript::answered_tool_ids(&ev).contains(&id));
+                if answered {
+                    if let Some(dir) = super::adapters::run_dir(&run.id) {
+                        perm::clear(&dir, pq);
+                    }
+                    pending = None;
+                }
+            } else if ev.event_type == "tool_result" || ev.event_type == "user_reply" {
                 if ev.event_type == "user_reply" || pending.as_ref().is_some_and(|pq| {
                     let ids = transcript::answered_tool_ids(&ev);
                     question_tool_id(pq).is_none_or(|id| ids.contains(&id))
@@ -759,6 +825,43 @@ impl RunManager {
         option_indices: Vec<usize>,
         custom_answer: bool,
     ) -> anyhow::Result<RunRecord> {
+        let lock = self.reply_lock(run_id);
+        let _guard = lock.lock().await;
+        self.reply_locked(run_id, message, option_indices, custom_answer).await
+    }
+
+    fn reply_lock(&self, run_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.reply_locks.entry(run_id.to_string()).or_default().clone()
+    }
+
+    /// Picks options of the question identified by `key`. `Ok(false)`: another question (or none)
+    /// is open now, or its picker is not on screen, so nothing was typed.
+    pub async fn answer_question(self: &Arc<Self>, run_id: &str, key: &str, picks: Vec<usize>) -> anyhow::Result<bool> {
+        let lock = self.reply_lock(run_id);
+        let _guard = lock.lock().await;
+        let run = self.load(run_id).await?;
+        let Some(pq) = run.open_question().filter(|pq| pq.key() == key) else { return Ok(false) };
+        // Claude's picker is answered with number keys: they must not land in its prompt box.
+        if !pq.is_permission() && super::adapters::profiles::base_engine(&run.engine) == "claude" {
+            let sessions = self.pty()?.list_sessions().await;
+            let status = sessions.into_iter().find(|s| Some(&s.id) == run.pty_session_id.as_ref()).and_then(|s| s.status);
+            if status.as_deref() != Some("blocked") {
+                return Ok(false);
+            }
+        }
+        let labels: Vec<&str> = picks.iter().filter_map(|i| pq.options.get(*i)).map(|o| o.label.as_str()).collect();
+        anyhow::ensure!(!labels.is_empty() && labels.len() == picks.len(), "not an option of the question");
+        self.reply_locked(run_id, labels.join(", "), picks, false).await?;
+        Ok(true)
+    }
+
+    async fn reply_locked(
+        self: &Arc<Self>,
+        run_id: &str,
+        message: String,
+        option_indices: Vec<usize>,
+        custom_answer: bool,
+    ) -> anyhow::Result<RunRecord> {
         let run = self.load(run_id).await?;
         if matches!(run.status.as_str(), "queued") {
             anyhow::bail!("Run has not started yet");
@@ -774,7 +877,14 @@ impl RunManager {
         // appending a command to the control file of the run, not by typing into the terminal.
         // (Only while the terminal lives: a relaunch skips whatever the file already holds.)
         let mut answered_via_control = false;
-        if alive && run.host_id.is_none() && !option_indices.is_empty() {
+        if let Some(pq) = pending.as_ref().filter(|pq| pq.source == super::adapters::claude_permission::SOURCE) {
+            if let (true, Some(&pick)) = (alive, option_indices.first()) {
+                let dir = super::adapters::run_dir(run_id).ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+                super::adapters::claude_permission::answer(&dir, pq, pick == 0).await?;
+                answered_via_control = true;
+            }
+        }
+        if !answered_via_control && alive && run.host_id.is_none() && !option_indices.is_empty() {
             if let (Some(pq), Some(adapter)) = (pending.as_ref(), crate::services::adapters::get(&run.engine)) {
                 if let Some((file, cmd)) = adapter.control_reply(pq, &option_indices) {
                     if let Some(dir) = crate::services::adapters::run_dir(run_id) {

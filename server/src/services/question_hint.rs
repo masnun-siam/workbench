@@ -33,7 +33,8 @@ pub fn tool_id(pq: &PendingQuestion) -> Option<String> {
 
 /// Choice question over the options plus an `unsure` escape; `None` when there is nothing to choose.
 pub fn build_question(pq: &PendingQuestion) -> Option<Value> {
-    if pq.multi_select || pq.options.len() < 2 {
+    // A permission prompt is about a command, which must not leave the machine.
+    if pq.is_permission() || pq.multi_select || pq.options.len() < 2 {
         return None;
     }
     let mut opts: Vec<(&str, Option<&str>)> = pq

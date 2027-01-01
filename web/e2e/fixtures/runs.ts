@@ -8,4 +8,14 @@ export const runsFixtures = {
     return runs.find((r) => r.id === id) ?? respond({ status: 404, json: { error: "run not found" } });
   },
   "GET /api/runs/*/stream": { sse: [] },
+  "GET /api/runs/*/proxy": {
+    kind: "run",
+    eligible: true,
+    ineligible_reason: null,
+    active: null,
+    attachments: [],
+    decisions: [],
+    skipped_lines: 0,
+    question: null,
+  },
 } as const;

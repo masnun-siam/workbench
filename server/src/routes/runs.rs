@@ -17,7 +17,7 @@ use crate::{
     services::{
         coordinator_control,
         coordinator_monitor::{self, CoordinatorRunSummary},
-        coordinator_proxy,
+        coordinator_proxy, run_proxy,
         github, handoff, issue_readiness, jev, projects, question_hint,
         runner::make_run_record,
     },
@@ -121,7 +121,8 @@ pub async fn list_runs(
     Query(q): Query<ListRunsQuery>,
 ) -> AppResult<Json<Vec<RunRecord>>> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let mut where_sql = String::from("mode != 'frontdoor'");
+    // A run's proxy owner works in the background: it is reached from its run's decisions popup.
+    let mut where_sql = String::from("mode != 'frontdoor' AND id NOT IN (SELECT run_id FROM run_proxies)");
     let status = q.status.filter(|s| !s.is_empty());
     let repo = q.github_repo.filter(|s| !s.trim().is_empty());
     if status.is_some() {
@@ -1329,6 +1330,28 @@ pub async fn delete_coordinator_proxy(
     Path(proxy_id): Path<String>,
 ) -> AppResult<Json<serde_json::Value>> {
     coordinator_proxy::delete(&state, &proxy_id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Proxy owner of any run; a coordinator's own session shows its coordinator proxy.
+pub async fn get_run_proxy(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<run_proxy::RunProxyView>> {
+    Ok(Json(run_proxy::view(&state, &id).await?))
+}
+
+pub async fn attach_run_proxy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<coordinator_proxy::ProxyAttachment>> {
+    Ok(Json(run_proxy::attach(&state, &id).await?))
+}
+
+pub async fn detach_run_proxy(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<serde_json::Value>> {
+    run_proxy::detach_run(&state, &id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn delete_run_proxy(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<Json<serde_json::Value>> {
+    run_proxy::delete(&state, &id).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
