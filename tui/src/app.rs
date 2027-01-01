@@ -251,6 +251,8 @@ pub struct Confirm {
     pub text: String,
     pub send: Send,
     pub scroll: usize,
+    /// Something is destroyed by it: drawn in red.
+    pub danger: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -284,6 +286,9 @@ pub struct Entry {
     pub key: String,
     pub mark: (&'static str, ratatui::style::Color),
     pub title: String,
+    /// Shown at the right edge: an age, a due date or a state.
+    pub right: String,
+    /// Not shown, but the filter finds it.
     pub sub: String,
 }
 
@@ -385,6 +390,10 @@ impl App {
             Load::Runs,
             Load::Projects,
             Load::Agents,
+            // Once, so that every panel has something to show.
+            Load::Notes,
+            Load::Tasks,
+            Load::Chats,
         ] {
             self.get(l, &mut out);
         }
@@ -488,6 +497,13 @@ impl App {
         let v = match res {
             Ok(v) => v,
             Err(e) => {
+                // A list loaded ahead of its first visit; the visit asks again and reports.
+                let ahead = [View::Prs, View::Notes, View::Tasks, View::Ask]
+                    .iter()
+                    .any(|v| *v != self.view && self.load_of(*v) == load);
+                if ahead && e != ApiError::Offline {
+                    return true;
+                }
                 if load.polled() || e == ApiError::Offline {
                     // A run that is gone is no connection problem.
                     if matches!((&load, &e), (Load::Run(_), ApiError::Status(..))) {
@@ -584,8 +600,20 @@ impl App {
             self.notice = Some((e, true));
             true
         });
-        if self.view == View::Prs && self.pr_project.is_empty() {
+        let known = [Load::Projects, Load::Runs]
+            .iter()
+            .all(|l| self.loaded.contains(l));
+        if self.pr_project.is_empty() && (known || self.view == View::Prs) {
             self.enter_prs(out);
+        }
+        if had_trouble {
+            // What was asked for while the daemon was away.
+            for v in [View::Prs, View::Notes, View::Tasks, View::Ask] {
+                let l = self.load_of(v);
+                if !self.loaded.contains(&l) && l != Load::Prs(String::new()) {
+                    self.get(l, out);
+                }
+            }
         }
         changed || had_trouble || first
     }
@@ -771,7 +799,11 @@ impl App {
     }
 
     pub fn list_load(&self) -> Load {
-        match self.view {
+        self.load_of(self.view)
+    }
+
+    pub fn load_of(&self, view: View) -> Load {
+        match view {
             View::Inbox => Load::Attention,
             View::Runs => Load::Runs,
             View::Terms => Load::Sessions,
@@ -783,6 +815,10 @@ impl App {
     }
 
     pub fn entries(&self) -> Vec<Entry> {
+        self.entries_of(self.view)
+    }
+
+    pub fn entries_of(&self, view: View) -> Vec<Entry> {
         use ratatui::style::Color::*;
         let join = |parts: &[&str]| {
             parts
@@ -792,20 +828,14 @@ impl App {
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
-        let run_mark = |r: &Run| match r.label() {
-            "waiting" | "blocked" => ("?", Yellow),
-            "working" | "running" => ("●", Green),
-            "failed" => ("✗", Red),
-            _ if r.live() => ("○", Cyan),
-            _ => ("·", DarkGray),
-        };
-        let all: Vec<Entry> = match self.view {
+        let all: Vec<Entry> = match view {
             View::Inbox => {
                 let c = self.confirmations.iter().map(|c| Entry {
                     key: format!("c:{}", c.token),
                     mark: ("!", Magenta),
                     title: text::line(&c.summary),
-                    sub: join(&["approve?", &c.tool, &age(&c.created_at)]),
+                    right: age(&c.created_at),
+                    sub: join(&["approve?", &c.tool]),
                 });
                 let rank = |s: &str| {
                     ["urgent", "warning"]
@@ -819,7 +849,8 @@ impl App {
                     key: format!("a:{}", i.key),
                     mark: [("●", Red), ("●", Yellow), ("·", DarkGray)][rank(&i.severity)],
                     title: text::line(&i.title),
-                    sub: join(&[&i.subtitle, &i.project_name, &age(&i.timestamp)]),
+                    right: age(&i.timestamp),
+                    sub: join(&[&i.subtitle, &i.project_name]),
                 });
                 c.chain(a).collect()
             }
@@ -828,18 +859,18 @@ impl App {
                 .iter()
                 .map(|r| Entry {
                     key: r.id.clone(),
-                    mark: run_mark(r),
+                    mark: r.mark(),
                     title: format!(
                         "{}{}",
                         if r.pinned != 0 { "* " } else { "" },
                         text::line(&r.title)
                     ),
+                    right: age(&r.created_at),
                     sub: join(&[
                         r.label(),
                         &r.engine,
                         self.project_name(&r.project_id),
                         &r.host_name,
-                        &age(&r.created_at),
                     ]),
                 })
                 .collect(),
@@ -848,9 +879,10 @@ impl App {
                 .iter()
                 .map(|r| Entry {
                     key: r.id.clone(),
-                    mark: run_mark(r),
+                    mark: r.mark(),
                     title: text::line(&r.title),
-                    sub: join(&[r.label(), &r.engine, &age(&r.created_at)]),
+                    right: age(&r.created_at),
+                    sub: join(&[r.label(), &r.engine]),
                 })
                 .collect(),
             View::Terms => self
@@ -871,16 +903,12 @@ impl App {
                             &s.name
                         },
                     ]),
-                    sub: join(&[
-                        &s.command,
-                        if s.status.is_empty() {
-                            &s.state
-                        } else {
-                            &s.status
-                        },
-                        &s.role,
-                        &s.cwd,
-                    ]),
+                    right: text::line(if s.status.is_empty() {
+                        &s.state
+                    } else {
+                        &s.status
+                    }),
+                    sub: join(&[&s.command, &s.state, &s.status, &s.role, &s.cwd]),
                 })
                 .collect(),
             View::Prs => self
@@ -897,11 +925,11 @@ impl App {
                             _ => ("·", DarkGray),
                         },
                         title: format!("#{} {}", p.number, text::line(&p.title)),
+                        right: age(&p.updated_at),
                         sub: join(&[
                             if p.draft { "draft" } else { "" },
                             &p.review.to_lowercase().replace('_', " "),
                             &p.author.login,
-                            &age(&p.updated_at),
                             &p.ci_text(),
                         ]),
                     }
@@ -922,7 +950,8 @@ impl App {
                     } else {
                         &n.title
                     }),
-                    sub: join(&[&age(&n.updated_at), &n.tags.join(" ")]),
+                    right: age(&n.updated_at),
+                    sub: join(&[&n.tags.join(" ")]),
                 })
                 .collect(),
             View::Tasks => self
@@ -938,20 +967,21 @@ impl App {
                         _ => ("○", Cyan),
                     },
                     title: format!("#{} {}", t.number, text::line(&t.title)),
+                    right: text::line(&t.due),
                     sub: join(&[&t.status, &t.project, &t.thread, &t.assignee, &t.due]),
                 })
                 .collect(),
         };
         let q = self
             .filter
-            .get(&self.view)
+            .get(&view)
             .map(|f| f.to_lowercase())
             .unwrap_or_default();
         if q.is_empty() {
             return all;
         }
         let in_body = |key: &str| {
-            self.view == View::Notes
+            view == View::Notes
                 && self
                     .notes
                     .iter()
@@ -995,11 +1025,26 @@ impl App {
     }
 
     pub fn follows(&self) -> bool {
-        matches!(self.view, View::Runs | View::Ask)
+        matches!(self.view, View::Runs | View::Ask) && self.preview().is_none()
+    }
+
+    /// The selected item, when it is not the one that is open: the detail pane then sums it up
+    /// from the list, because fetching a transcript on every `j` is too much for a slow link.
+    pub fn preview(&self) -> Option<String> {
+        let open = match self.view {
+            View::Runs => self.run_open.id.clone(),
+            View::Ask => self.chat_open.id.clone(),
+            View::Prs => self.pr_open.as_ref().map(PrId::name).unwrap_or_default(),
+            _ => return None,
+        };
+        Some(self.selected()).filter(|s| !self.detail && !s.is_empty() && *s != open)
     }
 
     /// Which item the detail pane shows; empty for none.
     pub fn detail_key(&self) -> String {
+        if let Some(p) = self.preview() {
+            return format!("preview/{p}");
+        }
         match self.view {
             View::Runs => self.run_open.id.clone(),
             View::Ask => self.chat_open.id.clone(),
@@ -1324,11 +1369,13 @@ impl App {
     }
 
     fn confirm(&mut self, title: impl Into<String>, text: impl Into<String>, send: Send) {
+        let danger = send.method == Method::DELETE || send.path.ends_with("/cancel");
         self.overlay = Some(Overlay::Confirm(Confirm {
             title: title.into(),
             text: text.into(),
             send,
             scroll: 0,
+            danger,
         }));
     }
 
@@ -1521,7 +1568,7 @@ impl App {
                     .page
                     .iter()
                     .skip(self.scroll + 1)
-                    .position(|r| r.text.starts_with(FILE_MARK));
+                    .position(|r| r.starts_with(FILE_MARK));
                 if let Some(n) = next {
                     self.scroll += n + 1;
                 }
@@ -1530,7 +1577,7 @@ impl App {
                 let n = self.scroll.min(self.page.len());
                 self.scroll = self.page[..n]
                     .iter()
-                    .rposition(|r| r.text.starts_with(FILE_MARK))
+                    .rposition(|r| r.starts_with(FILE_MARK))
                     .unwrap_or(0);
             }
             'c' => self.compose(format!("Comment on {name}"), Purpose::Comment(id)),

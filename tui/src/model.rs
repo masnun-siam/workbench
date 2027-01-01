@@ -1,5 +1,6 @@
 //! The fields of the daemon's JSON that the TUI shows. Everything defaults, so a daemon that
 //! adds or drops a field never breaks a screen.
+use ratatui::style::Color;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -125,7 +126,9 @@ model!(PrComment {
 });
 model!(DiffLine {
     kind: String,
-    content: String
+    content: String,
+    old_line: i64,
+    new_line: i64,
 });
 model!(DiffHunk { header: String, lines: Vec<DiffLine> });
 model!(DiffFile {
@@ -189,6 +192,15 @@ impl Run {
             _ if self.live() => 1,
             _ if self.status == "queued" => 2,
             _ => 3,
+        }
+    }
+    pub fn mark(&self) -> (&'static str, Color) {
+        match self.label() {
+            "waiting" | "blocked" => ("?", Color::Yellow),
+            "working" | "running" => ("●", Color::Green),
+            "failed" => ("✗", Color::Red),
+            _ if self.live() => ("○", Color::Cyan),
+            _ => ("·", Color::DarkGray),
         }
     }
     pub fn label(&self) -> &str {
