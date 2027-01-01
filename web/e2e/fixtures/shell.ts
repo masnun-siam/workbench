@@ -4,6 +4,7 @@ import type {
   AttentionSnapshot,
   AttentionStreamEvent,
   DictationStatusResponse,
+  LocalModelStatus,
   HealthResponse,
   HostRecord,
   PinnedAction,
@@ -260,6 +261,18 @@ export const attentionSnapshot: AttentionSnapshot = {
   updated_at: FIXED_TIME,
 };
 
+const parakeetStatus: LocalModelStatus = {
+  state: "not_downloaded",
+  compiled_in: true,
+  model_id: "parakeet-tdt-0.6b-v3-int8",
+  model_label: "Parakeet TDT 0.6B v3 (int8)",
+  streaming: false,
+  size_bytes: 660_162_990,
+  progress: null,
+  downloaded_bytes: 0,
+  error: null,
+};
+
 export const dictationStatus: DictationStatusResponse = {
   configured: false,
   provider: "deepgram",
@@ -270,16 +283,17 @@ export const dictationStatus: DictationStatusResponse = {
   smart_format: true,
   keyterms: [],
   keys: { deepgram: { configured: false, source: "none", hint: "" } },
-  local: {
-    state: "not_downloaded",
-    compiled_in: true,
-    model_id: "parakeet-tdt-0.6b-v3-int8",
-    model_label: "Parakeet TDT 0.6B v3 (int8)",
-    size_bytes: 670_619_706,
-    progress: null,
-    downloaded_bytes: 0,
-    error: null,
-  },
+  local: parakeetStatus,
+  local_models: [
+    parakeetStatus,
+    {
+      ...parakeetStatus,
+      model_id: "tinyasr-en",
+      model_label: "TinyASR English (int4)",
+      streaming: true,
+      size_bytes: 35_337_796,
+    },
+  ],
 };
 
 export const ptySessions: PtySessionInfo[] = [];

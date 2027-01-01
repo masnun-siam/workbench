@@ -30,7 +30,7 @@ const OPTIMIZED_DIR: &str = "optimized";
 const EXTERNAL_MIN_BYTES: &str = "1024";
 
 impl SttEngine for ParakeetEngine {
-    fn transcribe(&mut self, samples: &[f32]) -> anyhow::Result<String> {
+    fn transcribe(&mut self, samples: &[f32], _hints: &[String]) -> anyhow::Result<String> {
         let out = self
             .0
             .transcribe_with(samples, &ParakeetParams::default())
@@ -111,6 +111,7 @@ impl EngineLoader for ParakeetLoader {
     fn prepare(&self, spec: &ModelSpec, dir: &Path) -> anyhow::Result<()> {
         match spec.engine {
             EngineKind::ParakeetTdtV3Int8 => prepare_model(dir),
+            other => Err(anyhow!("Not a Parakeet model: {other:?}")),
         }
     }
 
@@ -135,6 +136,7 @@ impl EngineLoader for ParakeetLoader {
                 };
                 Ok(Box::new(ParakeetEngine(model)))
             }
+            other => Err(anyhow!("Not a Parakeet model: {other:?}")),
         }
     }
 }

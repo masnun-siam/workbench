@@ -425,6 +425,10 @@ pub struct DictationSettings {
     /// `0` unloads immediately, a positive value is seconds, `-1` or `null` never unloads.
     #[serde(default = "default_local_unload_timeout_secs")]
     pub local_unload_timeout_secs: Option<i64>,
+    /// Local provider only: id of the model to run (see `local_stt::model::LOCAL_MODELS`).
+    /// Empty means the default, Parakeet.
+    #[serde(default)]
+    pub local_model: String,
 }
 
 pub fn default_local_unload_timeout_secs() -> Option<i64> {
@@ -458,6 +462,7 @@ impl Default for DictationSettings {
             smart_format: true,
             keyterms: Vec::new(),
             local_unload_timeout_secs: default_local_unload_timeout_secs(),
+            local_model: String::new(),
         }
     }
 }

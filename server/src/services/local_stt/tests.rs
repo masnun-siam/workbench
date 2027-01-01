@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     model::{EngineKind, ModelFile, ModelSpec},
-    EngineLoader, LocalSttError, LocalStt, SttEngine, UnloadPolicy, DEFAULT_LEASE_TTL,
+    EngineLoader, LocalModels, LocalSttError, LocalStt, StreamingEngine, SttEngine, UnloadPolicy, DEFAULT_LEASE_TTL,
 };
 
 static FILES: [ModelFile; 1] =
@@ -45,12 +45,34 @@ impl Drop for FakeEngine {
 }
 
 impl SttEngine for FakeEngine {
-    fn transcribe(&mut self, samples: &[f32]) -> anyhow::Result<String> {
+    fn transcribe(&mut self, samples: &[f32], _hints: &[String]) -> anyhow::Result<String> {
         let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.max.fetch_max(now, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(20));
         self.running.fetch_sub(1, Ordering::SeqCst);
         Ok(format!("heard {} samples", samples.len()))
+    }
+
+    fn streaming(&self) -> Option<Arc<dyn StreamingEngine>> {
+        Some(Arc::new(FakeLive))
+    }
+}
+
+struct FakeLive;
+
+impl StreamingEngine for FakeLive {
+    fn run(
+        &self,
+        mut audio: tokio::sync::mpsc::Receiver<Vec<u8>>,
+        hints: &[String],
+        on_interim: &mut dyn FnMut(String),
+    ) -> anyhow::Result<String> {
+        let mut bytes = 0;
+        while let Some(chunk) = audio.blocking_recv() {
+            bytes += chunk.len();
+            on_interim(format!("{bytes}"));
+        }
+        Ok(format!("final {bytes} {}", hints.join(",")))
     }
 }
 
@@ -131,7 +153,7 @@ async fn warm_starts_loading_and_transcribe_awaits_the_inflight_load() {
 
     let stt = f.stt.clone();
     let sid = session.clone();
-    let task = tokio::spawn(async move { stt.transcribe(vec![0.0; 160], Some(&sid), IMMEDIATE).await });
+    let task = tokio::spawn(async move { stt.transcribe(vec![0.0; 160], Vec::new(), Some(&sid), IMMEDIATE).await });
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!task.is_finished(), "transcribe must wait for the load");
 
@@ -146,7 +168,7 @@ async fn warm_starts_loading_and_transcribe_awaits_the_inflight_load() {
 #[tokio::test]
 async fn transcribe_without_warm_loads_on_demand_then_unloads_immediately() {
     let f = fixture();
-    let out = f.stt.transcribe(vec![0.1; 10], None, IMMEDIATE).await.unwrap();
+    let out = f.stt.transcribe(vec![0.1; 10], Vec::new(), None, IMMEDIATE).await.unwrap();
     assert_eq!(out, "heard 10 samples");
     assert_eq!(f.stt.status().state, "ready");
 }
@@ -174,10 +196,10 @@ async fn unload_waits_for_all_active_sessions() {
 #[tokio::test]
 async fn never_policy_keeps_model_loaded() {
     let f = fixture();
-    f.stt.transcribe(vec![0.0; 8], None, UnloadPolicy::Never).await.unwrap();
+    f.stt.transcribe(vec![0.0; 8], Vec::new(), None, UnloadPolicy::Never).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(f.stt.status().state, "loaded");
-    f.stt.transcribe(vec![0.0; 8], None, UnloadPolicy::Never).await.unwrap();
+    f.stt.transcribe(vec![0.0; 8], Vec::new(), None, UnloadPolicy::Never).await.unwrap();
     assert_eq!(f.loader.loads.load(Ordering::SeqCst), 1, "second use reuses the loaded engine");
 }
 
@@ -185,11 +207,11 @@ async fn never_policy_keeps_model_loaded() {
 async fn timed_policy_unloads_after_idle_and_use_resets_the_timer() {
     let f = fixture();
     let policy = UnloadPolicy::After(Duration::from_millis(300));
-    f.stt.transcribe(vec![0.0; 8], None, policy).await.unwrap();
+    f.stt.transcribe(vec![0.0; 8], Vec::new(), None, policy).await.unwrap();
     assert_eq!(f.stt.status().state, "loaded");
 
     tokio::time::sleep(Duration::from_millis(200)).await;
-    f.stt.transcribe(vec![0.0; 8], None, policy).await.unwrap(); // resets the timer
+    f.stt.transcribe(vec![0.0; 8], Vec::new(), None, policy).await.unwrap(); // resets the timer
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(f.stt.status().state, "loaded", "timer restarted by the second use");
     assert_eq!(f.loader.loads.load(Ordering::SeqCst), 1);
@@ -239,7 +261,7 @@ async fn inference_runs_one_at_a_time() {
     for _ in 0..4 {
         let stt = f.stt.clone();
         tasks.push(tokio::spawn(async move {
-            stt.transcribe(vec![0.0; 4], None, UnloadPolicy::Never).await
+            stt.transcribe(vec![0.0; 4], Vec::new(), None, UnloadPolicy::Never).await
         }));
     }
     for t in tasks {
@@ -252,10 +274,10 @@ async fn inference_runs_one_at_a_time() {
 async fn load_failure_is_reported_and_retried_on_next_use() {
     let f = fixture();
     f.loader.fail_next.store(true, Ordering::SeqCst);
-    let err = f.stt.transcribe(vec![0.0; 4], None, IMMEDIATE).await.unwrap_err();
+    let err = f.stt.transcribe(vec![0.0; 4], Vec::new(), None, IMMEDIATE).await.unwrap_err();
     assert!(err.to_string().contains("boom"), "{err}");
     assert_eq!(f.stt.status().state, "ready");
-    assert_eq!(f.stt.transcribe(vec![0.0; 4], None, IMMEDIATE).await.unwrap(), "heard 4 samples");
+    assert_eq!(f.stt.transcribe(vec![0.0; 4], Vec::new(), None, IMMEDIATE).await.unwrap(), "heard 4 samples");
 }
 
 #[tokio::test]
@@ -265,7 +287,7 @@ async fn missing_model_and_missing_feature_give_clear_errors() {
     let err = f.stt.begin_session(IMMEDIATE).unwrap_err();
     assert!(matches!(err, LocalSttError::NotDownloaded));
     assert!(err.to_string().contains("download it in Settings or switch to Deepgram"));
-    let err = f.stt.transcribe(vec![0.0; 4], None, IMMEDIATE).await.unwrap_err();
+    let err = f.stt.transcribe(vec![0.0; 4], Vec::new(), None, IMMEDIATE).await.unwrap_err();
     assert!(err.downcast_ref::<LocalSttError>().is_some());
     assert_eq!(f.loader.loads.load(Ordering::SeqCst), 0, "never silently loads without a model");
 
@@ -286,6 +308,52 @@ async fn delete_is_refused_while_in_use_and_removes_files_otherwise() {
     wait_state(&f.stt, "ready").await;
     f.stt.delete_model().unwrap();
     assert_eq!(f.stt.status().state, "not_downloaded");
+}
+
+#[tokio::test]
+async fn stream_reports_interims_then_final_and_releases_the_session() {
+    let f = fixture();
+    let s = f.stt.begin_session(IMMEDIATE).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let stt = f.stt.clone();
+    let sid = s.clone();
+    let task = tokio::spawn(async move {
+        stt.stream(rx, vec!["Workbench".into()], Some(&sid), IMMEDIATE, move |t| sink.lock().unwrap().push(t)).await
+    });
+    tx.send(vec![0; 4]).await.unwrap();
+    tx.send(vec![0; 6]).await.unwrap();
+    wait_state(&f.stt, "loaded").await;
+    drop(tx);
+    assert_eq!(task.await.unwrap().unwrap(), "final 10 Workbench");
+    assert_eq!(*seen.lock().unwrap(), ["4", "10"]);
+    wait_state(&f.stt, "ready").await;
+    wait_engines_freed(&f.loader).await;
+}
+
+#[tokio::test]
+async fn switching_models_frees_only_idle_engines() {
+    let f = fixture();
+    let s = f.stt.begin_session(UnloadPolicy::Never).unwrap();
+    wait_state(&f.stt, "loaded").await;
+    f.stt.unload_if_idle();
+    assert_eq!(f.stt.status().state, "loaded", "in use");
+    f.stt.release_session(&s, UnloadPolicy::Never);
+    f.stt.unload_if_idle();
+    assert_eq!(f.stt.status().state, "ready");
+}
+
+#[test]
+fn model_selection_falls_back_to_the_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let models = LocalModels::new(tmp.path().to_path_buf());
+    assert_eq!(models.selected("").model_id(), "parakeet-tdt-0.6b-v3-int8");
+    assert_eq!(models.selected("gone").model_id(), "parakeet-tdt-0.6b-v3-int8");
+    assert_eq!(models.selected("tinyasr-en").model_id(), "tinyasr-en");
+    assert!(models.find("gone").is_none());
+    let streaming: Vec<bool> = models.statuses().iter().map(|s| s.streaming).collect();
+    assert_eq!(streaming, [false, true]);
 }
 
 #[test]

@@ -10,10 +10,11 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-/// Which inference engine runs a model. Add `Whisper` here (and a loader) to support it later.
+/// Which inference engine runs a model. A new engine needs a variant here and a loader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKind {
     ParakeetTdtV3Int8,
+    TinyAsr,
 }
 
 #[derive(Debug)]
@@ -31,13 +32,16 @@ pub struct ModelSpec {
     pub label: &'static str,
     /// Directory under `<workbench dir>/models/`.
     pub dir_name: &'static str,
-    /// Read by the engine loader (compiled out without `local-stt`).
-    #[cfg_attr(not(feature = "local-stt"), allow(dead_code))]
     pub engine: EngineKind,
     pub files: &'static [ModelFile],
 }
 
 impl ModelSpec {
+    /// Whether the engine produces live text while the user speaks.
+    pub fn streams(&self) -> bool {
+        matches!(self.engine, EngineKind::TinyAsr)
+    }
+
     pub fn total_bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
@@ -96,6 +100,32 @@ pub static PARAKEET_TDT_V3_INT8: ModelSpec = ModelSpec {
         },
     ],
 };
+
+/// TinyASR's English pack (it also holds Russian and Ukrainian) and the Silero voice detector it
+/// needs, both gzipped as published. Pinned to the same commit as the `tinyasr` crate.
+pub static TINYASR_EN: ModelSpec = ModelSpec {
+    id: "tinyasr-en",
+    label: "TinyASR English (int4)",
+    dir_name: "tinyasr-en",
+    engine: EngineKind::TinyAsr,
+    files: &[
+        ModelFile {
+            name: "en-ru-uk.tzf.gz",
+            url: "https://raw.githubusercontent.com/dkaraush/tinyasr/82df8aaa266baacd80f54f80459028dd24e55b31/models/en-ru-uk.tzf.gz",
+            sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+            size: 33_400_935,
+        },
+        ModelFile {
+            name: "silero_vad.onnx.gz",
+            url: "https://raw.githubusercontent.com/dkaraush/tinyasr/82df8aaa266baacd80f54f80459028dd24e55b31/models/silero_vad.onnx.gz",
+            sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+            size: 1_936_861,
+        },
+    ],
+};
+
+/// Every local model the user can pick; the first is the default.
+pub static LOCAL_MODELS: [&ModelSpec; 2] = [&PARAKEET_TDT_V3_INT8, &TINYASR_EN];
 
 #[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -195,7 +225,7 @@ mod tests {
 
     #[test]
     fn pinned_manifest_is_well_formed() {
-        for f in PARAKEET_TDT_V3_INT8.files {
+        for f in LOCAL_MODELS.iter().flat_map(|m| m.files) {
             assert_eq!(f.sha256.len(), 64, "{}", f.name);
             assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit()));
             assert!(f.url.starts_with("https://") && f.url.ends_with(f.name));

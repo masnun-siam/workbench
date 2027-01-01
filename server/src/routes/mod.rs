@@ -532,6 +532,31 @@ mod tests {
         let saved = json_body(res).await;
         assert_eq!(saved["dictation"]["local_unload_timeout_secs"], 300);
 
+        // Picking TinyASR selects it and switches to live text; an unknown model is refused.
+        for (model, want) in [("tinyasr-en", StatusCode::OK), ("nope", StatusCode::BAD_REQUEST)] {
+            let mut s = settings.clone();
+            s["dictation"]["local_model"] = json!(model);
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/api/settings")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(s.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), want, "{model}");
+        }
+        let status = json_body(app.clone().oneshot(get("/api/dictate/status")).await.unwrap()).await;
+        assert_eq!(status["model"], "tinyasr-en");
+        assert_eq!(status["mode"], "streaming");
+        assert_eq!(status["local_models"].as_array().unwrap().len(), 2);
+        let res = app.clone().oneshot(get("/api/dictate/local/model?model=nope")).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
         settings["dictation"]["local_unload_timeout_secs"] = json!(-5);
         let res = app
             .clone()

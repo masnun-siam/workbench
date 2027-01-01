@@ -329,10 +329,10 @@ export const api = {
       body: JSON.stringify({ session_id }),
     }),
   getLocalModelStatus: () => req<LocalModelStatus>("/api/dictate/local/model"),
-  downloadLocalModel: () =>
-    req<LocalModelStatus>("/api/dictate/local/model/download", { method: "POST" }),
-  deleteLocalModel: () =>
-    req<LocalModelStatus>("/api/dictate/local/model", { method: "DELETE" }),
+  downloadLocalModel: (model: string) =>
+    req<LocalModelStatus>(`/api/dictate/local/model/download?model=${encodeURIComponent(model)}`, { method: "POST" }),
+  deleteLocalModel: (model: string) =>
+    req<LocalModelStatus>(`/api/dictate/local/model?model=${encodeURIComponent(model)}`, { method: "DELETE" }),
   transcribeDictation: async (
     wav: ArrayBuffer,
     signal?: AbortSignal,

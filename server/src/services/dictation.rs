@@ -133,8 +133,8 @@ pub fn get_provider(id: &str) -> Option<Box<dyn DictationProvider>> {
     }
 }
 
-/// Like [`get_provider`], but also resolves the in-process `local` provider, which needs the
-/// shared engine. `session` is the lease from `POST /api/dictate/local/warm`, if the client opened one.
+/// Like [`get_provider`], but also resolves the in-process `local` provider, which runs on the
+/// given (selected) model. `session` is the lease from `POST /api/dictate/local/warm`, if the client opened one.
 pub fn get_provider_for(
     id: &str,
     local: &Arc<LocalStt>,
@@ -654,8 +654,22 @@ impl DictationProvider for OpenAiCompatibleProvider {
 }
 
 // ---------------------------------------------------------------------------
-// Local (in-process Parakeet, Batch)
+// Local (in-process; live text when the selected model streams, otherwise Batch)
 // ---------------------------------------------------------------------------
+
+/// Clients show interim text on one line and cut off its end, so send only the latest words.
+const PREVIEW_CHARS: usize = 48;
+
+fn preview_tail(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= PREVIEW_CHARS {
+        return text.to_string();
+    }
+    let tail: String = text.chars().skip(count - PREVIEW_CHARS).collect();
+    // Start at a whole word.
+    let tail = tail.split_once(' ').map_or(tail.as_str(), |(_, rest)| rest);
+    format!("…{tail}")
+}
 
 pub struct LocalProvider {
     stt: Arc<LocalStt>,
@@ -674,8 +688,41 @@ impl DictationProvider for LocalProvider {
         "local"
     }
 
+    fn supports_streaming(&self) -> bool {
+        self.stt.streams()
+    }
+
     fn allows_empty_api_key(&self, _cfg: &DictationSettings) -> bool {
         true
+    }
+
+    /// Interim events preview the latest words; the single final event carries the whole text, from
+    /// the more accurate second pass over the full recording.
+    async fn run_streaming(
+        &self,
+        cfg: &DictationSettings,
+        _api_key: &str,
+        audio_rx: mpsc::Receiver<Vec<u8>>,
+        event_tx: mpsc::Sender<DictationEvent>,
+    ) -> anyhow::Result<()> {
+        let interim_tx = event_tx.clone();
+        let text = self
+            .stt
+            .stream(
+                audio_rx,
+                cfg.keyterms.clone(),
+                self.session.as_deref(),
+                Self::unload_policy(cfg),
+                move |text| {
+                    let _ = interim_tx.blocking_send(DictationEvent::Interim { text: preview_tail(&text) });
+                },
+            )
+            .await?;
+        let text = crate::services::keyterm_fix::apply(&text, &cfg.keyterms);
+        if !text.is_empty() {
+            let _ = event_tx.send(DictationEvent::Final { text }).await;
+        }
+        Ok(())
     }
 
     async fn transcribe_wav(
@@ -689,7 +736,12 @@ impl DictationProvider for LocalProvider {
             .map_err(|e| crate::services::local_stt::LocalSttError::BadAudio(e.to_string()))?;
         let text = self
             .stt
-            .transcribe(samples, self.session.as_deref(), Self::unload_policy(cfg))
+            .transcribe(
+                samples,
+                cfg.keyterms.clone(),
+                self.session.as_deref(),
+                Self::unload_policy(cfg),
+            )
             .await?;
         Ok(crate::services::keyterm_fix::apply(&text, &cfg.keyterms))
     }
@@ -704,6 +756,7 @@ impl DictationProvider for LocalProvider {
             .stt
             .transcribe(
                 pcm16_to_f32(pcm16_16khz),
+                cfg.keyterms.clone(),
                 self.session.as_deref(),
                 Self::unload_policy(cfg),
             )
@@ -803,6 +856,27 @@ mod tests {
         assert_eq!(p.effective_mode(&cfg), DictationMode::Batch);
         assert!(get_provider("local").is_none(), "local needs the shared engine");
         assert!(get_provider_for("deepgram", &stt, None).is_some());
+    }
+
+    #[test]
+    fn tinyasr_streams_and_honours_the_mode_setting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let models = crate::services::local_stt::LocalModels::new(tmp.path().to_path_buf());
+        let p = get_provider_for("local", models.selected("tinyasr-en"), None).unwrap();
+        let mut cfg = DictationSettings { provider: "local".into(), ..Default::default() };
+        assert_eq!(p.effective_mode(&cfg), DictationMode::Streaming);
+        cfg.mode = "batch".into();
+        assert_eq!(p.effective_mode(&cfg), DictationMode::Batch);
+    }
+
+    #[test]
+    fn preview_keeps_the_latest_whole_words() {
+        assert_eq!(preview_tail("short text"), "short text");
+        let long = "the first words are gone ".repeat(4) + "and the newest words stay visible";
+        let p = preview_tail(&long);
+        assert!(p.starts_with('…') && p.ends_with("and the newest words stay visible"), "{p}");
+        assert!(p.chars().count() <= PREVIEW_CHARS + 1);
+        assert!(long.contains(&format!(" {}", p.trim_start_matches('…'))), "starts at a word: {p}");
     }
 
     #[tokio::test]

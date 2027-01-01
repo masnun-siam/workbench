@@ -323,7 +323,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [dictationTestMsg, setDictationTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const localModel = dictationStatus?.local ?? null;
+  const localModels = dictationStatus?.local_models ?? [];
+  // The draft selection, which may not be saved yet; the server lists the default model first.
+  const localModel = localModels.find((m) => m.model_id === dictation.local_model) ?? localModels[0] ?? null;
   const localDownloading = localModel?.state === "downloading";
   useEffect(() => {
     if (!localDownloading) return;
@@ -332,7 +334,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
         .getDictationStatus()
         .then((s) => {
           setDictationStatus(s);
-          if (s.local.state !== "downloading") qc.invalidateQueries({ queryKey: ["dictation-status"] });
+          if (!s.local_models.some((m) => m.state === "downloading")) qc.invalidateQueries({ queryKey: ["dictation-status"] });
         })
         .catch(() => {});
     }, 1000);
@@ -340,13 +342,22 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   }, [localDownloading, qc]);
 
   const patchLocalModel = (local: LocalModelStatus) =>
-    setDictationStatus((s) => (s ? { ...s, local } : s));
+    setDictationStatus((s) =>
+      s
+        ? {
+            ...s,
+            local: s.local.model_id === local.model_id ? local : s.local,
+            local_models: s.local_models.map((m) => (m.model_id === local.model_id ? local : m)),
+          }
+        : s
+    );
 
   const handleLocalDownload = async () => {
+    if (!localModel) return;
     setLocalBusy(true);
     setLocalError(null);
     try {
-      patchLocalModel(await api.downloadLocalModel());
+      patchLocalModel(await api.downloadLocalModel(localModel.model_id));
     } catch (e) {
       setLocalError(e instanceof Error ? e.message : "Failed to start download");
     } finally {
@@ -355,9 +366,10 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   };
 
   const handleLocalDelete = async () => {
+    if (!localModel) return;
     const ok = await confirm({
       title: "Delete local model",
-      target: localModel?.model_label ?? "Local dictation model",
+      target: localModel.model_label,
       body: "The model files are removed from ~/.workbench/models. You can download them again later.",
       confirmLabel: "Delete model",
       danger: true,
@@ -366,7 +378,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
     setLocalBusy(true);
     setLocalError(null);
     try {
-      patchLocalModel(await api.deleteLocalModel());
+      patchLocalModel(await api.deleteLocalModel(localModel.model_id));
       qc.invalidateQueries({ queryKey: ["dictation-status"] });
       api.getDictationStatus().then(setDictationStatus).catch(() => {});
     } catch (e) {
@@ -688,7 +700,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
   const current = SECTIONS.find((x) => x.id === section);
   const isOpenAI = dictation.provider === "openai_compatible";
   const isLocal = dictation.provider === "local";
-  const effectiveMode: DictationMode = isOpenAI || isLocal ? "batch" : (dictation.mode ?? "streaming");
+  const effectiveMode: DictationMode = isOpenAI || (isLocal && !localModel?.streaming) ? "batch" : (dictation.mode ?? "streaming");
   const providerKey = dictationStatus?.keys?.[dictation.provider];
 
   const steppers = (
@@ -878,11 +890,28 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                   >
                     <option value="deepgram">Deepgram</option>
                     <option value="openai_compatible">OpenAI-compatible (OpenAI / Groq / local Whisper)</option>
-                    <option value="local">Local (Parakeet v3, on this machine)</option>
+                    <option value="local">Local (on this machine)</option>
                   </Select>
                 </Field>
-                {!isLocal && (
-                <>
+                {isLocal && (
+                  <Field label="Model" help="TinyASR shows live text and is a small download. Parakeet is more accurate but waits until you stop.">
+                    <Select
+                      value={localModel?.model_id ?? ""}
+                      onChange={(e) => {
+                        setDictation({ local_model: e.target.value });
+                        setLocalError(null);
+                      }}
+                      className={inputCls}
+                    >
+                      {localModels.map((m) => (
+                        <option key={m.model_id} value={m.model_id}>
+                          {m.model_label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                {(!isLocal || localModel?.streaming) && (
                 <div className="space-y-1">
                   <span className="block text-caption font-medium text-fg">Mode</span>
                   <SegmentedControl
@@ -906,6 +935,9 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                         : "Audio is sent once after you stop; often more accurate."}
                   </p>
                 </div>
+                )}
+                {!isLocal && (
+                <>
                 <Field label="Model">
                   <input
                     type="text"
@@ -941,12 +973,16 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
             {isLocal && (
               <Card
                 title="Local model"
-                description="Runs on this machine with no cloud calls. Audio is transcribed in one request after you stop; the model loads while you speak."
+                description={
+                  effectiveMode === "streaming"
+                    ? "Runs on this machine with no cloud calls. English only. Text appears while you speak and is checked again when you stop."
+                    : "Runs on this machine with no cloud calls. Audio is transcribed in one request after you stop; the model loads while you speak."
+                }
               >
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-body font-medium text-fg">
-                      {localModel?.model_label ?? "Parakeet TDT 0.6B v3 (int8)"}
+                      {localModel?.model_label ?? "Local model"}
                     </p>
                     <p className="text-caption text-fg-muted" data-testid="local-model-state">
                       {localModel?.state === "not_compiled"
@@ -991,7 +1027,7 @@ export function SettingsPage({ settings, health, onSaved }: SettingsPageProps) {
                 {(localError || localModel?.error) && (
                   <p className="text-caption text-danger">{localError ?? localModel?.error}</p>
                 )}
-                <Field label="Unload model" help="How long the model stays in memory after dictation (about 1 GB).">
+                <Field label="Unload model" help="How long the model stays in memory after dictation (Parakeet about 1 GB, TinyASR about 120 MB).">
                   <Select
                     value={String(dictation.local_unload_timeout_secs ?? -1)}
                     onChange={(e) => setDictation({ local_unload_timeout_secs: Number(e.target.value) })}

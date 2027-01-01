@@ -2,7 +2,7 @@ use axum::{
     body::Bytes,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Query, State,
     },
     http::HeaderMap,
     response::Response,
@@ -11,6 +11,7 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
             get_provider_for, DictationEvent, DictationMode, LocalProvider, MAX_BATCH_PCM_BYTES,
             MAX_BATCH_WAV_BYTES, MAX_SESSION_DURATION_SECS,
         },
-        local_stt::{LocalModelStatus, LocalSttError},
+        local_stt::{LocalModelStatus, LocalStt, LocalSttError},
     },
     state::AppState,
 };
@@ -46,8 +47,10 @@ pub struct DictationStatusResponse {
     pub smart_format: bool,
     pub keyterms: Vec<String>,
     pub keys: serde_json::Map<String, Value>,
-    /// State of the in-process local model (download / load lifecycle).
+    /// State of the selected in-process local model (download / load lifecycle).
     pub local: LocalModelStatus,
+    /// The same for every local model the user can pick.
+    pub local_models: Vec<LocalModelStatus>,
 }
 
 /// Header carrying the lease id returned by `POST /api/dictate/local/warm`.
@@ -118,6 +121,7 @@ enum WsClientControl {
 async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
     let settings = db::get_settings(&state.pool).await?;
     let d = settings.dictation;
+    let local = state.local_stt.selected(&d.local_model);
 
     let mut keys = serde_json::Map::new();
     for prov_id in ["deepgram", "openai_compatible"] {
@@ -130,7 +134,7 @@ async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
         keys.insert(prov_id.to_string(), serde_json::to_value(status)?);
     }
 
-    let provider_impl = get_provider_for(&d.provider, &state.local_stt, None);
+    let provider_impl = get_provider_for(&d.provider, local, None);
     let mode = provider_impl
         .as_ref()
         .map(|p| p.effective_mode(&d).as_str().to_string())
@@ -138,7 +142,7 @@ async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
     let (active_key, _) = state.config.resolve_dictation_api_key(&d.provider);
     // The local provider needs no key but is only usable once its model is on disk.
     let configured = if d.provider == "local" {
-        state.local_stt.is_usable()
+        local.is_usable()
     } else {
         active_key.is_some()
             || provider_impl
@@ -147,7 +151,7 @@ async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
                 .unwrap_or(false)
     };
     let model = if d.provider == "local" {
-        state.local_stt.model_id().to_string()
+        local.model_id().to_string()
     } else {
         d.model
     };
@@ -162,7 +166,8 @@ async fn build_status(state: &AppState) -> AppResult<DictationStatusResponse> {
         smart_format: d.smart_format,
         keyterms: d.keyterms,
         keys,
-        local: state.local_stt.status(),
+        local: local.status(),
+        local_models: state.local_stt.statuses(),
     })
 }
 
@@ -203,9 +208,10 @@ pub async fn test_connection(
         smart_format: req.smart_format.unwrap_or(settings.dictation.smart_format),
         keyterms: req.keyterms.unwrap_or(settings.dictation.keyterms),
         local_unload_timeout_secs: settings.dictation.local_unload_timeout_secs,
+        local_model: settings.dictation.local_model,
     };
 
-    let Some(provider) = get_provider_for(&cfg.provider, &state.local_stt, None) else {
+    let Some(provider) = get_provider_for(&cfg.provider, state.local_stt.selected(&cfg.local_model), None) else {
         return Ok(Json(json!({
             "ok": false,
             "error": format!("Unknown dictation provider '{}'", cfg.provider),
@@ -248,6 +254,7 @@ pub async fn transcribe(
 
     let settings = db::get_settings(&state.pool).await?;
     let d = settings.dictation;
+    let local = state.local_stt.selected(&d.local_model);
 
     let session = headers
         .get(SESSION_HEADER)
@@ -255,7 +262,7 @@ pub async fn transcribe(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let Some(provider) = get_provider_for(&d.provider, &state.local_stt, session.clone()) else {
+    let Some(provider) = get_provider_for(&d.provider, local, session.clone()) else {
         return Err(AppError::BadRequest(format!(
             "Unknown dictation provider '{}'",
             d.provider
@@ -271,7 +278,7 @@ pub async fn transcribe(
     }
 
     let model = if d.provider == "local" {
-        state.local_stt.model_id().to_string()
+        local.model_id().to_string()
     } else {
         d.model.clone()
     };
@@ -302,14 +309,14 @@ pub async fn transcribe(
 
 pub async fn warm_local(State(state): State<AppState>) -> AppResult<Json<WarmLocalResponse>> {
     let d = db::get_settings(&state.pool).await?.dictation;
+    let local = state.local_stt.selected(&d.local_model);
     if d.provider != "local" {
-        return Ok(Json(WarmLocalResponse { session_id: None, local: state.local_stt.status() }));
+        return Ok(Json(WarmLocalResponse { session_id: None, local: local.status() }));
     }
-    let id = state
-        .local_stt
+    let id = local
         .begin_session(LocalProvider::unload_policy(&d))
         .map_err(local_err)?;
-    Ok(Json(WarmLocalResponse { session_id: Some(id), local: state.local_stt.status() }))
+    Ok(Json(WarmLocalResponse { session_id: Some(id), local: local.status() }))
 }
 
 pub async fn release_local(
@@ -320,23 +327,52 @@ pub async fn release_local(
     state
         .local_stt
         .release_session(&req.session_id, LocalProvider::unload_policy(&d));
-    Ok(Json(state.local_stt.status()))
+    Ok(Json(state.local_stt.selected(&d.local_model).status()))
 }
 
-pub async fn local_model_status(State(state): State<AppState>) -> Json<LocalModelStatus> {
-    Json(state.local_stt.status())
+/// `?model=<id>` names a local model; without it the one selected in the settings is used.
+#[derive(Debug, Deserialize)]
+pub struct LocalModelQuery {
+    pub model: Option<String>,
+}
+
+async fn named_model(state: &AppState, q: LocalModelQuery) -> AppResult<Arc<LocalStt>> {
+    match q.model {
+        Some(id) => state
+            .local_stt
+            .find(&id)
+            .cloned()
+            .ok_or_else(|| AppError::BadRequest(format!("Unknown local model '{id}'"))),
+        None => {
+            let d = db::get_settings(&state.pool).await?.dictation;
+            Ok(Arc::clone(state.local_stt.selected(&d.local_model)))
+        }
+    }
+}
+
+pub async fn local_model_status(
+    State(state): State<AppState>,
+    Query(q): Query<LocalModelQuery>,
+) -> AppResult<Json<LocalModelStatus>> {
+    Ok(Json(named_model(&state, q).await?.status()))
 }
 
 pub async fn local_model_download(
     State(state): State<AppState>,
+    Query(q): Query<LocalModelQuery>,
 ) -> AppResult<Json<LocalModelStatus>> {
-    state.local_stt.start_download().map_err(local_err)?;
-    Ok(Json(state.local_stt.status()))
+    let model = named_model(&state, q).await?;
+    model.start_download().map_err(local_err)?;
+    Ok(Json(model.status()))
 }
 
-pub async fn local_model_delete(State(state): State<AppState>) -> AppResult<Json<LocalModelStatus>> {
-    state.local_stt.delete_model().map_err(local_err)?;
-    Ok(Json(state.local_stt.status()))
+pub async fn local_model_delete(
+    State(state): State<AppState>,
+    Query(q): Query<LocalModelQuery>,
+) -> AppResult<Json<LocalModelStatus>> {
+    let model = named_model(&state, q).await?;
+    model.delete_model().map_err(local_err)?;
+    Ok(Json(model.status()))
 }
 
 pub async fn ws_dictate(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
@@ -384,13 +420,11 @@ async fn handle_dictate_socket(socket: WebSocket, state: AppState) {
     };
 
     let d = settings.dictation;
+    let local = Arc::clone(state.local_stt.selected(&d.local_model));
     // The websocket is the session for the local provider: warm the model on connect and hold
     // the lease until this handler ends.
     let ws_lease = if d.provider == "local" {
-        match state
-            .local_stt
-            .begin_session(LocalProvider::unload_policy(&d))
-        {
+        match local.begin_session(LocalProvider::unload_policy(&d)) {
             Ok(id) => Some(id),
             Err(e) => {
                 let _ = send_event(&mut ws_tx, &DictationEvent::Error { message: e.to_string() }).await;
@@ -406,7 +440,7 @@ async fn handle_dictate_socket(socket: WebSocket, state: AppState) {
         policy: LocalProvider::unload_policy(&d),
     });
 
-    let Some(provider) = get_provider_for(&d.provider, &state.local_stt, ws_lease) else {
+    let Some(provider) = get_provider_for(&d.provider, &local, ws_lease) else {
         let _ = send_event(
             &mut ws_tx,
             &DictationEvent::Error {
@@ -437,7 +471,7 @@ async fn handle_dictate_socket(socket: WebSocket, state: AppState) {
         &DictationEvent::Ready {
             mode: mode.as_str().to_string(),
             provider: d.provider.clone(),
-            model: d.model.clone(),
+            model: if d.provider == "local" { local.model_id().to_string() } else { d.model.clone() },
         },
     )
     .await

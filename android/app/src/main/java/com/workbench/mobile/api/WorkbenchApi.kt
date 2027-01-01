@@ -64,7 +64,10 @@ data class DictationSettings(
     @SerialName("base_url") val baseUrl: String = "",
     val language: String = "en",
     @SerialName("smart_format") val smartFormat: Boolean = true,
-    val keyterms: List<String> = emptyList()
+    val keyterms: List<String> = emptyList(),
+    // Not shown on Android; kept so saving settings from the phone does not reset them.
+    @SerialName("local_unload_timeout_secs") val localUnloadTimeoutSecs: Long? = 0,
+    @SerialName("local_model") val localModel: String = ""
 )
 
 @Serializable

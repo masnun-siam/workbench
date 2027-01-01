@@ -7,7 +7,7 @@ use crate::{
     models::SkillInfo,
     services::{
         attention::AttentionHub, frontdoor::FrontdoorManager, hermes::HermesManager,
-        local_stt::LocalStt, pty::PtyManager, runner::RunManager, skills, slack::SlackService, vault_rag::VaultRag,
+        local_stt::LocalModels, pty::PtyManager, runner::RunManager, skills, slack::SlackService, vault_rag::VaultRag,
     },
 };
 
@@ -22,7 +22,7 @@ pub struct AppState {
     pub hermes: Arc<HermesManager>,
     pub attention: Arc<AttentionHub>,
     pub vault_rag: Arc<VaultRag>,
-    pub local_stt: Arc<LocalStt>,
+    pub local_stt: Arc<LocalModels>,
     pub skills_cache: Arc<RwLock<Vec<SkillInfo>>>,
 }
 
@@ -33,7 +33,7 @@ impl AppState {
         runner.set_pty(Arc::clone(&pty));
         runner.set_config(config.clone());
         let slack = SlackService::new();
-        let local_stt = Arc::new(LocalStt::new(config.models_dir()));
+        let local_stt = Arc::new(LocalModels::new(config.models_dir()));
         let initial_skills = skills::discover_skills();
         Self {
             config,

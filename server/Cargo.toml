@@ -5,9 +5,9 @@ edition = "2021"
 
 [features]
 default = ["local-stt"]
-# In-process local speech-to-text (Parakeet TDT v3 via ONNX Runtime). Disable to drop the ONNX
-# runtime from the build; the `local` dictation provider then reports "not compiled in".
-local-stt = ["dep:transcribe-rs", "dep:ort"]
+# In-process local speech-to-text (Parakeet TDT v3 via ONNX Runtime, and TinyASR). Disable to drop
+# both engines from the build; the `local` dictation provider then reports "not compiled in".
+local-stt = ["dep:transcribe-rs", "dep:ort", "dep:tinyasr", "dep:flate2"]
 
 [dependencies]
 anyhow = "1.0"
@@ -39,6 +39,9 @@ toml = "0.8"
 # Same ort that transcribe-rs resolves to; used directly to pre-optimize the Parakeet graphs once.
 ort = { version = "=2.0.0-rc.12", optional = true }
 transcribe-rs = { version = "0.3", default-features = false, features = ["onnx"], optional = true }
+# Pinned to a commit: the repository is Apache-2.0 and has no tagged releases.
+tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", rev = "82df8aaa266baacd80f54f80459028dd24e55b31", optional = true }
+flate2 = { version = "1", optional = true }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -53,5 +56,9 @@ http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 
 # Avoid macOS ld LINKEDIT misalignment when rustc strips proc-macro dylibs (e.g. sqlx-macros) in release builds.
+# Unoptimized inference is too slow for live text in debug builds.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
 [profile.release]
 strip = "none"

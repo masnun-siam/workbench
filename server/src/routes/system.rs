@@ -349,6 +349,12 @@ pub async fn update_settings(
             payload.dictation.provider
         )));
     }
+    if !payload.dictation.local_model.is_empty() && state.local_stt.find(&payload.dictation.local_model).is_none() {
+        return Err(AppError::BadRequest(format!(
+            "Unknown dictation.local_model '{}'",
+            payload.dictation.local_model
+        )));
+    }
     if matches!(payload.dictation.local_unload_timeout_secs, Some(s) if s < -1) {
         return Err(AppError::BadRequest(
             "dictation.local_unload_timeout_secs must be -1 (never), 0 (immediately) or a number of seconds"
@@ -379,6 +385,7 @@ pub async fn update_settings(
         state.slack.on_workspace_changed(&state.pool).await;
         crate::services::health::reset_slackcli_cache().await;
     }
+    state.local_stt.unload_unselected(&payload.dictation.local_model);
     state.vault_rag.wake();
     state.runner.queue_notify.notify_one();
     Ok(Json(payload))

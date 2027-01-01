@@ -249,6 +249,8 @@ export interface DictationSettings {
   keyterms: string[];
   /** Local provider: idle seconds before the model is unloaded. 0 = immediately, -1/null = never. */
   local_unload_timeout_secs?: number | null;
+  /** Local provider: id of the model to run. Empty = the default (Parakeet). */
+  local_model?: string;
 }
 
 export type LocalModelState =
@@ -264,6 +266,8 @@ export interface LocalModelStatus {
   compiled_in: boolean;
   model_id: string;
   model_label: string;
+  /** Shows live text while the user speaks. */
+  streaming: boolean;
   size_bytes: number;
   /** 0..1 while downloading. */
   progress: number | null;
@@ -292,7 +296,9 @@ export interface DictationStatusResponse {
   smart_format: boolean;
   keyterms: string[];
   keys: Record<string, DictationKeyStatus>;
+  /** The selected local model. */
   local: LocalModelStatus;
+  local_models: LocalModelStatus[];
 }
 
 /** A jev hint as the server returns it: a label plus its probability/confidence. */

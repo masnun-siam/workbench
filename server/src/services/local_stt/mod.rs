@@ -1,6 +1,6 @@
 //! Local, in-process speech-to-text for dictation.
 //!
-//! One shared engine instance lives in `AppState`. It is loaded when a dictation session starts
+//! [`LocalModels`] in `AppState` holds one [`LocalStt`] per selectable model. Its engine is loaded when a dictation session starts
 //! ([`LocalStt::begin_session`], called by the client in parallel with recording), awaited by the
 //! transcription if the load is still in flight, ref-counted by active sessions and in-flight
 //! transcriptions, and unloaded once nothing is using it and the configured idle timeout elapses.
@@ -10,6 +10,8 @@ pub mod audio;
 pub mod model;
 #[cfg(feature = "local-stt")]
 mod parakeet;
+#[cfg(feature = "local-stt")]
+mod tiny;
 
 use std::{
     collections::HashSet,
@@ -19,9 +21,11 @@ use std::{
 };
 
 use serde::Serialize;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
-use self::model::{ModelSpec, PARAKEET_TDT_V3_INT8};
+use self::model::{ModelSpec, LOCAL_MODELS};
+#[cfg(feature = "local-stt")]
+use self::model::EngineKind;
 
 /// A leased session that never reaches `transcribe`/`release` (client crashed, tab closed) is
 /// reclaimed after this long: the 5-minute recording cap plus headroom for upload + inference.
@@ -41,7 +45,25 @@ pub enum LocalSttError {
 
 /// A loaded speech model. Implementations are driven from the blocking pool, one at a time.
 pub trait SttEngine: Send {
-    fn transcribe(&mut self, samples: &[f32]) -> anyhow::Result<String>;
+    /// `hints` are the user's keyterms; engines that cannot be biased ignore them.
+    fn transcribe(&mut self, samples: &[f32], hints: &[String]) -> anyhow::Result<String>;
+
+    /// The live-text side of the engine, if it has one.
+    fn streaming(&self) -> Option<Arc<dyn StreamingEngine>> {
+        None
+    }
+}
+
+/// Live transcription. Shared and read-only, so several recordings can run at once.
+pub trait StreamingEngine: Send + Sync {
+    /// Blocking: consume 16 kHz mono PCM16 until the channel closes, reporting the whole text so
+    /// far through `on_interim`, and return the final text.
+    fn run(
+        &self,
+        audio: mpsc::Receiver<Vec<u8>>,
+        hints: &[String],
+        on_interim: &mut dyn FnMut(String),
+    ) -> anyhow::Result<String>;
 }
 
 /// Builds an engine from the model files on disk. A seam so lifecycle tests can use a fake.
@@ -68,10 +90,14 @@ impl EngineLoader for NullLoader {
     }
 }
 
-fn default_loader() -> Arc<dyn EngineLoader> {
+#[cfg_attr(not(feature = "local-stt"), allow(unused_variables))]
+fn default_loader(spec: &ModelSpec) -> Arc<dyn EngineLoader> {
     #[cfg(feature = "local-stt")]
     {
-        Arc::new(parakeet::ParakeetLoader)
+        match spec.engine {
+            EngineKind::ParakeetTdtV3Int8 => Arc::new(parakeet::ParakeetLoader),
+            EngineKind::TinyAsr => Arc::new(tiny::TinyLoader),
+        }
     }
     #[cfg(not(feature = "local-stt"))]
     {
@@ -148,6 +174,8 @@ pub struct LocalModelStatus {
     pub compiled_in: bool,
     pub model_id: &'static str,
     pub model_label: &'static str,
+    /// Shows live text while the user speaks.
+    pub streaming: bool,
     pub size_bytes: u64,
     /// 0..=1 while downloading.
     pub progress: Option<f64>,
@@ -298,9 +326,61 @@ impl Inner {
     }
 }
 
-impl LocalStt {
+/// Every selectable local model. Each loads on demand, so only the one in use takes memory.
+pub struct LocalModels(Vec<Arc<LocalStt>>);
+
+impl LocalModels {
     pub fn new(models_dir: PathBuf) -> Self {
-        Self::with_loader(models_dir, &PARAKEET_TDT_V3_INT8, default_loader(), DEFAULT_LEASE_TTL)
+        Self(
+            LOCAL_MODELS
+                .iter()
+                .map(|&spec| {
+                    Arc::new(LocalStt::with_loader(
+                        models_dir.clone(),
+                        spec,
+                        default_loader(spec),
+                        DEFAULT_LEASE_TTL,
+                    ))
+                })
+                .collect(),
+        )
+    }
+
+    /// The model with this id.
+    pub fn find(&self, id: &str) -> Option<&Arc<LocalStt>> {
+        self.0.iter().find(|m| m.model_id() == id)
+    }
+
+    /// The model the settings select; an empty or unknown id means the default.
+    pub fn selected(&self, id: &str) -> &Arc<LocalStt> {
+        self.find(id).unwrap_or(&self.0[0])
+    }
+
+    pub fn statuses(&self) -> Vec<LocalModelStatus> {
+        self.0.iter().map(|m| m.status()).collect()
+    }
+
+    /// Release a lease whichever model holds it (the selection may have changed meanwhile).
+    pub fn release_session(&self, session: &str, policy: UnloadPolicy) {
+        for m in self.0.iter().filter(|m| m.holds(session)) {
+            m.release_session(session, policy);
+        }
+    }
+
+    /// Free idle engines other than the selected one, e.g. after the user picks another model.
+    pub fn unload_unselected(&self, id: &str) {
+        let keep = self.selected(id).model_id();
+        for m in self.0.iter().filter(|m| m.model_id() != keep) {
+            m.unload_if_idle();
+        }
+    }
+}
+
+impl LocalStt {
+    #[cfg(test)]
+    pub fn new(models_dir: PathBuf) -> Self {
+        let spec = LOCAL_MODELS[0];
+        Self::with_loader(models_dir, spec, default_loader(spec), DEFAULT_LEASE_TTL)
     }
 
     pub fn with_loader(
@@ -330,6 +410,28 @@ impl LocalStt {
 
     pub fn model_id(&self) -> &'static str {
         self.inner.spec.id
+    }
+
+    pub fn streams(&self) -> bool {
+        self.inner.spec.streams()
+    }
+
+    fn holds(&self, session: &str) -> bool {
+        self.inner.st().leases.contains(session)
+    }
+
+    /// Drop a loaded engine nobody is using. One still in use, or still loading, is later freed
+    /// by its own unload policy.
+    fn unload_if_idle(&self) {
+        let dropped = {
+            let mut st = self.inner.st();
+            if st.active > 0 || !matches!(st.slot, Slot::Loaded(_)) {
+                return;
+            }
+            st.timer_gen += 1;
+            std::mem::replace(&mut st.slot, Slot::Unloaded)
+        };
+        discard(Some(dropped));
     }
 
     /// Model files are on disk and the engine is compiled in.
@@ -367,6 +469,7 @@ impl LocalStt {
             compiled_in,
             model_id: spec.id,
             model_label: spec.label,
+            streaming: spec.streams(),
             size_bytes: total,
             progress: (state == "downloading" && total > 0)
                 .then(|| (st.download.downloaded as f64 / total as f64).clamp(0.0, 1.0)),
@@ -409,14 +512,54 @@ impl LocalStt {
     pub async fn transcribe(
         &self,
         samples: Vec<f32>,
+        hints: Vec<String>,
         session: Option<&str>,
         policy: UnloadPolicy,
     ) -> anyhow::Result<String> {
-        let inner = &self.inner;
-        inner.precheck()?;
+        self.inner.precheck()?;
         if samples.is_empty() {
             return Ok(String::new());
         }
+        let (_guard, engine) = self.acquire(session, policy).await?;
+        let text = tokio::task::spawn_blocking(move || {
+            let mut eng = engine.lock().unwrap_or_else(|p| p.into_inner());
+            eng.transcribe(&samples, &hints)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("Local transcription task failed: {e}"))??;
+        Ok(text)
+    }
+
+    /// Transcribe live: PCM16 chunks in until the channel closes, the text so far out through
+    /// `on_interim` (called from a blocking thread), the final text as the result.
+    pub async fn stream(
+        &self,
+        audio: mpsc::Receiver<Vec<u8>>,
+        hints: Vec<String>,
+        session: Option<&str>,
+        policy: UnloadPolicy,
+        mut on_interim: impl FnMut(String) + Send + 'static,
+    ) -> anyhow::Result<String> {
+        self.inner.precheck()?;
+        let (_guard, engine) = self.acquire(session, policy).await?;
+        let live = engine
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .streaming()
+            .ok_or_else(|| anyhow::anyhow!("This local model does not support live text"))?;
+        tokio::task::spawn_blocking(move || live.run(audio, &hints, &mut on_interim))
+            .await
+            .map_err(|e| anyhow::anyhow!("Local transcription task failed: {e}"))?
+    }
+
+    /// Count a use of the engine, loading it or awaiting an in-flight load. The guard ends the
+    /// use (and the session lease) when dropped.
+    async fn acquire(
+        &self,
+        session: Option<&str>,
+        policy: UnloadPolicy,
+    ) -> anyhow::Result<(UseGuard, SharedEngine)> {
+        let inner = &self.inner;
         let mut wait: Option<watch::Receiver<LoadPhase>> = None;
         let mut ready: Option<SharedEngine> = None;
         {
@@ -432,7 +575,7 @@ impl LocalStt {
             }
         }
         // From here every exit path releases the in-flight count (and the session lease).
-        let _guard = UseGuard {
+        let guard = UseGuard {
             inner: Arc::clone(inner),
             session: session.map(str::to_string),
             policy,
@@ -457,13 +600,7 @@ impl LocalStt {
             (None, None) => return Err(anyhow::anyhow!("Local model is not loaded")),
         };
 
-        let text = tokio::task::spawn_blocking(move || {
-            let mut eng = engine.lock().unwrap_or_else(|p| p.into_inner());
-            eng.transcribe(&samples)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("Local transcription task failed: {e}"))??;
-        Ok(text)
+        Ok((guard, engine))
     }
 
     /// Kick off the verified model download in the background.
